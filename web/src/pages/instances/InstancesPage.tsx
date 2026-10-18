@@ -1,0 +1,96 @@
+import { useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { useInstances } from "../../api/queries";
+import { InstanceState } from "../../components/InstanceControls";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Skeleton,
+  ui,
+} from "../../components/ui";
+import { formatCount, formatRelative } from "../../lib/format";
+import { InstanceForm } from "./InstanceForm";
+import s from "./Instances.module.css";
+
+export function InstancesPage() {
+  const instances = useInstances({ poll: true });
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(params.get("add") === "1");
+  const navigate = useNavigate();
+
+  const setOpen = (open: boolean) => {
+    setAdding(open);
+    if (!open && params.has("add")) setParams({}, { replace: true });
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Instances"
+        description="Radarr and Sonarr servers predatarr reads from."
+        actions={
+          <Button variant="primary" onClick={() => setOpen(true)}>
+            + Add instance
+          </Button>
+        }
+      />
+      {instances.isPending && (
+        <div className={s.list}>
+          <Skeleton height="4.5rem" />
+          <Skeleton height="4.5rem" />
+        </div>
+      )}
+      {instances.isError && (
+        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
+      {instances.data?.length === 0 && (
+        <Card>
+          <EmptyState
+            title="No instances yet"
+            action={
+              <Button variant="primary" onClick={() => setOpen(true)}>
+                Add an instance
+              </Button>
+            }
+          >
+            Add a Radarr or Sonarr with its URL and API key.
+          </EmptyState>
+        </Card>
+      )}
+      {instances.data && instances.data.length > 0 && (
+        <ul className={s.list}>
+          {instances.data.map((inst) => (
+            <li key={inst.id}>
+              <Card className={s.row}>
+                <div className={s.rowMain}>
+                  <h2 className={s.rowTitle}>
+                    <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
+                  </h2>
+                  <span className={ui.hint}>
+                    {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+                    {inst.version && ` ${inst.version}`} · {inst.base_url}
+                  </span>
+                </div>
+                <div className={s.rowMeta}>
+                  <span className={ui.hint}>{formatCount(inst.items)} items</span>
+                  <span className={ui.hint}>synced {formatRelative(inst.last_sync.at)}</span>
+                  <InstanceState inst={inst} />
+                </div>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+      {adding && (
+        <InstanceForm
+          open={adding}
+          onOpenChange={setOpen}
+          onSaved={(inst) => void navigate(`/instances/${inst.id}`)}
+        />
+      )}
+    </>
+  );
+}

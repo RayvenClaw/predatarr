@@ -1,0 +1,243 @@
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.rowMain {
+  display: grid;
+  min-width: 0;
+}
+
+.rowMain .hint,
+.rowMain span {
+  overflow-wrap: anywhere;
+}
+
+.rowTitle {
+  font-size: var(--fs-lg);
+}
+
+.rowTitle a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rowTitle a:hover {
+  text-decoration: underline;
+}
+
+.rowMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.crumb {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.crumb a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.crumb a:hover {
+  color: var(--text);
+}
+
+.form {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.testResult:empty {
+  display: none;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--sp-4);
+  overflow-x: auto;
+}
+
+.tab {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--text-muted);
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab[data-state="active"] {
+  color: var(--accent-text);
+  border-bottom-color: var(--accent);
+}
+
+.tabPanel {
+  outline: none;
+}
+
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.cardTitle {
+  margin-bottom: var(--sp-3);
+}
+
+.stack {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.url {
+  overflow-wrap: anywhere;
+}
+
+.settingsForm {
+  display: grid;
+  gap: var(--sp-5);
+}
+
+.fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: var(--sp-4);
+  margin: 0;
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.legend {
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  padding: 0 var(--sp-1);
+}
+
+.settingsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.duration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem;
+  gap: var(--sp-2);
+}
+
+.stickyBar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  z-index: 5;
+}
+
+.overrides {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.override {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: center;
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.order {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.arrow {
+  color: var(--text-muted);
+}
+
+.rowButtons {
+  display: flex;
+  gap: 2px;
+}
+
+.why {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 16rem;
+}
+
+@media (max-width: 639px) {
+  .override {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+  }
+
+  .override > :nth-child(3) {
+    display: none;
+  }
+
+  .override > :nth-child(4),
+  .override > :nth-child(5) {
+    grid-column: 2;
+  }
+}

@@ -11,6 +11,14 @@ import { Shell } from "./Shell";
 const DashboardPage = lazy(() =>
   import("../pages/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
 );
+const InstancesPage = lazy(() =>
+  import("../pages/instances/InstancesPage").then((m) => ({ default: m.InstancesPage })),
+);
+const InstanceDetailPage = lazy(() =>
+  import("../pages/instances/InstanceDetailPage").then((m) => ({
+    default: m.InstanceDetailPage,
+  })),
+);
 
 export function makeQueryClient() {
   return new QueryClient({
@@ -71,6 +79,8 @@ function AuthGate() {
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route index element={<DashboardPage />} />
+            <Route path="instances" element={<InstancesPage />} />
+            <Route path="instances/:id" element={<InstanceDetailPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

@@ -1,0 +1,238 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { api, unwrap } from "../../api/client";
+import { keys, type Instance } from "../../api/queries";
+import {
+  Button,
+  Checkbox,
+  ErrorText,
+  Field,
+  Select,
+  ui,
+  type FieldControlProps,
+} from "../../components/ui";
+import { formatDuration } from "../../lib/format";
+import {
+  bestUnit,
+  rangeError,
+  SETTING_GROUPS,
+  UNITS,
+  unitSeconds,
+  type Settings,
+  type SettingKey,
+  type Spec,
+  type Unit,
+} from "./settingsSpec";
+import s from "./Instances.module.css";
+
+type Draft = Record<SettingKey, unknown>;
+
+function DurationInput({
+  seconds,
+  onChange,
+  controlProps,
+}: {
+  seconds: number;
+  onChange: (seconds: number) => void;
+  controlProps: FieldControlProps;
+}) {
+  const [unit, setUnit] = useState<Unit>(bestUnit(seconds));
+  const [text, setText] = useState(String(seconds / unitSeconds(bestUnit(seconds))));
+  const emit = (t: string, u: Unit) => {
+    const n = t.trim() === "" ? NaN : Number(t);
+    onChange(Number.isFinite(n) ? Math.round(n * unitSeconds(u)) : NaN);
+  };
+  return (
+    <div className={s.duration}>
+      <input
+        {...controlProps}
+        className={ui.input}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step="any"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          emit(e.target.value, unit);
+        }}
+      />
+      <Select
+        aria-label="Unit"
+        value={unit}
+        onChange={(e) => {
+          const u = e.target.value as Unit;
+          setUnit(u);
+          emit(text, u);
+        }}
+      >
+        {UNITS.map(([u]) => (
+          <option key={u} value={u}>
+            {u}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
+function SettingControl({
+  spec,
+  value,
+  error,
+  onChange,
+}: {
+  spec: Spec;
+  value: unknown;
+  error: string | null;
+  onChange: (v: unknown) => void;
+}) {
+  if (spec.kind === "bool") {
+    return (
+      <Checkbox
+        label={spec.label}
+        hint={spec.hint || undefined}
+        checked={value === true}
+        onChange={onChange}
+      />
+    );
+  }
+  const hint =
+    spec.kind === "duration" && typeof value === "number" && Number.isFinite(value)
+      ? `${spec.hint} · now ${formatDuration(value)}`
+      : spec.hint;
+  return (
+    <Field label={spec.label} hint={hint} error={error}>
+      {(p) => {
+        if (spec.kind === "enum") {
+          return (
+            <Select {...p} value={String(value)} onChange={(e) => onChange(e.target.value)}>
+              {spec.options.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </Select>
+          );
+        }
+        if (spec.kind === "duration") {
+          return (
+            <DurationInput
+              seconds={typeof value === "number" ? value : 0}
+              onChange={onChange}
+              controlProps={p}
+            />
+          );
+        }
+        return (
+          <input
+            {...p}
+            className={ui.input}
+            type="number"
+            inputMode={spec.kind === "float" ? "decimal" : "numeric"}
+            min={spec.min}
+            max={spec.max}
+            step={spec.step ?? 1}
+            value={typeof value === "number" && Number.isFinite(value) ? value : ""}
+            onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value))}
+          />
+        );
+      }}
+    </Field>
+  );
+}
+
+/** Every InstanceSettings field; PATCHes only what changed. */
+export function SettingsTab({ inst }: { inst: Instance }) {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
+  const [saved, setSaved] = useState("");
+  const [formKey, setFormKey] = useState(0);
+  const specs = SETTING_GROUPS.flatMap((g) => g.specs);
+  const errors = Object.fromEntries(specs.map((sp) => [sp.key, rangeError(sp, draft[sp.key])]));
+  const invalid = Object.values(errors).some(Boolean);
+  const changed = specs.filter((sp) => draft[sp.key] !== inst.settings[sp.key]);
+
+  const save = useMutation({
+    mutationFn: () => {
+      const patch: Partial<Settings> = Object.fromEntries(
+        changed.map((sp) => [sp.key, draft[sp.key]]),
+      );
+      return unwrap(
+        api.PATCH("/api/v1/instances/{id}", {
+          params: { path: { id: inst.id } },
+          // The schema types `settings` as an opaque object; the server validates each key.
+          body: { settings: patch as Record<string, never> },
+        }),
+      );
+    },
+    onSuccess: (out) => {
+      qc.setQueryData(keys.instances, (list: Instance[] | undefined) =>
+        list?.map((i) => (i.id === out.id ? out : i)),
+      );
+      void qc.invalidateQueries({ queryKey: keys.instances });
+      setDraft({ ...out.settings });
+      setSaved("Settings saved.");
+    },
+  });
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    setSaved("");
+    if (!invalid && changed.length > 0) save.mutate();
+  }
+
+  return (
+    <form onSubmit={submit} className={s.settingsForm} key={formKey} noValidate>
+      {SETTING_GROUPS.map((g) => (
+        <fieldset key={g.title} className={s.fieldset}>
+          <legend className={s.legend}>{g.title}</legend>
+          <p className={ui.hint}>{g.description}</p>
+          <div className={s.settingsGrid}>
+            {g.specs.map((sp) => (
+              <SettingControl
+                key={sp.key}
+                spec={sp}
+                value={draft[sp.key]}
+                error={errors[sp.key] ?? null}
+                onChange={(v) => {
+                  setSaved("");
+                  setDraft((d) => ({ ...d, [sp.key]: v }));
+                }}
+              />
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      <div className={s.stickyBar}>
+        <span className={ui.hint} role="status">
+          {saved ||
+            (changed.length
+              ? `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`
+              : "No changes")}
+        </span>
+        <div className={ui.actions}>
+          <Button
+            disabled={changed.length === 0}
+            onClick={() => {
+              setDraft({ ...inst.settings });
+              setFormKey((k) => k + 1);
+              save.reset();
+            }}
+          >
+            Discard
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            busy={save.isPending}
+            disabled={invalid || changed.length === 0}
+          >
+            Save settings
+          </Button>
+        </div>
+      </div>
+      <ErrorText error={save.error} />
+    </form>
+  );
+}

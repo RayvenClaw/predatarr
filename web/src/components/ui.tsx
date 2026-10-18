@@ -225,7 +225,7 @@ export function Alert({
   );
 }
 
-interface FieldControlProps {
+export interface FieldControlProps {
   id: string;
   "aria-describedby"?: string;
   "aria-invalid"?: boolean;
