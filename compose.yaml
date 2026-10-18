@@ -1,8 +1,9 @@
 # Development services. Every build, lint and test runs in here (CONTRIBUTING.md).
 #
 #   docker compose run --rm dev cargo test
+#   docker compose run --rm web npm test
 #
-# Runs as PREDATARR_DEV_UID (default 1000) so files written into the
+# Both run as PREDATARR_DEV_UID (default 1000) so files written into the
 # bind-mounted tree belong to the host user.
 services:
   dev:
@@ -19,6 +20,22 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    image: predatarr-web-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    working_dir: /src/web
+    volumes:
+      - .:/src:Z
+      - npm-cache:/npm-cache
+      - web-node-modules:/src/web/node_modules
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
   cargo-home:
   cargo-target:
+  npm-cache:
+  web-node-modules:
