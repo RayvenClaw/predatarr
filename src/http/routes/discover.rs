@@ -1,0 +1,840 @@
+//! `/discovery`: upcoming-anime discovery (docs/specs/anime-discovery.md §7.3).
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::{IntoParams, ToSchema};
+
+use super::instances::arr_error;
+use super::valid_id;
+use crate::arr::{ArrClient, ArrKind};
+use crate::db::auth::audit;
+use crate::db::discover::{self as db, ListFilter, ListRow};
+use crate::db::library as lib_db;
+use crate::discover::idlists::ListName;
+use crate::discover::mapping::{Confidence, Evidence};
+use crate::discover::model::{AiringStatus, Candidate, Format, PartialDate, Source, TagRank};
+use crate::discover::net::{self, COVER_CAP, REQUEST_TIMEOUT, cover_allowed};
+use crate::discover::plan::{Plan, State as DState};
+use crate::discover::rules::{self, MAX_RULES, RuleDef};
+use crate::discover::service::{LIST_STALE_AFTER, RunReport, TraceLine, mapping_from_row, parse_rules};
+use crate::discover::settings::DiscoverySettings;
+use crate::discover::sonarr::{self, Suggestion};
+use crate::discover::{Control, window};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+
+const MAX_ACTION_IDS: usize = 200;
+const MAX_LIMIT: i64 = 500;
+const Q_MAX: usize = 200;
+const SAMPLES: usize = 50;
+
+// ---- DTOs ------------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct RuleOut {
+    pub id: i64,
+    /// Rules are checked in ascending position; the first match owns a show.
+    pub position: i64,
+    pub definition: RuleDef,
+    pub updated_at: i64,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuleIn {
+    /// 0 – 1000.
+    #[serde(default)]
+    pub position: i64,
+    pub definition: RuleDef,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RulePreviewIn {
+    pub definition: RuleDef,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveryCount {
+    /// `match` or a miss code such as `popularity`.
+    pub key: String,
+    pub count: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveryPreviewSample {
+    pub anilist_id: i64,
+    pub title: String,
+    pub result: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RulePreview {
+    pub candidates: usize,
+    pub counts: Vec<DiscoveryCount>,
+    pub samples: Vec<DiscoveryPreviewSample>,
+    /// False if the Sonarr library hasn't been loaded yet (sequel checks assume "not in library").
+    pub library_known: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Titles {
+    pub romaji: Option<String>,
+    pub english: Option<String>,
+    pub native: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MappingOut {
+    pub tvdb_id: Option<i64>,
+    pub season: Option<i64>,
+    pub via: String,
+    pub confidence: Confidence,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DecisionOut {
+    pub state: DState,
+    pub reason: Option<String>,
+    pub rule_id: Option<i64>,
+    pub instance_id: Option<i64>,
+    pub plan: Option<Plan>,
+    pub sonarr_series_id: Option<i64>,
+    pub warnings: Vec<String>,
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CandidateOut {
+    pub anilist_id: i64,
+    pub title: String,
+    pub titles: Titles,
+    pub source: Source,
+    pub format: Format,
+    pub status: AiringStatus,
+    pub start: PartialDate,
+    pub episodes: Option<u32>,
+    pub popularity: u32,
+    pub country: Option<String>,
+    pub origin: Option<String>,
+    pub genres: Vec<String>,
+    /// Non-adult tags only.
+    pub tags: Vec<TagRank>,
+    pub studios: Vec<String>,
+    pub is_sequel: bool,
+    /// AniList (or Kitsu/MAL) page.
+    pub site_url: Option<String>,
+    pub mal_id: Option<i64>,
+    /// `GET …/cover` serves it.
+    pub has_cover: bool,
+    pub mapping: Option<MappingOut>,
+    pub decision: Option<DecisionOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CandidatePage {
+    pub items: Vec<CandidateOut>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CandidateDetail {
+    #[serde(flatten)]
+    pub candidate: CandidateOut,
+    pub synonyms: Vec<String>,
+    pub prequels: Vec<i64>,
+    pub trace: Vec<TraceLine>,
+    pub evidence: Evidence,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListQuery {
+    /// Comma-separated decision states.
+    pub state: Option<String>,
+    pub rule: Option<i64>,
+    pub format: Option<String>,
+    pub mapped: Option<bool>,
+    /// Title search, ≤ 200 characters.
+    pub q: Option<String>,
+    /// Inclusive start-date bounds as `YYYYMMDD` (unknown parts `00`).
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub cursor: Option<String>,
+    /// 1 – 500 (default 100).
+    pub limit: Option<i64>,
+}
+
+#[derive(Deserialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryAction {
+    /// Add (or monitor the season) in Sonarr.
+    Approve,
+    /// Never propose again (until reset).
+    Reject,
+    /// Forget the decision; it is recomputed.
+    Reset,
+    /// Set the TVDB series (and season) by hand. One id only.
+    Map,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryActions {
+    pub action: DiscoveryAction,
+    /// 1 – 200 AniList ids.
+    pub ids: Vec<i64>,
+    /// `map` only.
+    pub tvdb_id: Option<i64>,
+    /// `map` only: 0 – 1000, or null if unknown.
+    pub tvdb_season: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveryActionResult {
+    pub affected: Vec<i64>,
+    /// Ids whose current state doesn't allow the action.
+    pub skipped: Vec<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ListStatus {
+    pub name: String,
+    pub entries: i64,
+    pub fetched_at: i64,
+    pub changed_at: i64,
+    /// Content unchanged for 30 days: upstream may have stopped updating.
+    pub stale: bool,
+    pub loaded: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LastRun {
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub outcome: Option<String>,
+    pub report: Option<RunReport>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveryStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub next_run_at: Option<i64>,
+    pub last_run: Option<LastRun>,
+    pub sources: crate::discover::service::SourcesHealth,
+    pub lists: Vec<ListStatus>,
+    pub writes_last_24h: i64,
+    pub max_adds_per_day: u32,
+    /// Decisions per state.
+    pub counts: BTreeMap<String, i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IdName {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SonarrOptions {
+    pub root_folders: Vec<String>,
+    pub quality_profiles: Vec<IdName>,
+    pub tags: Vec<IdName>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SuggestQuery {
+    pub instance_id: i64,
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+async fn audit_action(
+    st: &AppState,
+    p: &Principal,
+    action: &str,
+    target: Option<String>,
+    detail: serde_json::Value,
+) -> Result<(), ApiError> {
+    audit(&st.db, crate::now(), &p.actor(), action, target.as_deref(), detail).await?;
+    Ok(())
+}
+
+fn rule_out(row: db::RuleRow, definition: RuleDef) -> RuleOut {
+    RuleOut { id: row.id, position: row.position, definition, updated_at: row.updated_at }
+}
+
+async fn sonarr_client(st: &AppState, instance_id: i64) -> Result<ArrClient, ApiError> {
+    let inst = lib_db::get_instance(&st.db, valid_id(instance_id)?)
+        .await?
+        .ok_or(ApiError::invalid("The Sonarr instance does not exist."))?;
+    if ArrKind::parse(&inst.kind) != Some(ArrKind::Sonarr) {
+        return Err(ApiError::invalid("Discovery rules must point at a Sonarr instance."));
+    }
+    crate::hunt::sync::client_for(st.hunt.deps(), &inst).map_err(ApiError::internal)
+}
+
+/// Shape checks, then the destination against the live instance.
+async fn validate_rule(st: &AppState, req: &RuleIn) -> Result<(), ApiError> {
+    req.definition.validate().map_err(ApiError::invalid)?;
+    if !(0..=1000).contains(&req.position) {
+        return Err(ApiError::invalid("position must be 0 – 1000."));
+    }
+    let client = sonarr_client(st, req.definition.sonarr.instance_id).await?;
+    let opts = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
+    sonarr::check_dest(&req.definition.sonarr, &opts).map_err(|code| match code {
+        "root_folder_missing" => ApiError::invalid("The root folder does not exist in this Sonarr instance."),
+        _ => ApiError::invalid("The quality profile does not exist in this Sonarr instance."),
+    })
+}
+
+fn name_taken() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name_taken", "A discovery rule with this name exists.")
+}
+
+fn candidate_out(c: &Candidate, row: Option<&ListRow>) -> CandidateOut {
+    let mapping = row.and_then(|r| {
+        r.confidence.as_ref().map(|conf| MappingOut {
+            tvdb_id: r.tvdb_id,
+            season: r.tvdb_season,
+            via: r.via.clone().unwrap_or_default(),
+            confidence: Confidence::parse(conf),
+        })
+    });
+    let decision = row.and_then(|r| {
+        let state = DState::parse(r.state.as_deref()?)?;
+        Some(DecisionOut {
+            state,
+            reason: r.reason.clone(),
+            rule_id: r.rule_id,
+            instance_id: r.instance_id,
+            plan: r.plan_json.as_deref().and_then(|p| serde_json::from_str(p).ok()),
+            sonarr_series_id: r.sonarr_series_id,
+            warnings: r.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default(),
+            updated_at: r.updated_at,
+        })
+    });
+    CandidateOut {
+        anilist_id: c.anilist_id,
+        title: c.title(),
+        titles: Titles {
+            romaji: c.title_romaji.clone(),
+            english: c.title_english.clone(),
+            native: c.title_native.clone(),
+        },
+        source: c.source,
+        format: c.format,
+        status: c.status,
+        start: c.start,
+        episodes: c.episodes,
+        popularity: c.popularity,
+        country: c.country.clone(),
+        origin: c.origin.clone(),
+        genres: c.genres.clone(),
+        tags: c.tags.iter().filter(|t| !t.adult).cloned().collect(),
+        studios: c.studios.clone(),
+        is_sequel: c.is_sequel(),
+        site_url: c.site_url.clone(),
+        mal_id: c.mal_id,
+        has_cover: c.cover_url.as_deref().is_some_and(cover_allowed),
+        mapping,
+        decision,
+    }
+}
+
+fn parse_cursor(raw: &str) -> Option<(i64, i64)> {
+    let (a, b) = raw.split_once('.')?;
+    Some((a.parse().ok().filter(|k| (0..=21_001_232).contains(k))?, b.parse().ok().filter(|i| *i > 0)?))
+}
+
+async fn load_candidate(st: &AppState, id: i64) -> Result<Candidate, ApiError> {
+    db::get_candidate(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
+}
+
+// ---- settings and status ---------------------------------------------------
+
+#[utoipa::path(get, path = "/api/v1/discovery/settings", tag = "discovery", operation_id = "discovery_get_settings", responses((status = 200, body = DiscoverySettings)))]
+pub async fn get_settings(State(st): State<AppState>, _: Principal) -> Result<Json<DiscoverySettings>, ApiError> {
+    Ok(Json(st.discover.settings().await?))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/discovery/settings", tag = "discovery", operation_id = "discovery_patch_settings", request_body = Object,
+    responses((status = 200, body = DiscoverySettings), (status = 400, body = ErrorBody)),
+)]
+pub async fn patch_settings(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(patch): ApiJson<serde_json::Value>,
+) -> Result<Json<DiscoverySettings>, ApiError> {
+    let next = st.discover.settings().await?.patched(&patch).map_err(ApiError::invalid)?;
+    db::put_settings(&st.db, &serde_json::to_string(&next).map_err(ApiError::internal)?).await?;
+    let fields: Vec<&String> = patch.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+    audit_action(&st, &principal, "discovery_settings_changed", None, json!({ "fields": fields })).await?;
+    st.discover.trigger(Control::Wake);
+    Ok(Json(next))
+}
+
+#[utoipa::path(get, path = "/api/v1/discovery/status", tag = "discovery", operation_id = "discovery_status", responses((status = 200, body = DiscoveryStatus)))]
+pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<DiscoveryStatus>, ApiError> {
+    let s = st.discover.settings().await?;
+    let now = crate::now();
+    let last_run = db::last_run(&st.db).await?.map(|r| LastRun {
+        started_at: r.started_at,
+        finished_at: r.finished_at,
+        outcome: r.outcome,
+        report: serde_json::from_str(&r.report_json).ok(),
+    });
+    let loaded = st.discover.list_entries();
+    let lists = db::id_lists(&st.db)
+        .await?
+        .into_iter()
+        .map(|l| ListStatus {
+            loaded: ListName::ALL.iter().any(|n| n.as_str() == l.name && loaded.contains_key(n)),
+            stale: now - l.changed_at > LIST_STALE_AFTER,
+            name: l.name,
+            entries: l.entries,
+            fetched_at: l.fetched_at,
+            changed_at: l.changed_at,
+        })
+        .collect();
+    Ok(Json(DiscoveryStatus {
+        enabled: s.discovery_enabled,
+        running: st.discover.is_running(),
+        next_run_at: st.discover.next_run_at(&s).await?,
+        last_run,
+        sources: st.discover.health(),
+        lists,
+        writes_last_24h: db::writes_since(&st.db, now - 86_400).await?,
+        max_adds_per_day: s.max_adds_per_day,
+        counts: db::state_counts(&st.db).await?.into_iter().collect(),
+    }))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/discovery/run", tag = "discovery", operation_id = "discovery_run_now",
+    responses((status = 202), (status = 409, body = ErrorBody)),
+)]
+pub async fn run_now(State(st): State<AppState>, principal: Principal) -> Result<StatusCode, ApiError> {
+    if st.discover.is_running() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "run_in_progress", "A discovery run is already in progress."));
+    }
+    audit_action(&st, &principal, "discovery_run_requested", None, json!({})).await?;
+    st.discover.trigger(Control::Run);
+    Ok(StatusCode::ACCEPTED)
+}
+
+// ---- rules -----------------------------------------------------------------
+
+#[utoipa::path(get, path = "/api/v1/discovery/rules", tag = "discovery", operation_id = "discovery_list_rules", responses((status = 200, body = [RuleOut])))]
+pub async fn list_rules(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<RuleOut>>, ApiError> {
+    Ok(Json(parse_rules(db::list_rules(&st.db).await?).into_iter().map(|(r, d)| rule_out(r, d)).collect()))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/discovery/rules", tag = "discovery", operation_id = "discovery_create_rule", request_body = RuleIn,
+    responses((status = 201, body = RuleOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn create_rule(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(mut req): ApiJson<RuleIn>,
+) -> Result<(StatusCode, Json<RuleOut>), ApiError> {
+    req.definition.name = req.definition.name.trim().to_owned();
+    if db::count_rules(&st.db).await? >= MAX_RULES as i64 {
+        return Err(ApiError::invalid("At most 32 discovery rules can exist."));
+    }
+    validate_rule(&st, &req).await?;
+    let json = serde_json::to_string(&req.definition).map_err(ApiError::internal)?;
+    let id = db::insert_rule(&st.db, req.position, &req.definition.name, &json, crate::now())
+        .await?
+        .ok_or_else(name_taken)?;
+    audit_action(
+        &st,
+        &principal,
+        "discovery_rule_created",
+        Some(format!("discovery_rule:{id}")),
+        json!({ "name": req.definition.name, "action": req.definition.action }),
+    )
+    .await?;
+    st.discover.trigger(Control::Reevaluate);
+    let row = db::get_rule(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    Ok((StatusCode::CREATED, Json(rule_out(row, req.definition))))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/rules/{id}", tag = "discovery", operation_id = "discovery_get_rule", params(("id" = i64, Path)),
+    responses((status = 200, body = RuleOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_rule(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<RuleOut>, ApiError> {
+    let row = db::get_rule(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let (row, def) = parse_rules(vec![row]).pop().ok_or(ApiError::INTERNAL)?;
+    Ok(Json(rule_out(row, def)))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/discovery/rules/{id}", tag = "discovery", operation_id = "discovery_update_rule", params(("id" = i64, Path)), request_body = RuleIn,
+    responses((status = 200, body = RuleOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn update_rule(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(mut req): ApiJson<RuleIn>,
+) -> Result<Json<RuleOut>, ApiError> {
+    let id = valid_id(id)?;
+    db::get_rule(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    req.definition.name = req.definition.name.trim().to_owned();
+    validate_rule(&st, &req).await?;
+    let json = serde_json::to_string(&req.definition).map_err(ApiError::internal)?;
+    if !db::update_rule(&st.db, id, req.position, &req.definition.name, &json, crate::now()).await? {
+        return Err(name_taken());
+    }
+    audit_action(
+        &st,
+        &principal,
+        "discovery_rule_updated",
+        Some(format!("discovery_rule:{id}")),
+        json!({ "name": req.definition.name, "action": req.definition.action }),
+    )
+    .await?;
+    st.discover.trigger(Control::Reevaluate);
+    let row = db::get_rule(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    Ok(Json(rule_out(row, req.definition)))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/discovery/rules/{id}", tag = "discovery", operation_id = "discovery_delete_rule", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_rule(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let id = valid_id(id)?;
+    if !db::delete_rule(&st.db, id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit_action(&st, &principal, "discovery_rule_deleted", Some(format!("discovery_rule:{id}")), json!({})).await?;
+    st.discover.trigger(Control::Reevaluate);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/discovery/rules/preview", tag = "discovery", operation_id = "discovery_preview_rule", request_body = RulePreviewIn,
+    responses((status = 200, body = RulePreview), (status = 400, body = ErrorBody)),
+)]
+pub async fn preview_rule(
+    State(st): State<AppState>,
+    _: Principal,
+    ApiJson(req): ApiJson<RulePreviewIn>,
+) -> Result<Json<RulePreview>, ApiError> {
+    req.definition.validate().map_err(ApiError::invalid)?;
+    let s = st.discover.settings().await?;
+    let today = time::OffsetDateTime::now_utc().date();
+    let (from, _) = window::window(today, s.seasons_ahead, s.lookback_days);
+    let candidates = db::candidates_since(&st.db, from).await?;
+    let mappings = db::mappings(&st.db).await?;
+    let lib = st.discover.cached_library(req.definition.sonarr.instance_id);
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut samples = Vec::new();
+    for c in &candidates {
+        let tvdb = mapping_from_row(mappings.get(&c.anilist_id)).tvdb_id;
+        let in_library = tvdb.zip(lib.as_ref()).is_some_and(|(t, l)| l.has(t));
+        let result = match rules::evaluate(&req.definition.matcher, c, in_library) {
+            Ok(()) => "match".to_owned(),
+            Err(miss) => miss.to_owned(),
+        };
+        *counts.entry(result.clone()).or_default() += 1;
+        if samples.len() < SAMPLES && result == "match" {
+            samples.push(DiscoveryPreviewSample { anilist_id: c.anilist_id, title: c.title(), result });
+        }
+    }
+    Ok(Json(RulePreview {
+        candidates: candidates.len(),
+        counts: counts.into_iter().map(|(key, count)| DiscoveryCount { key, count }).collect(),
+        samples,
+        library_known: lib.is_some(),
+    }))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/sonarr/{id}/options", tag = "discovery", operation_id = "discovery_sonarr_options", params(("id" = i64, Path)),
+    responses((status = 200, body = SonarrOptions), (status = 400, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn sonarr_options(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<SonarrOptions>, ApiError> {
+    let client = sonarr_client(&st, id).await?;
+    let o = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
+    let named = |v: Vec<(i64, String)>| v.into_iter().map(|(id, name)| IdName { id, name }).collect();
+    Ok(Json(SonarrOptions {
+        root_folders: o.root_folders,
+        quality_profiles: named(o.quality_profiles),
+        tags: named(o.tags),
+    }))
+}
+
+// ---- candidates ------------------------------------------------------------
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/candidates", tag = "discovery", operation_id = "discovery_list_candidates", params(ListQuery),
+    responses((status = 200, body = CandidatePage), (status = 400, body = ErrorBody)),
+)]
+pub async fn list_candidates(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<CandidatePage>, ApiError> {
+    let limit = q.limit.unwrap_or(100);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1 – 500."));
+    }
+    let mut states = Vec::new();
+    for s in q.state.as_deref().unwrap_or("").split(',').filter(|s| !s.is_empty()) {
+        states.push(DState::parse(s).ok_or(ApiError::invalid("Unknown state."))?.as_str().to_owned());
+    }
+    if states.len() > DState::ALL.len() {
+        return Err(ApiError::invalid("Too many states."));
+    }
+    let format = match q.format.as_deref() {
+        None | Some("") => None,
+        Some(f) => Some(Format::parse(f).ok_or(ApiError::invalid("Unknown format."))?.as_str().to_owned()),
+    };
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if text.is_some_and(|t| t.chars().count() > Q_MAX || t.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("q must be at most 200 characters."));
+    }
+    let bound = |v: Option<i64>| match v {
+        Some(k) if !(0..=21_001_232).contains(&k) => Err(ApiError::invalid("from/to must be YYYYMMDD.")),
+        other => Ok(other),
+    };
+    let after = match q.cursor.as_deref() {
+        None | Some("") => None,
+        Some(c) => Some(parse_cursor(c).ok_or(ApiError::invalid("The cursor is not valid."))?),
+    };
+    let filter = ListFilter {
+        id: None,
+        states,
+        rule_id: q.rule.map(valid_id).transpose()?,
+        format,
+        mapped: q.mapped,
+        q: text.map(str::to_owned),
+        start_from: bound(q.from)?,
+        start_to: bound(q.to)?,
+        after,
+        limit: limit + 1,
+    };
+    let mut rows = db::list(&st.db, &filter).await?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next_cursor = more.then(|| rows.last().map(|r| format!("{}.{}", r.start_key, r.anilist_id))).flatten();
+    let items = rows
+        .iter()
+        .filter_map(|r| match serde_json::from_str::<Candidate>(&r.payload_json) {
+            Ok(c) => Some(candidate_out(&c, Some(r))),
+            Err(e) => {
+                tracing::error!(anilist_id = r.anilist_id, error = %e, "stored candidate is unreadable");
+                None
+            }
+        })
+        .collect();
+    Ok(Json(CandidatePage { items, next_cursor }))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/candidates/{id}", tag = "discovery", operation_id = "discovery_get_candidate", params(("id" = i64, Path, description = "AniList id")),
+    responses((status = 200, body = CandidateDetail), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_candidate(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<CandidateDetail>, ApiError> {
+    let c = load_candidate(&st, id).await?;
+    let filter = ListFilter { id: Some(c.anilist_id), limit: 1, ..Default::default() };
+    let row = db::list(&st.db, &filter).await?.pop();
+    let decision = db::get_decision(&st.db, c.anilist_id).await?;
+    let trace = decision.as_ref().and_then(|d| serde_json::from_str(&d.trace_json).ok()).unwrap_or_default();
+    let evidence = mapping_from_row(db::get_mapping(&st.db, c.anilist_id).await?.as_ref()).evidence;
+    Ok(Json(CandidateDetail {
+        candidate: candidate_out(&c, row.as_ref()),
+        synonyms: c.synonyms.clone(),
+        prequels: c.prequels.clone(),
+        trace,
+        evidence,
+    }))
+}
+
+/// `image/{jpeg,png,webp}` by magic number.
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/candidates/{id}/cover", tag = "discovery", operation_id = "discovery_candidate_cover", params(("id" = i64, Path, description = "AniList id")),
+    responses((status = 200, content_type = "image/jpeg"), (status = 404, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn candidate_cover(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let c = load_candidate(&st, id).await?;
+    // Only https URLs on the fixed image hosts are ever fetched.
+    let url = c.cover_url.filter(|u| cover_allowed(u)).ok_or(ApiError::NOT_FOUND)?;
+    let url = reqwest::Url::parse(&url).map_err(|_| ApiError::NOT_FOUND)?;
+    let bad_gateway = || ApiError::new(StatusCode::BAD_GATEWAY, "source_unavailable", "The cover could not be loaded.");
+    let resp = net::send(st.discover.http(), reqwest::Method::GET, url, None, None, COVER_CAP, REQUEST_TIMEOUT)
+        .await
+        .map_err(|e| {
+        tracing::info!(error = %e, "cover fetch failed");
+        bad_gateway()
+    })?;
+    let content_type = image_type(&resp.body).ok_or_else(bad_gateway)?;
+    Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, "private, max-age=86400")], resp.body).into_response())
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/candidates/{id}/tvdb-suggestions", tag = "discovery", operation_id = "discovery_tvdb_suggestions",
+    params(("id" = i64, Path, description = "AniList id"), SuggestQuery),
+    responses((status = 200, body = [Suggestion]), (status = 404, body = ErrorBody), (status = 429, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn tvdb_suggestions(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<SuggestQuery>,
+) -> Result<Json<Vec<Suggestion>>, ApiError> {
+    let c = load_candidate(&st, id).await?;
+    let client = sonarr_client(&st, q.instance_id).await?;
+    if !st.discover.suggest_allowed() {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "Wait a second between lookups.",
+        ));
+    }
+    let term: String =
+        c.title_english.clone().or(c.title_romaji.clone()).unwrap_or_else(|| c.title()).chars().take(200).collect();
+    let lib = st.discover.cached_library(q.instance_id);
+    let found = sonarr::suggestions(&client, &term, lib.as_deref()).await.map_err(|e| arr_error(&e))?;
+    Ok(Json(found))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/discovery/actions", tag = "discovery", operation_id = "discovery_actions", request_body = DiscoveryActions,
+    responses((status = 200, body = DiscoveryActionResult), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn actions(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<DiscoveryActions>,
+) -> Result<Json<DiscoveryActionResult>, ApiError> {
+    if req.ids.is_empty()
+        || req.ids.len() > MAX_ACTION_IDS
+        || req.ids.iter().any(|&i| i <= 0 || i > i64::from(i32::MAX))
+    {
+        return Err(ApiError::invalid("ids must hold 1–200 AniList ids."));
+    }
+    if req.action != DiscoveryAction::Map && (req.tvdb_id.is_some() || req.tvdb_season.is_some()) {
+        return Err(ApiError::invalid("tvdb_id and tvdb_season are for `map` only."));
+    }
+    let mut ids = req.ids.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let actor = principal.actor();
+    let now = crate::now();
+    let (affected, name, control) = match req.action {
+        DiscoveryAction::Approve => {
+            // Conflicts have no plan: they need `map` first.
+            let decisions = db::decisions(&st.db).await?;
+            let plannable: Vec<i64> = ids
+                .iter()
+                .copied()
+                .filter(|id| decisions.get(id).is_some_and(|d| d.plan_json.is_some() || d.state == "failed"))
+                .collect();
+            let moved = db::transition(&st.db, &plannable, &["proposed", "failed"], "approved", &actor, now).await?;
+            (moved, "discovery_approved", Control::Act)
+        }
+        DiscoveryAction::Reject => {
+            let from = ["pending", "filtered_out", "unmapped", "expired", "skipped", "proposed", "approved", "failed"];
+            (db::transition(&st.db, &ids, &from, "rejected", &actor, now).await?, "discovery_rejected", Control::Wake)
+        }
+        DiscoveryAction::Reset => {
+            let from = [
+                "filtered_out",
+                "unmapped",
+                "expired",
+                "skipped",
+                "proposed",
+                "rejected",
+                "failed",
+                "added",
+                "season_monitored",
+            ];
+            (db::transition(&st.db, &ids, &from, "pending", &actor, now).await?, "discovery_reset", Control::Reevaluate)
+        }
+        DiscoveryAction::Map => {
+            let [id] = ids.as_slice() else { return Err(ApiError::invalid("map takes exactly one id.")) };
+            let tvdb = req
+                .tvdb_id
+                .filter(|t| (1..=i64::from(i32::MAX)).contains(t))
+                .ok_or(ApiError::invalid("tvdb_id must be a positive id."))?;
+            if req.tvdb_season.is_some_and(|s| !(0..=1000).contains(&s)) {
+                return Err(ApiError::invalid("tvdb_season must be 0 – 1000."));
+            }
+            load_candidate(&st, *id).await?;
+            db::set_manual_mapping(&st.db, *id, tvdb, req.tvdb_season, &actor, now).await?;
+            let from = ["pending", "filtered_out", "unmapped", "expired", "skipped", "proposed", "failed", "rejected"];
+            db::transition(&st.db, &[*id], &from, "pending", &actor, now).await?;
+            (vec![*id], "discovery_mapped", Control::Reevaluate)
+        }
+    };
+    let skipped: Vec<i64> = ids.iter().copied().filter(|i| !affected.contains(i)).collect();
+    if !affected.is_empty() {
+        let detail = json!({ "ids": affected, "tvdb_id": req.tvdb_id, "tvdb_season": req.tvdb_season });
+        audit_action(&st, &principal, name, None, detail).await?;
+        st.discover.trigger(control);
+    }
+    Ok(Json(DiscoveryActionResult { affected, skipped }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursors_and_images() {
+        assert_eq!(parse_cursor("20270100.5"), Some((20270100, 5)));
+        for bad in ["", "1", "x.1", "1.0", "-1.2", "99999999999.1"] {
+            assert_eq!(parse_cursor(bad), None, "{bad}");
+        }
+        assert_eq!(image_type(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(image_type(b"<svg onload=alert(1)>"), None);
+    }
+}

@@ -351,7 +351,7 @@ fn taste(m: &Match, c: &Candidate) -> Result<(), Miss> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::discover::model::{PartialDate, Status, TagRank};
+    use crate::discover::model::{AiringStatus, PartialDate, TagRank};
 
     pub fn candidate(id: i64) -> Candidate {
         Candidate {
@@ -364,7 +364,7 @@ pub(crate) mod tests {
             title_native: None,
             synonyms: vec![],
             format: Format::Tv,
-            status: Status::NotYetReleased,
+            status: AiringStatus::NotYetReleased,
             country: Some("JP".into()),
             is_adult: false,
             origin: Some("MANGA".into()),

@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod arr;
+pub mod discover;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

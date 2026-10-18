@@ -10,7 +10,11 @@
 #     docker compose -f compose.test.yaml run --rm e2e
 #     docker compose -f compose.test.yaml run --rm ui      (browser, after e2e)
 #
-#   Clean up after either:
+#   Discovery E2E (opt-in, needs internet egress): the real predatarr image
+#   and Sonarr against the live AniList/ARM/id-list sources.
+#     docker compose -f compose.test.yaml run --rm e2e-discover
+#
+#   Clean up after any of them:
 #     docker compose -f compose.test.yaml down -v
 name: predatarr-test
 
@@ -173,6 +177,27 @@ services:
     command: ["sh", "-c", "npm ci --no-audit --no-fund --loglevel=error && node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts"]
     depends_on:
       predatarr: { condition: service_healthy }
+
+  # Discovery against the live sources (tests/e2e_discover.rs). Not a release
+  # gate: it depends on third-party services and today's anime announcements.
+  e2e-discover:
+    image: predatarr-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    <<: *hardened
+    working_dir: /src
+    environment:
+      E2E_PREDATARR: http://predatarr:9797
+      E2E_SONARR: http://sonarr:8989
+      E2E_SECRETS: /run/secrets
+    volumes:
+      - .:/src:ro,Z
+      - e2e-cargo-home:/cargo
+      - e2e-target:/target
+      - smoke-secrets:/run/secrets:ro
+    command: ["cargo", "test", "--locked", "--test", "e2e_discover", "--", "--ignored", "--nocapture", "--test-threads=1"]
+    depends_on:
+      predatarr: { condition: service_healthy }
+      sonarr: { condition: service_healthy }
 
 volumes:
   smoke-secrets:

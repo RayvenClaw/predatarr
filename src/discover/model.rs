@@ -58,7 +58,7 @@ impl Format {
 /// AniList `MediaStatus` (version 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Status {
+pub enum AiringStatus {
     NotYetReleased,
     Releasing,
     Finished,
@@ -174,7 +174,7 @@ pub struct Candidate {
     pub title_native: Option<String>,
     pub synonyms: Vec<String>,
     pub format: Format,
-    pub status: Status,
+    pub status: AiringStatus,
     /// ISO 3166-1 alpha-2; None if the source doesn't say.
     pub country: Option<String>,
     pub is_adult: bool,

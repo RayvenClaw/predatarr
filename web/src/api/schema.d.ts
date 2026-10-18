@@ -121,6 +121,198 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/discovery/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["discovery_actions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_list_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/candidates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_get_candidate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/candidates/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_candidate_cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/candidates/{id}/tvdb-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_tvdb_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_list_rules"];
+        put?: never;
+        post: operations["discovery_create_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/rules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["discovery_preview_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_get_rule"];
+        put: operations["discovery_update_rule"];
+        post?: never;
+        delete: operations["discovery_delete_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["discovery_run_now"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_get_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["discovery_patch_settings"];
+        trace?: never;
+    };
+    "/api/v1/discovery/sonarr/{id}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_sonarr_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -569,10 +761,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        Action: "propose" | "add";
         ActionResult: {
             /** Format: int64 */
             affected: number;
         };
+        /**
+         * @description AniList `MediaStatus` (version 2).
+         * @enum {string}
+         */
+        AiringStatus: "NOT_YET_RELEASED" | "RELEASING" | "FINISHED" | "CANCELLED" | "HIATUS" | "OTHER";
         Alternative: {
             audio?: components["schemas"]["AudioRule"] | null;
             subtitles?: components["schemas"]["SubtitleRule"] | null;
@@ -580,6 +779,13 @@ export interface components {
         AlternativeTrace: {
             clauses: components["schemas"]["ClauseTrace"][];
             result: components["schemas"]["Tri"];
+        };
+        /** @description One source's answer: a TVDB series and, if known, the season. */
+        Answer: {
+            /** Format: int64 */
+            season?: number | null;
+            /** Format: int64 */
+            tvdb_id: number;
         };
         ApiKeyInfo: {
             /** Format: int64 */
@@ -615,6 +821,45 @@ export interface components {
             id: number;
             target?: string | null;
         };
+        CandidateDetail: components["schemas"]["CandidateOut"] & {
+            evidence: components["schemas"]["Evidence"];
+            prequels: number[];
+            synonyms: string[];
+            trace: components["schemas"]["TraceLine"][];
+        };
+        CandidateOut: {
+            /** Format: int64 */
+            anilist_id: number;
+            country?: string | null;
+            decision?: components["schemas"]["DecisionOut"] | null;
+            /** Format: int32 */
+            episodes?: number | null;
+            format: components["schemas"]["Format"];
+            genres: string[];
+            /** @description `GET …/cover` serves it. */
+            has_cover: boolean;
+            is_sequel: boolean;
+            /** Format: int64 */
+            mal_id?: number | null;
+            mapping?: components["schemas"]["MappingOut"] | null;
+            origin?: string | null;
+            /** Format: int32 */
+            popularity: number;
+            /** @description AniList (or Kitsu/MAL) page. */
+            site_url?: string | null;
+            source: components["schemas"]["Source"];
+            start: components["schemas"]["PartialDate"];
+            status: components["schemas"]["AiringStatus"];
+            studios: string[];
+            /** @description Non-adult tags only. */
+            tags: components["schemas"]["TagRank"][];
+            title: string;
+            titles: components["schemas"]["Titles"];
+        };
+        CandidatePage: {
+            items: components["schemas"]["CandidateOut"][];
+            next_cursor?: string | null;
+        };
         ClauseTrace: {
             /** @description `audio` or `subtitles`. */
             clause: string;
@@ -623,6 +868,8 @@ export interface components {
             mode: string;
             result: components["schemas"]["Tri"];
         };
+        /** @enum {string} */
+        Confidence: "confirmed" | "inferred" | "conflict" | "unmapped";
         ConnectionTest: {
             allow_http?: boolean;
             /** @description Omit to test with the stored key of `instance_id` (same URL only). */
@@ -649,6 +896,141 @@ export interface components {
             key: string;
             name: string;
         };
+        DecisionOut: {
+            /** Format: int64 */
+            instance_id?: number | null;
+            plan?: components["schemas"]["Plan"] | null;
+            reason?: string | null;
+            /** Format: int64 */
+            rule_id?: number | null;
+            /** Format: int64 */
+            sonarr_series_id?: number | null;
+            state: components["schemas"]["State"];
+            /** Format: int64 */
+            updated_at?: number | null;
+            warnings: string[];
+        };
+        /** @enum {string} */
+        DiscoveryAction: "approve" | "reject" | "reset" | "map";
+        DiscoveryActionResult: {
+            affected: number[];
+            /** @description Ids whose current state doesn't allow the action. */
+            skipped: number[];
+        };
+        DiscoveryActions: {
+            action: components["schemas"]["DiscoveryAction"];
+            /** @description 1 – 200 AniList ids. */
+            ids: number[];
+            /**
+             * Format: int64
+             * @description `map` only.
+             */
+            tvdb_id?: number | null;
+            /**
+             * Format: int64
+             * @description `map` only: 0 – 1000, or null if unknown.
+             */
+            tvdb_season?: number | null;
+        };
+        DiscoveryCount: {
+            count: number;
+            /** @description `match` or a miss code such as `popularity`. */
+            key: string;
+        };
+        DiscoveryPreviewSample: {
+            /** Format: int64 */
+            anilist_id: number;
+            result: string;
+            title: string;
+        };
+        DiscoverySettings: {
+            /**
+             * Format: int32
+             * @description AniList requests per minute (1 – 30; the API currently allows 30).
+             * @default 20
+             */
+            anilist_rpm: number;
+            /**
+             * @description Run on a schedule. "Run now" works either way.
+             * @default false
+             */
+            discovery_enabled: boolean;
+            /**
+             * Format: int32
+             * @description Seconds between runs (21 600 – 604 800).
+             * @default 43200
+             */
+            fetch_interval: number;
+            /** @default false */
+            jikan_fallback: boolean;
+            /** @default true */
+            kitsu_fallback: boolean;
+            /**
+             * Format: int32
+             * @description Days back from today a start date may lie (0 – 60).
+             * @default 14
+             */
+            lookback_days: number;
+            /**
+             * Format: int32
+             * @description Seconds between id-list downloads (86 400 – 2 592 000).
+             * @default 604800
+             */
+            mapping_list_refresh: number;
+            /**
+             * Format: int32
+             * @description Sonarr writes per 24 h, approvals included (1 – 500).
+             * @default 25
+             */
+            max_adds_per_day: number;
+            /**
+             * Format: int32
+             * @description Automatic additions per run (0 – 100; 0 disables auto-add).
+             * @default 10
+             */
+            max_adds_per_run: number;
+            /**
+             * Format: int32
+             * @description AniList pages of 50 per run (1 – 100).
+             * @default 20
+             */
+            max_pages: number;
+            /**
+             * Format: int32
+             * @description Broadcast quarters to look ahead (0 – 4; 0 = the current quarter only).
+             * @default 1
+             */
+            seasons_ahead: number;
+            /**
+             * Format: int32
+             * @description Seconds AniList must fail before Kitsu/Jikan are used (3 600 – 604 800).
+             * @default 86400
+             */
+            source_failover_after: number;
+            /**
+             * Format: int32
+             * @description Days after the start date an unmapped show stops being retried (1 – 365).
+             * @default 30
+             */
+            unmapped_give_up_days: number;
+        };
+        DiscoveryStatus: {
+            /** @description Decisions per state. */
+            counts: {
+                [key: string]: number;
+            };
+            enabled: boolean;
+            last_run?: components["schemas"]["LastRun"] | null;
+            lists: components["schemas"]["ListStatus"][];
+            /** Format: int32 */
+            max_adds_per_day: number;
+            /** Format: int64 */
+            next_run_at?: number | null;
+            running: boolean;
+            sources: components["schemas"]["SourcesHealth"];
+            /** Format: int64 */
+            writes_last_24h: number;
+        };
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -656,6 +1038,23 @@ export interface components {
             code: string;
             message: string;
             request_id: string;
+        };
+        /** @description Everything known about one candidate's mapping, per source. */
+        Evidence: {
+            arm?: components["schemas"]["Answer"] | null;
+            fribb?: components["schemas"]["Answer"] | null;
+            kometa?: components["schemas"]["Answer"] | null;
+            manual?: components["schemas"]["Answer"] | null;
+            /** @description AniList id of the prequel the walk found, and its answer. */
+            prequel?: [
+                number,
+                {
+                    /** Format: int64 */
+                    season?: number | null;
+                    /** Format: int64 */
+                    tvdb_id: number;
+                }
+            ] | null;
         };
         /** @description An external subtitle file's language and flags. */
         ExternalSub: {
@@ -708,6 +1107,11 @@ export interface components {
         };
         /** @enum {string} */
         Forced: "exclude" | "include" | "only";
+        /**
+         * @description AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
+         * @enum {string}
+         */
+        Format: "TV" | "TV_SHORT" | "ONA" | "OVA" | "SPECIAL" | "MOVIE" | "MUSIC" | "OTHER";
         Health: {
             status: string;
         };
@@ -793,6 +1197,17 @@ export interface components {
              * @description Search units spent in the last hour / 24 hours (sliding windows).
              */
             units_last_hour: number;
+        };
+        IdName: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        IncExc: {
+            /** @default [] */
+            exclude_any: string[];
+            /** @default [] */
+            include_any: string[];
         };
         InstanceCreate: {
             allow_http?: boolean;
@@ -1032,12 +1447,32 @@ export interface components {
             code: string;
             name: string;
         };
+        LastRun: {
+            /** Format: int64 */
+            finished_at?: number | null;
+            outcome?: string | null;
+            report?: components["schemas"]["RunReport"] | null;
+            /** Format: int64 */
+            started_at: number;
+        };
         LastSync: {
             /** Format: int64 */
             at?: number | null;
             error?: string | null;
             ok?: boolean | null;
             report?: components["schemas"]["SyncReport"] | null;
+        };
+        ListStatus: {
+            /** Format: int64 */
+            changed_at: number;
+            /** Format: int64 */
+            entries: number;
+            /** Format: int64 */
+            fetched_at: number;
+            loaded: boolean;
+            name: string;
+            /** @description Content unchanged for 30 days: upstream may have stopped updating. */
+            stale: boolean;
         };
         LogEntry: {
             fields: Record<string, never>;
@@ -1060,15 +1495,118 @@ export interface components {
             password: string;
             username: string;
         };
+        MappingOut: {
+            confidence: components["schemas"]["Confidence"];
+            /** Format: int64 */
+            season?: number | null;
+            /** Format: int64 */
+            tvdb_id?: number | null;
+            via: string;
+        };
+        Match: {
+            /**
+             * @description ISO 3166-1 alpha-2 codes; empty = any country.
+             * @default [
+             *       "JP"
+             *     ]
+             */
+            countries: string[];
+            /**
+             * @description 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.
+             * @default [
+             *       "TV",
+             *       "ONA"
+             *     ]
+             */
+            formats: components["schemas"]["Format"][];
+            /**
+             * @default {
+             *       "exclude_any": [],
+             *       "include_any": []
+             *     }
+             */
+            genres: components["schemas"]["IncExc"];
+            /**
+             * Format: int32
+             * @description Minimum episode count; unknown counts pass.
+             * @default null
+             */
+            min_episodes: number | null;
+            /**
+             * Format: int32
+             * @description Minimum AniList popularity (list entries) for new shows.
+             * @default 0
+             */
+            min_popularity: number;
+            /** @default library_only */
+            sequels: components["schemas"]["SequelMode"];
+            /**
+             * @description Source material (AniList `MediaSource`, e.g. `MANGA`).
+             * @default {
+             *       "exclude_any": [],
+             *       "include_any": []
+             *     }
+             */
+            sources: components["schemas"]["IncExc"];
+            /**
+             * @default {
+             *       "exclude_any": [],
+             *       "include_any": [],
+             *       "min_rank": 60
+             *     }
+             */
+            tags: components["schemas"]["TagFilter"];
+            /**
+             * @description Case-insensitive plain substrings matched against every title.
+             * @default []
+             */
+            title_exclude: string[];
+        };
         Me: {
             kind: components["schemas"]["PrincipalKind"];
             name: string;
         };
+        /**
+         * @description Sonarr `MonitorTypes` a rule may use when adding a series.
+         * @enum {string}
+         */
+        Monitor: "future" | "all" | "firstSeason" | "latestSeason" | "none";
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
+        /** @description A date where month and day may be unknown ("2027", "Jan 2027"). */
+        PartialDate: {
+            /** Format: int32 */
+            day?: number | null;
+            /** Format: int32 */
+            month?: number | null;
+            /** Format: int32 */
+            year?: number | null;
+        };
         PasswordChange: {
             current_password: string;
             new_password: string;
+        };
+        Plan: {
+            /** @enum {string} */
+            kind: "add_series";
+            /** Format: int64 */
+            tvdb_id: number;
+        } | {
+            /** @enum {string} */
+            kind: "monitor_season";
+            /** Format: int64 */
+            season: number;
+            /** Format: int64 */
+            series_id: number;
+            /** Format: int64 */
+            tvdb_id: number;
+        } | {
+            /** @enum {string} */
+            kind: "ensure_new_items";
+            /** Format: int64 */
+            series_id: number;
+            /** Format: int64 */
+            tvdb_id: number;
         };
         PreflightReport: {
             /** @description False until the first successful sync. */
@@ -1157,6 +1695,69 @@ export interface components {
             result: components["schemas"]["Tri"];
             use_arr_cutoff: boolean;
         };
+        /** @description A stored rule's definition (everything but id and position). */
+        RuleDef: {
+            action?: components["schemas"]["Action"];
+            enabled?: boolean;
+            match?: components["schemas"]["Match"];
+            name: string;
+            sonarr: components["schemas"]["SonarrDest"];
+        };
+        RuleIn: {
+            definition: components["schemas"]["RuleDef"];
+            /**
+             * Format: int64
+             * @description 0 – 1000.
+             */
+            position?: number;
+        };
+        RuleOut: {
+            definition: components["schemas"]["RuleDef"];
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description Rules are checked in ascending position; the first match owns a show.
+             */
+            position: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        RulePreview: {
+            candidates: number;
+            counts: components["schemas"]["DiscoveryCount"][];
+            /** @description False if the Sonarr library hasn't been loaded yet (sequel checks assume "not in library"). */
+            library_known: boolean;
+            samples: components["schemas"]["DiscoveryPreviewSample"][];
+        };
+        RulePreviewIn: {
+            definition: components["schemas"]["RuleDef"];
+        };
+        /** @description What one run did (stored with the run, shown on the dashboard). */
+        RunReport: {
+            added: number;
+            auto_approved: number;
+            /** Format: int64 */
+            duration_ms: number;
+            /** @description Error codes met during the run. */
+            errors: string[];
+            failed: number;
+            fetched: number;
+            mapped: number;
+            matched: number;
+            /** @description `ok`, `partial`, `truncated` or `failed`. */
+            outcome: string;
+            /** Format: int32 */
+            pages: number;
+            proposed: number;
+            season_monitored: number;
+            skipped: number;
+            /** @description `anilist`, `kitsu`, `jikan`, or none (re-evaluation only). */
+            source?: string | null;
+            unmapped: number;
+            /** @description Approved writes left waiting for the daily cap. */
+            waiting_for_cap: number;
+        };
         RunState: {
             /** Format: int64 */
             done: number;
@@ -1180,6 +1781,8 @@ export interface components {
         };
         /** @enum {string} */
         Sdh: "include" | "exclude";
+        /** @enum {string} */
+        SequelMode: "library_only" | "filter" | "skip";
         SessionInfo: {
             /** Format: int64 */
             created_at: number;
@@ -1193,6 +1796,52 @@ export interface components {
             last_seen_at: number;
             username: string;
         };
+        SonarrDest: {
+            /** Format: int64 */
+            instance_id: number;
+            monitor?: components["schemas"]["Monitor"];
+            /** Format: int64 */
+            quality_profile_id: number;
+            root_folder: string;
+            /** @description Search for already-aired episodes right after adding. */
+            search_on_add?: boolean;
+            season_folder?: boolean;
+            /** @description Sonarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add. */
+            tags?: string[];
+        };
+        SonarrOptions: {
+            quality_profiles: components["schemas"]["IdName"][];
+            root_folders: string[];
+            tags: components["schemas"]["IdName"][];
+        };
+        /**
+         * @description Where a candidate came from.
+         * @enum {string}
+         */
+        Source: "anilist" | "kitsu" | "jikan";
+        SourceHealth: {
+            /** @description Stable error code (no bodies, no URLs). */
+            last_error?: string | null;
+            /** Format: int64 */
+            last_error_at?: number | null;
+            /** Format: int64 */
+            last_ok_at?: number | null;
+        };
+        SourcesHealth: {
+            anilist: components["schemas"]["SourceHealth"];
+            /**
+             * Format: int64
+             * @description AniList has failed every attempt since then.
+             */
+            anilist_failing_since?: number | null;
+            arm: components["schemas"]["SourceHealth"];
+            fribb: components["schemas"]["SourceHealth"];
+            jikan: components["schemas"]["SourceHealth"];
+            kitsu: components["schemas"]["SourceHealth"];
+            kometa: components["schemas"]["SourceHealth"];
+        };
+        /** @enum {string} */
+        State: "pending" | "filtered_out" | "unmapped" | "expired" | "skipped" | "proposed" | "approved" | "adding" | "added" | "season_monitored" | "rejected" | "failed";
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
         /** @enum {string} */
@@ -1205,6 +1854,16 @@ export interface components {
             forced?: components["schemas"]["Forced"];
             sdh?: components["schemas"]["Sdh"];
             source?: components["schemas"]["SubSource"];
+        };
+        Suggestion: {
+            in_library: boolean;
+            /** @description Regular seasons TVDB lists for the series. */
+            seasons: number;
+            title: string;
+            /** Format: int64 */
+            tvdb_id: number;
+            /** Format: int64 */
+            year?: number | null;
         };
         SyncReport: {
             /** Format: int64 */
@@ -1225,10 +1884,32 @@ export interface components {
             uptime_seconds: number;
             version: string;
         };
+        TagFilter: {
+            /** @default [] */
+            exclude_any: string[];
+            /** @default [] */
+            include_any: string[];
+            /**
+             * Format: int32
+             * @description Tags ranked below this (0–100) are ignored.
+             * @default 60
+             */
+            min_rank: number;
+        };
         TagOut: {
             /** Format: int64 */
             id: number;
             label: string;
+        };
+        TagRank: {
+            /** @description Adult tags are used for filtering only and never shown. */
+            adult?: boolean;
+            name: string;
+            /**
+             * Format: int32
+             * @description 0–100: how central the tag is to the show (AniList).
+             */
+            rank: number;
         };
         TagRule: {
             /** Format: int64 */
@@ -1266,6 +1947,11 @@ export interface components {
             ok: boolean;
             version?: string | null;
         };
+        Titles: {
+            english?: string | null;
+            native?: string | null;
+            romaji?: string | null;
+        };
         /** @description The "why" behind a finding, shown in the item drawer. */
         Trace: {
             accept?: components["schemas"]["Tri"] | null;
@@ -1275,6 +1961,13 @@ export interface components {
             /** @description The file has no mediaInfo; a rescan may fill it in. */
             media_info_missing?: boolean;
             quality?: components["schemas"]["QualityTrace"] | null;
+        };
+        /** @description One rule-trace line: the rule and its outcome (`match` or a miss code). */
+        TraceLine: {
+            result: string;
+            rule: string;
+            /** Format: int64 */
+            rule_id: number;
         };
         /** @description One raw value plus its meaning, as stored for the UI ("raw tag → normalized"). */
         Track: {
@@ -1512,6 +2205,535 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_actions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryActions"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryActionResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_list_candidates: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated decision states. */
+                state?: string;
+                rule?: number;
+                format?: string;
+                mapped?: boolean;
+                /** @description Title search, ≤ 200 characters. */
+                q?: string;
+                /** @description Inclusive start-date bounds as `YYYYMMDD` (unknown parts `00`). */
+                from?: number;
+                to?: number;
+                cursor?: string;
+                /** @description 1 – 500 (default 100). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatePage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_get_candidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AniList id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_candidate_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AniList id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_tvdb_suggestions: {
+        parameters: {
+            query: {
+                instance_id: number;
+            };
+            header?: never;
+            path: {
+                /** @description AniList id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestion"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_list_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleOut"][];
+                };
+            };
+        };
+    };
+    discovery_create_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_preview_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulePreviewIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePreview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_get_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_update_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_delete_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_run_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverySettings"];
+                };
+            };
+        };
+    };
+    discovery_patch_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverySettings"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_sonarr_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SonarrOptions"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryStatus"];
                 };
             };
         };

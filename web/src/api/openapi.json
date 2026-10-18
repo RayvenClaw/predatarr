@@ -276,6 +276,707 @@
         }
       }
     },
+    "/api/v1/discovery/actions": {
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_actions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryActions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/candidates": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_list_candidates",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Comma-separated decision states.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mapped",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Title search, ≤ 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive start-date bounds as `YYYYMMDD` (unknown parts `00`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 – 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/candidates/{id}": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_get_candidate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "AniList id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/candidates/{id}/cover": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_candidate_cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "AniList id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/candidates/{id}/tvdb-suggestions": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_tvdb_suggestions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "AniList id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suggestion"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/rules": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_list_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_create_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/rules/preview": {
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_preview_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulePreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/rules/{id}": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_get_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_update_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_delete_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/run": {
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_run_now",
+        "responses": {
+          "202": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/settings": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_get_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverySettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_patch_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverySettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/sonarr/{id}/options": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_sonarr_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SonarrOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/status": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -1872,6 +2573,13 @@
   },
   "components": {
     "schemas": {
+      "Action": {
+        "type": "string",
+        "enum": [
+          "propose",
+          "add"
+        ]
+      },
       "ActionResult": {
         "type": "object",
         "required": [
@@ -1884,6 +2592,18 @@
             "minimum": 0
           }
         }
+      },
+      "AiringStatus": {
+        "type": "string",
+        "description": "AniList `MediaStatus` (version 2).",
+        "enum": [
+          "NOT_YET_RELEASED",
+          "RELEASING",
+          "FINISHED",
+          "CANCELLED",
+          "HIATUS",
+          "OTHER"
+        ]
       },
       "Alternative": {
         "type": "object",
@@ -1926,6 +2646,26 @@
           },
           "result": {
             "$ref": "#/components/schemas/Tri"
+          }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "description": "One source's answer: a TVDB series and, if known, the season.",
+        "required": [
+          "tvdb_id"
+        ],
+        "properties": {
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -2047,6 +2787,193 @@
           }
         }
       },
+      "CandidateDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CandidateOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "synonyms",
+              "prequels",
+              "trace",
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "$ref": "#/components/schemas/Evidence"
+              },
+              "prequels": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "synonyms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "trace": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TraceLine"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "CandidateOut": {
+        "type": "object",
+        "required": [
+          "anilist_id",
+          "title",
+          "titles",
+          "source",
+          "format",
+          "status",
+          "start",
+          "popularity",
+          "genres",
+          "tags",
+          "studios",
+          "is_sequel",
+          "has_cover"
+        ],
+        "properties": {
+          "anilist_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DecisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "episodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "format": {
+            "$ref": "#/components/schemas/Format"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "has_cover": {
+            "type": "boolean",
+            "description": "`GET …/cover` serves it."
+          },
+          "is_sequel": {
+            "type": "boolean"
+          },
+          "mal_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "mapping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MappingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "popularity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "site_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "AniList (or Kitsu/MAL) page."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "start": {
+            "$ref": "#/components/schemas/PartialDate"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AiringStatus"
+          },
+          "studios": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRank"
+            },
+            "description": "Non-adult tags only."
+          },
+          "title": {
+            "type": "string"
+          },
+          "titles": {
+            "$ref": "#/components/schemas/Titles"
+          }
+        }
+      },
+      "CandidatePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateOut"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ClauseTrace": {
         "type": "object",
         "required": [
@@ -2074,6 +3001,15 @@
             "$ref": "#/components/schemas/Tri"
           }
         }
+      },
+      "Confidence": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "inferred",
+          "conflict",
+          "unmapped"
+        ]
       },
       "ConnectionTest": {
         "type": "object",
@@ -2163,6 +3099,330 @@
           }
         }
       },
+      "DecisionOut": {
+        "type": "object",
+        "required": [
+          "state",
+          "warnings"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "sonarr_series_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "updated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DiscoveryAction": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject",
+          "reset",
+          "map"
+        ]
+      },
+      "DiscoveryActionResult": {
+        "type": "object",
+        "required": [
+          "affected",
+          "skipped"
+        ],
+        "properties": {
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids whose current state doesn't allow the action."
+          }
+        }
+      },
+      "DiscoveryActions": {
+        "type": "object",
+        "required": [
+          "action",
+          "ids"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DiscoveryAction"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "1 – 200 AniList ids."
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`map` only."
+          },
+          "tvdb_season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`map` only: 0 – 1000, or null if unknown."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiscoveryCount": {
+        "type": "object",
+        "required": [
+          "key",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string",
+            "description": "`match` or a miss code such as `popularity`."
+          }
+        }
+      },
+      "DiscoveryPreviewSample": {
+        "type": "object",
+        "required": [
+          "anilist_id",
+          "title",
+          "result"
+        ],
+        "properties": {
+          "anilist_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "result": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DiscoverySettings": {
+        "type": "object",
+        "properties": {
+          "anilist_rpm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "AniList requests per minute (1 – 30; the API currently allows 30).",
+            "default": 20,
+            "minimum": 0
+          },
+          "discovery_enabled": {
+            "type": "boolean",
+            "description": "Run on a schedule. \"Run now\" works either way.",
+            "default": false
+          },
+          "fetch_interval": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds between runs (21 600 – 604 800).",
+            "default": 43200,
+            "minimum": 0
+          },
+          "jikan_fallback": {
+            "type": "boolean",
+            "default": false
+          },
+          "kitsu_fallback": {
+            "type": "boolean",
+            "default": true
+          },
+          "lookback_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days back from today a start date may lie (0 – 60).",
+            "default": 14,
+            "minimum": 0
+          },
+          "mapping_list_refresh": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds between id-list downloads (86 400 – 2 592 000).",
+            "default": 604800,
+            "minimum": 0
+          },
+          "max_adds_per_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Sonarr writes per 24 h, approvals included (1 – 500).",
+            "default": 25,
+            "minimum": 0
+          },
+          "max_adds_per_run": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Automatic additions per run (0 – 100; 0 disables auto-add).",
+            "default": 10,
+            "minimum": 0
+          },
+          "max_pages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "AniList pages of 50 per run (1 – 100).",
+            "default": 20,
+            "minimum": 0
+          },
+          "seasons_ahead": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Broadcast quarters to look ahead (0 – 4; 0 = the current quarter only).",
+            "default": 1,
+            "minimum": 0
+          },
+          "source_failover_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds AniList must fail before Kitsu/Jikan are used (3 600 – 604 800).",
+            "default": 86400,
+            "minimum": 0
+          },
+          "unmapped_give_up_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days after the start date an unmapped show stops being retried (1 – 365).",
+            "default": 30,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiscoveryStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "running",
+          "sources",
+          "lists",
+          "writes_last_24h",
+          "max_adds_per_day",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "type": "object",
+            "description": "Decisions per state.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListStatus"
+            }
+          },
+          "max_adds_per_day": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "next_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/SourcesHealth"
+          },
+          "writes_last_24h": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -2190,6 +3450,86 @@
           },
           "request_id": {
             "type": "string"
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "description": "Everything known about one candidate's mapping, per source.",
+        "properties": {
+          "arm": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fribb": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kometa": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manual": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prequel": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "object",
+                "description": "One source's answer: a TVDB series and, if known, the season.",
+                "required": [
+                  "tvdb_id"
+                ],
+                "properties": {
+                  "season": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "tvdb_id": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              }
+            ],
+            "description": "AniList id of the prequel the walk found, and its answer."
           }
         }
       },
@@ -2363,6 +3703,20 @@
           "exclude",
           "include",
           "only"
+        ]
+      },
+      "Format": {
+        "type": "string",
+        "description": "AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.",
+        "enum": [
+          "TV",
+          "TV_SHORT",
+          "ONA",
+          "OVA",
+          "SPECIAL",
+          "MOVIE",
+          "MUSIC",
+          "OTHER"
         ]
       },
       "Health": {
@@ -2635,6 +3989,42 @@
             "description": "Search units spent in the last hour / 24 hours (sliding windows)."
           }
         }
+      },
+      "IdName": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "IncExc": {
+        "type": "object",
+        "properties": {
+          "exclude_any": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "include_any": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
       },
       "InstanceCreate": {
         "type": "object",
@@ -3319,6 +4709,41 @@
           }
         }
       },
+      "LastRun": {
+        "type": "object",
+        "required": [
+          "started_at"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "LastSync": {
         "type": "object",
         "properties": {
@@ -3350,6 +4775,41 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "ListStatus": {
+        "type": "object",
+        "required": [
+          "name",
+          "entries",
+          "fetched_at",
+          "changed_at",
+          "stale",
+          "loaded"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fetched_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "loaded": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Content unchanged for 30 days: upstream may have stopped updating."
           }
         }
       },
@@ -3406,6 +4866,114 @@
         },
         "additionalProperties": false
       },
+      "MappingOut": {
+        "type": "object",
+        "required": [
+          "via",
+          "confidence"
+        ],
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/Confidence"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "via": {
+            "type": "string"
+          }
+        }
+      },
+      "Match": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO 3166-1 alpha-2 codes; empty = any country.",
+            "default": [
+              "JP"
+            ]
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Format"
+            },
+            "description": "1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.",
+            "default": [
+              "TV",
+              "ONA"
+            ]
+          },
+          "genres": {
+            "$ref": "#/components/schemas/IncExc",
+            "default": {
+              "exclude_any": [],
+              "include_any": []
+            }
+          },
+          "min_episodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum episode count; unknown counts pass.",
+            "default": null,
+            "minimum": 0
+          },
+          "min_popularity": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minimum AniList popularity (list entries) for new shows.",
+            "default": 0,
+            "minimum": 0
+          },
+          "sequels": {
+            "$ref": "#/components/schemas/SequelMode",
+            "default": "library_only"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/IncExc",
+            "description": "Source material (AniList `MediaSource`, e.g. `MANGA`).",
+            "default": {
+              "exclude_any": [],
+              "include_any": []
+            }
+          },
+          "tags": {
+            "$ref": "#/components/schemas/TagFilter",
+            "default": {
+              "exclude_any": [],
+              "include_any": [],
+              "min_rank": 60
+            }
+          },
+          "title_exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Case-insensitive plain substrings matched against every title.",
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
       "Me": {
         "type": "object",
         "required": [
@@ -3421,6 +4989,17 @@
           }
         }
       },
+      "Monitor": {
+        "type": "string",
+        "description": "Sonarr `MonitorTypes` a rule may use when adding a series.",
+        "enum": [
+          "future",
+          "all",
+          "firstSeason",
+          "latestSeason",
+          "none"
+        ]
+      },
       "Order": {
         "type": "string",
         "enum": [
@@ -3429,6 +5008,35 @@
           "newest",
           "oldest"
         ]
+      },
+      "PartialDate": {
+        "type": "object",
+        "description": "A date where month and day may be unknown (\"2027\", \"Jan 2027\").",
+        "properties": {
+          "day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "month": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "PasswordChange": {
         "type": "object",
@@ -3445,6 +5053,85 @@
           }
         },
         "additionalProperties": false
+      },
+      "Plan": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Add the series to Sonarr as `anime`.",
+            "required": [
+              "tvdb_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "add_series"
+                ]
+              },
+              "tvdb_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Set one season of an existing series to monitored.",
+            "required": [
+              "series_id",
+              "tvdb_id",
+              "season",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monitor_season"
+                ]
+              },
+              "season": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "series_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "tvdb_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Set `monitorNewItems: all` on an existing series (season not on TVDB yet).",
+            "required": [
+              "series_id",
+              "tvdb_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ensure_new_items"
+                ]
+              },
+              "series_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "tvdb_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
       },
       "PreflightReport": {
         "type": "object",
@@ -3733,6 +5420,215 @@
           }
         }
       },
+      "RuleDef": {
+        "type": "object",
+        "description": "A stored rule's definition (everything but id and position).",
+        "required": [
+          "name",
+          "sonarr"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "match": {
+            "$ref": "#/components/schemas/Match"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sonarr": {
+            "$ref": "#/components/schemas/SonarrDest"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RuleIn": {
+        "type": "object",
+        "required": [
+          "definition"
+        ],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/RuleDef"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 – 1000."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RuleOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "position",
+          "definition",
+          "updated_at"
+        ],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/RuleDef"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rules are checked in ascending position; the first match owns a show."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RulePreview": {
+        "type": "object",
+        "required": [
+          "candidates",
+          "counts",
+          "samples",
+          "library_known"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryCount"
+            }
+          },
+          "library_known": {
+            "type": "boolean",
+            "description": "False if the Sonarr library hasn't been loaded yet (sequel checks assume \"not in library\")."
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryPreviewSample"
+            }
+          }
+        }
+      },
+      "RulePreviewIn": {
+        "type": "object",
+        "required": [
+          "definition"
+        ],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/RuleDef"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunReport": {
+        "type": "object",
+        "description": "What one run did (stored with the run, shown on the dashboard).",
+        "required": [
+          "outcome",
+          "fetched",
+          "skipped",
+          "pages",
+          "mapped",
+          "unmapped",
+          "matched",
+          "proposed",
+          "auto_approved",
+          "added",
+          "season_monitored",
+          "failed",
+          "waiting_for_cap",
+          "errors",
+          "duration_ms"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "auto_approved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Error codes met during the run."
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fetched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mapped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`ok`, `partial`, `truncated` or `failed`."
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "proposed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "season_monitored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`anilist`, `kitsu`, `jikan`, or none (re-evaluation only)."
+          },
+          "unmapped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting_for_cap": {
+            "type": "integer",
+            "description": "Approved writes left waiting for the daily cap.",
+            "minimum": 0
+          }
+        }
+      },
       "RunState": {
         "type": "object",
         "required": [
@@ -3795,6 +5691,14 @@
           "exclude"
         ]
       },
+      "SequelMode": {
+        "type": "string",
+        "enum": [
+          "library_only",
+          "filter",
+          "skip"
+        ]
+      },
       "SessionInfo": {
         "type": "object",
         "required": [
@@ -3830,6 +5734,164 @@
             "type": "string"
           }
         }
+      },
+      "SonarrDest": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "root_folder",
+          "quality_profile_id"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "monitor": {
+            "$ref": "#/components/schemas/Monitor"
+          },
+          "quality_profile_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "root_folder": {
+            "type": "string"
+          },
+          "search_on_add": {
+            "type": "boolean",
+            "description": "Search for already-aired episodes right after adding."
+          },
+          "season_folder": {
+            "type": "boolean"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sonarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SonarrOptions": {
+        "type": "object",
+        "required": [
+          "root_folders",
+          "quality_profiles",
+          "tags"
+        ],
+        "properties": {
+          "quality_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdName"
+            }
+          },
+          "root_folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdName"
+            }
+          }
+        }
+      },
+      "Source": {
+        "type": "string",
+        "description": "Where a candidate came from.",
+        "enum": [
+          "anilist",
+          "kitsu",
+          "jikan"
+        ]
+      },
+      "SourceHealth": {
+        "type": "object",
+        "properties": {
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable error code (no bodies, no URLs)."
+          },
+          "last_error_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "SourcesHealth": {
+        "type": "object",
+        "required": [
+          "anilist",
+          "kitsu",
+          "jikan",
+          "arm",
+          "kometa",
+          "fribb"
+        ],
+        "properties": {
+          "anilist": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "anilist_failing_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "AniList has failed every attempt since then."
+          },
+          "arm": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "fribb": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "jikan": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "kitsu": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "kometa": {
+            "$ref": "#/components/schemas/SourceHealth"
+          }
+        }
+      },
+      "State": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "filtered_out",
+          "unmapped",
+          "expired",
+          "skipped",
+          "proposed",
+          "approved",
+          "adding",
+          "added",
+          "season_monitored",
+          "rejected",
+          "failed"
+        ]
       },
       "Status": {
         "type": "string",
@@ -3888,6 +5950,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "Suggestion": {
+        "type": "object",
+        "required": [
+          "tvdb_id",
+          "title",
+          "in_library",
+          "seasons"
+        ],
+        "properties": {
+          "in_library": {
+            "type": "boolean"
+          },
+          "seasons": {
+            "type": "integer",
+            "description": "Regular seasons TVDB lists for the series.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "tvdb_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "SyncReport": {
         "type": "object",
@@ -3955,6 +6050,33 @@
           }
         }
       },
+      "TagFilter": {
+        "type": "object",
+        "properties": {
+          "exclude_any": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "include_any": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "min_rank": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tags ranked below this (0–100) are ignored.",
+            "default": 60,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "TagOut": {
         "type": "object",
         "required": [
@@ -3968,6 +6090,28 @@
           },
           "label": {
             "type": "string"
+          }
+        }
+      },
+      "TagRank": {
+        "type": "object",
+        "required": [
+          "name",
+          "rank"
+        ],
+        "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "Adult tags are used for filtering only and never shown."
+          },
+          "name": {
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0–100: how central the tag is to the show (AniList).",
+            "minimum": 0
           }
         }
       },
@@ -4096,6 +6240,29 @@
           }
         }
       },
+      "Titles": {
+        "type": "object",
+        "properties": {
+          "english": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "native": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "romaji": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Trace": {
         "type": "object",
         "description": "The \"why\" behind a finding, shown in the item drawer.",
@@ -4136,6 +6303,27 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "TraceLine": {
+        "type": "object",
+        "description": "One rule-trace line: the rule and its outcome (`match` or a miss code).",
+        "required": [
+          "rule_id",
+          "rule",
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

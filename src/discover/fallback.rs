@@ -8,7 +8,7 @@ use reqwest::Method;
 use serde_json::Value;
 
 use super::model::{
-    self, Candidate, Format, MAX_GENRES, MAX_STUDIOS, MAX_TAGS, PartialDate, Source, Status, TITLE_MAX, TagRank,
+    self, AiringStatus, Candidate, Format, MAX_GENRES, MAX_STUDIOS, MAX_TAGS, PartialDate, Source, TITLE_MAX, TagRank,
 };
 use super::net::{self, Endpoints, PAGE_CAP, Pacer, REQUEST_TIMEOUT, SourceError, int};
 use crate::arr::HttpClient;
@@ -43,7 +43,7 @@ fn blank(source: Source, start: PartialDate) -> Candidate {
         title_native: None,
         synonyms: vec![],
         format: Format::Other,
-        status: Status::NotYetReleased,
+        status: AiringStatus::NotYetReleased,
         country: None,
         is_adult: false,
         origin: None,
@@ -64,8 +64,8 @@ pub fn kitsu_item(raw: &Value, from: i64, to: i64) -> Result<Option<Partial>, &'
     let id = model::valid_id(int(raw.get("id")).ok_or("no id")?)?;
     let a = &raw["attributes"];
     let status = match a["status"].as_str() {
-        Some("upcoming" | "unreleased") => Status::NotYetReleased,
-        Some("current") => Status::Releasing,
+        Some("upcoming" | "unreleased") => AiringStatus::NotYetReleased,
+        Some("current") => AiringStatus::Releasing,
         _ => return Ok(None),
     };
     let start = PartialDate::parse_iso(a["startDate"].as_str().unwrap_or(""))?;
@@ -102,8 +102,8 @@ pub fn kitsu_item(raw: &Value, from: i64, to: i64) -> Result<Option<Partial>, &'
 pub fn jikan_item(raw: &Value, from: i64, to: i64) -> Result<Option<Partial>, &'static str> {
     let mal_id = model::valid_id(raw["mal_id"].as_i64().ok_or("no id")?)?;
     let status = match raw["status"].as_str() {
-        Some("Not yet aired") => Status::NotYetReleased,
-        Some("Currently Airing") => Status::Releasing,
+        Some("Not yet aired") => AiringStatus::NotYetReleased,
+        Some("Currently Airing") => AiringStatus::Releasing,
         _ => return Ok(None),
     };
     let p = &raw["aired"]["prop"]["from"];
@@ -162,6 +162,7 @@ pub async fn kitsu(
 ) -> Result<FallbackFetch, SourceError> {
     let pacer = Pacer::per_minute(60, e.pace);
     let mut out = FallbackFetch::default();
+    let mut seen = std::collections::HashSet::new();
     for status in ["upcoming", "current"] {
         for page in 0..max_pages {
             let mut url = e.kitsu.clone();
@@ -183,7 +184,9 @@ pub async fn kitsu(
             let data = v["data"].as_array().ok_or_else(|| SourceError::Invalid("no data array".into()))?;
             for raw in data {
                 match kitsu_item(raw, from, to) {
-                    Ok(Some(p)) => out.items.push(p),
+                    // The same show can come back under both status filters.
+                    Ok(Some(p)) if seen.insert(p.candidate.kitsu_id) => out.items.push(p),
+                    Ok(Some(_)) => {}
                     Ok(None) => {}
                     Err(_) => out.skipped += 1,
                 }

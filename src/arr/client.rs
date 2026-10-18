@@ -255,6 +255,20 @@ impl ArrClient {
         size: Size,
         cap: usize,
     ) -> Result<Vec<u8>, ArrError> {
+        self.exchange(method, url, body, size, cap, false).await.map(|(_, body)| body)
+    }
+
+    /// One request. With `client_errors`, 4xx (other than 401/403) come back
+    /// with their body instead of as `ArrError::Status`.
+    async fn exchange(
+        &self,
+        method: Method,
+        url: &Url,
+        body: Option<&serde_json::Value>,
+        size: Size,
+        cap: usize,
+        client_errors: bool,
+    ) -> Result<(StatusCode, Vec<u8>), ArrError> {
         let timeout = match size {
             Size::Normal => REQUEST_TIMEOUT,
             Size::List => LIST_TIMEOUT,
@@ -276,7 +290,7 @@ impl ArrClient {
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(ArrError::Auth(status.as_u16()));
         }
-        if !status.is_success() {
+        if !(status.is_success() || (client_errors && status.is_client_error())) {
             return Err(ArrError::Status(status.as_u16()));
         }
         if resp.content_length().is_some_and(|len| len > cap as u64) {
@@ -289,7 +303,7 @@ impl ArrClient {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(body)
+        Ok((status, body))
     }
 
     /// GET with up to three jittered retries on connect errors, timeouts and 502/503/504.
@@ -330,6 +344,20 @@ impl ArrClient {
         let body = serde_json::to_value(body).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))?;
         let bytes = self.send_once(Method::POST, &self.url(path, &[]), Some(&body), Size::Normal, BODY_CAP).await?;
         self.decode(&bytes)
+    }
+
+    /// A JSON write (POST/PUT) that is never retried. Returns the status and
+    /// body for 2xx and 4xx, so callers can read validation errors; 401/403
+    /// are still `ArrError::Auth`, 5xx `ArrError::Status`.
+    pub async fn write(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<(u16, Vec<u8>), ArrError> {
+        let (status, bytes) =
+            self.exchange(method, &self.url(path, &[]), Some(body), Size::Normal, BODY_CAP, true).await?;
+        Ok((status.as_u16(), bytes))
     }
 
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, ArrError> {

@@ -54,6 +54,8 @@ pub struct AppState {
     pub http: HttpClient,
     /// Per-instance sync workers.
     pub hunt: Arc<Supervisor>,
+    /// Upcoming-anime discovery (docs/specs/anime-discovery.md).
+    pub discover: Arc<crate::discover::Discovery>,
     setup_done: Arc<AtomicBool>,
 }
 
@@ -61,13 +63,16 @@ impl AppState {
     /// Builds the state; hashes the dummy password, so call it off the async path.
     pub fn new(db: SqlitePool, cfg: Config, key: SecretKey, http: HttpClient) -> Self {
         let key = Arc::new(key);
-        let hunt = Supervisor::new(Deps { db: db.clone(), key: key.clone(), http: http.clone() });
+        let deps = Deps { db: db.clone(), key: key.clone(), http: http.clone() };
+        let hunt = Supervisor::new(deps.clone());
+        let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
             key,
             http,
             hunt,
+            discover,
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
@@ -158,6 +163,18 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::hunts::list_hunts))
         .routes(routes!(routes::hunts::list_logs))
         .routes(routes!(routes::hunts::events))
+        .routes(routes!(routes::discover::get_settings, routes::discover::patch_settings))
+        .routes(routes!(routes::discover::status))
+        .routes(routes!(routes::discover::run_now))
+        .routes(routes!(routes::discover::list_rules, routes::discover::create_rule))
+        .routes(routes!(routes::discover::get_rule, routes::discover::update_rule, routes::discover::delete_rule))
+        .routes(routes!(routes::discover::preview_rule))
+        .routes(routes!(routes::discover::sonarr_options))
+        .routes(routes!(routes::discover::list_candidates))
+        .routes(routes!(routes::discover::get_candidate))
+        .routes(routes!(routes::discover::candidate_cover))
+        .routes(routes!(routes::discover::tvdb_suggestions))
+        .routes(routes!(routes::discover::actions))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();
     doc.merge(public_doc);

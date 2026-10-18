@@ -1,6 +1,6 @@
 # predatarr — feature spec: upcoming anime discovery
 
-Draft 0.1 · 2026-10-18 · status: proposed · extends [SPEC.md](../SPEC.md) · milestone M4
+Draft 0.2 · 2026-10-18 · status: implemented on `m4-discover` (backend, API, GUI) · extends [SPEC.md](../SPEC.md) · milestone M4
 
 predatarr watches free anime metadata APIs for **upcoming** shows: announced or premiering within
 a window. It filters them with user **discovery rules**, maps each one to a TheTVDB series and
@@ -35,7 +35,7 @@ new season of a series already in Sonarr, it monitors that season instead.
 | Mapping | `anilist_id → (tvdb_id, tvdb_season?)`, plus its source and confidence (§5). |
 | Franchise | The set of entries linked by AniList `PREQUEL`/`SEQUEL` relations. It is "in the library" if any member maps to a TVDB id that Sonarr already has. |
 | Proposal | A candidate waiting for a human to approve or reject it. |
-| Decision | Per (rule, candidate): state, reason and Sonarr series id (§6.4). |
+| Decision | One per candidate: the owning rule, state, reason, plan and Sonarr series id (§6.4). |
 
 ## 3. Data sources
 
@@ -81,9 +81,12 @@ Probe results that shape the design:
 
 ## 4. Discovery pipeline
 
-One tokio task runs a non-overlapping loop every `fetch_interval`: **fetch → normalize → filter →
-map → resolve → decide → act**. "Run now" arrives over the same `mpsc` control channel as the
-hunt workers (SPEC §5). Events go out on the `broadcast` bus.
+One tokio task (`src/discover/service.rs`) runs a non-overlapping loop every `fetch_interval`:
+**fetch → normalize → map → filter → resolve → act**. Mapping comes before filtering because the
+`library_only` sequel mode needs to know whether the franchise is already in Sonarr. "Run now",
+rule and mapping changes (re-evaluate without fetching) and approvals (act only) arrive over the
+worker's `mpsc` channel. The GUI polls `GET /discovery/status`; SSE events wait for M2's
+`/events` route.
 
 ### 4.1 Fetch
 
@@ -113,16 +116,19 @@ query Upcoming($page: Int!, $from: FuzzyDateInt!, $to: FuzzyDateInt!) {
 
 - **Paging:** stop at `hasNextPage == false` or `max_pages`. A run that hits `max_pages` is marked
   `truncated` in the run report.
-- **Undated announcements** (`startDate.year` null) fall outside the window. If
-  `track_library_sequels` is on, a second query fetches `status: NOT_YET_RELEASED` entries with no
-  date, but only for franchises in the library, by AniList id via `id_in` (≤ 50 per page).
+- **Undated announcements** (`startDate.year` null) fall outside the window and are not fetched.
+  Fetching undated sequels of library franchises by id is a Later item. Year-only entries
+  (`20270000`) are inside any window that reaches that year.
 - **Rate:** a token bucket at `anilist_rpm`, kept below the observed 30/min. A 429 sleeps for
   `Retry-After` (clamped to 1–300 s) and resumes. Three 429s in one run end the run as `partial`.
 - **GraphQL errors:** a non-empty `errors` array fails the page, even with HTTP 200.
-- **Failover:** if AniList has failed every run for `source_failover_after`, the next run uses
-  Kitsu (and then Jikan, if enabled) for the same window. Candidates from a fallback carry
-  `source=kitsu|jikan`, and their AniList id comes from ARM. A fallback candidate with no AniList
-  id is shown but never auto-added.
+- **Failover:** if AniList has failed every attempt for `source_failover_after`, the run uses
+  Kitsu (and then Jikan, if enabled) for the same window. Fallback records get their AniList id
+  from ARM (`kitsu` or `myanimelist` key), or for MAL ids from the offline lists; records that
+  can't be resolved are dropped and counted as skipped. If the AniList record is already stored,
+  the richer stored record is used. Fallback candidates lack country, tags and AniList popularity,
+  so an unknown country passes, popularity isn't checked, and they are **never auto-added**: they
+  always become proposals.
 
 ### 4.2 Normalize (`src/discover/model.rs`)
 
@@ -147,7 +153,6 @@ run.
 ```json
 {
   "name": "Seasonal TV I might like",
-  "position": 0,
   "enabled": true,
   "match": {
     "formats": ["TV", "ONA"],
@@ -175,11 +180,11 @@ run.
 
 | Field | Values | Default |
 |---|---|---|
-| `match.formats` | 1–6 of `TV`, `TV_SHORT`, `ONA`, `OVA`, `SPECIAL` | `["TV", "ONA"]` |
+| `match.formats` | 1–5 of `TV`, `TV_SHORT`, `ONA`, `OVA`, `SPECIAL` | `["TV", "ONA"]` |
 | `match.countries` | 0–16 ISO alpha-2 codes; empty = any | `["JP"]` |
 | `match.min_popularity` | 0 – 10 000 000 (AniList list-entry count) | `0` |
 | `match.min_episodes` | null or 1 – 10 000; unknown counts pass | `null` |
-| `match.genres` / `tags` / `sources` `.include_any` / `.exclude_any` | 0–32 names each, ≤ 64 chars, matched case-insensitively against AniList's fixed vocabulary; an unknown name is rejected on save | `[]` |
+| `match.genres` / `tags` / `sources` `.include_any` / `.exclude_any` | 0–32 names each, ≤ 64 chars, matched case-insensitively. Genres and sources must name AniList's fixed vocabulary (rejected on save otherwise); tags are hundreds and still growing, so they are only length-checked | `[]` |
 | `match.tags.min_rank` | 0 – 100; tags below the rank are ignored for both include and exclude | `60` |
 | `match.title_exclude` | 0–32 substrings, ≤ 64 chars, case-insensitive, plain substrings (no regex) | `[]` |
 | `match.sequels` | `library_only`, `filter`, `skip` | `library_only` |
@@ -192,7 +197,9 @@ run.
 | `sonarr.season_folder` | bool | `true` |
 | `sonarr.search_on_add` | bool. Sets `addOptions.searchForMissingEpisodes`. | `false` |
 
-Limits: ≤ 32 rules. The rule body is ≤ 16 KiB, and DTOs use `deny_unknown_fields`.
+The API wraps a rule as `{ "position": 0, "definition": { … } }`; rules are checked in ascending
+`position`. Limits: ≤ 32 rules, position 0 – 1000, the 64 KiB request cap, and
+`deny_unknown_fields` on every level.
 
 ### 4.4 Rule evaluation (`src/discover/rules.rs`, pure, no I/O)
 
@@ -219,11 +226,12 @@ rule preview (§7.1) instant.
 
 1. **Manual override:** set by a user in the UI. It always wins and is audited.
 2. **ARM** batch lookup by AniList id. It is trusted if `thetvdb` is non-null.
-3. **Offline lists** (Kometa, then Fribb), looked up by AniList id or MAL id.
+3. **Offline lists** (Kometa, then Fribb), looked up by AniList id.
 4. **Prequel walk:** breadth-first over `prequels`, at most 5 hops and 32 entries, through steps
-   1 – 3. A hit gives `(tvdb_id, season: null, via: prequel <id>)`. If the matched prequel has a
-   known season *s* and the chain is a straight line of TV entries, season *s + hops* is
-   **suggested** but not used for automatic season monitoring.
+   2 – 3. The first hop level where a prequel maps decides: one series → `(tvdb_id, season: null,
+   via: prequel)`; prequels in different series → no answer (too ambiguous to guess). Relations of
+   entries outside the window are fetched from AniList (`id_in`, ≤ 50 per query) and cached for
+   30 days.
 5. Otherwise the candidate is **unmapped**. It is retried every run until
    `start_date + unmapped_give_up_days`, then becomes `expired`.
 
@@ -231,8 +239,8 @@ rule preview (§7.1) instant.
 
 | Confidence | When | Allows `action: add` |
 |---|---|---|
-| `confirmed` | Manual override, or ARM and an offline list agree, or only one source has data and its `media` type is TV-like | yes |
-| `inferred` | Prequel walk | yes for an **existing** series (season unknown, see §6.2). New series → proposal only. |
+| `confirmed` | Manual override, or ARM has an answer, or Kometa and Fribb agree | yes |
+| `inferred` | Only one offline list has an answer (ARM down or silent), or the prequel walk | yes for an **existing** series. New series → proposal only. |
 | `conflict` | Sources disagree on `tvdb_id` | no. Proposal shows both. |
 | `title_guess` | Shown in the approval UI from `GET /series/lookup?term=<english or romaji title>`; never stored as a mapping until a human picks one | no |
 
@@ -240,8 +248,9 @@ rule preview (§7.1) instant.
 
 ### 6.1 Resolve (read-only)
 
-For each matched, mapped candidate, using the instance's cached series list (refreshed by the
-SPEC §5.1 full sync, or `GET /series` at most once per discovery run):
+For each matched, mapped candidate, against a snapshot taken once per run per instance
+(`GET /series` and `GET /importlistexclusion`; the M1 sync stores episodes, not TVDB ids). Sources
+that agree on the series but disagree on the season leave the season unknown.
 
 | Situation | Outcome |
 |---|---|
@@ -259,11 +268,12 @@ SPEC §5.1 full sync, or `GET /series` at most once per discovery run):
 - `action: add` → the plan runs immediately if confidence allows it (§5.2) and the caps
   (`max_adds_per_run`, `max_adds_per_day`) have room. Otherwise it falls back to `proposed`.
 - **`add_series`:**
-  1. `GET /series/lookup?term=tvdb:<id>`. Validate that the result has exactly one entry,
-     `tvdbId == id` and a non-empty title. If the entry has `id > 0`, the series already exists,
-     so re-resolve instead.
+  1. `GET /series/lookup?term=tvdb:<id>`. Use the entry with `tvdbId == id` and a non-empty
+     title. If it has `id > 0`, the series was added since the snapshot: the decision fails with
+     `series_exists`, the snapshot is refreshed, and a reset re-plans it against the real series.
   2. Re-check `root_folder` against `GET /rootfolder` and `quality_profile_id` against
-     `GET /qualityprofile`.
+     `GET /qualityprofile` (`failed: root_folder_missing` / `quality_profile_missing` otherwise).
+     Missing tags are created with `POST /tag`.
   3. Write the decision as `adding`.
   4. `POST /api/v3/series` with the lookup resource plus:
 
@@ -295,9 +305,11 @@ SPEC §5.1 full sync, or `GET /series` at most once per discovery run):
   only difference between the sent and fetched resources is that one flag.
 - **`ensure_new_items`:** the same GET-and-PUT with only `monitorNewItems: "all"`.
 - Every write goes to the audit log with actor (`discover:<rule>` or the user), candidate, plan
-  and Sonarr series id.
-- Writes share the instance's `http_concurrency` semaphore and count against its outstanding-write
-  slot: one discovery write at a time per instance.
+  and Sonarr series id: `discovery_series_added`, `discovery_season_monitored`,
+  `discovery_add_unknown`, `discovery_write_failed`.
+- All writes happen in the one discovery worker, so there is one discovery write at a time. An
+  approval through the API only marks the row `approved` and wakes the worker; the act phase
+  re-reads each row right before its write, so a rejection made meanwhile holds.
 
 ### 6.3 Why `monitor: future` plus `monitorNewItems: all`
 
@@ -319,10 +331,14 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
                                                                     └─ failed(reason) → needs a human retry
 ```
 
-- Key: UNIQUE(`rule_id`, `anilist_id`). `rejected`, `added` and `season_monitored` are terminal
-  until a user resets them.
-- When a candidate becomes `added`, every other `proposed` member of the same `tvdb_id` and
-  instance is re-resolved, which usually turns it into `already_monitored`.
+- Key: one decision per candidate (`anilist_id`); the owning rule is a column. `pending` holds new
+  and reset rows, and rows whose rule's Sonarr instance was unavailable.
+- `approved`, `adding`, `added`, `season_monitored`, `rejected` and `failed` are sticky: runs never
+  recompute them. A run decides from a snapshot, so its writes use a conditional upsert that
+  leaves alone any row that became sticky in the meantime (an approval made during a run
+  survives it).
+- Every run re-resolves open decisions against a fresh library, so the next season of a series
+  that was just added with `monitorNewItems: all` turns into `skipped: already_monitored`.
 
 ## 7. Settings, storage, API, GUI
 
@@ -336,7 +352,6 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `lookback_days` | 14 | 0 – 60 |
 | `max_pages` | 20 | 1 – 100 |
 | `anilist_rpm` | 20 | 1 – 30 |
-| `track_library_sequels` | on | bool |
 | `source_failover_after` | 24 h | 1 h – 7 d |
 | `kitsu_fallback` / `jikan_fallback` | on / off | bool |
 | `mapping_list_refresh` | 7 d | 1 d – 30 d |
@@ -346,37 +361,42 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 
 ### 7.2 Storage
 
-New migration (next free number at implementation time):
+`migrations/0003_discovery.sql`:
 
 | Table | Key columns |
 |---|---|
-| `discovery_rule` | `id`, `position`, `name`, `enabled`, `definition_json`, `updated_at` |
-| `anime_candidate` | `anilist_id` PK, `mal_id`, `kitsu_id`, `source`, `payload_json` (normalized §4.2), `start_date` (TEXT `YYYY-MM-DD` with `00` parts), `status`, `first_seen_at`, `fetched_at`; INDEX(`start_date`) |
+| `discovery_settings` | single row (`id = 1`), `settings_json` |
+| `discovery_rule` | `id`, `position`, `name` UNIQUE, `definition_json` (incl. `enabled`), `updated_at` |
+| `anime_candidate` | `anilist_id` PK, `source`, `payload_json` (normalized §4.2), `start_key` (`FuzzyDateInt`, 0 = undated), `title`, `format`, `first_seen_at`, `fetched_at`; INDEX(`start_key`, `anilist_id`) |
 | `anime_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `via`, `confidence`, `detail_json` (per-source answers), `checked_at`; INDEX(`tvdb_id`) |
-| `discovery_decision` | `id`, `rule_id`, `anilist_id`, `instance_id`, `state`, `reason`, `plan`, `sonarr_series_id`, `warnings_json`, `decided_by`, `updated_at`; UNIQUE(`rule_id`,`anilist_id`); INDEX(`state`) |
-| `discovery_run` | `id`, `started_at`, `finished_at`, `source`, `outcome` (`ok`, `partial`, `truncated`, `failed`), `counts_json` |
-| `id_list` | `name` PK, `url`, `etag`, `sha256`, `entries`, `fetched_at`, `upstream_updated_at` |
+| `anime_manual_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `set_by`, `set_at` |
+| `anime_relation` | `anilist_id` PK, `prequels_json`, `fetched_at` (prequel-walk cache) |
+| `discovery_decision` | `anilist_id` PK, `rule_id`, `instance_id`, `state` (CHECK), `reason`, `plan_json`, `sonarr_series_id`, `warnings_json`, `trace_json`, `decided_by`, `acted_at` (daily cap), `updated_at`; INDEX(`state`, `updated_at`), INDEX(`acted_at`) |
+| `discovery_run` | `id`, `started_at`, `finished_at`, `source`, `outcome` (`ok`, `partial`, `truncated`, `failed`), `report_json` |
+| `id_list` | `name` PK, `etag`, `sha256`, `entries`, `fetched_at`, `changed_at` |
 
 - **Offline lists:** stored as files under `/data/idlists/<name>.json`, written to a temp file and
-  renamed into place atomically. An in-memory index (`anilist_id → entry`, `mal_id → entry`) is
-  built on load.
-- **Freshness:** `upstream_updated_at` comes from the GitHub commits API. If it is older than 30
-  days, the Sources panel shows a warning.
+  renamed into place atomically, and loaded at startup. In memory: `anilist_id → answer` and
+  `mal_id → anilist_id`. If the data directory isn't writable, lists stay in memory only.
+- **Freshness:** `changed_at` records when the downloaded content (sha256) last changed. Unchanged
+  for 30 days → the status endpoint flags the list `stale`. No GitHub API call is made, so
+  `api.github.com` is never contacted.
 
 ### 7.3 HTTP API (`/api/v1`, all behind the SPEC §8.1 auth layer)
 
 | Method & path | Notes |
 |---|---|
-| `GET, POST /discovery/rules` · `GET, PUT, DELETE /discovery/rules/{id}` · `PUT /discovery/rules/order` | Validated against §4.3 and the live Sonarr instance |
-| `POST /discovery/rules/preview` | Dry-run of a rule over stored candidates: counts per outcome plus 50 samples. No network. Writes nothing. |
-| `GET /discovery/candidates` | Filters: `state`, `rule`, `season` (`2027-WINTER`), `format`, `mapped`, `q` (≤ 200 chars). Keyset `cursor`; `limit` ≤ 500. |
-| `GET /discovery/candidates/{anilist_id}` | Candidate, mapping detail per source, rule trace, plan, Sonarr lookup preview |
-| `GET /discovery/candidates/{anilist_id}/cover` | Proxied cover: allowlisted hosts, `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400` |
-| `GET /discovery/candidates/{anilist_id}/tvdb-suggestions` | `title_guess` list via Sonarr `series/lookup`; ≤ 10 results; ≤ 1 call/s per user |
-| `POST /discovery/actions` | `{action: approve\|reject\|reset\|retry\|map, ids: [≤ 200], tvdb_id?, tvdb_season?}`. `map` is single-id only. Approved writes past `max_adds_per_day` wait in `approved` for the next day. |
-| `POST /discovery/run` | Starts a run now. 409 if a run is in progress. |
-| `GET /discovery/sources` | Per source: last success, last error code (no bodies), rate-limit state; per id list: entries, age, sha256 |
-| SSE `GET /events` | Adds `discovery.run`, `discovery.decision` |
+| `GET, PATCH /discovery/settings` | §7.1; a partial object, validated |
+| `GET /discovery/status` | Enabled, running, next run, last run report, per-source health (last success, last error code; no bodies), id lists (entries, fetched, changed, `stale`), writes in the last 24 h versus the cap, decisions per state |
+| `POST /discovery/run` | Starts a run now (202). 409 if a run is in progress. |
+| `GET, POST /discovery/rules` · `GET, PUT, DELETE /discovery/rules/{id}` | Validated against §4.3 and the live Sonarr instance (kind, root folder, quality profile). Changes trigger a re-evaluation. |
+| `POST /discovery/rules/preview` | Dry-run of a rule over stored candidates: counts per outcome plus 50 matching samples. No network. Writes nothing. |
+| `GET /discovery/sonarr/{id}/options` | Root folders, quality profiles and tags of a Sonarr instance (rule builder) |
+| `GET /discovery/candidates` | Filters: `state` (comma list), `rule`, `format`, `mapped`, `q` (title, ≤ 200 chars, LIKE wildcards literal), `from`/`to` (`YYYYMMDD` start-date bounds, for season tabs). Keyset `cursor`; `limit` 1 – 500. |
+| `GET /discovery/candidates/{id}` | Candidate, mapping and per-source evidence, decision and plan, rule trace |
+| `GET /discovery/candidates/{id}/cover` | Proxied cover: fixed hosts, `image/{jpeg,png,webp}` by magic number, ≤ 5 MiB, `Cache-Control: private, max-age=86400` |
+| `GET /discovery/candidates/{id}/tvdb-suggestions?instance_id=` | `title_guess` list via Sonarr `series/lookup`; ≤ 10 results; ≤ 1 call/s (429 otherwise) |
+| `POST /discovery/actions` | `{action: approve\|reject\|reset\|map, ids: [1–200], tvdb_id?, tvdb_season?}`. `approve` takes `proposed` rows with a plan and `failed` rows (retry); a conflict needs `map` first. `map` is single-id only and wins over every source. Approved writes past `max_adds_per_day` wait in `approved`. |
 
 ### 7.4 Web GUI
 
@@ -394,13 +414,13 @@ New migration (next free number at implementation time):
 | Input (rules, actions) | DTO limits in §4.3 and §7.3, `deny_unknown_fields`, a 64 KiB body cap, and Sonarr ids re-validated against the live instance at save time **and** at act time |
 | Input (third-party responses) | Typed serde with the §4.2 bounds; GraphQL `errors` means failure. Body caps: AniList and Kitsu pages 2 MiB, Jikan 2 MiB, ARM 1 MiB, id lists 32 MiB, covers 5 MiB. Over the cap, the request fails. |
 | Input (id lists) | A full JSON parse into typed structs before swapping, rejected if `entries < 80 %` of the previous load (truncation or poisoning guard). The old list stays in use, and `sha256` and ETag are recorded. |
-| SSRF | Outbound hosts form a **fixed allowlist** in code: `graphql.anilist.co`, `kitsu.io`, `api.jikan.moe`, `arm.haglund.dev`, `raw.githubusercontent.com`, `api.github.com`. The cover proxy also allows the image hosts each source returns: `s4.anilist.co` and `media.kitsu.app` (both seen in the probe), plus Jikan's MAL image host, which is pinned from the probe (§10.3) once Jikan answers. URLs found in responses (`siteUrl`, `externalLinks`) are rendered as links, never fetched. Redirects are not followed, the same as the *arr client. |
+| SSRF | Outbound hosts form a **fixed allowlist** in code: `graphql.anilist.co`, `kitsu.io`, `api.jikan.moe`, `arm.haglund.dev`, `raw.githubusercontent.com` (`src/discover/net.rs`). The cover proxy fetches only https URLs on `s4.anilist.co`, `media.kitsu.app` (both seen in the probe) and `cdn.myanimelist.net`, with no port or userinfo. URLs found in responses (`siteUrl`, `externalLinks`) are rendered as links, never fetched. Redirects are not followed, the same as the *arr client. |
 | Injection | The GraphQL document is a `const`, and user input only reaches it as typed `variables`. Query strings are built with `url::Url::query_pairs_mut`, never by `format!`. SQL uses `sqlx` binds only. No subprocess and no regex from users (`title_exclude` is a plain substring). React escaping only; no `dangerouslySetInnerHTML`. |
 | Secrets | No third-party keys exist. The Sonarr key is handled as in SPEC §8.2. `User-Agent: predatarr/<version>` carries no host or user data. |
 | Auth | Every new route sits behind the existing deny-by-default layer, and the route-enumeration test (SPEC §8.1) covers it automatically. Approve, reject, map and every Sonarr write are audited. |
 | Transport | https only, rustls, certificate verification on. `PREDATARR_EXTRA_CA_FILE` applies (for TLS-inspecting egress proxies). |
 | Errors | Users see `{"error":{"code":"source_unavailable",…}}`. Upstream bodies are never echoed. Logs carry status, host and path, scrubbed. |
-| Blast radius | Write paths are `POST /series` and `PUT /series/{id}` only, each with a diff check (§6.2). Daily cap. No delete, unmonitor or retype code path exists. |
+| Blast radius | Write paths are `POST /series`, `PUT /series/{id}` (with a one-field diff check, §6.2) and `POST /tag` only. Daily cap. No delete, unmonitor or retype code path exists. |
 | Supply chain | No new third-party services beyond those listed. The offline lists are data, not code; they are parsed with serde only. Test fixtures are small synthetic JSON, not copies of the provider databases. |
 | Egress | Document the outbound hosts in the README, so firewalled setups can allow exactly those. |
 
@@ -411,7 +431,7 @@ New migration (next free number at implementation time):
 | AniList 429 | Wait `Retry-After` (clamped 1 – 300 s). Three in one run → `partial`. |
 | AniList down | Retry the GET 3× with jitter (SPEC §7.6). After `source_failover_after` → Kitsu, then Jikan if enabled. |
 | ARM down | Use the offline lists. Entries mapped only by an offline list get `confirmed` only if both lists agree; otherwise `inferred`. |
-| GitHub raw down | Keep the current lists. Warn when they are older than 2 × `mapping_list_refresh`. |
+| GitHub raw down | Keep the current lists; the status endpoint shows their age and the source's last error. |
 | Sonarr unreachable or 401 | Same as SPEC §7.6 (401 pauses the instance). Planned adds stay `approved` and run when the instance is back. |
 | Candidate disappears from AniList | Its decision is kept. predatarr never removes anything from Sonarr. |
 | Partial run | No absence-based logic exists, so a partial run never causes a wrong action. It only delays new proposals. |
@@ -447,14 +467,16 @@ Default rule from §4.3 unless stated. "Library" is the Sonarr state served by w
 
 ### 10.2 Test layers
 
-| Layer | What it proves | Command |
-|---|---|---|
-| Unit | §4.4 rule table, partial-date window maths and season boundaries, §5 mapping merge and confidence, prequel walk limits (cycles, 5 hops, 32 nodes), state machine transitions | `docker compose run --rm dev cargo test --lib discover` |
-| Integration | wiremock AniList (paging, `hasNextPage`, 429 + `Retry-After`, `errors` array with HTTP 200, oversize body), Kitsu fallback and client-side status re-check, ARM batch with `null`s, id list download (ETag 304, truncated list rejected, atomic swap), Sonarr add, season monitoring and §10.1 rows; no redirect follow; a request to a host outside the allowlist fails | `docker compose run --rm dev cargo test --test discover` |
-| HTTP security | New routes 401 without credentials (the existing enumeration test). The cover proxy rejects hosts outside the allowlist, `text/html` and oversize bodies. An `api_key` never appears in discovery responses or logs. | `docker compose run --rm dev cargo test --test http_security` |
-| Frontend | Rule builder validation, season tabs, URL facet state, bulk actions, TVDB picker | `docker compose run --rm web npm test` |
-| E2E (offline) | Real pinned Sonarr image on an internal network. AniList, ARM and the id lists are served by a wiremock container. Sonarr's own metadata proxy is unreachable, so this layer stops at `proposed` and asserts no write happens without an approval. | `docker compose -f compose.test.yaml run --rm e2e-discover` |
-| E2E (online, opt-in) | The same, with egress. Approve one known mapping and assert the series appears in Sonarr as `anime` with the expected monitoring. Not a release gate, because it depends on third parties. | `docker compose -f compose.test.yaml --profile online run --rm e2e-discover-online` |
+| Layer | What it proves | Command | Status |
+|---|---|---|---|
+| Unit | §4.4 rule table, partial dates and window maths (quarters, year wrap), §5 mapping merge and confidence, plan/decide table, settings ranges, AniList/Kitsu/Jikan/ARM/id-list parsing and bounds, cover-host allowlist, PUT diff check | `docker compose run --rm dev cargo test --lib discover` | done |
+| Integration | §10.1 rows against mock AniList/ARM/id lists and a stateful fake Sonarr: proposals, auto-add body, season monitoring and new-items PUTs, exclusions, prequel walk with relation fetch and cache, conflicts, expiry, caps, unknown POST outcome reconciled (one POST), 400 "already added", type-mismatch warning, rejection stickiness, a run never overwriting a decision made meanwhile, 429 + `Retry-After`, GraphQL `errors` with HTTP 200, Kitsu failover, id lists when ARM is down, truncated list refused | `docker compose run --rm dev cargo test --test discover` | done |
+| Network layer | Body caps, redirects never followed, ETag → 304, `Retry-After` captured | `docker compose run --rm dev cargo test --test discover_net` | done |
+| API | Rules validated against the live Sonarr, both user flows (auto-add, pick from the list), approve/reject/reset/map, TVDB suggestions (1/s), preview counts, listing filters and keyset paging, input bounds, cover proxy refuses non-allowlisted hosts, the Sonarr key never appears in a response | `docker compose run --rm dev cargo test --test discover_api` | done |
+| HTTP security | Every new route answers 401 without credentials (the existing route-enumeration test reads the OpenAPI document) | `docker compose run --rm dev cargo test --test http_security` | done |
+| Frontend | Upcoming list, bulk approve/reject, mapping, rule editor, settings | `docker compose run --rm web npm test` | see the GUI commit |
+| E2E (online, opt-in) | The real predatarr image and a pinned real Sonarr 4 against the live AniList, ARM and id lists (`tests/e2e_discover.rs`): a run proposes shows; approving one adds it to Sonarr as `anime` with the rule's profile, root folder and created tag (`monitor: future`, `monitorNewItems: all`); a manual mapping onto an existing series' unmonitored season, once approved, monitors exactly that season and changes nothing else; both writes are audited. Not a release gate: it depends on third parties and today's announcements. | `docker compose -f compose.test.yaml run --rm e2e-discover` | done (2026-10-18: 100 fetched, 64 mapped, 60 proposed) |
+| E2E (offline) | The same flow with mocked sources | — | Later; the integration tests cover it against the fake Sonarr |
 
 ### 10.3 Source probe (done for this spec)
 
@@ -481,13 +503,14 @@ Re-run the probe before implementation starts; these services change.
 
 ## 11. Milestone
 
-| # | Delivers | Done when |
+| # | Delivers | Status |
 |---|---|---|
-| M4a | **Discover, read-only:** sources, normalization, rules, mapping, id lists, Upcoming page, rule preview | §10.1 rows that end in `proposed`, `filtered_out`, `skipped`, `unmapped` or `conflict` pass. No Sonarr write code is compiled in. |
-| M4b | **Approve and add:** `add_series`, `monitor_season`, `ensure_new_items`, audit, caps, crash reconciliation | All §10.1 rows pass. The offline E2E passes. |
-| M4c | **Auto-add:** `action: add` | Caps and confidence gates proven by integration tests. Off by default. |
+| M4a | **Discover, read-only:** sources, normalization, rules, mapping, id lists, Upcoming page, rule preview | done |
+| M4b | **Approve and add:** `add_series`, `monitor_season`, `ensure_new_items`, audit, caps, crash reconciliation | done; verified against a real Sonarr (§10.2) |
+| M4c | **Auto-add:** `action: add` | done; proposals stay the default |
 
-Depends on M1 (Sonarr client, instances) and M2 (worker loop, audit, SSE).
+Depends on M1 (Sonarr client, instances); built on the `m1-identify` branch. SSE events and the
+dashboard tile wait for M2's `/events` route and dashboard.
 
 ## 12. Rejected designs
 

@@ -1,0 +1,352 @@
+//! The `/api/v1/discovery` API: rules validated against the live Sonarr,
+//! both user flows (auto-add and pick-from-the-list), actions, previews,
+//! listing, the cover proxy and input limits.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::arr::ARR_KEY;
+use common::discover::{self as d, media, series, with_prequel};
+use common::*;
+use serde_json::{Value, json};
+
+struct Ctx {
+    app: TestApp,
+    cookie: String,
+    sources: d::SharedSources,
+    sonarr: d::SharedSonarr,
+    instance: i64,
+    _servers: (wiremock::MockServer, wiremock::MockServer),
+}
+
+impl Ctx {
+    async fn new() -> Self {
+        let app = app_with_user(&[]).await;
+        let cookie = app.login().await;
+        let (src, sources) = d::sources(&app.state).await;
+        let (son, sonarr) = d::sonarr().await;
+        let instance = arr::add_instance(&app.state, "sonarr", &son.uri()).await;
+        Self { app, cookie, sources, sonarr, instance, _servers: (src, son) }
+    }
+
+    async fn get(&self, path: &str) -> Resp {
+        let r = self.app.send(get(path).cookie(&self.cookie)).await;
+        assert!(!r.raw.contains(ARR_KEY), "the Sonarr API key leaked from {path}");
+        r
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Value) -> Resp {
+        let r = self.app.send(req(method, path).body(body.to_string()).cookie(&self.cookie)).await;
+        assert!(!r.raw.contains(ARR_KEY), "the Sonarr API key leaked from {path}");
+        r
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Resp {
+        self.send(Method::POST, path, body).await
+    }
+
+    fn rule(&self, action: &str) -> Value {
+        json!({ "position": 0, "definition": d::spec_rule(self.instance, action) })
+    }
+
+    async fn run(&self) {
+        self.app.state.discover.run_once().await.unwrap();
+    }
+
+    async fn state_of(&self, id: i64) -> String {
+        let r = self.get(&format!("/api/v1/discovery/candidates/{id}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["decision"]["state"].as_str().unwrap_or("").to_owned()
+    }
+
+    fn seed(&self) {
+        let mut s = self.sources.lock().unwrap();
+        let mut late = media(3002, "Later Show");
+        late["startDate"] = json!({ "year": 2027, "month": 3, "day": 5 });
+        let mut niche = media(3003, "Niche Show");
+        niche["popularity"] = json!(12);
+        s.pages =
+            vec![vec![media(3001, "Alpha Show"), late, niche, with_prequel(media(3004, "Alpha Show Season 2"), 3001)]];
+        s.map(3001, Some(430001), Some(1));
+        s.map(3002, Some(430002), Some(1));
+        s.map(3003, Some(430003), Some(1));
+        s.map(3004, Some(430001), Some(2));
+        let mut son = self.sonarr.lock().unwrap();
+        son.known.insert(430001, ("Alpha Show".into(), vec![1]));
+        son.known.insert(430002, ("Later Show".into(), vec![1]));
+    }
+}
+
+#[tokio::test]
+async fn rules_are_validated_against_the_live_sonarr() {
+    let c = Ctx::new().await;
+    let r = c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let id = r.body["id"].as_i64().unwrap();
+    assert_eq!(r.body["definition"]["action"], "propose");
+
+    let r = c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "name_taken"));
+
+    let mut bad_root = c.rule("add");
+    bad_root["definition"]["name"] = json!("Elsewhere");
+    bad_root["definition"]["sonarr"]["root_folder"] = json!("/not/there");
+    let r = c.post("/api/v1/discovery/rules", bad_root).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+
+    let mut bad_profile = c.rule("add");
+    bad_profile["definition"]["name"] = json!("Profile");
+    bad_profile["definition"]["sonarr"]["quality_profile_id"] = json!(99);
+    assert_eq!(c.post("/api/v1/discovery/rules", bad_profile).await.status, StatusCode::BAD_REQUEST);
+
+    let radarr = arr::add_instance(&c.app.state, "radarr", "http://127.0.0.1:9").await;
+    let mut wrong_kind = c.rule("add");
+    wrong_kind["definition"]["name"] = json!("Radarr");
+    wrong_kind["definition"]["sonarr"]["instance_id"] = json!(radarr);
+    assert_eq!(c.post("/api/v1/discovery/rules", wrong_kind).await.status, StatusCode::BAD_REQUEST);
+
+    let mut unknown_field = c.rule("add");
+    unknown_field["definition"]["match"]["evil"] = json!(true);
+    assert_eq!(c.post("/api/v1/discovery/rules", unknown_field).await.status, StatusCode::BAD_REQUEST);
+
+    let mut update = c.rule("add");
+    update["position"] = json!(3);
+    let r = c.send(Method::PUT, &format!("/api/v1/discovery/rules/{id}"), update).await;
+    assert_eq!((r.status, r.body["position"].as_i64()), (StatusCode::OK, Some(3)), "{}", r.raw);
+    assert_eq!(c.get("/api/v1/discovery/rules").await.body.as_array().unwrap().len(), 1);
+    let r = c.app.send(req(Method::DELETE, &format!("/api/v1/discovery/rules/{id}")).cookie(&c.cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let actions = c.app.audit_actions().await;
+    for a in ["discovery_rule_created", "discovery_rule_updated", "discovery_rule_deleted"] {
+        assert!(actions.contains(&a.to_owned()), "{a}: {actions:?}");
+    }
+
+    let r = c.get("/api/v1/discovery/sonarr/1/options").await;
+    assert_eq!(r.body["root_folders"], json!(["/tv/anime", "/tv"]));
+    assert_eq!(r.body["quality_profiles"][0], json!({ "id": 4, "name": "HD-1080p" }));
+}
+
+#[tokio::test]
+async fn propose_flow_user_picks_what_to_add() {
+    let c = Ctx::new().await;
+    c.seed();
+    assert_eq!(c.post("/api/v1/discovery/rules", c.rule("propose")).await.status, StatusCode::CREATED);
+    c.run().await;
+
+    let r = c.get("/api/v1/discovery/candidates?state=proposed").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let ids: Vec<i64> = r.body["items"].as_array().unwrap().iter().map(|i| i["anilist_id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, [3001, 3002], "ordered by start date");
+    let first = &r.body["items"][0];
+    assert_eq!(first["decision"]["plan"], json!({ "kind": "add_series", "tvdb_id": 430001 }));
+    assert_eq!(first["mapping"]["confidence"], "confirmed");
+    assert_eq!(first["has_cover"], true);
+    assert!(c.sonarr.lock().unwrap().posts.is_empty(), "nothing is added before the user picks");
+
+    // The user picks one and rejects the other.
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "approve", "ids": [3001, 3003] })).await;
+    assert_eq!(r.body, json!({ "affected": [3001], "skipped": [3003] }), "{}", r.raw);
+    c.app.state.discover.act().await.unwrap();
+    assert_eq!(c.state_of(3001).await, "added");
+    assert_eq!(c.sonarr.lock().unwrap().posts.len(), 1);
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "reject", "ids": [3002] })).await;
+    assert_eq!(r.body["affected"], json!([3002]));
+    c.run().await;
+    assert_eq!(c.state_of(3002).await, "rejected");
+    // The sequel's franchise is now in the library: proposed as a season.
+    // The sequel's franchise is now in the library, added with
+    // monitorNewItems=all: Sonarr picks season 2 up by itself.
+    let r = c.get("/api/v1/discovery/candidates/3004").await;
+    assert_eq!(r.body["decision"]["state"], "skipped", "{}", r.raw);
+    assert_eq!(r.body["decision"]["reason"], "already_monitored");
+    assert_eq!(r.body["trace"][0]["result"], "match");
+
+    // Reset brings a rejected show back.
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "reset", "ids": [3002] })).await;
+    assert_eq!(r.body["affected"], json!([3002]));
+    c.app.state.discover.reevaluate().await.unwrap();
+    assert_eq!(c.state_of(3002).await, "proposed");
+    let actions = c.app.audit_actions().await;
+    for a in ["discovery_approved", "discovery_rejected", "discovery_reset", "discovery_series_added"] {
+        assert!(actions.contains(&a.to_owned()), "{a}: {actions:?}");
+    }
+}
+
+#[tokio::test]
+async fn auto_flow_adds_without_a_human() {
+    let c = Ctx::new().await;
+    c.seed();
+    assert_eq!(c.post("/api/v1/discovery/rules", c.rule("add")).await.status, StatusCode::CREATED);
+    c.run().await;
+    assert_eq!(c.state_of(3001).await, "added");
+    assert_eq!(c.state_of(3002).await, "added");
+    assert_eq!(c.state_of(3003).await, "filtered_out");
+    let r = c.get("/api/v1/discovery/status").await;
+    assert_eq!(r.body["writes_last_24h"], 2, "{}", r.raw);
+    assert_eq!(r.body["last_run"]["outcome"], "ok");
+    assert_eq!(r.body["counts"]["added"], 2);
+    assert_eq!(r.body["lists"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn manual_mapping_resolves_conflicts() {
+    let c = Ctx::new().await;
+    {
+        let mut s = c.sources.lock().unwrap();
+        s.pages = vec![vec![media(3010, "Conflicted")]];
+        s.map(3010, Some(1), None);
+        s.kometa = json!({ "x": { "anilist_id": 3010, "tvdb_id": 2 } });
+        c.sonarr.lock().unwrap().known.insert(430010, ("Conflicted".into(), vec![1]));
+    }
+    c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    c.run().await;
+    let r = c.get("/api/v1/discovery/candidates/3010").await;
+    assert_eq!(
+        (r.body["decision"]["reason"].as_str(), r.body["mapping"]["confidence"].as_str()),
+        (Some("conflict"), Some("conflict"))
+    );
+    assert!(r.body["evidence"]["arm"].is_object() && r.body["evidence"]["kometa"].is_object());
+    // A conflict has no plan, so it can't be approved yet.
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "approve", "ids": [3010] })).await;
+    assert_eq!(r.body["skipped"], json!([3010]));
+
+    let r = c.get("/api/v1/discovery/candidates/3010/tvdb-suggestions?instance_id=1").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body[0]["tvdb_id"], 430010);
+    let r = c.get("/api/v1/discovery/candidates/3010/tvdb-suggestions?instance_id=1").await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "one lookup per second");
+
+    let r = c
+        .post(
+            "/api/v1/discovery/actions",
+            json!({ "action": "map", "ids": [3010], "tvdb_id": 430010, "tvdb_season": 1 }),
+        )
+        .await;
+    assert_eq!(r.body["affected"], json!([3010]), "{}", r.raw);
+    c.app.state.discover.reevaluate().await.unwrap();
+    let r = c.get("/api/v1/discovery/candidates/3010").await;
+    assert_eq!(
+        r.body["mapping"],
+        json!({ "tvdb_id": 430010, "season": 1, "via": "manual", "confidence": "confirmed" })
+    );
+    assert_eq!(r.body["decision"]["state"], "proposed");
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "approve", "ids": [3010] })).await;
+    assert_eq!(r.body["affected"], json!([3010]));
+    c.app.state.discover.act().await.unwrap();
+    assert_eq!(c.state_of(3010).await, "added");
+}
+
+#[tokio::test]
+async fn preview_listing_and_settings() {
+    let c = Ctx::new().await;
+    c.seed();
+    c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    c.run().await;
+
+    let mut def = d::spec_rule(c.instance, "propose");
+    def["match"]["min_popularity"] = json!(0);
+    let r = c.post("/api/v1/discovery/rules/preview", json!({ "definition": def })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["candidates"], 4);
+    assert_eq!(r.body["library_known"], true);
+    assert_eq!(
+        r.body["counts"],
+        json!([{ "key": "match", "count": 3 }, { "key": "sequel_not_in_library", "count": 1 }])
+    );
+
+    // Search, format, keyset paging.
+    let r = c.get("/api/v1/discovery/candidates?q=alpha").await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 2);
+    let r = c.get("/api/v1/discovery/candidates?q=%25").await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 0, "LIKE wildcards are literal");
+    let r = c.get("/api/v1/discovery/candidates?limit=2").await;
+    let cursor = r.body["next_cursor"].as_str().unwrap().to_owned();
+    let r2 = c.get(&format!("/api/v1/discovery/candidates?limit=2&cursor={cursor}")).await;
+    assert_eq!(r2.body["items"].as_array().unwrap().len(), 2);
+    assert!(r2.body["next_cursor"].is_null());
+    let r = c.get("/api/v1/discovery/candidates?from=20270300&to=20270399").await;
+    assert_eq!(r.body["items"][0]["anilist_id"], 3002);
+
+    for bad in ["?limit=0", "?limit=501", "?state=bogus", "?format=BOOK", "?cursor=abc", "?from=-1"] {
+        let r = c.get(&format!("/api/v1/discovery/candidates{bad}")).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let long = "a".repeat(201);
+    assert_eq!(c.get(&format!("/api/v1/discovery/candidates?q={long}")).await.status, StatusCode::BAD_REQUEST);
+
+    let r = c
+        .send(Method::PATCH, "/api/v1/discovery/settings", json!({ "discovery_enabled": true, "seasons_ahead": 2 }))
+        .await;
+    assert_eq!((r.status, r.body["seasons_ahead"].as_u64()), (StatusCode::OK, Some(2)), "{}", r.raw);
+    assert_eq!(c.get("/api/v1/discovery/settings").await.body["discovery_enabled"], true);
+    let r = c.send(Method::PATCH, "/api/v1/discovery/settings", json!({ "anilist_rpm": 90 })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = c.get("/api/v1/discovery/status").await;
+    assert!(r.body["next_run_at"].is_i64(), "{}", r.raw);
+}
+
+#[tokio::test]
+async fn actions_are_bounded() {
+    let c = Ctx::new().await;
+    for body in [
+        json!({ "action": "approve", "ids": [] }),
+        json!({ "action": "approve", "ids": (1..=201).collect::<Vec<i64>>() }),
+        json!({ "action": "approve", "ids": [0] }),
+        json!({ "action": "approve", "ids": [1], "tvdb_id": 5 }),
+        json!({ "action": "map", "ids": [1, 2], "tvdb_id": 5 }),
+        json!({ "action": "map", "ids": [1], "tvdb_id": 0 }),
+        json!({ "action": "map", "ids": [1], "tvdb_id": 5, "tvdb_season": 1001 }),
+        json!({ "action": "delete", "ids": [1] }),
+        json!({ "action": "approve", "ids": [1], "extra": 1 }),
+    ] {
+        let r = c.post("/api/v1/discovery/actions", body.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {}", r.raw);
+    }
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "map", "ids": [999], "tvdb_id": 5 })).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn cover_proxy_only_fetches_allowlisted_hosts() {
+    let c = Ctx::new().await;
+    let mut evil = media(3020, "Evil Cover");
+    evil["coverImage"]["large"] = json!("https://169.254.169.254/latest/meta-data/x.jpg");
+    c.sources.lock().unwrap().pages = vec![vec![evil]];
+    c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    c.run().await;
+    let r = c.get("/api/v1/discovery/candidates/3020").await;
+    assert_eq!(r.body["has_cover"], false);
+    let r = c.get("/api/v1/discovery/candidates/3020/cover").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(c.get("/api/v1/discovery/candidates/0/cover").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(c.get("/api/v1/discovery/candidates/77/cover").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn run_now_is_accepted_and_audited() {
+    let c = Ctx::new().await;
+    let r = c.post("/api/v1/discovery/run", json!({})).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+    assert!(c.app.audit_actions().await.contains(&"discovery_run_requested".to_owned()));
+    // The triggered run finishes; a second explicit run serializes behind it.
+    c.app.state.discover.run_once().await.unwrap();
+}
+
+#[tokio::test]
+async fn library_series_seasons_are_listed_with_their_plan() {
+    let c = Ctx::new().await;
+    {
+        let mut s = c.sources.lock().unwrap();
+        s.pages = vec![vec![with_prequel(media(3030, "Frieren S3"), 3029)]];
+        s.map(3030, Some(424536), Some(3));
+    }
+    c.sonarr.lock().unwrap().series.push(series(7, 424536, true, "anime", &[(1, true), (2, true), (3, false)]));
+    c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    c.run().await;
+    let r = c.get("/api/v1/discovery/candidates/3030").await;
+    assert_eq!(
+        r.body["decision"]["plan"],
+        json!({ "kind": "monitor_season", "series_id": 7, "tvdb_id": 424536, "season": 3 })
+    );
+    assert_eq!(r.body["is_sequel"], true);
+}

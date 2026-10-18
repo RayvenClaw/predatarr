@@ -11,4 +11,9 @@ pub mod model;
 pub mod net;
 pub mod plan;
 pub mod rules;
+pub mod service;
+pub mod settings;
+pub mod sonarr;
 pub mod window;
+
+pub use service::{Control, Discovery, RunReport};

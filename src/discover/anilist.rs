@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::model::{
-    self, Candidate, Format, MAX_GENRES, MAX_PREQUELS, MAX_STUDIOS, MAX_SYNONYMS, MAX_TAGS, PartialDate, Source,
-    Status, TITLE_MAX, TagRank,
+    self, AiringStatus, Candidate, Format, MAX_GENRES, MAX_PREQUELS, MAX_STUDIOS, MAX_SYNONYMS, MAX_TAGS, PartialDate,
+    Source, TITLE_MAX, TagRank,
 };
 use super::net::{self, Endpoints, PAGE_CAP, Pacer, REQUEST_TIMEOUT, SourceError};
 use crate::arr::HttpClient;
@@ -202,7 +202,7 @@ pub fn normalize(raw: &Value) -> Result<Candidate, &'static str> {
         .take(MAX_SYNONYMS)
         .collect();
     let format: Format = serde_json::from_value(raw["format"].clone()).unwrap_or(Format::Other);
-    let status: Status = serde_json::from_value(raw["status"].clone()).unwrap_or(Status::Other);
+    let status: AiringStatus = serde_json::from_value(raw["status"].clone()).unwrap_or(AiringStatus::Other);
     let origin = raw["source"]
         .as_str()
         .filter(|s| s.len() <= 32 && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(c.mal_id, Some(63816));
         assert_eq!(c.title(), "Sousou no Frieren 3rd Season");
         assert_eq!(c.synonyms, ["Frieren S3"]);
-        assert_eq!((c.format, c.status), (Format::Tv, Status::NotYetReleased));
+        assert_eq!((c.format, c.status), (Format::Tv, AiringStatus::NotYetReleased));
         assert_eq!(c.country.as_deref(), Some("JP"));
         assert_eq!(c.start.key(), 20271000);
         assert_eq!(c.prequels, [182255]);

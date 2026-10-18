@@ -8,6 +8,28 @@ Status: M1 (identify). predatarr syncs Radarr 5+ and Sonarr 4+ read-only, evalua
 episode against your targets, and explains each finding in the web GUI. Hunting (sending searches)
 arrives with M2.
 
+## Upcoming anime discovery
+
+predatarr can also find announced anime and add them to Sonarr
+([spec](docs/specs/anime-discovery.md)). Each discovery rule picks one of two modes:
+
+- `propose` (default): matching shows appear on the **Upcoming** page; you tick the ones to add.
+- `add`: matching shows are added automatically, within `max_adds_per_run` / `max_adds_per_day`.
+
+Sequels of series already in Sonarr become "monitor the new season" instead of a new series.
+predatarr only adds and monitors; it never deletes or unmonitors anything in Sonarr.
+
+Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly these HTTPS hosts:
+
+| Host | Used for |
+|---|---|
+| `graphql.anilist.co` | Upcoming shows (primary) |
+| `arm.haglund.dev` | AniList → TheTVDB mapping |
+| `raw.githubusercontent.com` | Offline mapping lists (Kometa Anime-IDs, Fribb anime-lists) |
+| `kitsu.io` | Fallback source while AniList is down |
+| `api.jikan.moe` | Optional second fallback (off by default) |
+| `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
+
 ## Development
 
 Everything runs in containers; the host needs only Docker.
@@ -23,6 +45,7 @@ Everything runs in containers; the host needs only Docker.
 | Image smoke test | `docker compose -f compose.test.yaml run --rm smoke && docker compose -f compose.test.yaml down -v` |
 | E2E, real Radarr + Sonarr | `docker compose -f compose.test.yaml run --rm e2e` |
 | E2E, browser (after the line above) | `docker compose -f compose.test.yaml run --rm ui` |
+| E2E, anime discovery (live sources, needs egress) | `docker compose -f compose.test.yaml run --rm e2e-discover` |
 | Clean up the test stack | `docker compose -f compose.test.yaml down -v` |
 | Full Rust gate (fmt, clippy, deny, tests) | `docker compose run --rm dev sh docker/check-rust.sh` |
 
