@@ -163,7 +163,9 @@ describe("settings spec", () => {
     expect(rangeError(spec("exhausted_retry_after"), 0)).toBeNull();
     expect(rangeError(spec("season_pack_threshold"), 0.05)).not.toBeNull();
     expect(rangeError(spec("daily_search_cap"), 10_000)).toBeNull();
-    expect(all).toHaveLength(20);
+    expect(rangeError(spec("daily_upgrade_cap"), 0)).not.toBeNull();
+    expect(rangeError(spec("daily_upgrade_cap"), 50)).toBeNull();
+    expect(all).toHaveLength(21);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

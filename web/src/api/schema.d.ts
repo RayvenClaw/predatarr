@@ -1168,6 +1168,8 @@ export interface components {
             /** Format: int32 */
             daily_cap: number;
             /** Format: int32 */
+            daily_upgrade_cap: number;
+            /** Format: int32 */
             hourly_cap: number;
             /** Format: int64 */
             last_cycle_at?: number | null;
@@ -1188,6 +1190,11 @@ export interface components {
              * @description Search units spent in the last hour / 24 hours (sliding windows).
              */
             units_last_hour: number;
+            /**
+             * Format: int64
+             * @description Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap.
+             */
+            upgrades_last_day: number;
         };
         IdName: {
             /** Format: int64 */
@@ -1267,6 +1274,13 @@ export interface components {
              * @default 200
              */
             daily_search_cap: number;
+            /**
+             * Format: int32
+             * @description Upgrades (quality, audio, subtitle) the cycle may search for per 24 hours
+             *     (1 – 10 000). Missing items and manual hunts don't count.
+             * @default 50
+             */
+            daily_upgrade_cap: number;
             /**
              * Format: int32
              * @description Seconds before an exhausted item is retried (0 = never).

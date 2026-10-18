@@ -78,6 +78,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
       <div className={s.meters}>
         <Meter label="Searches this hour" value={h.units_last_hour} max={h.hourly_cap} />
         <Meter label="Searches today" value={h.units_last_day} max={h.daily_cap} />
+        <Meter label="Upgrades today" value={h.upgrades_last_day} max={h.daily_upgrade_cap} />
       </div>
       <dl className={ui.meta}>
         <div>

@@ -206,6 +206,13 @@ to SSE.
   not `exhausted`, not `blocked` (§6.2).
 - **Order:** `least_recently_searched` (default), `random`, `newest`, `oldest`. Missing items fill
   `batch_missing`; all other kinds fill `batch_upgrade`.
+- **Upgrades, biggest improvement first:** upgrade candidates are always ranked by expected gain,
+  compared in this order: resolution steps up to the quality profile's cutoff (480 → 576 → 720 →
+  1080 → 2160), then custom-format score still to gain (`cutoffFormatScore` − the file's score),
+  then the number of problems (quality, audio, subtitle). `order` only breaks ties.
+- **Daily upgrade limit:** the cycle picks at most `daily_upgrade_cap` upgrade items per sliding
+  24 h, counted from the stored hunts, so the limit survives restarts. Missing items and manual
+  hunts don't count. Season packs count every episode in them.
 - **Sonarr grouping:** if ≥ `season_pack_threshold` of a season's aired, monitored episodes share
   the same violation kind, send one `SeasonSearch` instead of per-episode searches.
 
@@ -246,6 +253,7 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `full_sync_interval` | 24 h | 1 h – 7 d |
 | `batch_missing` / `batch_upgrade` | 5 / 5 | 0 – 100 (0 disables) |
 | `hourly_search_cap` / `daily_search_cap` | 20 / 200 | 1 – 1000 / 1 – 10000 |
+| `daily_upgrade_cap` | 50 | 1 – 10000 (upgrade items per 24 h) |
 | `max_queue` | 10 | 0 – 1000 (0 disables gate) |
 | `item_cooldown` | 7 d | 1 h – 365 d |
 | `max_attempts` | 3 | 1 – 20 |

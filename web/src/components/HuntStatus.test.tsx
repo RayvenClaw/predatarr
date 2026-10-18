@@ -33,6 +33,8 @@ describe("hunt status block", () => {
         units_last_day: 57,
         hourly_cap: 20,
         daily_cap: 200,
+        upgrades_last_day: 50,
+        daily_upgrade_cap: 50,
         queue_total: 12,
         queue_checked_at: null,
         last_cycle_at: null,
@@ -61,6 +63,9 @@ describe("hunt status block", () => {
     expect(
       screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuenow"),
     ).toBe("57");
+    const upgrades = screen.getByRole("meter", { name: "Upgrades today" });
+    expect(upgrades.getAttribute("aria-valuemax")).toBe("50");
+    expect(screen.getByText("50 / 50 · cap reached")).toBeTruthy();
     expect(screen.getByText(/12 in the \*arr queue · hunting waits for the queue/)).toBeTruthy();
     expect(screen.getByText(/Movie search: Heat/)).toBeTruthy();
     expect(screen.getByText("Last hunt cycle failed (3 times in a row)")).toBeTruthy();

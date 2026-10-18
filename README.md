@@ -4,9 +4,10 @@ Language-aware hunting for Radarr and Sonarr: finds movies and episodes that are
 the audio language, subtitle language or quality you want, and asks the *arr to search for a fix.
 See [docs/SPEC.md](docs/SPEC.md).
 
-Status: M1 (identify). predatarr syncs Radarr 5+ and Sonarr 4+ read-only, evaluates every movie and
-episode against your targets, and explains each finding in the web GUI. Hunting (sending searches)
-arrives with M2.
+Status: M2 (hunt). predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode
+against your targets, explains each finding in the web GUI, and asks the *arr to search for fixes:
+capped (hourly/daily search units, a daily upgrade limit), biggest improvements first, crash-safe,
+and tracked from search to import.
 
 ## Upcoming anime discovery
 

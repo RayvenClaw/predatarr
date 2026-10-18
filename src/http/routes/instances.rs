@@ -80,6 +80,9 @@ pub struct HuntStatus {
     pub units_last_day: i64,
     pub hourly_cap: u32,
     pub daily_cap: u32,
+    /// Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap.
+    pub upgrades_last_day: i64,
+    pub daily_upgrade_cap: u32,
     /// The *arr download queue size when last checked.
     pub queue_total: Option<i64>,
     pub queue_checked_at: Option<i64>,
@@ -188,6 +191,8 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         units_last_day: hunts::units_since(&st.db, row.id, now - 86_400).await?,
         hourly_cap: settings.hourly_search_cap,
         daily_cap: settings.daily_search_cap,
+        upgrades_last_day: hunts::upgrades_since(&st.db, row.id, now - 86_400).await?,
+        daily_upgrade_cap: settings.daily_upgrade_cap,
         queue_total: hcp.queue_total,
         queue_checked_at: hcp.queue_checked_at,
         last_cycle_at: hcp.last_cycle_at,

@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
-use super::sync::{self, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records};
+use super::sync::{
+    self, Meta, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records,
+};
 use super::{Deps, Event, Resolver};
-use crate::arr::models::{Command, HistoryRecord, Movie, QueueStatus, Series};
+use crate::arr::models::{Command, HistoryRecord, Movie, QualityProfile, QueueStatus, Series};
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::hunts::{self as hdb, Candidate, hunt_state};
 use crate::db::library::{self as db, InstanceRow};
-use crate::rules::kinds;
+use crate::rules::{FileEvidence, kinds};
 use crate::settings::{InstanceSettings, Order, SubtitleFix};
 
 /// History is re-read with this overlap so events written while the previous
@@ -130,6 +132,8 @@ pub struct Planned {
     pub spec: Spec,
     pub items: Vec<i64>,
     pub trigger: &'static str,
+    /// The automatically picked upgrade items among `items` (daily_upgrade_cap).
+    pub upgrades: Vec<i64>,
 }
 
 fn arr_time(ts: i64) -> String {
@@ -427,14 +431,51 @@ pub fn order(cands: &mut [Candidate], order: Order) {
     }
 }
 
+/// Resolutions a profile cutoff can name, lowest first.
+const LADDER: [u32; 5] = [480, 576, 720, 1080, 2160];
+
+fn rung(resolution: u32) -> Option<usize> {
+    LADDER.iter().rposition(|&r| resolution >= r)
+}
+
+/// How much an upgrade would improve an item, compared field by field:
+/// resolution steps up to the profile's cutoff, then custom-format score
+/// still to gain, then how many problems (quality, audio, subtitle) it has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Gain {
+    pub resolution_steps: u32,
+    pub format_score: i64,
+    pub problems: u32,
+}
+
+pub fn gain(c: &Candidate, profiles: &HashMap<i64, QualityProfile>) -> Gain {
+    let file: Option<FileEvidence> = c.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
+    let profile = c.quality_profile_id.and_then(|id| profiles.get(&id));
+    let resolution_steps = match (&file, profile.and_then(QualityProfile::cutoff_resolution)) {
+        // An unknown resolution (0) can't claim a gain.
+        (Some(f), Some(cutoff)) => match (rung(f.quality.resolution), rung(cutoff)) {
+            (Some(have), Some(want)) if want > have => (want - have) as u32,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    let format_score = match (&file, profile) {
+        (Some(f), Some(p)) => (p.cutoff_format_score - f.cf_score).max(0),
+        _ => 0,
+    };
+    let problems = (c.kinds as u8 & !kinds::MISSING).count_ones();
+    Gain { resolution_steps, format_score, problems }
+}
+
 /// One unit of selection: a single item, or a whole season (Sonarr).
 enum Pick {
     One(Candidate),
-    Season { series: i64, season: i64, items: Vec<i64> },
+    Season { series: i64, season: i64, items: Vec<i64>, upgrade: bool },
 }
 
 /// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2).
 fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64) -> Vec<Pick> {
+    let missing = cands.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING != 0);
     let mut groups: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, c) in cands.iter().enumerate() {
         if let (Some(s), Some(season)) = (c.series_arr_id, c.season) {
@@ -466,6 +507,7 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
                         series: key.0,
                         season: key.1,
                         items: members.remove(&key).unwrap_or_default(),
+                        upgrade: !missing,
                     });
                 }
             }
@@ -478,17 +520,24 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
 /// Turn picks into commands: one MoviesSearch/EpisodeSearch for singles plus
 /// one SeasonSearch per pack.
 fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Planned> {
+    // Only the cycle's own picks count toward daily_upgrade_cap.
+    let counts = trigger == "auto";
     let mut singles_items = Vec::new();
     let mut singles_arr = Vec::new();
+    let mut singles_upgrades = Vec::new();
     let mut out = Vec::new();
     for p in picks {
         match p {
             Pick::One(c) => {
                 singles_items.push(c.item_id);
                 singles_arr.push(c.arr_id);
+                if counts && c.kinds as u8 & kinds::MISSING == 0 {
+                    singles_upgrades.push(c.item_id);
+                }
             }
-            Pick::Season { series, season, items } => {
-                out.push(Planned { spec: Spec::SeasonSearch { series, season }, items, trigger });
+            Pick::Season { series, season, items, upgrade } => {
+                let upgrades = if counts && upgrade { items.clone() } else { vec![] };
+                out.push(Planned { spec: Spec::SeasonSearch { series, season }, items, trigger, upgrades });
             }
         }
     }
@@ -497,9 +546,16 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Plann
             ArrKind::Radarr => Spec::MoviesSearch(singles_arr),
             ArrKind::Sonarr => Spec::EpisodeSearch(singles_arr),
         };
-        out.insert(0, Planned { spec, items: singles_items, trigger });
+        out.insert(0, Planned { spec, items: singles_items, trigger, upgrades: singles_upgrades });
     }
     out
+}
+
+fn pick_items(p: &Pick) -> i64 {
+    match p {
+        Pick::One(_) => 1,
+        Pick::Season { items, .. } => items.len() as i64,
+    }
 }
 
 fn pick_units(p: &Pick) -> u32 {
@@ -536,7 +592,7 @@ pub async fn plan(
             _ => continue,
         };
         let trigger = if r.requested { "manual" } else { "auto" };
-        out.push(Planned { spec, items: vec![r.item_id], trigger });
+        out.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![] });
         if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
             break;
         }
@@ -549,21 +605,34 @@ pub async fn plan(
         .filter(|c| kind_enabled(c.kinds, settings))
         .collect();
     order(&mut cands, settings.order);
-    let (missing, upgrade): (Vec<Candidate>, Vec<Candidate>) =
+    let (missing, mut upgrade): (Vec<Candidate>, Vec<Candidate>) =
         cands.into_iter().partition(|c| c.kinds as u8 & kinds::MISSING != 0);
+    // Upgrades with the biggest improvement first; `order` breaks ties (the sort is stable).
+    let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
+    let profiles: HashMap<i64, QualityProfile> = meta.profiles.into_iter().map(|p| (p.id, p)).collect();
+    upgrade.sort_by_cached_key(|c| std::cmp::Reverse(gain(c, &profiles)));
+    let upgrades_today = hdb::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
+    let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today).max(0);
     let sizes: HashMap<(i64, i64), i64> =
         hdb::season_sizes(&deps.db, inst.id).await?.into_iter().map(|(s, n, c)| ((s, n), c)).collect();
     let mut picks = Vec::new();
-    for (group, batch) in [(missing, settings.batch_missing), (upgrade, settings.batch_upgrade)] {
+    let groups = [(missing, settings.batch_missing, i64::MAX), (upgrade, settings.batch_upgrade, upgrade_room)];
+    for (group, batch, item_room) in groups {
         let grouped = match kind {
             ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold),
             ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
         };
-        let mut used = 0;
+        let (mut used, mut items) = (0, 0);
         for p in grouped {
             if used >= batch {
                 break;
             }
+            // A season pack may not fit what is left of today's upgrades; smaller picks still can.
+            let n = pick_items(&p);
+            if items + n > item_room {
+                continue;
+            }
+            items += n;
             used += pick_units(&p);
             picks.push(p);
         }
@@ -626,6 +695,7 @@ pub async fn dispatch_next(
         series_arr_id: series,
         season,
         search_units: planned.spec.units(),
+        upgrade_items: planned.upgrades.len() as i64,
     };
     let hunt = hdb::begin_hunt(&deps.db, &new, now).await?;
     // Step 2: POST /command, never retried.
@@ -662,6 +732,8 @@ fn trim(p: &mut Planned, left: i64) -> bool {
         Spec::MoviesSearch(ids) | Spec::EpisodeSearch(ids) if left > 0 => {
             ids.truncate(left);
             p.items.truncate(left);
+            let kept = &p.items;
+            p.upgrades.retain(|u| kept.contains(u));
             true
         }
         _ => false,
@@ -690,6 +762,8 @@ mod tests {
             added_at: added,
             last_searched_at: searched,
             hunt_state: "idle".into(),
+            quality_profile_id: None,
+            file_json: None,
         }
     }
 
@@ -758,11 +832,59 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_rank_by_gain() {
+        let profile: QualityProfile = serde_json::from_value(json!({
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 7, "cutoffFormatScore": 100,
+            "items": [{"quality": {"id": 7, "name": "Bluray-1080p", "resolution": 1080}, "items": [], "allowed": true}]
+        }))
+        .unwrap();
+        let profiles = HashMap::from([(1, profile)]);
+        let with_file = |id: i64, res: u32, cf: i64, k: u8| {
+            let f = FileEvidence {
+                quality: crate::rules::QualityInfo { name: "x".into(), resolution: res, source: "x".into() },
+                cf_score: cf,
+                ..FileEvidence::default()
+            };
+            Candidate {
+                quality_profile_id: Some(1),
+                file_json: Some(serde_json::to_string(&f).unwrap()),
+                ..cand(id, None, None, i64::from(k), None, None)
+            }
+        };
+        let mut c = [
+            with_file(1, 1080, 0, kinds::AUDIO),  // no resolution gain, CF gap 100
+            with_file(2, 480, 90, kinds::AUDIO),  // 480p -> 1080p: 3 steps
+            with_file(3, 720, 100, kinds::AUDIO), // 720p -> 1080p: 1 step
+            with_file(4, 1080, 0, kinds::AUDIO | kinds::QUALITY), // same as 1, but two problems
+            with_file(5, 0, 0, kinds::AUDIO),     // unknown resolution claims nothing
+        ];
+        c.sort_by_cached_key(|c| std::cmp::Reverse(gain(c, &profiles)));
+        assert_eq!(c.iter().map(|c| c.item_id).collect::<Vec<_>>(), [2, 3, 4, 1, 5]);
+        assert_eq!(gain(&c[0], &profiles), Gain { resolution_steps: 3, format_score: 10, problems: 1 });
+        // No profile or file: no gain claimed.
+        assert_eq!(
+            gain(&cand(9, None, None, 4, None, None), &profiles),
+            Gain { resolution_steps: 0, format_score: 0, problems: 1 }
+        );
+    }
+
+    #[test]
     fn trimming_to_the_cap() {
-        let mut p = Planned { spec: Spec::MoviesSearch(vec![1, 2, 3]), items: vec![10, 20, 30], trigger: "auto" };
+        let mut p = Planned {
+            spec: Spec::MoviesSearch(vec![1, 2, 3]),
+            items: vec![10, 20, 30],
+            trigger: "auto",
+            upgrades: vec![10, 30],
+        };
         assert!(trim(&mut p, 2));
         assert_eq!((p.spec.units(), p.items.len()), (2, 2));
-        let mut s = Planned { spec: Spec::SeasonSearch { series: 1, season: 1 }, items: vec![1], trigger: "auto" };
+        assert_eq!(p.upgrades, [10], "trimmed upgrades no longer count");
+        let mut s = Planned {
+            spec: Spec::SeasonSearch { series: 1, season: 1 },
+            items: vec![1],
+            trigger: "auto",
+            upgrades: vec![],
+        };
         assert!(!trim(&mut s, 0));
     }
 }

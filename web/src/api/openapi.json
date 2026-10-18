@@ -3899,6 +3899,8 @@
           "units_last_day",
           "hourly_cap",
           "daily_cap",
+          "upgrades_last_day",
+          "daily_upgrade_cap",
           "consecutive_failures"
         ],
         "properties": {
@@ -3907,6 +3909,11 @@
             "format": "int64"
           },
           "daily_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "daily_upgrade_cap": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
@@ -3964,6 +3971,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Search units spent in the last hour / 24 hours (sliding windows)."
+          },
+          "upgrades_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap."
           }
         }
       },
@@ -4192,6 +4204,13 @@
             "type": "integer",
             "format": "int32",
             "default": 200,
+            "minimum": 0
+          },
+          "daily_upgrade_cap": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Upgrades (quality, audio, subtitle) the cycle may search for per 24 hours\n(1 – 10 000). Missing items and manual hunts don't count.",
+            "default": 50,
             "minimum": 0
           },
           "exhausted_retry_after": {

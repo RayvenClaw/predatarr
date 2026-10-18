@@ -340,6 +340,7 @@ fn search(instance_id: i64, items: &[i64]) -> hdb::NewHunt<'_> {
         series_arr_id: None,
         season: None,
         search_units: items.len() as i64,
+        upgrade_items: 0,
     }
 }
 
@@ -461,4 +462,37 @@ async fn requested_rescans_are_manual_and_cost_no_units() {
     let hunt = &h.hunts().await[0];
     assert_eq!((hunt.command.as_str(), hunt.trigger.as_str(), hunt.search_units), ("RescanMovie", "manual", 0));
     assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_daily_upgrade_cap_limits_automatic_upgrades() {
+    // Subtitle searches on: Eng Only, External Forced and French are upgrade candidates.
+    let mut h = Hunt::new(json!({ "subtitle_fix": "search", "daily_upgrade_cap": 2, "item_cooldown": 3600 })).await;
+    h.tick(true).await;
+    let first = movie_ids(&h.arr.posts()[0]);
+    assert_eq!(first.len(), 3, "the missing movie plus 2 upgrades: {first:?}");
+    assert!(first.contains(&9), "missing items don't count toward the upgrade cap");
+    assert_eq!(hdb::upgrades_since(&h.app.state.db, h.id, 0).await.unwrap(), 2);
+    assert_eq!(h.hunts().await[0].search_units, 3, "search units still count everything");
+
+    // The third upgrade waits for tomorrow, even once the first searches are done.
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1, "cap reached: no new upgrade search");
+
+    // A manual hunt is an explicit request: not limited by the upgrade cap.
+    let left: Vec<i64> = [1, 5, 8].into_iter().filter(|m| !first.contains(m)).collect();
+    let title = match left[0] {
+        1 => "Eng Only",
+        5 => "External Forced",
+        _ => "French",
+    };
+    let id = h.item(title).await;
+    hdb::queue_items(&h.app.state.db, &[id], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(movie_ids(&posts[1]), left);
+    assert_eq!(hdb::upgrades_since(&h.app.state.db, h.id, 0).await.unwrap(), 2, "manual hunts don't use the cap");
 }

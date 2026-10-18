@@ -40,6 +40,9 @@ pub struct InstanceSettings {
     pub batch_upgrade: u32,
     pub hourly_search_cap: u32,
     pub daily_search_cap: u32,
+    /// Upgrades (quality, audio, subtitle) the cycle may search for per 24 hours
+    /// (1 – 10 000). Missing items and manual hunts don't count.
+    pub daily_upgrade_cap: u32,
     /// Skip a cycle while the *arr queue holds at least this many items (0 disables).
     pub max_queue: u32,
     /// Seconds an item waits after a search (3 600 – 31 536 000).
@@ -69,6 +72,7 @@ impl Default for InstanceSettings {
             batch_upgrade: 5,
             hourly_search_cap: 20,
             daily_search_cap: 200,
+            daily_upgrade_cap: 50,
             max_queue: 10,
             item_cooldown: 7 * DAY,
             max_attempts: 3,
@@ -99,6 +103,7 @@ impl InstanceSettings {
         range(self.batch_upgrade, 0, 100, "batch_upgrade must be 0 – 100.")?;
         range(self.hourly_search_cap, 1, 1000, "hourly_search_cap must be 1 – 1000.")?;
         range(self.daily_search_cap, 1, 10_000, "daily_search_cap must be 1 – 10 000.")?;
+        range(self.daily_upgrade_cap, 1, 10_000, "daily_upgrade_cap must be 1 – 10 000.")?;
         range(self.max_queue, 0, 1000, "max_queue must be 0 – 1000.")?;
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
@@ -153,6 +158,8 @@ mod tests {
             json!({ "batch_missing": 101 }),
             json!({ "hourly_search_cap": 0 }),
             json!({ "daily_search_cap": 10_001 }),
+            json!({ "daily_upgrade_cap": 0 }),
+            json!({ "daily_upgrade_cap": 10_001 }),
             json!({ "max_queue": 1001 }),
             json!({ "item_cooldown": 3599 }),
             json!({ "max_attempts": 0 }),

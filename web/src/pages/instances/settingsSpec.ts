@@ -102,6 +102,14 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
         max: 10000,
       },
       {
+        key: "daily_upgrade_cap",
+        kind: "int",
+        label: "Upgrades per day",
+        hint: "1 – 10 000 items the cycle may upgrade per 24 h (biggest improvement first; missing items and manual hunts don't count)",
+        min: 1,
+        max: 10000,
+      },
+      {
         key: "max_queue",
         kind: "int",
         label: "Pause while the queue holds",

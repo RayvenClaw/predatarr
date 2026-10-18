@@ -39,5 +39,13 @@ test("sign in and read the real library's findings", async ({ page }) => {
   await page.getByRole("button", { name: "Close details" }).click();
   await expect(drawer).toHaveCount(0);
 
+  // M2: the real hunt for the missing movie shows up on the Activity page,
+  // and the Logs page tails the server log.
+  await page.goto("/activity");
+  const hunts = page.getByRole("list", { name: "Hunts" });
+  await expect(hunts.getByRole("link", { name: "The Godfather" })).toBeVisible();
+  await page.goto("/logs");
+  await expect(page.getByRole("log", { name: "Log lines" })).toContainText("dispatched");
+
   expect(errors).toEqual([]);
 });

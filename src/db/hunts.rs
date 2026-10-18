@@ -66,6 +66,8 @@ pub struct NewHunt<'a> {
     pub series_arr_id: Option<i64>,
     pub season: Option<i64>,
     pub search_units: i64,
+    /// Automatically picked upgrade items (for daily_upgrade_cap).
+    pub upgrade_items: i64,
 }
 
 /// Step 1 of a crash-safe dispatch: record the hunt as `dispatching` and mark
@@ -74,8 +76,8 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
     let mut tx = db.begin().await?;
     let id = sqlx::query(
         "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, series_arr_id, season, search_units, state,
-                           created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatching', ?)",
+                           created_at, upgrade_items)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatching', ?, ?)",
     )
     .bind(h.instance_id)
     .bind(h.command)
@@ -85,6 +87,7 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
     .bind(h.season)
     .bind(h.search_units)
     .bind(now)
+    .bind(h.upgrade_items)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();
@@ -256,6 +259,18 @@ pub async fn units_since(db: &SqlitePool, instance_id: i64, since: i64) -> Resul
     .await
 }
 
+/// Automatic upgrade items searched since `since` (daily_upgrade_cap).
+pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(upgrade_items), 0) FROM hunt
+         WHERE instance_id = ? AND created_at > ? AND state <> 'dispatch_failed'",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
 /// An item the hunt engine may search for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Candidate {
@@ -268,10 +283,12 @@ pub struct Candidate {
     pub added_at: Option<i64>,
     pub last_searched_at: Option<i64>,
     pub hunt_state: String,
+    pub quality_profile_id: Option<i64>,
+    pub file_json: Option<String>,
 }
 
 const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
-    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state \
+    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json \
     FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
     WHERE i.instance_id = ";
 
