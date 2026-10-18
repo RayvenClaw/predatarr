@@ -13,9 +13,11 @@ argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"
 hex = "0.4"
 ipnet = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rpassword = "7"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -24,17 +26,20 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "io-util", "fs"] }
+time = { version = "0.3", features = ["parsing", "formatting", "macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "io-util", "fs", "sync"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "limit", "set-header", "timeout"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+url = "2"
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-axum = "0.3"
 
 [dev-dependencies]
 http-body-util = "0.1"
 tempfile = "3"
+wiremock = "0.6"
 
 # Password hashing is far too slow unoptimised; tests hash dozens of times.
 [profile.dev.package.argon2]

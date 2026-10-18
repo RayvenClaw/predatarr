@@ -1,0 +1,404 @@
+//! The *arr HTTP client: https by default, no redirects, link-local
+//! destinations refused, body caps, GET-only retries (SPEC §7.6, §8.2).
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use reqwest::{Method, StatusCode, Url};
+use secrecy::{ExposeSecret, SecretString};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::config::canonical_ip;
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub const LIST_TIMEOUT: Duration = Duration::from_secs(300);
+pub const BODY_CAP: usize = 4 * 1024 * 1024;
+pub const LIST_BODY_CAP: usize = 512 * 1024 * 1024;
+pub const POSTER_CAP: usize = 5 * 1024 * 1024;
+const MAX_RETRIES: u32 = 3;
+const PATH_MAX: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrKind {
+    Radarr,
+    Sonarr,
+}
+
+impl ArrKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Radarr => "radarr",
+            Self::Sonarr => "sonarr",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "radarr" => Some(Self::Radarr),
+            "sonarr" => Some(Self::Sonarr),
+            _ => None,
+        }
+    }
+
+    /// Lowest supported major version (SPEC §1).
+    pub fn min_major(self) -> u64 {
+        match self {
+            Self::Radarr => 5,
+            Self::Sonarr => 4,
+        }
+    }
+
+    pub fn app_name(self) -> &'static str {
+        match self {
+            Self::Radarr => "Radarr",
+            Self::Sonarr => "Sonarr",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArrError {
+    #[error("could not reach the instance: {0}")]
+    Unreachable(String),
+    #[error("the instance did not answer in time")]
+    Timeout,
+    #[error("the instance rejected the API key (HTTP {0})")]
+    Auth(u16),
+    #[error("the instance answered with a redirect, which predatarr never follows")]
+    Redirect,
+    #[error("the instance answered HTTP {0}")]
+    Status(u16),
+    #[error("the response is larger than {0} bytes")]
+    TooLarge(usize),
+    #[error("the response is not what a {0} instance sends: {1}")]
+    Invalid(&'static str, String),
+    #[error("this is {0}, which predatarr does not support")]
+    UnsupportedVersion(String),
+}
+
+impl ArrError {
+    /// Stable error code for the API and the UI.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unreachable(_) | Self::Timeout => "instance_unreachable",
+            Self::Auth(_) => "instance_auth_failed",
+            Self::Redirect => "instance_redirected",
+            Self::Status(_) => "instance_error",
+            Self::TooLarge(_) => "instance_response_too_large",
+            Self::Invalid(..) => "instance_invalid_response",
+            Self::UnsupportedVersion(_) => "unsupported_version",
+        }
+    }
+
+    /// Generic text safe to show to users.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Unreachable(_) => "Could not reach the instance.",
+            Self::Timeout => "The instance did not answer in time.",
+            Self::Auth(_) => "The instance rejected the API key.",
+            Self::Redirect => "The instance answered with a redirect. Use the final URL.",
+            Self::Status(_) => "The instance answered with an error.",
+            Self::TooLarge(_) => "The instance sent a response that is too large.",
+            Self::Invalid(..) => "The instance sent a response predatarr does not understand.",
+            Self::UnsupportedVersion(_) => "This version is not supported (Radarr 5+ or Sonarr 4+ required).",
+        }
+    }
+
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Unreachable(_) | Self::Timeout | Self::Status(502..=504))
+    }
+}
+
+/// Addresses predatarr never connects to: link-local (cloud metadata lives
+/// at 169.254.169.254), unspecified, multicast, broadcast.
+pub fn forbidden_ip(ip: IpAddr) -> bool {
+    match canonical_ip(ip) {
+        IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80 || v6.is_unspecified() || v6.is_multicast(),
+    }
+}
+
+/// Validate and normalize an instance base URL (SPEC §8.2).
+pub fn validate_base_url(raw: &str, allow_http: bool) -> Result<Url, &'static str> {
+    if raw.len() > 512 {
+        return Err("The URL is too long.");
+    }
+    let url = Url::parse(raw.trim()).map_err(|_| "The URL is not valid.")?;
+    match url.scheme() {
+        "https" => {}
+        "http" if allow_http => {}
+        "http" => return Err("Plain http needs the explicit allow_http opt-in."),
+        _ => return Err("The URL must start with https:// (or http:// with allow_http)."),
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("The URL must not contain a username or password.");
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("The URL must not contain a query or fragment.");
+    }
+    if url.path().len() > PATH_MAX {
+        return Err("The URL path is too long.");
+    }
+    match url.host() {
+        None => return Err("The URL needs a host."),
+        Some(url::Host::Ipv4(ip)) if forbidden_ip(IpAddr::V4(ip)) => {
+            return Err("Link-local, unspecified and multicast addresses are not allowed.");
+        }
+        Some(url::Host::Ipv6(ip)) if forbidden_ip(IpAddr::V6(ip)) => {
+            return Err("Link-local, unspecified and multicast addresses are not allowed.");
+        }
+        _ => {}
+    }
+    let mut url = url;
+    let trimmed = url.path().trim_end_matches('/').to_owned();
+    url.set_path(&trimmed);
+    Ok(url)
+}
+
+/// Resolves names but drops forbidden addresses, so a hostname can't point
+/// the client at link-local space after validation.
+struct GuardedResolver;
+
+impl Resolve for GuardedResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> =
+                tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| !forbidden_ip(a.ip())).collect();
+            if addrs.is_empty() {
+                return Err("the host resolves only to forbidden addresses".into());
+            }
+            Ok(Box::new(addrs.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// The shared outbound HTTP client (one connection pool for all instances).
+#[derive(Clone)]
+pub struct HttpClient(reqwest::Client);
+
+impl HttpClient {
+    /// `extra_ca_pem`: PEM bundle added to the built-in roots; verification stays on.
+    pub fn new(extra_ca_pem: Option<&[u8]>) -> Result<Self, String> {
+        let mut builder = reqwest::Client::builder()
+            .use_rustls_tls()
+            .tls_built_in_root_certs(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .dns_resolver(Arc::new(GuardedResolver))
+            .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
+            .pool_idle_timeout(Duration::from_secs(60));
+        if let Some(pem) = extra_ca_pem {
+            let certs = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| "the extra CA file is not PEM")?;
+            if certs.is_empty() {
+                return Err("the extra CA file holds no certificates".into());
+            }
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+        builder.build().map(Self).map_err(|e| format!("building the HTTP client failed: {e}"))
+    }
+}
+
+/// A client bound to one instance. The API key travels only in `X-Api-Key`.
+#[derive(Clone)]
+pub struct ArrClient {
+    http: reqwest::Client,
+    base: Url,
+    api_key: Arc<SecretString>,
+    pub kind: ArrKind,
+}
+
+impl std::fmt::Debug for ArrClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArrClient").field("kind", &self.kind).field("base", &self.base.as_str()).finish()
+    }
+}
+
+/// Size class of a request: library lists get longer timeouts and bigger caps.
+#[derive(Clone, Copy)]
+pub enum Size {
+    Normal,
+    List,
+}
+
+impl ArrClient {
+    pub fn new(http: &HttpClient, kind: ArrKind, base: Url, api_key: SecretString) -> Self {
+        Self { http: http.0.clone(), base, api_key: Arc::new(api_key), kind }
+    }
+
+    fn url(&self, path: &str, query: &[(&str, String)]) -> Url {
+        let mut url = self.base.clone();
+        let joined = format!("{}{}", self.base.path().trim_end_matches('/'), path);
+        url.set_path(&joined);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+        }
+        url
+    }
+
+    async fn send_once(
+        &self,
+        method: Method,
+        url: &Url,
+        body: Option<&serde_json::Value>,
+        size: Size,
+        cap: usize,
+    ) -> Result<Vec<u8>, ArrError> {
+        let timeout = match size {
+            Size::Normal => REQUEST_TIMEOUT,
+            Size::List => LIST_TIMEOUT,
+        };
+        let mut req = self
+            .http
+            .request(method, url.clone())
+            .header("X-Api-Key", self.api_key.expose_secret())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(timeout);
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let mut resp = req.send().await.map_err(map_reqwest)?;
+        let status = resp.status();
+        if status.is_redirection() {
+            return Err(ArrError::Redirect);
+        }
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(ArrError::Auth(status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(ArrError::Status(status.as_u16()));
+        }
+        if resp.content_length().is_some_and(|len| len > cap as u64) {
+            return Err(ArrError::TooLarge(cap));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(map_reqwest)? {
+            if body.len() + chunk.len() > cap {
+                return Err(ArrError::TooLarge(cap));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+
+    /// GET with up to three jittered retries on connect errors, timeouts and 502/503/504.
+    pub async fn get_bytes(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        size: Size,
+        cap: usize,
+    ) -> Result<Vec<u8>, ArrError> {
+        let url = self.url(path, query);
+        let mut attempt = 0;
+        loop {
+            match self.send_once(Method::GET, &url, None, size, cap).await {
+                Err(e) if e.retryable() && attempt < MAX_RETRIES => {
+                    attempt += 1;
+                    tracing::debug!(path, attempt, error = %e, "retrying *arr request");
+                    tokio::time::sleep(backoff(attempt)).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, ArrError> {
+        let bytes = self.get_bytes(path, query, Size::Normal, BODY_CAP).await?;
+        self.decode(&bytes)
+    }
+
+    /// GET a library list: 300 s timeout, 512 MiB cap.
+    pub async fn get_list<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, ArrError> {
+        let bytes = self.get_bytes(path, query, Size::List, LIST_BODY_CAP).await?;
+        self.decode(&bytes)
+    }
+
+    /// POST a JSON body. Never retried: a command must not be sent twice.
+    pub async fn post<T: DeserializeOwned, B: Serialize>(&self, path: &str, body: &B) -> Result<T, ArrError> {
+        let body = serde_json::to_value(body).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))?;
+        let bytes = self.send_once(Method::POST, &self.url(path, &[]), Some(&body), Size::Normal, BODY_CAP).await?;
+        self.decode(&bytes)
+    }
+
+    fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, ArrError> {
+        serde_json::from_slice(bytes).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))
+    }
+}
+
+fn map_reqwest(e: reqwest::Error) -> ArrError {
+    if e.is_timeout() {
+        ArrError::Timeout
+    } else {
+        // reqwest's text names the URL (never the key, which is a header) and the cause.
+        let mut msg = e.to_string();
+        let mut source = std::error::Error::source(&e);
+        while let Some(s) = source {
+            msg.push_str(": ");
+            msg.push_str(&s.to_string());
+            source = s.source();
+        }
+        ArrError::Unreachable(msg)
+    }
+}
+
+/// 250 ms → 500 ms → 1 s (capped at 2 s), each scaled by a random 50–100 %.
+fn backoff(attempt: u32) -> Duration {
+    let base = (250u64 << (attempt.saturating_sub(1)).min(3)).min(2000);
+    let jitter = 50 + u64::from(crate::secrets::random_bytes::<1>()[0]) % 51;
+    Duration::from_millis(base * jitter / 100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_url_rules() {
+        let ok = |s, h| validate_base_url(s, h).map(|u| u.to_string());
+        assert_eq!(ok("https://radarr.example.com/", false).unwrap(), "https://radarr.example.com/");
+        assert_eq!(ok("https://arr.lan:7878/radarr/", false).unwrap(), "https://arr.lan:7878/radarr");
+        assert_eq!(ok("http://radarr:7878", true).unwrap(), "http://radarr:7878/");
+        assert!(ok("http://radarr:7878", false).is_err());
+        for bad in [
+            "ftp://radarr",
+            "https://user:pw@radarr",
+            "https://radarr/?apikey=x",
+            "https://radarr/#x",
+            "https://169.254.169.254/",
+            "https://[fe80::1]/",
+            "https://0.0.0.0/",
+            "https://[::ffff:169.254.1.1]/",
+            "not a url",
+            "file:///etc/passwd",
+        ] {
+            assert!(validate_base_url(bad, true).is_err(), "{bad}");
+        }
+        let long = format!("https://radarr/{}", "a".repeat(300));
+        assert!(validate_base_url(&long, false).is_err());
+    }
+
+    #[test]
+    fn forbidden_ranges() {
+        for ip in ["169.254.0.1", "fe80::1", "febf::1", "0.0.0.0", "::", "224.0.0.1", "255.255.255.255", "ff02::1"] {
+            assert!(forbidden_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "fec0::1", "8.8.8.8"] {
+            assert!(!forbidden_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn backoff_is_bounded() {
+        for attempt in 1..=10 {
+            let d = backoff(attempt);
+            assert!(d >= Duration::from_millis(125) && d <= Duration::from_millis(2000), "{d:?}");
+        }
+    }
+}

@@ -1,0 +1,521 @@
+//! Serde models for the parts of Radarr/Sonarr API v3 predatarr reads.
+//!
+//! Every field predatarr doesn't strictly need is optional or defaulted, so
+//! a new *arr version adding or dropping fields doesn't break sync. Records
+//! are validated after parsing (SPEC §8.2): ids > 0, strings ≤ 4 KiB,
+//! language lists ≤ 64. A record that fails is skipped, not fatal.
+
+use serde::Deserialize;
+
+use crate::lang::{self, ExternalSub, Track};
+use crate::rules::{FileEvidence, QualityInfo};
+
+pub const MAX_STR: usize = 4096;
+pub const MAX_LANGS: usize = 64;
+
+fn ok_str(s: &str) -> bool {
+    s.len() <= MAX_STR
+}
+
+fn ok_opt(s: &Option<String>) -> bool {
+    s.as_deref().is_none_or(ok_str)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemStatus {
+    #[serde(default)]
+    pub app_name: Option<String>,
+    pub version: String,
+}
+
+impl SystemStatus {
+    pub fn major(&self) -> Option<u64> {
+        self.version.split('.').next()?.parse().ok()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LanguageRef {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityDef {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub resolution: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QualityModel {
+    #[serde(default)]
+    pub quality: QualityDef,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaInfo {
+    #[serde(default)]
+    pub audio_languages: Option<String>,
+    #[serde(default)]
+    pub subtitles: Option<String>,
+}
+
+/// The file part shared by Radarr movie files and Sonarr episode files.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFile {
+    pub id: i64,
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub languages: Vec<LanguageRef>,
+    #[serde(default)]
+    pub quality: QualityModel,
+    #[serde(default)]
+    pub custom_format_score: Option<i64>,
+    #[serde(default)]
+    pub quality_cutoff_not_met: Option<bool>,
+    #[serde(default)]
+    pub media_info: Option<MediaInfo>,
+    #[serde(default)]
+    pub scene_name: Option<String>,
+    // Sonarr only.
+    #[serde(default)]
+    pub series_id: Option<i64>,
+    #[serde(default)]
+    pub season_number: Option<i64>,
+}
+
+impl MediaFile {
+    pub fn valid(&self) -> bool {
+        self.id > 0
+            && ok_str(&self.relative_path)
+            && ok_opt(&self.scene_name)
+            && self.languages.len() <= MAX_LANGS
+            && self.languages.iter().all(|l| ok_str(&l.name))
+            && ok_str(&self.quality.quality.name)
+            && self.media_info.as_ref().is_none_or(|m| ok_opt(&m.audio_languages) && ok_opt(&m.subtitles))
+    }
+
+    /// File name without directory and extension: the stem subtitles share.
+    pub fn video_stem(&self) -> Option<&str> {
+        let name = self.relative_path.rsplit(['/', '\\']).next()?;
+        name.rsplit_once('.').map(|(stem, _)| stem).filter(|s| !s.is_empty())
+    }
+
+    /// Evidence without external subtitles (those come from extrafile).
+    pub fn evidence(&self) -> FileEvidence {
+        let resolution = u32::try_from(self.quality.quality.resolution).unwrap_or(0);
+        FileEvidence {
+            file_id: self.id,
+            relative_path: self.relative_path.clone(),
+            release_name: self.scene_name.clone().filter(|s| !s.is_empty()),
+            size: self.size.max(0),
+            audio: self.media_info.as_ref().map(|m| lang::parse_track_list(m.audio_languages.as_deref().unwrap_or(""))),
+            embedded_subs: self
+                .media_info
+                .as_ref()
+                .map(|m| lang::parse_track_list(m.subtitles.as_deref().unwrap_or(""))),
+            external_subs: None,
+            release_langs: self
+                .languages
+                .iter()
+                .map(|l| Track { raw: l.name.chars().take(32).collect(), lang: lang::Lang::parse(&l.name) })
+                .collect(),
+            quality: QualityInfo {
+                name: self.quality.quality.name.clone(),
+                resolution,
+                source: self.quality.quality.source.clone(),
+            },
+            cf_score: self.custom_format_score.unwrap_or(0),
+            cutoff_not_met: self.quality_cutoff_not_met.unwrap_or(false),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    #[serde(default)]
+    pub cover_type: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// The local `/MediaCover/...` poster path, if it is one predatarr may proxy.
+pub fn poster_path(images: &[Image]) -> Option<String> {
+    let url = images.iter().find(|i| i.cover_type == "poster")?.url.as_deref()?;
+    let path = url.split('?').next()?;
+    let safe = path.starts_with("/MediaCover/")
+        && path.len() <= 256
+        && !path.contains("..")
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'));
+    safe.then(|| path.to_owned())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Movie {
+    pub id: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub sort_title: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub monitored: bool,
+    #[serde(default)]
+    pub is_available: bool,
+    #[serde(default)]
+    pub movie_file: Option<MediaFile>,
+    #[serde(default)]
+    pub quality_profile_id: i64,
+    #[serde(default)]
+    pub tags: Vec<i64>,
+    #[serde(default)]
+    pub original_language: Option<LanguageRef>,
+    #[serde(default)]
+    pub added: Option<String>,
+    #[serde(default)]
+    pub images: Vec<Image>,
+}
+
+impl Movie {
+    pub fn valid(&self) -> bool {
+        self.id > 0
+            && ok_str(&self.title)
+            && ok_opt(&self.sort_title)
+            && self.tags.len() <= 1024
+            && self.movie_file.as_ref().is_none_or(MediaFile::valid)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Series {
+    pub id: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub sort_title: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub monitored: bool,
+    #[serde(default)]
+    pub quality_profile_id: i64,
+    #[serde(default)]
+    pub tags: Vec<i64>,
+    #[serde(default)]
+    pub original_language: Option<LanguageRef>,
+    #[serde(default)]
+    pub added: Option<String>,
+    #[serde(default)]
+    pub images: Vec<Image>,
+}
+
+impl Series {
+    pub fn valid(&self) -> bool {
+        self.id > 0 && ok_str(&self.title) && ok_opt(&self.sort_title) && self.tags.len() <= 1024
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Episode {
+    pub id: i64,
+    #[serde(default)]
+    pub series_id: i64,
+    #[serde(default)]
+    pub season_number: i64,
+    #[serde(default)]
+    pub episode_number: i64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub air_date_utc: Option<String>,
+    #[serde(default)]
+    pub monitored: bool,
+    #[serde(default)]
+    pub has_file: bool,
+    #[serde(default)]
+    pub episode_file_id: i64,
+}
+
+impl Episode {
+    pub fn valid(&self) -> bool {
+        self.id > 0
+            && self.series_id > 0
+            && self.season_number >= 0
+            && ok_opt(&self.title)
+            && ok_opt(&self.air_date_utc)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraFile {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub language_tags: Vec<String>,
+    #[serde(default)]
+    pub movie_file_id: Option<i64>,
+    #[serde(default)]
+    pub episode_file_id: Option<i64>,
+}
+
+impl ExtraFile {
+    pub fn valid(&self) -> bool {
+        ok_str(&self.relative_path)
+            && self.language_tags.len() <= MAX_LANGS
+            && self.language_tags.iter().all(|t| t.len() <= 64)
+    }
+
+    /// The parsed subtitle, if this is one. The path is only parsed, never opened.
+    pub fn subtitle(&self, video_stem: Option<&str>) -> Option<ExternalSub> {
+        if self.kind != "subtitle" || !self.valid() {
+            return None;
+        }
+        lang::parse_subtitle_filename(&self.relative_path, video_stem, &self.language_tags)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileItem {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub quality: Option<QualityDef>,
+    #[serde(default)]
+    pub items: Vec<ProfileItem>,
+    #[serde(default)]
+    pub allowed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatItem {
+    pub format: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub score: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityProfile {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub upgrade_allowed: bool,
+    #[serde(default)]
+    pub cutoff: i64,
+    #[serde(default)]
+    pub items: Vec<ProfileItem>,
+    #[serde(default)]
+    pub cutoff_format_score: i64,
+    #[serde(default)]
+    pub format_items: Vec<FormatItem>,
+}
+
+impl QualityProfile {
+    /// Vertical resolution of the cutoff quality (or the best quality in a cutoff group).
+    pub fn cutoff_resolution(&self) -> Option<u32> {
+        fn find(items: &[ProfileItem], cutoff: i64) -> Option<u32> {
+            for item in items {
+                let quality_hit = item.quality.as_ref().is_some_and(|q| q.id == cutoff);
+                let group_hit = item.quality.is_none() && item.id == Some(cutoff);
+                if quality_hit || group_hit {
+                    let res = item
+                        .quality
+                        .iter()
+                        .map(|q| q.resolution)
+                        .chain(item.items.iter().filter_map(|i| i.quality.as_ref()).map(|q| q.resolution))
+                        .max()?;
+                    return u32::try_from(res).ok();
+                }
+                if let Some(r) = find(&item.items, cutoff) {
+                    return Some(r);
+                }
+            }
+            None
+        }
+        find(&self.items, self.cutoff)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SpecField {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Specification {
+    #[serde(default)]
+    pub implementation: String,
+    #[serde(default)]
+    pub negate: bool,
+    #[serde(default)]
+    pub fields: Vec<SpecField>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CustomFormat {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub specifications: Vec<Specification>,
+}
+
+impl CustomFormat {
+    /// *arr language ids this format positively matches (non-negated Language specs).
+    pub fn language_ids(&self) -> Vec<i64> {
+        self.specifications
+            .iter()
+            .filter(|s| s.implementation == "LanguageSpecification" && !s.negate)
+            .filter(|s| {
+                !s.fields.iter().any(|f| f.name == "exceptLanguage" && f.value == serde_json::Value::Bool(true))
+            })
+            .filter_map(|s| s.fields.iter().find(|f| f.name == "value")?.value.as_i64())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Tag {
+    pub id: i64,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaManagement {
+    #[serde(default)]
+    pub import_extra_files: bool,
+    #[serde(default)]
+    pub extra_file_extensions: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueStatus {
+    #[serde(default)]
+    pub total_count: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poster_paths_are_restricted() {
+        let img = |url: &str| vec![Image { cover_type: "poster".into(), url: Some(url.into()) }];
+        assert_eq!(
+            poster_path(&img("/MediaCover/12/poster.jpg?lastWrite=1")).as_deref(),
+            Some("/MediaCover/12/poster.jpg")
+        );
+        for bad in
+            ["https://evil/MediaCover/1/p.jpg", "/MediaCover/../api/v3/system", "/api/v3/x", "/MediaCover/1/p q.jpg"]
+        {
+            assert_eq!(poster_path(&img(bad)), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn media_file_evidence() {
+        let f: MediaFile = serde_json::from_value(serde_json::json!({
+            "id": 3, "relativePath": "Movie (2020)/Movie (2020).mkv", "size": 10,
+            "languages": [{"id": 4, "name": "German"}, {"id": 1, "name": "English"}],
+            "quality": {"quality": {"id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080}},
+            "customFormatScore": 25, "qualityCutoffNotMet": true,
+            "mediaInfo": {"audioLanguages": "ger/eng", "subtitles": ""},
+            "sceneName": "Movie.2020.German.DL.1080p"
+        }))
+        .unwrap();
+        assert!(f.valid());
+        assert_eq!(f.video_stem(), Some("Movie (2020)"));
+        let e = f.evidence();
+        assert_eq!(e.audio_langs().iter().map(|l| l.to_string()).collect::<Vec<_>>(), ["deu", "eng"]);
+        assert_eq!(e.embedded_subs.as_deref(), Some(&[][..]));
+        assert_eq!(e.quality.resolution, 1080);
+        assert!(e.cutoff_not_met);
+        assert_eq!(e.release_langs[0].lang.map(|l| l.to_string()).as_deref(), Some("deu"));
+
+        let no_info: MediaFile = serde_json::from_value(serde_json::json!({ "id": 1 })).unwrap();
+        assert_eq!(no_info.evidence().audio, None);
+    }
+
+    #[test]
+    fn invalid_records() {
+        let long = "x".repeat(MAX_STR + 1);
+        let m: Movie = serde_json::from_value(serde_json::json!({ "id": 1, "title": long })).unwrap();
+        assert!(!m.valid());
+        let m: Movie = serde_json::from_value(serde_json::json!({ "id": 0, "title": "x" })).unwrap();
+        assert!(!m.valid());
+        let langs: Vec<_> = (0..65).map(|i| serde_json::json!({"id": i, "name": "English"})).collect();
+        let f: MediaFile = serde_json::from_value(serde_json::json!({ "id": 1, "languages": langs })).unwrap();
+        assert!(!f.valid());
+    }
+
+    #[test]
+    fn profile_cutoff_and_language_formats() {
+        let p: QualityProfile = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 1001, "cutoffFormatScore": 100,
+            "items": [
+                {"quality": {"id": 4, "name": "HDTV-720p", "resolution": 720}, "items": [], "allowed": true},
+                {"id": 1001, "name": "WEB 1080p", "items": [
+                    {"quality": {"id": 3, "name": "WEBDL-1080p", "resolution": 1080}, "items": [], "allowed": true},
+                    {"quality": {"id": 15, "name": "WEBRip-1080p", "resolution": 1080}, "items": [], "allowed": true}
+                ], "allowed": true}
+            ],
+            "formatItems": [{"format": 9, "name": "German", "score": 100}]
+        }))
+        .unwrap();
+        assert_eq!(p.cutoff_resolution(), Some(1080));
+
+        let cf: CustomFormat = serde_json::from_value(serde_json::json!({
+            "id": 9, "name": "German",
+            "specifications": [
+                {"implementation": "LanguageSpecification", "negate": false, "fields": [{"name": "value", "value": 4}]},
+                {"implementation": "LanguageSpecification", "negate": true, "fields": [{"name": "value", "value": 1}]},
+                {"implementation": "ReleaseTitleSpecification", "negate": false, "fields": [{"name": "value", "value": "x"}]}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(cf.language_ids(), [4]);
+    }
+
+    #[test]
+    fn version_major() {
+        let s = SystemStatus { app_name: None, version: "5.14.0.9383".into() };
+        assert_eq!(s.major(), Some(5));
+    }
+}
