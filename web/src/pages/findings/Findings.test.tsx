@@ -1,0 +1,265 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { item } from "../../test/fixtures";
+import { apiError, mockApi } from "../../test/mockApi";
+import { currentLocation, renderPage } from "../../test/render";
+import { buildEntries } from "./FindingsTable";
+import { FindingsPage } from "./FindingsPage";
+
+const ITEMS = [item(1), item(2), item(3), item(4)];
+const FACETS = {
+  total: 4,
+  status: { violation: 4 },
+  kind: { audio: 4 },
+  instance: { "1": 4 },
+  blocked: 0,
+};
+
+function server(extra = {}) {
+  return mockApi({
+    "GET /items": { status: 200, body: { items: ITEMS, next_cursor: null } },
+    "GET /items/facets": { status: 200, body: FACETS },
+    "GET /instances": { status: 200, body: [] },
+    "GET /languages": { status: 200, body: [] },
+    ...extra,
+  });
+}
+
+const renderFindings = (path = "/findings") =>
+  renderPage(<FindingsPage />, { path, route: "/findings" });
+
+async function grid() {
+  return screen.findByRole("grid", { name: "Findings" });
+}
+
+function rowFor(title: string) {
+  const row = screen.getByRole("link", { name: title }).closest('[role="row"]');
+  if (!(row instanceof HTMLElement)) throw new Error(`no row for ${title}`);
+  return row;
+}
+
+describe("findings table actions", () => {
+  it("ignores the selected rows with one POST to /items/actions", async () => {
+    const api = server({
+      "POST /items/actions": { status: 200, body: { affected: 2 } },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 3 (2020)"));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 2 items" });
+    fireEvent.change(within(dialog).getByLabelText("Reason (optional)"), {
+      target: { value: "  fan dub only " },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    const [call] = api.find("POST", "/items/actions");
+    expect(call?.headers.get("content-type")).toBe("application/json");
+    expect(call?.body).toEqual({ action: "ignore", item_ids: [1, 3], reason: "fan dub only" });
+    expect(await screen.findByText("Ignored 2 items.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("2 selected")).toBeNull());
+  });
+
+  it("selects a range with shift-click and unignores it", async () => {
+    const api = server({
+      "POST /items/actions": { status: 200, body: { affected: 3 } },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 4 (2020)"), { shiftKey: true });
+    expect(screen.getByText("3 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Unignore" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    expect(api.find("POST", "/items/actions")[0]?.body).toEqual({
+      action: "unignore",
+      item_ids: [2, 3, 4],
+    });
+  });
+
+  it("shows the server's error and request id when an action fails", async () => {
+    server({
+      "POST /items/actions": {
+        status: 400,
+        body: apiError("invalid", "until must be in the future.", "req-77"),
+      },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select all loaded items"));
+    expect(screen.getByText("4 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("until must be in the future.");
+    expect(alert.textContent).toContain("req-77");
+  });
+
+  it("moves with the arrow keys, toggles with Space and opens the drawer with Enter", async () => {
+    server({
+      "GET /items/{id}": { status: 404, body: apiError("not_found", "Not found.") },
+    });
+    renderFindings();
+    const g = await grid();
+    const first = rowFor("Movie 1 (2020)");
+    first.focus();
+    fireEvent.keyDown(g, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(rowFor("Movie 2 (2020)")));
+    fireEvent.keyDown(g, { key: " " });
+    expect(rowFor("Movie 2 (2020)").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(g, { key: "Enter" });
+    await waitFor(() => expect(currentLocation()).toBe("/findings?item=2"));
+  });
+});
+
+describe("item drawer", () => {
+  it("renders the evidence and the evaluation trace from ?item=", async () => {
+    server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          item: item(1, {
+            has_poster: true,
+            kinds: ["subtitle"],
+            blocked_reason: "extras_not_imported",
+          }),
+          original_language: { code: "eng", name: "English", raw: "English" },
+          target: { id: 1, name: "German household" },
+          fix: "Turn on Import Extra Files.",
+          warnings: [],
+          tags: ["4k"],
+          hunt: { state: "idle", attempts: 0 },
+          file: {
+            file_id: 1,
+            relative_path: "Movie 1 (2020)/Movie.1.mkv",
+            release_name: "Movie.1.2020.1080p",
+            size: 1_073_741_824,
+            quality: { name: "Bluray-1080p", resolution: 1080, source: "bluray" },
+            cf_score: 25,
+            cutoff_not_met: false,
+            release_langs: [],
+            audio: [
+              { raw: "eng", lang: "eng" },
+              { raw: "und", lang: null },
+            ],
+            embedded_subs: [],
+            external_subs: [
+              { path: "Movie.1.de.forced.srt", lang: "deu", forced: true, sdh: false },
+            ],
+          },
+          trace: {
+            accept: "fail",
+            alternatives: [
+              {
+                result: "fail",
+                clauses: [
+                  {
+                    clause: "audio",
+                    mode: "any_of",
+                    result: "fail",
+                    langs: [{ want: "deu", result: "fail" }],
+                  },
+                ],
+              },
+              {
+                result: "fail",
+                clauses: [
+                  {
+                    clause: "audio",
+                    mode: "any_of",
+                    result: "pass",
+                    langs: [{ want: "$original=eng", result: "pass", via: "track eng" }],
+                  },
+                  {
+                    clause: "subtitles",
+                    mode: "any_of",
+                    result: "fail",
+                    langs: [{ want: "deu", result: "fail" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    expect(await within(dialog).findByText("Alternative 2:")).toBeTruthy();
+    expect(within(dialog).getByText("$original=eng")).toBeTruthy();
+    expect(within(dialog).getByText("(track eng)", { exact: false })).toBeTruthy();
+    expect(within(dialog).getByText("undetermined")).toBeTruthy();
+    expect(within(dialog).getByText("forced")).toBeTruthy();
+    expect(within(dialog).getByText("Turn on Import Extra Files.")).toBeTruthy();
+    const poster = within(dialog).getByRole("img", { name: "Poster for Movie 1 (2020)" });
+    fireEvent.error(poster);
+    expect(within(dialog).getByRole("img", { name: "No poster for Movie 1 (2020)" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+  });
+});
+
+describe("findings filters", () => {
+  it("sends the URL filters to /items and /items/facets", async () => {
+    const api = server();
+    renderFindings("/findings?status=violation&kind=audio,subtitle&audio_lacks=deu&sort=-added");
+    await grid();
+    const [list] = api.find("GET", "/items");
+    expect(Object.fromEntries(list?.url.searchParams ?? [])).toEqual({
+      status: "violation",
+      kind: "audio,subtitle",
+      audio_lacks: "deu",
+      sort: "-added",
+      limit: "100",
+    });
+    const [facets] = api.find("GET", "/items/facets");
+    expect(facets?.url.searchParams.get("sort")).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove filter Kind: Subtitles" })).toBeTruthy();
+  });
+
+  it("writes filter changes back into the URL", async () => {
+    server();
+    renderFindings("/findings?kind=audio");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Kind: Audio" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "-title" } });
+    await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title"));
+    fireEvent.click(screen.getByLabelText("Group by series"));
+    await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title&group=series"));
+  });
+});
+
+describe("group by series", () => {
+  it("adds collapsible series and season headers between episode rows", () => {
+    const ep = (id: number, series: number, season: number) =>
+      item(id, {
+        media: "episode",
+        title: `Show ${series}`,
+        series_arr_id: series,
+        season,
+        episode: id,
+      });
+    const items = [ep(1, 1, 1), ep(2, 1, 1), ep(3, 1, 2), ep(4, 2, 1), item(5)];
+    const types = buildEntries(items, true, new Set()).map((e) => e.type);
+    expect(types).toEqual([
+      "series",
+      "season",
+      "item",
+      "item",
+      "season",
+      "item",
+      "series",
+      "season",
+      "item",
+      "item",
+    ]);
+    const collapsed = buildEntries(items, true, new Set(["s:1:1"])).map((e) => e.type);
+    expect(collapsed).toEqual(["series", "series", "season", "item", "item"]);
+  });
+});

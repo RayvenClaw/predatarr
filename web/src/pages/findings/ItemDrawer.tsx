@@ -1,0 +1,462 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { api, unwrap, type Schemas } from "../../api/client";
+import { keys, languageName, useLanguages, type ItemDetail } from "../../api/queries";
+import { StatusChips } from "../../components/StatusChips";
+import {
+  Alert,
+  Button,
+  Chip,
+  ErrorState,
+  ErrorText,
+  Lang,
+  Skeleton,
+  ui,
+} from "../../components/ui";
+import {
+  BLOCKED_LABEL,
+  formatBytes,
+  formatDateTime,
+  formatRelative,
+  HUNT_STATE_LABEL,
+  itemTitle,
+  label,
+  WARNING_LABEL,
+} from "../../lib/format";
+import { useItemAction } from "./actions";
+import { IgnoreDialog } from "./IgnoreDialog";
+import s from "./Findings.module.css";
+
+type Tri = Schemas["Tri"];
+
+const TRI: Record<Tri, [string, string, "ok" | "danger" | "neutral"]> = {
+  pass: ["✓", "pass", "ok"],
+  fail: ["✕", "fail", "danger"],
+  unknown: ["?", "unknown", "neutral"],
+};
+
+function TriBadge({ value }: { value: Tri | null | undefined }) {
+  if (!value) return <span className={s.none}>—</span>;
+  const [icon, text, tone] = TRI[value];
+  return (
+    <Chip tone={tone} icon={icon}>
+      {text}
+    </Chip>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className={s.section}>
+      <h3 className={s.sectionTitle}>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Poster({ id, has, title }: { id: number; has: boolean; title: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!has || failed) {
+    return (
+      <div className={s.posterPlaceholder} role="img" aria-label={`No poster for ${title}`}>
+        <span aria-hidden="true">▣</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      className={s.poster}
+      // Relative to <base href>; the server proxies the *arr image (404/502 → placeholder).
+      src={`api/v1/items/${id}/poster`}
+      alt={`Poster for ${title}`}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function TrackList({
+  tracks,
+  langs,
+  empty,
+}: {
+  tracks: Schemas["Track"][] | null | undefined;
+  langs: Schemas["LanguageOut"][] | undefined;
+  empty: string;
+}) {
+  if (!tracks) return <p className={ui.muted}>{empty}</p>;
+  if (tracks.length === 0) return <p className={ui.muted}>None.</p>;
+  return (
+    <ul className={s.tracks}>
+      {tracks.map((t, i) => (
+        <li key={`${t.raw}-${i}`}>
+          <code className={s.raw}>{t.raw || "(empty)"}</code>
+          <span aria-hidden="true"> → </span>
+          <span className="visually-hidden"> means </span>
+          {t.lang ? (
+            <>
+              <Lang code={t.lang} /> {languageName(langs, t.lang)}
+            </>
+          ) : (
+            <span className={ui.muted}>undetermined</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Trace({ detail }: { detail: ItemDetail }) {
+  const { trace } = detail;
+  return (
+    <div className={s.trace}>
+      {trace.excluded && (
+        <p>
+          Excluded: <strong>{trace.excluded}</strong>
+        </p>
+      )}
+      {trace.media_info_missing && (
+        <Alert tone="info" icon="i">
+          <span>{WARNING_LABEL.media_info_missing}</span>
+        </Alert>
+      )}
+      <p className={s.traceLine}>
+        Languages overall: <TriBadge value={trace.accept} />
+      </p>
+      {(trace.alternatives ?? []).length > 0 && (
+        <ol className={s.alts}>
+          {(trace.alternatives ?? []).map((alt, i) => (
+            <li key={i} className={s.altTrace}>
+              <span className={s.altName}>
+                Alternative {i + 1}: <TriBadge value={alt.result} />
+              </span>
+              <ul className={s.clauses}>
+                {alt.clauses.map((c, j) => (
+                  <li key={j}>
+                    <span className={s.clauseName}>
+                      {c.clause === "subtitles" ? "Subtitles" : "Audio"}{" "}
+                      <span className={ui.muted}>
+                        ({c.mode === "all_of" ? "all of" : "any of"})
+                      </span>
+                    </span>{" "}
+                    <TriBadge value={c.result} />
+                    <ul className={s.langTrace}>
+                      {c.langs.map((l, k) => (
+                        <li key={k}>
+                          <code>{l.want}</code> <TriBadge value={l.result} />
+                          {l.via && <span className={ui.muted}> ({l.via})</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+      {trace.quality && (
+        <p className={s.traceLine}>
+          Quality: <TriBadge value={trace.quality.result} />{" "}
+          <span className={ui.muted}>
+            {trace.quality.resolution ? `${trace.quality.resolution}p` : "resolution unknown"}
+            {trace.quality.min_resolution ? ` (minimum ${trace.quality.min_resolution}p)` : ""}
+            {trace.quality.use_arr_cutoff &&
+              (trace.quality.cutoff_not_met ? " · cutoff not met" : " · cutoff met")}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Body({ detail }: { detail: ItemDetail }) {
+  const languages = useLanguages();
+  const langs = languages.data;
+  const { item, file, hunt } = detail;
+  const title = itemTitle(item);
+  const action = useItemAction();
+  const [ignoring, setIgnoring] = useState(false);
+  const [note, setNote] = useState("");
+  const ignored = item.status === "ignored";
+
+  return (
+    <div className={s.drawerBody}>
+      <div className={s.drawerHero}>
+        <Poster id={item.id} has={item.has_poster} title={title} />
+        <div className={s.heroText}>
+          <p className={ui.muted}>
+            {item.instance_name} · {item.media === "episode" ? "Episode" : "Movie"}
+          </p>
+          <span className={s.chips}>
+            <StatusChips
+              status={item.status}
+              kinds={item.kinds}
+              blocked={item.blocked_reason}
+              inferred={item.inferred}
+            />
+          </span>
+          <p>
+            Target: <strong>{detail.target?.name ?? "none (excluded)"}</strong>
+          </p>
+          <p>
+            Original language:{" "}
+            <strong>
+              {detail.original_language.code
+                ? `${detail.original_language.name ?? languageName(langs, detail.original_language.code)}`
+                : "undetermined"}
+            </strong>
+            {detail.original_language.code && (
+              <>
+                {" "}
+                <Lang code={detail.original_language.code} />
+              </>
+            )}
+            {detail.original_language.raw && (
+              <span className={ui.muted}> (reported: {detail.original_language.raw})</span>
+            )}
+          </p>
+          <div className={ui.actions}>
+            {ignored ? (
+              <Button
+                size="sm"
+                busy={action.isPending}
+                onClick={() =>
+                  action.mutate(
+                    { action: "unignore", ids: [item.id] },
+                    { onSuccess: () => setNote("Item unignored.") },
+                  )
+                }
+              >
+                Unignore
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setIgnoring(true)}>
+                Ignore…
+              </Button>
+            )}
+          </div>
+          <span className="visually-hidden" role="status">
+            {note}
+          </span>
+          {!ignoring && <ErrorText error={action.error} />}
+        </div>
+      </div>
+
+      {(item.blocked_reason || detail.fix || detail.warnings.length > 0) && (
+        <Section title="Fixability">
+          {item.blocked_reason && (
+            <Alert tone="warn" icon="⛔">
+              <strong>Blocked: {label(BLOCKED_LABEL, item.blocked_reason)}</strong>
+              {detail.fix && <span>{detail.fix}</span>}
+            </Alert>
+          )}
+          {!item.blocked_reason && detail.fix && <p>{detail.fix}</p>}
+          {detail.warnings.map((w) => (
+            <Alert key={w} tone="info" icon="i">
+              <span>{WARNING_LABEL[w] ?? label(BLOCKED_LABEL, w)}</span>
+            </Alert>
+          ))}
+        </Section>
+      )}
+
+      <Section title="Why: evaluation">
+        <Trace detail={detail} />
+      </Section>
+
+      <Section title="File">
+        {file ? (
+          <dl className={s.facts}>
+            <dt>Path</dt>
+            <dd className={s.break}>{file.relative_path}</dd>
+            <dt>Release</dt>
+            <dd className={s.break}>{file.release_name ?? "—"}</dd>
+            <dt>Size</dt>
+            <dd>{formatBytes(file.size)}</dd>
+            <dt>Quality</dt>
+            <dd>
+              {file.quality.name}
+              {file.quality.resolution > 0 && ` · ${file.quality.resolution}p`}
+              {file.quality.source && ` · ${file.quality.source}`}
+            </dd>
+            <dt>CF score</dt>
+            <dd>
+              {file.cf_score}
+              {file.cutoff_not_met && (
+                <>
+                  {" "}
+                  <Chip tone="warn" icon="◇">
+                    cutoff not met
+                  </Chip>
+                </>
+              )}
+            </dd>
+          </dl>
+        ) : (
+          <p className={ui.muted}>No file on disk.</p>
+        )}
+      </Section>
+
+      {file && (
+        <>
+          <Section title="Audio tracks">
+            <TrackList tracks={file.audio} langs={langs} empty="No media info for this file." />
+            {file.release_langs.length > 0 && (
+              <p className={ui.hint}>
+                Release name says:{" "}
+                {file.release_langs
+                  .map((t) => (t.lang ? languageName(langs, t.lang) : t.raw))
+                  .join(", ")}
+                {item.inferred && " (used because the audio tags are undetermined)"}
+              </p>
+            )}
+          </Section>
+          <Section title="Subtitles">
+            <h4 className={s.subhead}>Embedded</h4>
+            <TrackList
+              tracks={file.embedded_subs}
+              langs={langs}
+              empty="No media info for this file."
+            />
+            <h4 className={s.subhead}>External files</h4>
+            {!file.external_subs ? (
+              <p className={ui.muted}>Not fetched yet.</p>
+            ) : file.external_subs.length === 0 ? (
+              <p className={ui.muted}>None.</p>
+            ) : (
+              <ul className={s.tracks}>
+                {file.external_subs.map((x) => (
+                  <li key={x.path}>
+                    <code className={s.break}>{x.path}</code> →{" "}
+                    {x.lang ? (
+                      <>
+                        <Lang code={x.lang} /> {languageName(langs, x.lang)}
+                      </>
+                    ) : (
+                      <span className={ui.muted}>undetermined</span>
+                    )}
+                    {x.forced && (
+                      <>
+                        {" "}
+                        <Chip tone="outline">forced</Chip>
+                      </>
+                    )}
+                    {x.sdh && (
+                      <>
+                        {" "}
+                        <Chip tone="outline">SDH</Chip>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </>
+      )}
+
+      <Section title="Hunt">
+        <dl className={s.facts}>
+          <dt>State</dt>
+          <dd>{label(HUNT_STATE_LABEL, hunt.state)}</dd>
+          <dt>Attempts</dt>
+          <dd>{hunt.attempts}</dd>
+          <dt>Last searched</dt>
+          <dd>{formatRelative(hunt.last_searched_at)}</dd>
+          {hunt.cooldown_until && (
+            <>
+              <dt>Cooldown until</dt>
+              <dd>{formatDateTime(hunt.cooldown_until)}</dd>
+            </>
+          )}
+          {ignored && (
+            <>
+              <dt>Ignored until</dt>
+              <dd>{hunt.ignored_until ? formatDateTime(hunt.ignored_until) : "forever"}</dd>
+              {hunt.ignore_reason && (
+                <>
+                  <dt>Reason</dt>
+                  <dd className={s.break}>{hunt.ignore_reason}</dd>
+                </>
+              )}
+            </>
+          )}
+        </dl>
+      </Section>
+
+      <Section title="Tags">
+        {detail.tags.length ? (
+          <span className={s.chips}>
+            {detail.tags.map((t) => (
+              <Chip key={t} tone="outline">
+                {t}
+              </Chip>
+            ))}
+          </span>
+        ) : (
+          <p className={ui.muted}>No tags.</p>
+        )}
+      </Section>
+
+      <IgnoreDialog
+        key={String(ignoring)}
+        count={1}
+        open={ignoring}
+        onOpenChange={setIgnoring}
+        busy={action.isPending}
+        error={action.error}
+        onConfirm={(options) =>
+          action.mutate(
+            { action: "ignore", ids: [item.id], options },
+            {
+              onSuccess: () => {
+                setIgnoring(false);
+                setNote("Item ignored.");
+              },
+            },
+          )
+        }
+      />
+    </div>
+  );
+}
+
+/** The item detail as a side sheet; open state lives in `?item=<id>`. */
+export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const detail = useQuery({
+    queryKey: keys.item(id ?? 0),
+    queryFn: () => unwrap(api.GET("/api/v1/items/{id}", { params: { path: { id: id ?? 0 } } })),
+    enabled: id !== null,
+  });
+  const title = detail.data ? itemTitle(detail.data.item) : "Item";
+
+  return (
+    <Dialog.Root open={id !== null} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={ui.overlay} />
+        <Dialog.Content className={ui.sheet} aria-describedby={undefined}>
+          <div className={s.drawerHead}>
+            <Dialog.Title className={s.drawerTitle}>{title}</Dialog.Title>
+            <Dialog.Close asChild>
+              <Button variant="ghost" icon aria-label="Close details">
+                ✕
+              </Button>
+            </Dialog.Close>
+          </div>
+          {detail.isPending && (
+            <div className={s.drawerBody} aria-busy="true">
+              <Skeleton height="10rem" />
+              <Skeleton height="6rem" />
+              <Skeleton height="6rem" />
+            </div>
+          )}
+          {detail.isError && (
+            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+          )}
+          {detail.data && <Body detail={detail.data} />}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

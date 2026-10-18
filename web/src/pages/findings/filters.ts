@@ -1,0 +1,168 @@
+/**
+ * Findings filter state lives in the URL search params so views are shareable and
+ * back/forward works. Parsing validates every value and drops what it does not know.
+ */
+import { KINDS, STATUSES } from "../../lib/format";
+
+export const SORTS = ["title", "-title", "added", "-added"] as const;
+export type Sort = (typeof SORTS)[number];
+export const SORT_LABEL: Record<Sort, string> = {
+  title: "Title A→Z",
+  "-title": "Title Z→A",
+  added: "Oldest added",
+  "-added": "Newest added",
+};
+
+export const LANG_FILTERS = ["audio_has", "audio_lacks", "sub_has", "sub_lacks"] as const;
+export type LangFilter = (typeof LANG_FILTERS)[number];
+export const LANG_FILTER_LABEL: Record<LangFilter, string> = {
+  audio_has: "Audio has",
+  audio_lacks: "Audio lacks",
+  sub_has: "Subtitles have",
+  sub_lacks: "Subtitles lack",
+};
+
+export interface Filters {
+  status: string[];
+  kind: string[];
+  instance: number | null;
+  blocked: boolean | null;
+  media: "movie" | "episode" | null;
+  audio_has: string | null;
+  audio_lacks: string | null;
+  sub_has: string | null;
+  sub_lacks: string | null;
+  q: string;
+  sort: Sort;
+  group: boolean;
+}
+
+export const EMPTY_FILTERS: Filters = {
+  status: [],
+  kind: [],
+  instance: null,
+  blocked: null,
+  media: null,
+  audio_has: null,
+  audio_lacks: null,
+  sub_has: null,
+  sub_lacks: null,
+  q: "",
+  sort: "title",
+  group: false,
+};
+
+/** Every key this module owns; others (e.g. `item`) pass through untouched. */
+const KEYS = [
+  "status",
+  "kind",
+  "instance",
+  "blocked",
+  "media",
+  ...LANG_FILTERS,
+  "q",
+  "sort",
+  "group",
+] as const;
+
+const Q_MAX = 200;
+
+function list(raw: string | null, allowed: readonly string[]): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const v = part.trim();
+    if (allowed.includes(v)) seen.add(v);
+  }
+  // Canonical order keeps URLs stable.
+  return allowed.filter((a) => seen.has(a));
+}
+
+const LANG_RE = /^(\$original|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$/;
+
+export function parseFilters(sp: URLSearchParams): Filters {
+  const instance = Number(sp.get("instance"));
+  const blocked = sp.get("blocked");
+  const media = sp.get("media");
+  const sort = sp.get("sort");
+  const lang = (k: LangFilter) => {
+    const v = sp.get(k)?.trim().toLowerCase() ?? "";
+    return LANG_RE.test(v) && v !== "$original" ? v : null;
+  };
+  return {
+    status: list(sp.get("status"), STATUSES),
+    kind: list(sp.get("kind"), KINDS),
+    instance: Number.isSafeInteger(instance) && instance > 0 ? instance : null,
+    blocked: blocked === "true" ? true : blocked === "false" ? false : null,
+    media: media === "movie" || media === "episode" ? media : null,
+    audio_has: lang("audio_has"),
+    audio_lacks: lang("audio_lacks"),
+    sub_has: lang("sub_has"),
+    sub_lacks: lang("sub_lacks"),
+    q: (sp.get("q") ?? "").slice(0, Q_MAX),
+    sort: SORTS.find((s) => s === sort) ?? "title",
+    group: sp.get("group") === "series",
+  };
+}
+
+/** `base` with the filter keys replaced by `f`; defaults are left out of the URL. */
+export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearchParams {
+  const sp = new URLSearchParams(base);
+  for (const k of KEYS) sp.delete(k);
+  if (f.status.length) sp.set("status", f.status.join(","));
+  if (f.kind.length) sp.set("kind", f.kind.join(","));
+  if (f.instance !== null) sp.set("instance", String(f.instance));
+  if (f.blocked !== null) sp.set("blocked", String(f.blocked));
+  if (f.media) sp.set("media", f.media);
+  for (const k of LANG_FILTERS) {
+    const v = f[k];
+    if (v) sp.set(k, v);
+  }
+  if (f.q.trim()) sp.set("q", f.q.slice(0, Q_MAX));
+  if (f.sort !== "title") sp.set("sort", f.sort);
+  if (f.group) sp.set("group", "series");
+  return sp;
+}
+
+export interface ItemQuery {
+  status?: string;
+  kind?: string;
+  instance?: number;
+  blocked?: boolean;
+  media?: string;
+  audio_has?: string;
+  audio_lacks?: string;
+  sub_has?: string;
+  sub_lacks?: string;
+  q?: string;
+  sort?: string;
+}
+
+/** The `/items` and `/items/facets` query for these filters. */
+export function toQuery(f: Filters): ItemQuery {
+  const q: ItemQuery = {};
+  if (f.status.length) q.status = f.status.join(",");
+  if (f.kind.length) q.kind = f.kind.join(",");
+  if (f.instance !== null) q.instance = f.instance;
+  if (f.blocked !== null) q.blocked = f.blocked;
+  if (f.media) q.media = f.media;
+  for (const k of LANG_FILTERS) {
+    const v = f[k];
+    if (v) q[k] = v;
+  }
+  if (f.q.trim()) q.q = f.q.trim();
+  if (f.sort !== "title") q.sort = f.sort;
+  return q;
+}
+
+export function activeFilterCount(f: Filters): number {
+  return (
+    f.status.length +
+    f.kind.length +
+    (f.instance !== null ? 1 : 0) +
+    (f.blocked !== null ? 1 : 0) +
+    (f.media ? 1 : 0) +
+    LANG_FILTERS.filter((k) => f[k]).length +
+    (f.q.trim() ? 1 : 0)
+  );
+}

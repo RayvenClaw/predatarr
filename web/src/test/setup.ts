@@ -24,6 +24,20 @@ if (typeof window !== "undefined") {
       }) as MediaQueryList;
   }
 
+  // TanStack Virtual sizes its viewport from clientWidth/clientHeight, which jsdom
+  // reports as 0; give scroll containers (role=grid) a desktop-sized box.
+  for (const [prop, size] of [
+    ["clientHeight", 800],
+    ["clientWidth", 1024],
+  ] as const) {
+    Object.defineProperty(HTMLElement.prototype, prop, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.getAttribute("role") === "grid" ? size : 0;
+      },
+    });
+  }
+
   Element.prototype.scrollIntoView ??= function scrollIntoView() {};
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.releasePointerCapture ??= () => {};

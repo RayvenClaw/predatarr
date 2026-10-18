@@ -1,0 +1,111 @@
+import { useId, useState, type FormEvent } from "react";
+import { Button, ErrorText, Field, Modal, ui } from "../../components/ui";
+import { dateToUnix, REASON_MAX, tomorrow, type IgnoreOptions } from "./actions";
+import s from "./Findings.module.css";
+
+/** Ask for an optional reason and end date, then call `onConfirm`. */
+export function IgnoreDialog({
+  count,
+  open,
+  onOpenChange,
+  onConfirm,
+  busy,
+  error,
+}: {
+  count: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (options: IgnoreOptions) => void;
+  busy: boolean;
+  error: unknown;
+}) {
+  const id = useId();
+  const [reason, setReason] = useState("");
+  const [forever, setForever] = useState(true);
+  const [date, setDate] = useState(tomorrow());
+  const min = tomorrow();
+  const until = forever ? undefined : dateToUnix(date);
+  const dateError =
+    !forever && (until === null || until === undefined || date < min)
+      ? "Pick a date after today."
+      : undefined;
+  const reasonError = reason.length > REASON_MAX ? `At most ${REASON_MAX} characters.` : undefined;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (dateError || reasonError) return;
+    onConfirm({ reason: reason.trim() || undefined, until: until ?? undefined });
+  }
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Ignore ${count} ${count === 1 ? "item" : "items"}`}
+      description="Ignored items stay visible under the Ignored status but are never hunted."
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="submit" form={`${id}-form`} variant="primary" busy={busy}>
+            Ignore
+          </Button>
+        </>
+      }
+    >
+      <form id={`${id}-form`} className={s.dialogForm} onSubmit={submit} noValidate>
+        <Field
+          label="Reason (optional)"
+          hint={`${reason.length} / ${REASON_MAX} characters`}
+          error={reasonError}
+        >
+          {(p) => (
+            <textarea
+              {...p}
+              className={ui.input}
+              rows={3}
+              maxLength={REASON_MAX}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          )}
+        </Field>
+        <fieldset className={s.untilSet}>
+          <legend className={ui.label}>Ignore for</legend>
+          <label className={ui.check}>
+            <input
+              type="radio"
+              name={`${id}-until`}
+              checked={forever}
+              onChange={() => setForever(true)}
+            />
+            Forever
+          </label>
+          <label className={ui.check}>
+            <input
+              type="radio"
+              name={`${id}-until`}
+              checked={!forever}
+              onChange={() => setForever(false)}
+            />
+            Until a date
+          </label>
+          {!forever && (
+            <Field label="Until" error={dateError}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  type="date"
+                  min={min}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+              )}
+            </Field>
+          )}
+        </fieldset>
+        <ErrorText error={error} />
+      </form>
+    </Modal>
+  );
+}
