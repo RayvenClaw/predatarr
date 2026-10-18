@@ -1,0 +1,10 @@
+//! predatarr: language-aware Radarr/Sonarr hunting. See `docs/SPEC.md`.
+
+pub mod config;
+pub mod secrets;
+pub mod users;
+
+/// Current time as Unix seconds.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
