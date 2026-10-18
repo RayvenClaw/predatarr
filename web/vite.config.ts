@@ -6,5 +6,5 @@ export default defineConfig({
   // Relative asset URLs resolve against <base href>, so one build works under any base path.
   base: "./",
   build: { outDir: "dist", sourcemap: false },
-  test: { environment: "jsdom" },
+  test: { environment: "jsdom", setupFiles: ["src/test/setup.ts"] },
 });

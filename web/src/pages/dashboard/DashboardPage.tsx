@@ -1,0 +1,155 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { api, unwrap } from "../../api/client";
+import {
+  keys,
+  syncAwareInterval,
+  useInstances,
+  type Instance,
+  type InstanceStats,
+} from "../../api/queries";
+import {
+  InstanceAlerts,
+  InstanceButtons,
+  InstanceState,
+  SyncProgress,
+  SyncSummary,
+} from "../../components/InstanceControls";
+import {
+  buttonClass,
+  Card,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Skeleton,
+  ui,
+} from "../../components/ui";
+import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
+import s from "./Dashboard.module.css";
+
+function findingsLink(instanceId: number, extra: Record<string, string>) {
+  const p = new URLSearchParams({ instance: String(instanceId), ...extra });
+  return `/findings?${p.toString()}`;
+}
+
+function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }) {
+  return (
+    <Card className={s.card} aria-labelledby={`inst-${inst.id}`}>
+      <div className={ui.cardHeader}>
+        <div className={s.title}>
+          <h2 id={`inst-${inst.id}`} className={s.name}>
+            <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
+          </h2>
+          <span className={ui.hint}>
+            {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+            {inst.version && ` ${inst.version}`} · {formatCount(inst.items)} items
+          </span>
+        </div>
+        <InstanceState inst={inst} />
+      </div>
+
+      <div className={s.body}>
+        <InstanceAlerts inst={inst} linkToEdit />
+        <SyncProgress inst={inst} />
+
+        {stats ? (
+          <>
+            <div>
+              <h3 className={s.groupTitle}>By status</h3>
+              <ul className={s.counts}>
+                {STATUSES.map((st) => (
+                  <li key={st}>
+                    <Link className={s.count} to={findingsLink(inst.id, { status: st })}>
+                      <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>
+                      <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className={s.groupTitle}>Actionable by kind</h3>
+              <ul className={s.counts}>
+                {KINDS.map((k) => (
+                  <li key={k}>
+                    <Link className={s.count} to={findingsLink(inst.id, { kind: k })}>
+                      <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>
+                      <span className={s.countLabel}>{KIND_LABEL[k]}</span>
+                    </Link>
+                  </li>
+                ))}
+                <li>
+                  <Link className={s.count} to={findingsLink(inst.id, { blocked: "true" })}>
+                    <span className={s.countValue}>{formatCount(stats.blocked)}</span>
+                    <span className={s.countLabel}>Blocked</span>
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          </>
+        ) : (
+          <Skeleton height="5rem" />
+        )}
+
+        <SyncSummary inst={inst} />
+      </div>
+
+      <div className={s.footer}>
+        <InstanceButtons inst={inst} />
+        <Link className={buttonClass("ghost", "sm")} to={`/instances/${inst.id}`}>
+          Details →
+        </Link>
+      </div>
+    </Card>
+  );
+}
+
+export function DashboardPage() {
+  const instances = useInstances({ poll: true });
+  const stats = useQuery({
+    queryKey: keys.stats,
+    queryFn: () => unwrap(api.GET("/api/v1/stats")),
+    refetchInterval: () => syncAwareInterval(instances.data),
+  });
+
+  return (
+    <>
+      <PageHeader title="Dashboard" description="Every connected Radarr and Sonarr at a glance." />
+      {instances.isPending && (
+        <div className={s.grid} aria-busy="true">
+          <Skeleton height="16rem" />
+          <Skeleton height="16rem" />
+        </div>
+      )}
+      {instances.isError && (
+        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
+      {instances.data?.length === 0 && (
+        <Card>
+          <EmptyState
+            title="No instances yet"
+            action={
+              <Link className={buttonClass("primary")} to="/instances?add=1">
+                Add an instance
+              </Link>
+            }
+          >
+            Connect a Radarr or Sonarr to start finding files that miss your targets.
+          </EmptyState>
+        </Card>
+      )}
+      {instances.data && instances.data.length > 0 && (
+        <div className={s.grid}>
+          {instances.data.map((inst) => (
+            <InstanceCard
+              key={inst.id}
+              inst={inst}
+              stats={stats.data?.find((x) => x.instance_id === inst.id)}
+            />
+          ))}
+        </div>
+      )}
+      {stats.isError && <ErrorState title="Could not load the counts" error={stats.error} />}
+    </>
+  );
+}

@@ -1,0 +1,89 @@
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
+import { Route, Routes } from "react-router";
+import { ApiError, onUnauthorized } from "../api/client";
+import { Button, EmptyState, Loading } from "../components/ui";
+import { signedOut, useMe } from "./auth";
+import { Login, Setup, Unreachable } from "./Login";
+import { Shell } from "./Shell";
+
+// Route-level code splitting keeps the initial bundle small (SPEC §7.7).
+const DashboardPage = lazy(() =>
+  import("../pages/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
+);
+
+export function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // A 4xx will not fix itself; retry only outages, once.
+        retry: (count, e) => count < 1 && !(e instanceof ApiError && e.status >= 400),
+        refetchOnWindowFocus: false,
+        staleTime: 5_000,
+      },
+    },
+  });
+}
+
+class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <EmptyState
+          title="This page failed to load"
+          action={<Button onClick={() => window.location.reload()}>Reload</Button>}
+        >
+          predatarr may have been updated. Reload to fetch the new version.
+        </EmptyState>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function NotFound() {
+  return <EmptyState title="Page not found">This address does not exist.</EmptyState>;
+}
+
+function AuthGate() {
+  const qc = useQueryClient();
+  const me = useMe();
+
+  // Any 401 after sign-in means the session expired or was revoked.
+  useEffect(() => onUnauthorized(() => signedOut(qc)), [qc]);
+
+  if (me.isPending) return <Loading />;
+  if (me.isError) {
+    if (me.error instanceof ApiError && me.error.code === "setup_required") return <Setup />;
+    return <Unreachable onRetry={() => void me.refetch()} />;
+  }
+  if (me.data === null) return <Login />;
+
+  return (
+    <Shell me={me.data}>
+      <ChunkBoundary>
+        <Suspense fallback={<Loading />}>
+          <Routes>
+            <Route index element={<DashboardPage />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </ChunkBoundary>
+    </Shell>
+  );
+}
+
+/** Everything below the router; tests mount this inside a MemoryRouter. */
+export function App({ queryClient }: { queryClient: QueryClient }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthGate />
+    </QueryClientProvider>
+  );
+}

@@ -1,0 +1,38 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+}
+
+.box {
+  width: min(26rem, 100%);
+  display: grid;
+  gap: var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--sp-6) var(--sp-5);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 700;
+  font-size: var(--fs-lg);
+}
+
+.logo {
+  color: var(--accent);
+}
+
+.title {
+  font-size: var(--fs-xl);
+}
+
+.form {
+  display: grid;
+  gap: var(--sp-4);
+}

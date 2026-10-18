@@ -1,0 +1,117 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { api, unwrap } from "../api/client";
+import { Button, ErrorText, Field, ui } from "../components/ui";
+import { ME_KEY } from "./auth";
+import s from "./Login.module.css";
+
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <main className={s.page}>
+      <div className={s.box}>
+        <p className={s.brand}>
+          <span className={s.logo} aria-hidden="true">
+            ◆
+          </span>
+          predatarr
+        </p>
+        {children}
+      </div>
+    </main>
+  );
+}
+
+export function Setup() {
+  return (
+    <Frame>
+      <h1 className={s.title}>Create the admin user</h1>
+      <p className={ui.muted}>
+        No user exists yet. Create one on the server, then reload this page:
+      </p>
+      <code className={ui.codeBlock}>docker compose exec predatarr /predatarr user add admin</code>
+      <p className={ui.muted}>
+        Or set <code>PREDATARR_ADMIN_PASSWORD_FILE</code> to a file holding the password and restart
+        predatarr.
+      </p>
+      <Button onClick={() => window.location.reload()}>Reload</Button>
+    </Frame>
+  );
+}
+
+export function Unreachable({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Frame>
+      <h1 className={s.title}>Cannot reach predatarr</h1>
+      <p role="alert" className={ui.muted}>
+        The server could not be reached.
+      </p>
+      <Button onClick={onRetry}>Retry</Button>
+    </Frame>
+  );
+}
+
+export function Login() {
+  const qc = useQueryClient();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const me = await unwrap(api.POST("/api/v1/auth/login", { body: { username, password } }), {
+        authCall: true,
+      });
+      qc.setQueryData(ME_KEY, me);
+    } catch (err) {
+      setError(err);
+      setPassword("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Frame>
+      <h1 className={s.title}>Sign in</h1>
+      <form className={s.form} onSubmit={(e) => void submit(e)} aria-label="Sign in">
+        <Field label="Username">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              name="username"
+              autoComplete="username"
+              required
+              maxLength={64}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="Password">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={256}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          )}
+        </Field>
+        <ErrorText error={error} />
+        <Button type="submit" variant="primary" busy={busy}>
+          Sign in
+        </Button>
+      </form>
+    </Frame>
+  );
+}
