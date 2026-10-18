@@ -1,0 +1,519 @@
+//! M1 API: instances, targets, assignments, items, posters (SPEC §7.5).
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use axum::http::{Method, StatusCode};
+use common::arr::{self, ARR_KEY};
+use common::*;
+use serde_json::{Value, json};
+use wiremock::matchers::path;
+use wiremock::{Mock, ResponseTemplate};
+
+/// Every log line any test in this binary emits, at TRACE level.
+fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
+    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let writer = buf.clone();
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || LogWriter(writer.clone()))
+            .json()
+            .init();
+        buf
+    })
+}
+
+struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for LogWriter {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Ctx {
+    app: TestApp,
+    cookie: String,
+}
+
+impl Ctx {
+    async fn new() -> Self {
+        logs();
+        let app = app_with_user(&[]).await;
+        let cookie = app.login().await;
+        Self { app, cookie }
+    }
+
+    async fn get(&self, path: &str) -> Resp {
+        self.app.send(get(path).cookie(&self.cookie)).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Resp {
+        self.app.send(post(path, body).cookie(&self.cookie)).await
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Value) -> Resp {
+        self.app.send(req(method, path).body(body.to_string()).cookie(&self.cookie)).await
+    }
+
+    async fn create_target(&self, def: Value) -> i64 {
+        let r = self.post("/api/v1/targets", def).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_i64().unwrap()
+    }
+
+    /// Create an instance through the API, assign `target` as default plus tag 2 → exclude, and sync.
+    async fn radarr(&self, url: &str, target: i64) -> i64 {
+        let r = self
+            .post(
+                "/api/v1/instances",
+                json!({ "kind": "radarr", "name": "Radarr", "base_url": url, "api_key": ARR_KEY, "allow_http": true }),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        let id = r.body["id"].as_i64().unwrap();
+        let a = self
+            .send(
+                Method::PUT,
+                &format!("/api/v1/instances/{id}/assignments"),
+                json!({ "default_target_id": target, "overrides": [{ "tag_id": 2, "target_id": null }] }),
+            )
+            .await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.raw);
+        self.sync(id).await;
+        id
+    }
+
+    /// Start a sync and wait until a successful one is recorded after it.
+    async fn sync(&self, id: i64) {
+        let before = self.get(&format!("/api/v1/instances/{id}")).await.body["last_sync"]["at"].as_i64();
+        let r = self.post(&format!("/api/v1/instances/{id}/sync"), json!({})).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+        for _ in 0..200 {
+            let inst = self.get(&format!("/api/v1/instances/{id}")).await.body;
+            let done = inst["run"]["syncing"] == false && inst["last_sync"]["ok"] == true;
+            if done
+                && (before.is_none() || inst["last_sync"]["at"].as_i64() >= before)
+                && inst["items"].as_i64() > Some(0)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("sync of instance {id} never finished");
+    }
+}
+
+fn titles(page: &Value) -> Vec<String> {
+    page["items"]
+        .as_array()
+        .unwrap_or_else(|| {
+            let logs = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+            let errors: Vec<&str> = logs.lines().filter(|l| l.contains("\"ERROR\"")).collect();
+            panic!("not a page: {page}\n{errors:#?}")
+        })
+        .iter()
+        .map(|i| i["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn instance_crud_and_validation() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let base =
+        json!({ "kind": "radarr", "name": "R", "base_url": server.uri(), "api_key": ARR_KEY, "allow_http": true });
+
+    for (patch, code) in [
+        (json!({ "base_url": "https://169.254.169.254" }), "invalid_request"),
+        (json!({ "base_url": "https://user:pw@radarr" }), "invalid_request"),
+        (json!({ "base_url": "http://radarr:7878", "allow_http": false }), "invalid_request"),
+        (json!({ "api_key": "" }), "invalid_request"),
+        (json!({ "api_key": "x".repeat(129) }), "invalid_request"),
+        (json!({ "name": "" }), "invalid_request"),
+        (json!({ "settings": { "max_attempts": 0 } }), "invalid_request"),
+        (json!({ "settings": { "nope": 1 } }), "invalid_request"),
+        (json!({ "kind": "lidarr" }), "invalid_request"),
+    ] {
+        let mut body = base.clone();
+        body.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        let r = c.post("/api/v1/instances", body.clone()).await;
+        assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, code), "{body}: {}", r.raw);
+    }
+
+    let r = c.post("/api/v1/instances", base.clone()).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert_eq!(r.body["api_key_set"], true);
+    assert!(r.body.get("api_key").is_none());
+    assert_eq!(r.body["settings"]["batch_missing"], 5);
+    let id = r.body["id"].as_i64().unwrap();
+
+    let dup = c.post("/api/v1/instances", base.clone()).await;
+    assert_eq!((dup.status, dup.code()), (StatusCode::CONFLICT, "name_taken"));
+
+    // The URL can't change without re-entering the key.
+    let moved =
+        c.send(Method::PATCH, &format!("/api/v1/instances/{id}"), json!({ "base_url": "http://elsewhere:7878" })).await;
+    assert_eq!((moved.status, moved.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
+    let moved = c
+        .send(Method::PATCH, &format!("/api/v1/instances/{id}"), json!({ "base_url": server.uri(), "name": "Renamed" }))
+        .await;
+    assert_eq!(moved.status, StatusCode::OK, "same URL needs no key: {}", moved.raw);
+    assert_eq!(moved.body["name"], "Renamed");
+
+    let s =
+        c.send(Method::PATCH, &format!("/api/v1/instances/{id}"), json!({ "settings": { "batch_missing": 9 } })).await;
+    assert_eq!(s.body["settings"]["batch_missing"], 9);
+    assert_eq!(s.body["settings"]["batch_upgrade"], 5);
+
+    let list = c.get("/api/v1/instances").await;
+    assert_eq!(list.body.as_array().unwrap().len(), 1);
+    assert!(!list.raw.contains(ARR_KEY));
+
+    let del = c.send(Method::DELETE, &format!("/api/v1/instances/{id}"), json!({})).await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    assert_eq!(c.get(&format!("/api/v1/instances/{id}")).await.status, StatusCode::NOT_FOUND);
+    assert!(c.app.audit_actions().await.contains(&"instance_deleted".to_owned()));
+}
+
+#[tokio::test]
+async fn connection_tests() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let ok = c
+        .post(
+            "/api/v1/instances/test",
+            json!({ "kind": "radarr", "base_url": server.uri(), "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    assert_eq!(ok.body, json!({ "ok": true, "version": "5.14.0.9383", "code": null, "message": null }));
+    // Pointing a Radarr entry at Sonarr is caught.
+    let wrong = c
+        .post(
+            "/api/v1/instances/test",
+            json!({ "kind": "sonarr", "base_url": server.uri(), "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    assert_eq!(wrong.body["ok"], false);
+    assert_eq!(wrong.body["code"], "unsupported_version");
+    let down = c
+        .post(
+            "/api/v1/instances/test",
+            json!({ "kind": "radarr", "base_url": "http://127.0.0.1:1", "api_key": "k", "allow_http": true }),
+        )
+        .await;
+    assert_eq!((down.body["ok"].clone(), down.body["code"].clone()), (json!(false), json!("instance_unreachable")));
+    let no_key = c
+        .post("/api/v1/instances/test", json!({ "kind": "radarr", "base_url": server.uri(), "allow_http": true }))
+        .await;
+    assert_eq!(no_key.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn findings_browsing_end_to_end() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+
+    // Status + kind filters.
+    let v = c.get("/api/v1/items?status=violation&sort=title").await;
+    assert_eq!(titles(&v.body), ["Eng Only", "External Forced", "French", "French Frozen"]);
+    let audio = c.get("/api/v1/items?status=violation&kind=audio").await;
+    assert_eq!(titles(&audio.body), ["French", "French Frozen"]);
+    let blocked = c.get("/api/v1/items?blocked=true").await;
+    assert_eq!(titles(&blocked.body), ["French Frozen"]);
+    assert_eq!(blocked.body["items"][0]["blocked_reason"], "upgrades_disabled");
+
+    // Language and text filters.
+    assert_eq!(titles(&c.get("/api/v1/items?audio_has=ger").await.body), ["Dual"]);
+    assert_eq!(
+        titles(&c.get("/api/v1/items?audio_has=fr&media=movie").await.body),
+        ["French", "French Frozen", "Unmonitored"]
+    );
+    assert_eq!(titles(&c.get("/api/v1/items?q=frozen").await.body), ["French Frozen"]);
+    assert_eq!(titles(&c.get("/api/v1/items?q=%25").await.body), Vec::<String>::new(), "% is literal");
+    let sub = c.get("/api/v1/items?sub_has=deu").await;
+    assert_eq!(titles(&sub.body), ["Anime", "Dual", "External Forced", "External Full"]);
+    let row = &sub.body["items"][2];
+    assert_eq!((row["subs_embedded"].clone(), row["subs_external"].clone()), (json!([]), json!(["deu"])));
+
+    // Bad filters are rejected.
+    for bad in [
+        "status=nope",
+        "kind=nope",
+        "audio_has=klingon",
+        "limit=0",
+        "limit=501",
+        "sort=x",
+        "cursor=zz",
+        "media=x",
+        "bogus=1",
+    ] {
+        assert_eq!(c.get(&format!("/api/v1/items?{bad}")).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let long_q = format!("/api/v1/items?q={}", "a".repeat(201));
+    assert_eq!(c.get(&long_q).await.status, StatusCode::BAD_REQUEST);
+
+    // Keyset pagination walks every item exactly once, in both directions.
+    for sort in ["title", "-title", "added", "-added"] {
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let url = match &cursor {
+                Some(cur) => format!("/api/v1/items?limit=3&sort={sort}&cursor={cur}"),
+                None => format!("/api/v1/items?limit=3&sort={sort}"),
+            };
+            let page = c.get(&url).await.body;
+            seen.extend(titles(&page));
+            match page["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        let mut uniq = seen.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!((seen.len(), uniq.len()), (13, 13), "{sort}: {seen:?}");
+    }
+
+    // Facets.
+    let f = c.get("/api/v1/items/facets").await.body;
+    assert_eq!(f["total"], 13);
+    assert_eq!(f["status"], json!({ "excluded": 3, "missing": 1, "ok": 4, "unknown": 1, "violation": 4 }));
+    assert_eq!(f["kind"], json!({ "audio": 2, "missing": 1, "quality": 0, "subtitle": 2 }));
+    assert_eq!(f["blocked"], 1);
+    assert_eq!(f["instance"][id.to_string()], 13);
+    let narrowed = c.get("/api/v1/items/facets?status=violation").await.body;
+    assert_eq!(narrowed["total"], 4);
+    assert_eq!(narrowed["status"]["ok"], 4, "the status facet ignores the status filter");
+
+    // Detail with a recomputed trace.
+    let item = c.get("/api/v1/items?q=Anime").await.body["items"][0]["id"].as_i64().unwrap();
+    let d = c.get(&format!("/api/v1/items/{item}")).await.body;
+    assert_eq!(d["original_language"], json!({ "code": "jpn", "name": "Japanese", "raw": "Japanese" }));
+    assert_eq!(d["target"]["name"], "German household");
+    assert_eq!(d["trace"]["accept"], "pass");
+    assert_eq!(d["trace"]["alternatives"][1]["clauses"][1]["langs"][0]["via"], "embedded ger");
+    let frozen = c.get("/api/v1/items?blocked=true").await.body["items"][0]["id"].as_i64().unwrap();
+    let fd = c.get(&format!("/api/v1/items/{frozen}")).await.body;
+    assert!(fd["fix"].as_str().unwrap().contains("Upgrades Allowed"));
+    assert_eq!(c.get("/api/v1/items/999999").await.status, StatusCode::NOT_FOUND);
+
+    // Ignore / unignore.
+    let ign = c
+        .post(
+            "/api/v1/items/actions",
+            json!({ "action": "ignore", "item_ids": [item, frozen, 999999], "reason": "dub is fine" }),
+        )
+        .await;
+    assert_eq!(ign.body["affected"], 2, "{}", ign.raw);
+    assert_eq!(titles(&c.get("/api/v1/items?status=ignored").await.body), ["Anime", "French Frozen"]);
+    let past = c.post("/api/v1/items/actions", json!({ "action": "ignore", "item_ids": [item], "until": 1 })).await;
+    assert_eq!(past.status, StatusCode::BAD_REQUEST);
+    let many: Vec<i64> = (1..=1001).collect();
+    assert_eq!(
+        c.post("/api/v1/items/actions", json!({ "action": "ignore", "item_ids": many })).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let un = c.post("/api/v1/items/actions", json!({ "action": "unignore", "item_ids": [item, frozen] })).await;
+    assert_eq!(un.body["affected"], 2);
+    assert!(titles(&c.get("/api/v1/items?status=ignored").await.body).is_empty());
+    assert_eq!(
+        c.post("/api/v1/items/actions", json!({ "action": "hunt", "item_ids": [item] })).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Dashboard stats.
+    let stats = c.get("/api/v1/stats").await.body;
+    assert_eq!(stats[0]["total"], 13);
+    assert_eq!(stats[0]["blocked"], 1);
+
+    // Preflight and tags.
+    let pf = c.get(&format!("/api/v1/instances/{id}/preflight")).await.body;
+    assert_eq!(pf["loaded"], true);
+    let rows = pf["rows"].as_array().unwrap();
+    let frozen_row = rows.iter().find(|r| r["profile_name"] == "Frozen" && r["language"] == "deu").unwrap();
+    assert_eq!(frozen_row["reason"], "upgrades_disabled");
+    let hd = rows.iter().find(|r| r["profile_name"] == "HD-1080p" && r["language"] == "deu").unwrap();
+    assert_eq!((hd["ok"].clone(), hd["language_formats"].clone()), (json!(true), json!(["German DL"])));
+    let tags = c.get(&format!("/api/v1/instances/{id}/tags")).await.body;
+    assert_eq!(tags, json!([{ "id": 1, "label": "kids" }, { "id": 2, "label": "skip-predatarr" }]));
+}
+
+#[tokio::test]
+async fn target_changes_reevaluate_and_preview_writes_nothing() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+
+    // A French target makes the French movies ok.
+    let french = json!({ "name": "French", "accept": [{ "audio": { "any_of": ["fra"] } }] });
+    let preview = c.post("/api/v1/targets/preview", json!({ "definition": french, "instance_id": id })).await.body;
+    assert_eq!(preview["total"], 13);
+    let ok = preview["statuses"].as_array().unwrap().iter().find(|s| s["key"] == "ok").unwrap()["count"].clone();
+    assert_eq!(ok, 2, "{preview}");
+    assert_eq!(preview["samples"][0]["status"], "violation", "violations come first");
+    assert_eq!(c.get("/api/v1/items/facets").await.body["status"]["violation"], 4, "preview wrote nothing");
+
+    // Editing the assigned target re-evaluates at once.
+    let mut edited = french.clone();
+    edited["name"] = json!("German household");
+    let put = c.send(Method::PUT, &format!("/api/v1/targets/{target}"), edited).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    assert_eq!(put.body["used_by"], json!([id]));
+    assert_eq!(titles(&c.get("/api/v1/items?status=ok").await.body), ["French", "French Frozen"]);
+
+    // In use → can't delete; unassign first.
+    let del = c.send(Method::DELETE, &format!("/api/v1/targets/{target}"), json!({})).await;
+    assert_eq!((del.status, del.code()), (StatusCode::CONFLICT, "target_in_use"));
+    let a = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{id}/assignments"),
+            json!({ "default_target_id": null, "overrides": [] }),
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::OK);
+    assert_eq!(c.get("/api/v1/items/facets").await.body["status"], json!({ "excluded": 13 }));
+    assert_eq!(
+        c.send(Method::DELETE, &format!("/api/v1/targets/{target}"), json!({})).await.status,
+        StatusCode::NO_CONTENT
+    );
+
+    // Validation.
+    for bad in [
+        json!({ "name": "x", "accept": [] }),
+        json!({ "name": "x", "accept": [{ "audio": { "any_of": ["xx"] } }] }),
+        json!({ "name": "x", "accept": [{ "audio": { "any_of": ["de"] } }], "extra": true }),
+    ] {
+        assert_eq!(c.post("/api/v1/targets", bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let bad_assign = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{id}/assignments"),
+            json!({ "default_target_id": 424242, "overrides": [] }),
+        )
+        .await;
+    assert_eq!(bad_assign.status, StatusCode::BAD_REQUEST);
+    let dup_tags = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{id}/assignments"),
+            json!({ "default_target_id": null, "overrides": [{ "tag_id": 1, "target_id": null }, { "tag_id": 1, "target_id": null }] }),
+        )
+        .await;
+    assert_eq!(dup_tags.status, StatusCode::BAD_REQUEST);
+
+    let langs = c.get("/api/v1/languages").await.body;
+    assert!(langs.as_array().unwrap().iter().any(|l| l == &json!({ "code": "deu", "name": "German" })));
+}
+
+#[tokio::test]
+async fn posters_are_proxied_and_checked() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    Mock::given(path("/MediaCover/1/poster.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3], "image/jpeg"))
+        .mount(&server)
+        .await;
+    let target = c.create_target(arr::spec_target()).await;
+    c.radarr(&server.uri(), target).await;
+    let item = c.get("/api/v1/items?q=Eng%20Only").await.body["items"][0].clone();
+    assert_eq!(item["has_poster"], true);
+    let r = c.get(&format!("/api/v1/items/{}/poster", item["id"])).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers["content-type"], "image/jpeg");
+    assert_eq!(r.headers["cache-control"], "private, max-age=86400");
+    // An item without a poster.
+    let dual = c.get("/api/v1/items?q=Dual").await.body["items"][0]["id"].as_i64().unwrap();
+    assert_eq!(c.get(&format!("/api/v1/items/{dual}/poster")).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn html_masquerading_as_a_poster_is_refused() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    Mock::given(path("/MediaCover/1/poster.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<script>alert(1)</script>", "image/jpeg"))
+        .mount(&server)
+        .await;
+    let target = c.create_target(arr::spec_target()).await;
+    c.radarr(&server.uri(), target).await;
+    let item = c.get("/api/v1/items?q=Eng%20Only").await.body["items"][0]["id"].as_i64().unwrap();
+    let r = c.get(&format!("/api/v1/items/{item}/poster")).await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(r.headers["content-type"], "application/json");
+}
+
+#[tokio::test]
+async fn pause_resume_and_auth_failure() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    let p = c.post(&format!("/api/v1/instances/{id}/pause"), json!({})).await;
+    assert_eq!(p.body["paused_reason"], "user");
+    let s = c.post(&format!("/api/v1/instances/{id}/sync"), json!({})).await;
+    assert_eq!((s.status, s.code()), (StatusCode::CONFLICT, "instance_paused"));
+    let r = c.post(&format!("/api/v1/instances/{id}/resume"), json!({})).await;
+    assert_eq!(r.body["paused_reason"], Value::Null);
+    c.sync(id).await;
+
+    // A rotated key upstream pauses the instance; entering the new key resumes it.
+    server.reset().await;
+    Mock::given(wiremock::matchers::any()).respond_with(ResponseTemplate::new(401)).mount(&server).await;
+    c.post(&format!("/api/v1/instances/{id}/sync"), json!({})).await;
+    let mut paused = Value::Null;
+    for _ in 0..200 {
+        paused = c.get(&format!("/api/v1/instances/{id}")).await.body;
+        if paused["paused_reason"] == "auth_failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(paused["paused_reason"], "auth_failed");
+    assert_eq!(paused["last_sync"]["error"], "instance_auth_failed");
+    // Upstream stops rejecting the key, so the resync after the fix can't re-pause it.
+    server.reset().await;
+    let fixed = c.send(Method::PATCH, &format!("/api/v1/instances/{id}"), json!({ "api_key": "a-new-key" })).await;
+    assert_eq!(fixed.body["paused_reason"], Value::Null);
+}
+
+#[tokio::test]
+async fn the_arr_api_key_never_leaks() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    let mut bodies = String::new();
+    for p in [
+        "/api/v1/instances".to_owned(),
+        format!("/api/v1/instances/{id}"),
+        format!("/api/v1/instances/{id}/preflight"),
+        "/api/v1/items".to_owned(),
+        "/api/v1/items/facets".to_owned(),
+        "/api/v1/stats".to_owned(),
+    ] {
+        bodies.push_str(&c.get(&p).await.raw);
+    }
+    bodies.push_str(&c.post(&format!("/api/v1/instances/{id}/test"), json!({})).await.raw);
+    assert!(!bodies.contains(ARR_KEY), "API key in a response");
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT api_key_enc FROM instance").fetch_one(&c.app.state.db).await.unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains(ARR_KEY), "API key stored in clear");
+    let logs = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+    assert!(logs.contains("sync finished"), "log capture works");
+    assert!(!logs.contains(ARR_KEY), "API key in the logs");
+}

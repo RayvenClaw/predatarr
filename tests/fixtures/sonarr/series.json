@@ -1,0 +1,7 @@
+[
+  { "id": 1, "title": "The Show", "sortTitle": "show", "year": 2019, "monitored": true, "qualityProfileId": 1, "tags": [],
+    "originalLanguage": { "id": 1, "name": "English" }, "added": "2023-05-01T00:00:00Z",
+    "images": [ { "coverType": "poster", "url": "/MediaCover/1/poster.jpg" } ] },
+  { "id": 2, "title": "Other Show", "sortTitle": "other show", "monitored": true, "qualityProfileId": 1, "tags": [],
+    "originalLanguage": { "id": 4, "name": "German" }, "images": [] }
+]

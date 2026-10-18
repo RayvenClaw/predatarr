@@ -288,19 +288,18 @@ pub struct FileEvidence {
     pub release_name: Option<String>,
     pub size: i64,
     /// `None`: the *arr has no mediaInfo for the file.
-    #[schema(value_type = Option<Vec<Object>>)]
     pub audio: Option<Vec<Track>>,
-    #[schema(value_type = Option<Vec<Object>>)]
     pub embedded_subs: Option<Vec<Track>>,
     /// `None`: not fetched (or the fetch failed).
-    #[schema(value_type = Option<Vec<Object>>)]
     pub external_subs: Option<Vec<ExternalSub>>,
     /// Languages the *arr parsed from the release name.
-    #[schema(value_type = Vec<Object>)]
     pub release_langs: Vec<Track>,
     pub quality: QualityInfo,
     pub cf_score: i64,
     pub cutoff_not_met: bool,
+    /// When `external_subs` was fetched (Unix seconds); reused for 24 h.
+    #[serde(default)]
+    pub external_fetched_at: Option<i64>,
 }
 
 impl FileEvidence {
@@ -451,7 +450,7 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn excluded(reason: &str) -> Self {
+    pub fn excluded(reason: &str) -> Self {
         Finding {
             status: Status::Excluded,
             kinds: 0,

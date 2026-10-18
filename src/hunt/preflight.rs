@@ -1,0 +1,338 @@
+//! Fixability preflight (SPEC §6.2): would the *arr grab *and import* a
+//! release that fixes the finding? If not, the finding is `blocked` and no
+//! indexer hits are spent on it.
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use super::sync::Meta;
+use crate::arr::models::QualityProfile;
+use crate::lang::Lang;
+use crate::rules::{FileEvidence, Finding, Status, TargetDef, kinds};
+
+pub const UPGRADES_DISABLED: &str = "upgrades_disabled";
+pub const PROFILE_IGNORES_LANGUAGE: &str = "profile_ignores_language";
+pub const CUTOFF_BELOW_TARGET: &str = "cutoff_below_target";
+pub const EXTRAS_NOT_IMPORTED: &str = "extras_not_imported";
+
+/// What to change in the *arr so a blocked finding becomes fixable.
+pub fn fix_text(reason: &str) -> &'static str {
+    match reason {
+        UPGRADES_DISABLED => "Enable \"Upgrades Allowed\" in the item's quality profile.",
+        PROFILE_IGNORES_LANGUAGE => {
+            "Add a custom format with a Language condition for the wanted language, give it a positive score in \
+             the item's quality profile, and raise \"Upgrade Until Custom Format Score\" above the file's score."
+        }
+        CUTOFF_BELOW_TARGET => "Raise the quality profile's cutoff to at least the target's minimum resolution.",
+        EXTRAS_NOT_IMPORTED => {
+            "Turn on \"Import Extra Files\" in Media Management and list your subtitle extensions (e.g. srt)."
+        }
+        _ => "See the instance's preflight matrix.",
+    }
+}
+
+pub struct Preflight {
+    loaded: bool,
+    profiles: HashMap<i64, QualityProfile>,
+    /// Custom format id → *arr language ids it positively matches.
+    format_langs: HashMap<i64, Vec<i64>>,
+    format_names: HashMap<i64, String>,
+    /// predatarr language → *arr language ids with that meaning.
+    lang_ids: HashMap<Lang, Vec<i64>>,
+    extras_ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreflightRow {
+    pub profile_id: i64,
+    pub profile_name: String,
+    /// Items on this profile.
+    pub items: i64,
+    pub language: String,
+    pub language_name: String,
+    pub upgrade_allowed: bool,
+    /// Custom formats in the profile that score this language above 0.
+    pub language_formats: Vec<String>,
+    pub cutoff_format_score: i64,
+    pub ok: bool,
+    pub reason: Option<String>,
+    /// What to change in the *arr to fix this row.
+    pub fix: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreflightReport {
+    /// False until the first successful sync.
+    pub loaded: bool,
+    pub rows: Vec<PreflightRow>,
+    /// Instance-level warnings, e.g. `extras_not_imported`.
+    pub warnings: Vec<String>,
+}
+
+impl Preflight {
+    pub fn new(meta: &Meta) -> Self {
+        let mut lang_ids: HashMap<Lang, Vec<i64>> = HashMap::new();
+        for l in &meta.languages {
+            if let Some(lang) = Lang::parse(&l.name) {
+                lang_ids.entry(lang).or_default().push(l.id);
+            }
+        }
+        let extras_ok = meta.media.as_ref().is_some_and(|m| {
+            m.import_extra_files
+                && m.extra_file_extensions
+                    .split(',')
+                    .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+                    .any(|e| crate::lang::SUBTITLE_EXTENSIONS.contains(&e.as_str()))
+        });
+        Self {
+            loaded: meta.media.is_some(),
+            profiles: meta.profiles.iter().map(|p| (p.id, p.clone())).collect(),
+            format_langs: meta.custom_formats.iter().map(|c| (c.id, c.language_ids())).collect(),
+            format_names: meta.custom_formats.iter().map(|c| (c.id, c.name.clone())).collect(),
+            lang_ids,
+            extras_ok,
+        }
+    }
+
+    /// Custom formats in `p` with score > 0 that match `lang`.
+    fn language_formats(&self, p: &QualityProfile, lang: Lang) -> Vec<String> {
+        let Some(ids) = self.lang_ids.get(&lang) else { return vec![] };
+        p.format_items
+            .iter()
+            .filter(|fi| fi.score > 0)
+            .filter(|fi| self.format_langs.get(&fi.format).is_some_and(|ls| ls.iter().any(|l| ids.contains(l))))
+            .map(|fi| self.format_names.get(&fi.format).cloned().unwrap_or_else(|| fi.name.clone()))
+            .collect()
+    }
+
+    /// Would a release in `lang` be taken as an upgrade over `file`?
+    fn language_fixable(&self, p: &QualityProfile, lang: Lang, file: Option<&FileEvidence>) -> bool {
+        // The *arr stops upgrading on custom formats once the file reaches
+        // cutoffFormatScore (unless the quality cutoff isn't met either).
+        let below_cutoff = file.is_none_or(|f| f.cf_score < p.cutoff_format_score || f.cutoff_not_met);
+        below_cutoff && !self.language_formats(p, lang).is_empty()
+    }
+
+    /// The blocked reason for a violation, or `None` if a search can help.
+    pub fn blocked(
+        &self,
+        finding: &Finding,
+        profile_id: Option<i64>,
+        target: &TargetDef,
+        original: Option<Lang>,
+        file: Option<&FileEvidence>,
+    ) -> Option<&'static str> {
+        if !self.loaded || finding.status != Status::Violation {
+            return None;
+        }
+        let p = self.profiles.get(&profile_id?)?;
+        if !p.upgrade_allowed {
+            return Some(UPGRADES_DISABLED);
+        }
+        let mut first_reason = None;
+        let mut fixable = false;
+        if finding.kinds & kinds::QUALITY != 0 {
+            let res = file.map_or(0, |f| f.quality.resolution);
+            let min_unreachable = target
+                .quality
+                .min_resolution
+                .is_some_and(|min| res < min && p.cutoff_resolution().is_some_and(|cutoff| cutoff < min));
+            let cutoff_part = file.is_some_and(|f| f.cutoff_not_met);
+            if min_unreachable && !cutoff_part {
+                first_reason.get_or_insert(CUTOFF_BELOW_TARGET);
+            } else {
+                fixable = true;
+            }
+        }
+        if finding.kinds & kinds::AUDIO != 0 {
+            if target.audio_langs(original).into_iter().any(|l| self.language_fixable(p, l, file)) {
+                fixable = true;
+            } else {
+                first_reason = Some(PROFILE_IGNORES_LANGUAGE);
+            }
+        }
+        if finding.kinds & kinds::SUBTITLE != 0 {
+            // Reported by default; a search re-downloads the whole file.
+            fixable = true;
+        }
+        if fixable { None } else { first_reason }
+    }
+
+    pub fn warnings(&self, target: &TargetDef, finding_kinds: u8) -> Vec<&'static str> {
+        if self.loaded && !self.extras_ok && finding_kinds & kinds::SUBTITLE != 0 && target.wants_external_subs() {
+            vec![EXTRAS_NOT_IMPORTED]
+        } else {
+            vec![]
+        }
+    }
+
+    /// The profile × language matrix shown on the Instances page.
+    pub fn report(&self, langs: &[Lang], profile_items: &HashMap<i64, i64>, wants_external: bool) -> PreflightReport {
+        let mut rows = Vec::new();
+        let mut profiles: Vec<&QualityProfile> =
+            self.profiles.values().filter(|p| profile_items.get(&p.id).copied().unwrap_or(0) > 0).collect();
+        profiles.sort_by(|a, b| a.name.cmp(&b.name));
+        for p in profiles {
+            for &lang in langs {
+                let formats = self.language_formats(p, lang);
+                let (ok, reason, fix) = if !p.upgrade_allowed {
+                    (
+                        false,
+                        Some(UPGRADES_DISABLED),
+                        Some(format!("Enable \"Upgrades Allowed\" in the {} profile.", p.name)),
+                    )
+                } else if formats.is_empty() {
+                    (
+                        false,
+                        Some(PROFILE_IGNORES_LANGUAGE),
+                        Some(format!(
+                            "Add a custom format with a Language condition for {}, score it above 0 in the {} profile, \
+                             and set \"Upgrade Until Custom Format Score\" above that score.",
+                            lang.name(),
+                            p.name
+                        )),
+                    )
+                } else if p.cutoff_format_score <= 0 {
+                    (
+                        false,
+                        Some(PROFILE_IGNORES_LANGUAGE),
+                        Some(format!(
+                            "Raise \"Upgrade Until Custom Format Score\" in the {} profile above 0 so {} releases \
+                             count as upgrades.",
+                            p.name,
+                            lang.name()
+                        )),
+                    )
+                } else {
+                    (true, None, None)
+                };
+                rows.push(PreflightRow {
+                    profile_id: p.id,
+                    profile_name: p.name.clone(),
+                    items: profile_items.get(&p.id).copied().unwrap_or(0),
+                    language: lang.to_string(),
+                    language_name: lang.name().to_owned(),
+                    upgrade_allowed: p.upgrade_allowed,
+                    language_formats: formats,
+                    cutoff_format_score: p.cutoff_format_score,
+                    ok,
+                    reason: reason.map(str::to_owned),
+                    fix,
+                });
+            }
+        }
+        let mut warnings = Vec::new();
+        if self.loaded && wants_external && !self.extras_ok {
+            warnings.push(EXTRAS_NOT_IMPORTED.to_owned());
+        }
+        PreflightReport { loaded: self.loaded, rows, warnings }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arr::models::{CustomFormat, LanguageRef, MediaManagement};
+    use crate::lang::parse_track_list;
+    use crate::rules::{Facts, Policy, QualityInfo, evaluate};
+
+    fn meta(upgrade: bool, score: i64, cutoff_score: i64, import_extras: bool) -> Meta {
+        let profile: QualityProfile = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "HD-1080p", "upgradeAllowed": upgrade, "cutoff": 7, "cutoffFormatScore": cutoff_score,
+            "items": [{"quality": {"id": 7, "name": "Bluray-1080p", "resolution": 1080}, "items": [], "allowed": true}],
+            "formatItems": [{"format": 9, "name": "German", "score": score}]
+        }))
+        .unwrap();
+        let cf: CustomFormat = serde_json::from_value(serde_json::json!({
+            "id": 9, "name": "German DL",
+            "specifications": [{"implementation": "LanguageSpecification", "negate": false, "fields": [{"name": "value", "value": 4}]}]
+        }))
+        .unwrap();
+        Meta {
+            languages: vec![
+                LanguageRef { id: 4, name: "German".into() },
+                LanguageRef { id: 1, name: "English".into() },
+            ],
+            profiles: vec![profile],
+            custom_formats: vec![cf],
+            tags: vec![],
+            media: Some(MediaManagement { import_extra_files: import_extras, extra_file_extensions: "srt,nfo".into() }),
+        }
+    }
+
+    fn target(min_res: Option<u32>) -> TargetDef {
+        serde_json::from_value(serde_json::json!({
+            "name": "t", "accept": [{ "audio": { "any_of": ["deu"] } }],
+            "quality": { "use_arr_cutoff": true, "min_resolution": min_res }
+        }))
+        .unwrap()
+    }
+
+    fn violation(t: &TargetDef, audio: &str, cutoff_not_met: bool, res: u32) -> (Finding, FileEvidence) {
+        let f = FileEvidence {
+            audio: Some(parse_track_list(audio)),
+            embedded_subs: Some(vec![]),
+            external_subs: Some(vec![]),
+            quality: QualityInfo { name: "x".into(), resolution: res, source: "x".into() },
+            cutoff_not_met,
+            ..FileEvidence::default()
+        };
+        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f) };
+        (evaluate(Some(t), &facts, Policy { monitored_only: true, skip_unreleased: true }), f)
+    }
+
+    #[test]
+    fn language_violation_needs_a_scoring_language_format() {
+        let t = target(None);
+        let (finding, file) = violation(&t, "eng", false, 1080);
+        assert_eq!(finding.status, Status::Violation);
+        let ok = Preflight::new(&meta(true, 100, 200, true));
+        assert_eq!(ok.blocked(&finding, Some(1), &t, None, Some(&file)), None);
+        let zero = Preflight::new(&meta(true, 0, 200, true));
+        assert_eq!(zero.blocked(&finding, Some(1), &t, None, Some(&file)), Some(PROFILE_IGNORES_LANGUAGE));
+        let reached = Preflight::new(&meta(true, 100, 0, true));
+        assert_eq!(reached.blocked(&finding, Some(1), &t, None, Some(&file)), Some(PROFILE_IGNORES_LANGUAGE));
+        let frozen = Preflight::new(&meta(false, 100, 200, true));
+        assert_eq!(frozen.blocked(&finding, Some(1), &t, None, Some(&file)), Some(UPGRADES_DISABLED));
+        // Unknown profile or no metadata yet: never blocked.
+        assert_eq!(ok.blocked(&finding, Some(99), &t, None, Some(&file)), None);
+        let empty = Meta { languages: vec![], profiles: vec![], custom_formats: vec![], tags: vec![], media: None };
+        assert_eq!(Preflight::new(&empty).blocked(&finding, Some(1), &t, None, Some(&file)), None);
+    }
+
+    #[test]
+    fn resolution_above_the_cutoff_is_unreachable() {
+        let t = target(Some(2160));
+        let (finding, file) = violation(&t, "ger", false, 1080);
+        assert_eq!(kinds::names(finding.kinds), ["quality"]);
+        let p = Preflight::new(&meta(true, 100, 200, true));
+        assert_eq!(p.blocked(&finding, Some(1), &t, None, Some(&file)), Some(CUTOFF_BELOW_TARGET));
+        // But a cutoff the *arr itself says is unmet is still worth a search.
+        let (finding, file) = violation(&t, "ger", true, 1080);
+        assert_eq!(p.blocked(&finding, Some(1), &t, None, Some(&file)), None);
+    }
+
+    #[test]
+    fn extras_warning_and_matrix() {
+        let t = serde_json::from_value::<TargetDef>(serde_json::json!({
+            "name": "t", "accept": [{ "audio": { "any_of": ["deu"] } }, { "subtitles": { "any_of": ["deu"] } }]
+        }))
+        .unwrap();
+        let (finding, _) = violation(&t, "ger", false, 1080);
+        assert!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, finding.kinds).is_empty());
+        let sub_kinds = kinds::SUBTITLE;
+        assert_eq!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, sub_kinds), [EXTRAS_NOT_IMPORTED]);
+        assert!(Preflight::new(&meta(true, 100, 200, true)).warnings(&t, sub_kinds).is_empty());
+
+        let p = Preflight::new(&meta(true, 0, 200, false));
+        let report = p.report(&[Lang::parse("deu").unwrap()], &HashMap::from([(1, 12)]), true);
+        assert_eq!(report.rows.len(), 1);
+        assert!(!report.rows[0].ok);
+        assert!(report.rows[0].fix.as_deref().unwrap().contains("German"));
+        assert_eq!(report.warnings, [EXTRAS_NOT_IMPORTED]);
+        // Profiles with no items are left out.
+        assert!(p.report(&[Lang::parse("deu").unwrap()], &HashMap::new(), false).rows.is_empty());
+    }
+}

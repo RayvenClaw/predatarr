@@ -4,6 +4,7 @@ pub mod arr;
 pub mod config;
 pub mod db;
 pub mod http;
+pub mod hunt;
 pub mod lang;
 pub mod rules;
 pub mod secrets;

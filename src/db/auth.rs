@@ -208,3 +208,22 @@ pub async fn audit(
         .await?;
     Ok(())
 }
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct AuditRow {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: Option<String>,
+    pub detail_json: String,
+}
+
+/// Newest first; `before` is an exclusive id cursor.
+pub async fn list_audit(db: &SqlitePool, before: Option<i64>, limit: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
+    sqlx::query_as("SELECT id, at, actor, action, target, detail_json FROM audit WHERE id < ? ORDER BY id DESC LIMIT ?")
+        .bind(before.unwrap_or(i64::MAX))
+        .bind(limit)
+        .fetch_all(db)
+        .await
+}

@@ -1,0 +1,497 @@
+//! `/items`: the findings browser, item detail, poster proxy and bulk actions.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::{IntoParams, ToSchema};
+
+use super::instances::{arr_error, client_for};
+use super::valid_id;
+use crate::arr::client::{POSTER_CAP, Size};
+use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
+use crate::db::library as db;
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::hunt::preflight::fix_text;
+use crate::hunt::{Resolved, Resolver};
+use crate::lang::Lang;
+use crate::rules::{self, Facts, FileEvidence, Policy, Trace, kinds};
+use crate::settings::InstanceSettings;
+
+const DEFAULT_LIMIT: u32 = 100;
+const MAX_LIMIT: u32 = 500;
+const MAX_ACTION_ITEMS: usize = 1000;
+const Q_MAX: usize = 200;
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ItemQuery {
+    pub instance: Option<i64>,
+    /// Comma-separated: excluded, ignored, missing, violation, unknown, ok.
+    pub status: Option<String>,
+    /// Comma-separated violation kinds: missing, quality, audio, subtitle.
+    pub kind: Option<String>,
+    /// `movie` or `episode`.
+    pub media: Option<String>,
+    pub audio_has: Option<String>,
+    pub audio_lacks: Option<String>,
+    pub sub_has: Option<String>,
+    pub sub_lacks: Option<String>,
+    pub quality: Option<String>,
+    pub target: Option<i64>,
+    pub hunt_state: Option<String>,
+    pub blocked: Option<bool>,
+    /// Title search, at most 200 characters.
+    pub q: Option<String>,
+    /// Sonarr series id (with `instance`).
+    pub series: Option<i64>,
+    /// `title` (default), `-title`, `added`, `-added`, `last_searched`.
+    pub sort: Option<String>,
+    pub cursor: Option<String>,
+    /// 1–500, default 100.
+    pub limit: Option<u32>,
+}
+
+fn list_of(raw: &Option<String>, allowed: &[&'static str], what: &'static str) -> Result<Vec<&'static str>, ApiError> {
+    let Some(raw) = raw.as_deref().filter(|s| !s.is_empty()) else { return Ok(vec![]) };
+    raw.split(',')
+        .take(16)
+        .map(|s| allowed.iter().copied().find(|a| *a == s.trim()).ok_or(ApiError::invalid(what)))
+        .collect()
+}
+
+fn lang_param(raw: &Option<String>) -> Result<Option<Lang>, ApiError> {
+    match raw.as_deref().filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) => Lang::parse(s).map(Some).ok_or(ApiError::invalid("Unknown language code.")),
+    }
+}
+
+impl ItemQuery {
+    fn filter(&self) -> Result<ItemFilter, ApiError> {
+        let kinds = list_of(&self.kind, &["missing", "quality", "audio", "subtitle"], "Unknown violation kind.")?
+            .into_iter()
+            .filter_map(kinds::from_name)
+            .fold(0, |acc, b| acc | b);
+        let media = match self.media.as_deref() {
+            None | Some("") => None,
+            Some("movie") => Some("movie"),
+            Some("episode") => Some("episode"),
+            Some(_) => return Err(ApiError::invalid("media must be movie or episode.")),
+        };
+        let q = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        if q.is_some_and(|q| q.chars().count() > Q_MAX) {
+            return Err(ApiError::invalid("q must be at most 200 characters."));
+        }
+        let quality = self.quality.as_deref().filter(|s| !s.is_empty());
+        if quality.is_some_and(|s| s.len() > 64) {
+            return Err(ApiError::invalid("quality must be at most 64 characters."));
+        }
+        Ok(ItemFilter {
+            instance: self.instance,
+            statuses: list_of(&self.status, STATUSES, "Unknown status.")?,
+            kinds,
+            media,
+            audio_has: lang_param(&self.audio_has)?,
+            audio_lacks: lang_param(&self.audio_lacks)?,
+            sub_has: lang_param(&self.sub_has)?,
+            sub_lacks: lang_param(&self.sub_lacks)?,
+            quality: quality.map(str::to_owned),
+            target: self.target,
+            hunt_states: list_of(&self.hunt_state, HUNT_STATES, "Unknown hunt state.")?,
+            blocked: self.blocked,
+            q: q.map(str::to_owned),
+            series: self.series,
+        })
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ItemSummary {
+    pub id: i64,
+    pub instance_id: i64,
+    pub instance_name: String,
+    /// `movie` or `episode`.
+    pub media: String,
+    pub title: String,
+    pub episode_title: Option<String>,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub series_arr_id: Option<i64>,
+    pub year: Option<i64>,
+    pub status: String,
+    pub kinds: Vec<String>,
+    pub inferred: bool,
+    pub blocked_reason: Option<String>,
+    pub audio: Vec<String>,
+    pub subs_embedded: Vec<String>,
+    pub subs_external: Vec<String>,
+    pub quality: Option<String>,
+    pub cf_score: Option<i64>,
+    pub monitored: bool,
+    pub hunt_state: String,
+    pub attempts: i64,
+    pub last_searched_at: Option<i64>,
+    pub ignored_until: Option<i64>,
+    pub has_poster: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ItemPage {
+    pub items: Vec<ItemSummary>,
+    /// Pass as `cursor` for the next page; absent on the last page.
+    pub next_cursor: Option<String>,
+}
+
+fn langs(tracks: impl Iterator<Item = Option<Lang>>) -> Vec<String> {
+    let mut v: Vec<String> = tracks.flatten().map(|l| l.to_string()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn summary(row: &ItemRow, file: Option<&FileEvidence>) -> ItemSummary {
+    ItemSummary {
+        id: row.id,
+        instance_id: row.instance_id,
+        instance_name: row.instance_name.clone(),
+        media: row.kind.clone(),
+        title: row.title.clone(),
+        episode_title: row.episode_title.clone(),
+        season: row.season,
+        episode: row.episode,
+        series_arr_id: row.series_arr_id,
+        year: row.year,
+        status: row.status.clone(),
+        kinds: kinds::names(row.kinds as u8).into_iter().map(str::to_owned).collect(),
+        inferred: row.inferred,
+        blocked_reason: row.blocked_reason.clone(),
+        audio: file.map(|f| langs(f.audio.iter().flatten().map(|t| t.lang))).unwrap_or_default(),
+        subs_embedded: file.map(|f| langs(f.embedded_subs.iter().flatten().map(|t| t.lang))).unwrap_or_default(),
+        subs_external: file.map(|f| langs(f.external_subs.iter().flatten().map(|s| s.lang))).unwrap_or_default(),
+        quality: row.quality_name.clone(),
+        cf_score: file.map(|f| f.cf_score),
+        monitored: row.monitored,
+        hunt_state: row.hunt_state.clone().unwrap_or_else(|| "idle".into()),
+        attempts: row.attempts.unwrap_or(0),
+        last_searched_at: row.last_searched_at,
+        ignored_until: row.ignored_until,
+        has_poster: row.poster_path.is_some(),
+    }
+}
+
+fn parse_file(row: &ItemRow) -> Option<FileEvidence> {
+    row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok())
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/items", tag = "items", params(ItemQuery),
+    responses((status = 200, body = ItemPage), (status = 400, body = ErrorBody)),
+)]
+pub async fn list_items(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ItemQuery>,
+) -> Result<Json<ItemPage>, ApiError> {
+    let filter = q.filter()?;
+    let sort = match q.sort.as_deref() {
+        None | Some("") => Sort::Title,
+        Some(s) => Sort::parse(s).ok_or(ApiError::invalid("Unknown sort."))?,
+    };
+    let cursor = match q.cursor.as_deref() {
+        None | Some("") => None,
+        Some(c) => Some(Cursor::decode(c).ok_or(ApiError::invalid("The cursor is not valid."))?),
+    };
+    let limit = q.limit.unwrap_or(DEFAULT_LIMIT);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–500."));
+    }
+    let page = item_db::list(&st.db, &filter, sort, cursor.as_ref(), limit, crate::now()).await?;
+    let items = page.rows.iter().map(|r| summary(r, parse_file(r).as_ref())).collect();
+    Ok(Json(ItemPage { items, next_cursor: page.next.map(|c| c.encode()) }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Facets {
+    pub total: i64,
+    /// Counts per status (ignoring the `status` filter).
+    pub status: BTreeMap<String, i64>,
+    /// Actionable items per violation kind (ignoring the `kind` filter).
+    pub kind: BTreeMap<String, i64>,
+    /// Counts per instance id (ignoring the `instance` filter).
+    pub instance: BTreeMap<String, i64>,
+    pub blocked: i64,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/items/facets", tag = "items", params(ItemQuery),
+    responses((status = 200, body = Facets), (status = 400, body = ErrorBody)),
+)]
+pub async fn item_facets(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ItemQuery>,
+) -> Result<Json<Facets>, ApiError> {
+    let f = item_db::facets(&st.db, &q.filter()?, crate::now()).await?;
+    Ok(Json(Facets {
+        total: f.total,
+        status: f.status.into_iter().collect(),
+        kind: f.kind.into_iter().collect(),
+        instance: f.instance.into_iter().collect(),
+        blocked: f.blocked,
+    }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LanguageInfo {
+    pub code: Option<String>,
+    pub name: Option<String>,
+    /// What the *arr reported.
+    pub raw: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TargetRef {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct HuntInfo {
+    pub state: String,
+    pub attempts: i64,
+    pub last_searched_at: Option<i64>,
+    pub cooldown_until: Option<i64>,
+    pub ignored_until: Option<i64>,
+    pub ignore_reason: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ItemDetail {
+    pub item: ItemSummary,
+    pub file: Option<FileEvidence>,
+    pub original_language: LanguageInfo,
+    pub target: Option<TargetRef>,
+    /// The evaluation, recomputed now.
+    pub trace: Trace,
+    pub warnings: Vec<String>,
+    /// How to make a blocked finding fixable.
+    pub fix: Option<String>,
+    pub hunt: HuntInfo,
+    pub tags: Vec<String>,
+    pub air_date: Option<i64>,
+    pub added_at: Option<i64>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/items/{id}", tag = "items", params(("id" = i64, Path)),
+    responses((status = 200, body = ItemDetail), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_item(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ItemDetail>, ApiError> {
+    let row = item_db::get(&st.db, valid_id(id)?, crate::now()).await?.ok_or(ApiError::NOT_FOUND)?;
+    let file = parse_file(&row);
+    let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let settings = InstanceSettings::from_db(&inst.settings_json);
+    let policy = Policy { monitored_only: settings.monitored_only, skip_unreleased: settings.skip_unreleased };
+    let resolver = Resolver::load(&st.db, row.instance_id).await?;
+    let tag_ids: Vec<i64> = serde_json::from_str(&row.tags_json).unwrap_or_default();
+    let original = row.original_lang.as_deref().and_then(Lang::parse);
+    let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
+    let (target, trace) = match resolver.resolve(&tag_ids) {
+        Resolved::Target(id, def) => {
+            (Some(TargetRef { id, name: def.name.clone() }), rules::evaluate(Some(def), &facts, policy).trace)
+        }
+        Resolved::Excluded => (None, rules::evaluate(None, &facts, policy).trace),
+        Resolved::Unassigned => (None, rules::Finding::excluded("no_target").trace),
+    };
+    let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, row.instance_id).await?.as_ref());
+    let tags = tag_ids
+        .iter()
+        .map(|id| meta.tags.iter().find(|t| t.id == *id).map_or_else(|| format!("#{id}"), |t| t.label.clone()))
+        .collect();
+    let warnings: Vec<String> =
+        row.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default();
+    Ok(Json(ItemDetail {
+        item: summary(&row, file.as_ref()),
+        original_language: LanguageInfo {
+            code: original.map(|l| l.to_string()),
+            name: original.map(|l| l.name().to_owned()),
+            raw: row.original_lang_raw.clone(),
+        },
+        target,
+        trace,
+        warnings,
+        fix: row.blocked_reason.as_deref().map(|r| fix_text(r).to_owned()),
+        hunt: HuntInfo {
+            state: row.hunt_state.clone().unwrap_or_else(|| "idle".into()),
+            attempts: row.attempts.unwrap_or(0),
+            last_searched_at: row.last_searched_at,
+            cooldown_until: row.cooldown_until,
+            ignored_until: row.ignored_until,
+            ignore_reason: row.ignore_reason.clone(),
+        },
+        tags,
+        air_date: row.air_date,
+        added_at: row.added_at,
+        file,
+    }))
+}
+
+/// Recognize JPEG, PNG and WebP by their magic bytes; nothing else is served.
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The item's poster, fetched from the *arr.
+#[utoipa::path(
+    get, path = "/api/v1/items/{id}/poster", tag = "items", params(("id" = i64, Path)),
+    responses((status = 200, content_type = "image/jpeg"), (status = 404, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn item_poster(State(st): State<AppState>, _: Principal, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let row = item_db::get(&st.db, valid_id(id)?, crate::now()).await?.ok_or(ApiError::NOT_FOUND)?;
+    let path = row.poster_path.as_deref().ok_or(ApiError::NOT_FOUND)?;
+    let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let client = client_for(&st, &inst)?;
+    let bytes = client.get_bytes(path, &[], Size::Normal, POSTER_CAP).await.map_err(|e| {
+        tracing::info!(error = %e, "poster fetch failed");
+        arr_error(&e)
+    })?;
+    let Some(content_type) = image_type(&bytes) else {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "instance_invalid_response", "The poster is not an image."));
+    };
+    Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, "private, max-age=86400")], bytes).into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemAction {
+    Ignore,
+    Unignore,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ItemActions {
+    pub action: ItemAction,
+    /// 1–1000 item ids.
+    pub item_ids: Vec<i64>,
+    /// `ignore` only: Unix seconds to ignore until; omit for "forever".
+    pub until: Option<i64>,
+    /// `ignore` only: at most 200 characters.
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ActionResult {
+    pub affected: u64,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/items/actions", tag = "items", request_body = ItemActions,
+    responses((status = 200, body = ActionResult), (status = 400, body = ErrorBody)),
+)]
+pub async fn item_actions(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<ItemActions>,
+) -> Result<Json<ActionResult>, ApiError> {
+    if req.item_ids.is_empty() || req.item_ids.len() > MAX_ACTION_ITEMS {
+        return Err(ApiError::invalid("item_ids must hold 1–1000 ids."));
+    }
+    if req.item_ids.iter().any(|&id| id <= 0) {
+        return Err(ApiError::invalid("Item ids must be positive."));
+    }
+    let mut ids = req.item_ids.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let now = crate::now();
+    let (affected, action) = match req.action {
+        ItemAction::Ignore => {
+            if let Some(r) = &req.reason
+                && (r.chars().count() > 200 || r.chars().any(char::is_control))
+            {
+                return Err(ApiError::invalid("reason must be at most 200 characters without control characters."));
+            }
+            let until = match req.until {
+                Some(t) if t <= now => return Err(ApiError::invalid("until must be in the future.")),
+                Some(t) => t.min(db::IGNORE_FOREVER),
+                None => db::IGNORE_FOREVER,
+            };
+            let reason = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+            (db::set_ignored(&st.db, &ids, Some(until), reason).await?, "items_ignored")
+        }
+        ItemAction::Unignore => {
+            if req.until.is_some() || req.reason.is_some() {
+                return Err(ApiError::invalid("until and reason only apply to ignore."));
+            }
+            (db::set_ignored(&st.db, &ids, None, None).await?, "items_unignored")
+        }
+    };
+    crate::db::auth::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        action,
+        None,
+        json!({ "items": ids.len(), "affected": affected }),
+    )
+    .await?;
+    Ok(Json(ActionResult { affected }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InstanceStats {
+    pub instance_id: i64,
+    pub total: i64,
+    pub statuses: BTreeMap<String, i64>,
+    /// Actionable (violation or missing) items per kind.
+    pub kinds: BTreeMap<String, i64>,
+    pub blocked: i64,
+}
+
+#[utoipa::path(get, path = "/api/v1/stats", tag = "items", responses((status = 200, body = [InstanceStats])))]
+pub async fn stats(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<InstanceStats>>, ApiError> {
+    let mut by: BTreeMap<i64, InstanceStats> = BTreeMap::new();
+    for inst in db::list_instances(&st.db).await? {
+        by.insert(
+            inst.id,
+            InstanceStats {
+                instance_id: inst.id,
+                total: 0,
+                statuses: BTreeMap::new(),
+                kinds: BTreeMap::new(),
+                blocked: 0,
+            },
+        );
+    }
+    for (instance_id, status, k, blocked, n) in item_db::stats(&st.db, crate::now()).await? {
+        let Some(s) = by.get_mut(&instance_id) else { continue };
+        s.total += n;
+        *s.statuses.entry(status.clone()).or_default() += n;
+        if status == "violation" || status == "missing" {
+            for name in kinds::names(k as u8) {
+                *s.kinds.entry(name.to_owned()).or_default() += n;
+            }
+            if blocked != 0 && status == "violation" {
+                s.blocked += n;
+            }
+        }
+    }
+    Ok(Json(by.into_values().collect()))
+}

@@ -1,0 +1,562 @@
+//! `/instances`: Radarr/Sonarr connections, their settings, tags, assignments,
+//! preflight and sync control.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+
+use super::valid_id;
+use crate::arr::models::Tag;
+use crate::arr::{ArrClient, ArrError, ArrKind, validate_base_url};
+use crate::db::items as item_db;
+use crate::db::library::{self as db, AssignmentRow, InstanceRow, NewInstance};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::hunt::preflight::{Preflight, PreflightReport};
+use crate::hunt::sync::{Meta, SyncReport, check_status};
+use crate::hunt::{Control, Resolver, RunState};
+use crate::lang::Lang;
+use crate::settings::InstanceSettings;
+
+const NAME_MAX: usize = 64;
+const KEY_MAX: usize = 128;
+const MAX_OVERRIDES: usize = 100;
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceCreate {
+    pub kind: ArrKind,
+    pub name: String,
+    pub base_url: String,
+    /// Write-only; never returned.
+    pub api_key: String,
+    #[serde(default)]
+    pub allow_http: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Partial settings over the defaults.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub settings: Option<serde_json::Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstancePatch {
+    pub name: Option<String>,
+    /// Changing the URL requires sending `api_key` again.
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub allow_http: Option<bool>,
+    pub enabled: Option<bool>,
+    #[schema(value_type = Option<Object>)]
+    pub settings: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LastSync {
+    pub at: Option<i64>,
+    pub ok: Option<bool>,
+    pub error: Option<String>,
+    pub report: Option<SyncReport>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InstanceOut {
+    pub id: i64,
+    pub kind: ArrKind,
+    pub name: String,
+    pub base_url: String,
+    pub allow_http: bool,
+    pub enabled: bool,
+    /// The API key itself is never returned.
+    pub api_key_set: bool,
+    pub paused_reason: Option<String>,
+    pub version: Option<String>,
+    pub settings: InstanceSettings,
+    pub items: i64,
+    pub run: RunState,
+    pub last_sync: LastSync,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionTest {
+    pub kind: ArrKind,
+    pub base_url: String,
+    /// Omit to test with the stored key of `instance_id` (same URL only).
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub allow_http: bool,
+    pub instance_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TestResult {
+    pub ok: bool,
+    pub version: Option<String>,
+    pub code: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TagOut {
+    pub id: i64,
+    pub label: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TagRule {
+    pub tag_id: i64,
+    /// `null` excludes items with this tag.
+    pub target_id: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Assignments {
+    /// Target for items no override matches; `null` excludes them.
+    pub default_target_id: Option<i64>,
+    /// Checked in order; the first tag the item carries wins.
+    pub overrides: Vec<TagRule>,
+}
+
+pub(crate) fn arr_error(e: &ArrError) -> ApiError {
+    ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message())
+}
+
+fn validate_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("Name must be 1–64 characters without control characters."));
+    }
+    Ok(name.to_owned())
+}
+
+fn validate_key(key: &str) -> Result<(), ApiError> {
+    let ok = !key.is_empty() && key.len() <= KEY_MAX && key.bytes().all(|b| b.is_ascii_graphic());
+    if ok { Ok(()) } else { Err(ApiError::invalid("The API key must be 1–128 printable characters.")) }
+}
+
+fn url_error(msg: &'static str) -> ApiError {
+    ApiError::invalid(msg)
+}
+
+async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError> {
+    let cp = db::get_checkpoint(&st.db, row.id).await?;
+    let items = db::item_count(&st.db, row.id).await?;
+    Ok(InstanceOut {
+        id: row.id,
+        kind: ArrKind::parse(&row.kind).unwrap_or(ArrKind::Radarr),
+        name: row.name,
+        base_url: row.base_url,
+        allow_http: row.allow_http,
+        enabled: row.enabled,
+        api_key_set: !row.api_key_enc.is_empty(),
+        paused_reason: row.paused_reason,
+        version: row.version,
+        settings: InstanceSettings::from_db(&row.settings_json),
+        items,
+        run: st.hunt.run_state(row.id),
+        last_sync: LastSync {
+            at: cp.last_full_sync_at,
+            ok: cp.last_sync_ok,
+            error: cp.last_sync_error,
+            report: cp.last_sync_report.as_deref().and_then(|r| serde_json::from_str(r).ok()),
+        },
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    })
+}
+
+async fn load(st: &AppState, id: i64) -> Result<InstanceRow, ApiError> {
+    db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
+}
+
+#[utoipa::path(get, path = "/api/v1/instances", tag = "instances", responses((status = 200, body = [InstanceOut])))]
+pub async fn list_instances(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<InstanceOut>>, ApiError> {
+    let mut out = Vec::new();
+    for row in db::list_instances(&st.db).await? {
+        out.push(to_out(&st, row).await?);
+    }
+    Ok(Json(out))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/instances", tag = "instances", request_body = InstanceCreate,
+    responses((status = 201, body = InstanceOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn create_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<InstanceCreate>,
+) -> Result<(StatusCode, Json<InstanceOut>), ApiError> {
+    let name = validate_name(&req.name)?;
+    let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
+    validate_key(&req.api_key)?;
+    let settings = match &req.settings {
+        Some(patch) => InstanceSettings::default().patched(patch).map_err(ApiError::invalid)?,
+        None => InstanceSettings::default(),
+    };
+    let settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
+    let new = NewInstance {
+        kind: req.kind.as_str(),
+        name: &name,
+        base_url: url.as_str(),
+        allow_http: req.allow_http,
+        enabled: req.enabled,
+        settings_json: &settings_json,
+    };
+    let key = st.key.clone();
+    let api_key = req.api_key;
+    let id =
+        db::insert_instance(&st.db, &new, |id| key.encrypt(api_key.as_bytes(), &db::api_key_aad(id)), crate::now())
+            .await?
+            .ok_or(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."))?;
+    audit(&st, &principal, "instance_created", id, json!({ "kind": req.kind, "name": name })).await?;
+    st.hunt.start(id);
+    let row = load(&st, id).await?;
+    Ok((StatusCode::CREATED, Json(to_out(&st, row).await?)))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = InstanceOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_instance(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<InstanceOut>, ApiError> {
+    let row = load(&st, id).await?;
+    Ok(Json(to_out(&st, row).await?))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/instances/{id}", tag = "instances", params(("id" = i64, Path)),
+    request_body = InstancePatch,
+    responses((status = 200, body = InstanceOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn update_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<InstancePatch>,
+) -> Result<Json<InstanceOut>, ApiError> {
+    let mut row = load(&st, id).await?;
+    let mut changed = Vec::new();
+    if let Some(name) = &req.name {
+        row.name = validate_name(name)?;
+        changed.push("name");
+    }
+    let allow_http = req.allow_http.unwrap_or(row.allow_http);
+    let new_url = match &req.base_url {
+        Some(u) => validate_base_url(u, allow_http).map_err(url_error)?.to_string(),
+        None => validate_base_url(&row.base_url, allow_http).map_err(url_error)?.to_string(),
+    };
+    // A stored key never follows the instance to a different server.
+    if new_url != row.base_url && req.api_key.is_none() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "api_key_required",
+            "Changing the URL requires entering the API key again.",
+        ));
+    }
+    if new_url != row.base_url {
+        changed.push("base_url");
+    }
+    row.base_url = new_url;
+    row.allow_http = allow_http;
+    if let Some(key) = &req.api_key {
+        validate_key(key)?;
+        row.api_key_enc = st.key.encrypt(key.as_bytes(), &db::api_key_aad(row.id));
+        // A new key is the fix for `auth_failed`.
+        if row.paused_reason.as_deref() == Some("auth_failed") {
+            row.paused_reason = None;
+        }
+        changed.push("api_key");
+    }
+    if let Some(enabled) = req.enabled {
+        row.enabled = enabled;
+        changed.push("enabled");
+    }
+    let settings_changed = req.settings.is_some();
+    if let Some(patch) = &req.settings {
+        let next = InstanceSettings::from_db(&row.settings_json).patched(patch).map_err(ApiError::invalid)?;
+        row.settings_json = serde_json::to_string(&next).map_err(ApiError::internal)?;
+        changed.push("settings");
+    }
+    if !db::update_instance(&st.db, &row, crate::now()).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."));
+    }
+    audit(&st, &principal, "instance_updated", row.id, json!({ "fields": changed })).await?;
+    st.hunt.start(row.id);
+    st.hunt.send(row.id, Control::Reload);
+    if settings_changed {
+        // monitored_only / skip_unreleased change statuses.
+        st.hunt.evaluate(row.id).await.map_err(ApiError::internal)?;
+    }
+    let row = load(&st, id).await?;
+    Ok(Json(to_out(&st, row).await?))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/instances/{id}", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load(&st, id).await?;
+    st.hunt.stop(row.id);
+    let lock = st.hunt.lock_for(row.id);
+    let _guard = lock.lock().await;
+    db::delete_instance(&st.db, row.id).await?;
+    audit(&st, &principal, "instance_deleted", row.id, json!({ "name": row.name })).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn run_test(client: &ArrClient) -> TestResult {
+    match check_status(client).await {
+        Ok(status) => TestResult { ok: true, version: Some(status.version), code: None, message: None },
+        Err(e) => {
+            tracing::info!(error = %e, "instance connection test failed");
+            TestResult { ok: false, version: None, code: Some(e.code().into()), message: Some(e.message().into()) }
+        }
+    }
+}
+
+/// Test a connection before saving it (or with the stored key of an instance).
+#[utoipa::path(
+    post, path = "/api/v1/instances/test", tag = "instances", request_body = ConnectionTest,
+    responses((status = 200, body = TestResult), (status = 400, body = ErrorBody)),
+)]
+pub async fn test_draft(
+    State(st): State<AppState>,
+    _: Principal,
+    ApiJson(req): ApiJson<ConnectionTest>,
+) -> Result<Json<TestResult>, ApiError> {
+    let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
+    let key: SecretString = match (&req.api_key, req.instance_id) {
+        (Some(k), _) => {
+            validate_key(k)?;
+            k.clone().into()
+        }
+        (None, Some(id)) => {
+            let row = load(&st, id).await?;
+            if row.base_url != url.as_str() {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "api_key_required",
+                    "Changing the URL requires entering the API key again.",
+                ));
+            }
+            stored_key(&st, &row)?
+        }
+        (None, None) => return Err(ApiError::invalid("api_key is required.")),
+    };
+    let client = ArrClient::new(&st.http, req.kind, url, key);
+    Ok(Json(run_test(&client).await))
+}
+
+fn stored_key(st: &AppState, row: &InstanceRow) -> Result<SecretString, ApiError> {
+    let plain = st.key.decrypt(&row.api_key_enc, &db::api_key_aad(row.id)).map_err(ApiError::internal)?;
+    String::from_utf8(plain.to_vec()).map(SecretString::from).map_err(ApiError::internal)
+}
+
+pub(crate) fn client_for(st: &AppState, row: &InstanceRow) -> Result<ArrClient, ApiError> {
+    let kind = ArrKind::parse(&row.kind).ok_or(ApiError::INTERNAL)?;
+    let url = validate_base_url(&row.base_url, row.allow_http).map_err(ApiError::internal)?;
+    Ok(ArrClient::new(&st.http, kind, url, stored_key(st, row)?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/test", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = TestResult), (status = 404, body = ErrorBody)),
+)]
+pub async fn test_instance(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<TestResult>, ApiError> {
+    let row = load(&st, id).await?;
+    let client = client_for(&st, &row)?;
+    let result = run_test(&client).await;
+    if let Some(v) = &result.version {
+        db::set_version(&st.db, row.id, v).await?;
+    }
+    Ok(Json(result))
+}
+
+/// Start a full sync now. Returns at once; poll the instance for progress.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/sync", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 202), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn sync_instance(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load(&st, id).await?;
+    if !row.enabled || row.paused_reason.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "Resume or enable the instance first."));
+    }
+    st.hunt.request_sync(row.id);
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/pause", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = InstanceOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn pause_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<InstanceOut>, ApiError> {
+    let row = load(&st, id).await?;
+    db::set_paused(&st.db, row.id, Some("user")).await?;
+    audit(&st, &principal, "instance_paused", row.id, json!({})).await?;
+    st.hunt.send(row.id, Control::Reload);
+    Ok(Json(to_out(&st, load(&st, id).await?).await?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/resume", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = InstanceOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn resume_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<InstanceOut>, ApiError> {
+    let row = load(&st, id).await?;
+    db::set_paused(&st.db, row.id, None).await?;
+    audit(&st, &principal, "instance_resumed", row.id, json!({})).await?;
+    st.hunt.start(row.id);
+    st.hunt.send(row.id, Control::Reload);
+    Ok(Json(to_out(&st, load(&st, id).await?).await?))
+}
+
+async fn meta(st: &AppState, id: i64) -> Result<Meta, ApiError> {
+    Ok(Meta::from_cache(db::get_cache(&st.db, id).await?.as_ref()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/tags", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = [TagOut]), (status = 404, body = ErrorBody)),
+)]
+pub async fn instance_tags(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<TagOut>>, ApiError> {
+    let row = load(&st, id).await?;
+    let mut tags: Vec<TagOut> =
+        meta(&st, row.id).await?.tags.into_iter().map(|Tag { id, label }| TagOut { id, label }).collect();
+    tags.sort_by(|a, b| a.label.cmp(&b.label));
+    Ok(Json(tags))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/preflight", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = PreflightReport), (status = 404, body = ErrorBody)),
+)]
+pub async fn instance_preflight(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<PreflightReport>, ApiError> {
+    let row = load(&st, id).await?;
+    let resolver = Resolver::load(&st.db, row.id).await?;
+    let mut langs: Vec<Lang> = resolver.targets().flat_map(|t| t.audio_langs(None)).collect();
+    langs.extend(item_db::violating_originals(&st.db, row.id).await?.iter().filter_map(|l| Lang::parse(l)));
+    langs.sort();
+    langs.dedup();
+    let wants_external = resolver.targets().any(|t| t.wants_external_subs());
+    let counts: HashMap<i64, i64> = item_db::profile_counts(&st.db, row.id).await?.into_iter().collect();
+    Ok(Json(Preflight::new(&meta(&st, row.id).await?).report(&langs, &counts, wants_external)))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/assignments", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = Assignments), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_assignments(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<Assignments>, ApiError> {
+    let row = load(&st, id).await?;
+    let rows = db::assignments(&st.db, row.id).await?;
+    let default_target_id = rows.iter().find(|r| r.arr_tag_id.is_none()).and_then(|r| r.target_id);
+    let overrides =
+        rows.iter().filter_map(|r| r.arr_tag_id.map(|tag_id| TagRule { tag_id, target_id: r.target_id })).collect();
+    Ok(Json(Assignments { default_target_id, overrides }))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/instances/{id}/assignments", tag = "instances", params(("id" = i64, Path)),
+    request_body = Assignments,
+    responses((status = 200, body = Assignments), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn put_assignments(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<Assignments>,
+) -> Result<Json<Assignments>, ApiError> {
+    let row = load(&st, id).await?;
+    if req.overrides.len() > MAX_OVERRIDES {
+        return Err(ApiError::invalid("At most 100 tag overrides are allowed."));
+    }
+    let targets: Vec<i64> = db::list_targets(&st.db).await?.into_iter().map(|t| t.id).collect();
+    let mut seen = Vec::new();
+    for rule in &req.overrides {
+        if rule.tag_id <= 0 || seen.contains(&rule.tag_id) {
+            return Err(ApiError::invalid("Tag ids must be positive and listed once."));
+        }
+        seen.push(rule.tag_id);
+    }
+    let all_targets = req.overrides.iter().filter_map(|r| r.target_id).chain(req.default_target_id);
+    for t in all_targets {
+        if !targets.contains(&t) {
+            return Err(ApiError::invalid("A referenced target does not exist."));
+        }
+    }
+    let mut rows: Vec<AssignmentRow> =
+        req.overrides.iter().map(|r| AssignmentRow { arr_tag_id: Some(r.tag_id), target_id: r.target_id }).collect();
+    rows.push(AssignmentRow { arr_tag_id: None, target_id: req.default_target_id });
+    db::set_assignments(&st.db, row.id, &rows).await?;
+    audit(&st, &principal, "assignments_updated", row.id, json!({ "overrides": req.overrides.len() })).await?;
+    st.hunt.evaluate(row.id).await.map_err(ApiError::internal)?;
+    Ok(Json(req))
+}
+
+/// Record an instance change in the audit log.
+async fn audit(
+    st: &AppState,
+    principal: &Principal,
+    action: &str,
+    instance_id: i64,
+    detail: serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    let target = format!("instance:{instance_id}");
+    crate::db::auth::audit(&st.db, crate::now(), &principal.actor(), action, Some(&target), detail).await
+}

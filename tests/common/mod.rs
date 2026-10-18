@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod arr;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 
@@ -8,6 +10,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
+use predatarr::arr::HttpClient;
 use predatarr::config::Config;
 use predatarr::http::AppState;
 use predatarr::secrets::SecretKey;
@@ -30,7 +33,7 @@ pub async fn app(env: &[(&str, &str)]) -> TestApp {
     map.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
     let pool = db::open_memory().await.unwrap();
-    let state = AppState::new(pool, cfg, SecretKey::from_bytes([0; 32]));
+    let state = AppState::new(pool, cfg, SecretKey::from_bytes([0; 32]), HttpClient::new(None).unwrap());
     TestApp { router: http::router(state.clone(), None), state }
 }
 

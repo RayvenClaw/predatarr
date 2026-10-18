@@ -152,3 +152,53 @@ pub async fn delete_session(
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct AuditQuery {
+    /// Return entries older than this id.
+    pub before: Option<i64>,
+    /// 1–500, default 100.
+    pub limit: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: Option<String>,
+    #[schema(value_type = Object)]
+    pub detail: serde_json::Value,
+}
+
+/// The audit log: logins, user, key, instance and target changes. Newest first.
+#[utoipa::path(
+    get, path = "/api/v1/audit", tag = "settings", params(AuditQuery),
+    responses((status = 200, body = [AuditEntry]), (status = 400, body = ErrorBody)),
+)]
+pub async fn list_audit(
+    State(st): State<AppState>,
+    _: Principal,
+    axum::extract::Query(q): axum::extract::Query<AuditQuery>,
+) -> Result<Json<Vec<AuditEntry>>, ApiError> {
+    let limit = q.limit.unwrap_or(100);
+    if !(1..=500).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–500."));
+    }
+    let rows = db::list_audit(&st.db, q.before, limit).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| AuditEntry {
+                id: r.id,
+                at: r.at,
+                actor: r.actor,
+                action: r.action,
+                target: r.target,
+                detail: serde_json::from_str(&r.detail_json).unwrap_or(serde_json::Value::Null),
+            })
+            .collect(),
+    ))
+}

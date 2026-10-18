@@ -5,7 +5,7 @@
 //! are validated after parsing (SPEC §8.2): ids > 0, strings ≤ 4 KiB,
 //! language lists ≤ 64. A record that fails is skipped, not fatal.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::lang::{self, ExternalSub, Track};
 use crate::rules::{FileEvidence, QualityInfo};
@@ -21,7 +21,7 @@ fn ok_opt(s: &Option<String>) -> bool {
     s.as_deref().is_none_or(ok_str)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemStatus {
     #[serde(default)]
@@ -35,7 +35,7 @@ impl SystemStatus {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LanguageRef {
     #[serde(default)]
     pub id: i64,
@@ -43,7 +43,7 @@ pub struct LanguageRef {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QualityDef {
     #[serde(default)]
@@ -56,13 +56,13 @@ pub struct QualityDef {
     pub resolution: i64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct QualityModel {
     #[serde(default)]
     pub quality: QualityDef,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaInfo {
     #[serde(default)]
@@ -72,7 +72,7 @@ pub struct MediaInfo {
 }
 
 /// The file part shared by Radarr movie files and Sonarr episode files.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaFile {
     pub id: i64,
@@ -142,11 +142,12 @@ impl MediaFile {
             },
             cf_score: self.custom_format_score.unwrap_or(0),
             cutoff_not_met: self.quality_cutoff_not_met.unwrap_or(false),
+            external_fetched_at: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Image {
     #[serde(default)]
@@ -166,7 +167,7 @@ pub fn poster_path(images: &[Image]) -> Option<String> {
     safe.then(|| path.to_owned())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Movie {
     pub id: i64,
@@ -204,7 +205,7 @@ impl Movie {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Series {
     pub id: i64,
@@ -234,7 +235,7 @@ impl Series {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Episode {
     pub id: i64,
@@ -266,7 +267,7 @@ impl Episode {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraFile {
     #[serde(default)]
@@ -297,7 +298,7 @@ impl ExtraFile {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileItem {
     #[serde(default)]
@@ -312,7 +313,7 @@ pub struct ProfileItem {
     pub allowed: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatItem {
     pub format: i64,
@@ -322,7 +323,7 @@ pub struct FormatItem {
     pub score: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QualityProfile {
     pub id: i64,
@@ -366,7 +367,7 @@ impl QualityProfile {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SpecField {
     #[serde(default)]
     pub name: String,
@@ -374,7 +375,7 @@ pub struct SpecField {
     pub value: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Specification {
     #[serde(default)]
@@ -385,7 +386,7 @@ pub struct Specification {
     pub fields: Vec<SpecField>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CustomFormat {
     pub id: i64,
     #[serde(default)]
@@ -408,14 +409,14 @@ impl CustomFormat {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Tag {
     pub id: i64,
     #[serde(default)]
     pub label: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaManagement {
     #[serde(default)]
@@ -424,7 +425,7 @@ pub struct MediaManagement {
     pub extra_file_extensions: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueStatus {
     #[serde(default)]

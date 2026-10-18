@@ -8,6 +8,8 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub mod auth;
+pub mod items;
+pub mod library;
 
 pub const DB_FILE: &str = "predatarr.db";
 

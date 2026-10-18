@@ -1,0 +1,3 @@
+[ { "id": 1, "name": "HD-1080p", "upgradeAllowed": true, "cutoff": 7,
+    "items": [ { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 }, "items": [], "allowed": true } ],
+    "minFormatScore": 0, "cutoffFormatScore": 1000, "formatItems": [ { "format": 1, "name": "German DL", "score": 500 } ] } ]

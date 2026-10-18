@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
+use predatarr::arr::HttpClient;
 use predatarr::config::{self, Config, LogFormat};
 use predatarr::db::{self, auth as db_auth};
 use predatarr::http::{self, AppState};
@@ -41,6 +42,8 @@ enum Command {
     },
     /// Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY_FILE.
     GenKey,
+    /// Print the HTTP API's OpenAPI document (the web GUI's types come from it).
+    Openapi,
 }
 
 #[derive(Subcommand)]
@@ -56,6 +59,13 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::GenKey => {
             println!("{}", secrets::generate_key_hex());
+            Ok(())
+        }
+        Command::Openapi => {
+            match predatarr::http::openapi().to_pretty_json() {
+                Ok(json) => println!("{json}"),
+                Err(e) => eprintln!("predatarr: {e}"),
+            }
             Ok(())
         }
         Command::Healthcheck => healthcheck(),
@@ -92,9 +102,16 @@ async fn serve() -> anyhow::Result<()> {
     let pool = db::open(&cfg.data_dir).await.context("opening the database")?;
     bootstrap_admin(&cfg, &pool).await?;
 
+    let extra_ca = match &cfg.extra_ca_file {
+        Some(path) => Some(read_small_file(path, 4 * 1024 * 1024).context("PREDATARR_EXTRA_CA_FILE")?),
+        None => None,
+    };
+    let http_client = HttpClient::new(extra_ca.as_deref()).map_err(anyhow::Error::msg)?;
+
     let bind = cfg.bind;
-    let state = tokio::task::spawn_blocking(move || AppState::new(pool, cfg, key)).await?;
+    let state = tokio::task::spawn_blocking(move || AppState::new(pool, cfg, key, http_client)).await?;
     tokio::spawn(purge_sessions(state.db.clone()));
+    state.hunt.start_all().await.context("starting instance workers")?;
     let web_dir = Path::new(WEB_DIR);
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
@@ -257,4 +274,14 @@ fn healthcheck() -> anyhow::Result<()> {
         let _ = std::io::stderr().flush();
         bail!("unhealthy response from {addr}")
     }
+}
+
+fn read_small_file(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
+    let file = std::fs::File::open(path).context("cannot be read")?;
+    let mut buf = Vec::new();
+    file.take(max + 1).read_to_end(&mut buf).context("cannot be read")?;
+    if buf.len() as u64 > max {
+        bail!("is too large");
+    }
+    Ok(buf)
 }

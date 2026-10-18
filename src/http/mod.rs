@@ -24,7 +24,9 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::arr::HttpClient;
 use crate::config::Config;
+use crate::hunt::{Deps, Supervisor};
 use crate::secrets::SecretKey;
 
 pub mod auth;
@@ -49,16 +51,24 @@ pub struct AppState {
     /// Verified against for unknown usernames, so timing doesn't reveal them.
     pub dummy_hash: Arc<str>,
     pub started: Instant,
+    /// Outbound client for *arr requests.
+    pub http: HttpClient,
+    /// Per-instance sync workers.
+    pub hunt: Arc<Supervisor>,
     setup_done: Arc<AtomicBool>,
 }
 
 impl AppState {
     /// Builds the state; hashes the dummy password, so call it off the async path.
-    pub fn new(db: SqlitePool, cfg: Config, key: SecretKey) -> Self {
+    pub fn new(db: SqlitePool, cfg: Config, key: SecretKey, http: HttpClient) -> Self {
+        let key = Arc::new(key);
+        let hunt = Supervisor::new(Deps { db: db.clone(), key: key.clone(), http: http.clone() });
         Self {
             db,
             cfg: Arc::new(cfg),
-            key: Arc::new(key),
+            key,
+            http,
+            hunt,
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
@@ -121,6 +131,31 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::keys::delete_api_key))
         .routes(routes!(routes::keys::list_sessions))
         .routes(routes!(routes::keys::delete_session))
+        .routes(routes!(routes::instances::list_instances, routes::instances::create_instance))
+        .routes(routes!(
+            routes::instances::get_instance,
+            routes::instances::update_instance,
+            routes::instances::delete_instance
+        ))
+        .routes(routes!(routes::instances::test_draft))
+        .routes(routes!(routes::instances::test_instance))
+        .routes(routes!(routes::instances::sync_instance))
+        .routes(routes!(routes::instances::pause_instance))
+        .routes(routes!(routes::instances::resume_instance))
+        .routes(routes!(routes::instances::instance_tags))
+        .routes(routes!(routes::instances::instance_preflight))
+        .routes(routes!(routes::instances::get_assignments, routes::instances::put_assignments))
+        .routes(routes!(routes::targets::list_targets, routes::targets::create_target))
+        .routes(routes!(routes::targets::get_target, routes::targets::update_target, routes::targets::delete_target))
+        .routes(routes!(routes::targets::preview_target))
+        .routes(routes!(routes::targets::languages))
+        .routes(routes!(routes::items::list_items))
+        .routes(routes!(routes::items::item_facets))
+        .routes(routes!(routes::items::get_item))
+        .routes(routes!(routes::items::item_poster))
+        .routes(routes!(routes::items::item_actions))
+        .routes(routes!(routes::items::stats))
+        .routes(routes!(routes::keys::list_audit))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();
     doc.merge(public_doc);
@@ -152,7 +187,8 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .merge(protected)
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(SetResponseHeaderLayer::overriding(CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        // API responses are never cached, unless a handler says otherwise (posters).
+        .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(state.clone());
 
     if let Some(dir) = web_dir {

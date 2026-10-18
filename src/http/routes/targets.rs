@@ -1,0 +1,283 @@
+//! `/targets` and `/languages`.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+
+use super::valid_id;
+use crate::db::items as item_db;
+use crate::db::library::{self as db, TargetRow, Update};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::lang::Lang;
+use crate::rules::{self, Facts, FileEvidence, Policy, Status, TargetDef, kinds};
+use crate::settings::InstanceSettings;
+
+const SAMPLES: usize = 50;
+
+#[derive(Serialize, ToSchema)]
+pub struct TargetOut {
+    pub id: i64,
+    pub name: String,
+    pub definition: TargetDef,
+    pub updated_at: i64,
+    /// Instances whose assignments use this target.
+    pub used_by: Vec<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewRequest {
+    pub definition: TargetDef,
+    /// Limit the preview to one instance.
+    pub instance_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Count {
+    pub key: String,
+    pub count: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewSample {
+    pub item_id: i64,
+    pub instance_id: i64,
+    pub title: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub status: Status,
+    pub kinds: Vec<String>,
+    pub audio: Vec<String>,
+    pub subtitles: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewOut {
+    pub total: usize,
+    pub statuses: Vec<Count>,
+    pub kinds: Vec<Count>,
+    /// Up to 50 items, violations first.
+    pub samples: Vec<PreviewSample>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LanguageOut {
+    pub code: String,
+    pub name: String,
+}
+
+fn conflict_name() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name_taken", "A target with this name exists.")
+}
+
+fn to_out(row: TargetRow, used_by: Vec<i64>) -> Result<TargetOut, ApiError> {
+    let definition = serde_json::from_str(&row.definition_json).map_err(ApiError::internal)?;
+    Ok(TargetOut { id: row.id, name: row.name, definition, updated_at: row.updated_at, used_by })
+}
+
+fn validated(mut def: TargetDef) -> Result<TargetDef, ApiError> {
+    def.validate().map_err(ApiError::invalid)?;
+    Ok(def)
+}
+
+async fn audit(st: &AppState, p: &Principal, action: &str, id: i64, detail: serde_json::Value) -> Result<(), ApiError> {
+    let target = format!("target:{id}");
+    crate::db::auth::audit(&st.db, crate::now(), &p.actor(), action, Some(&target), detail).await?;
+    Ok(())
+}
+
+/// Re-evaluate every instance that uses the target.
+async fn reevaluate(st: &AppState, target_id: i64) -> Result<(), ApiError> {
+    for instance in db::target_users(&st.db, target_id).await? {
+        st.hunt.evaluate(instance).await.map_err(ApiError::internal)?;
+    }
+    Ok(())
+}
+
+#[utoipa::path(get, path = "/api/v1/targets", tag = "targets", responses((status = 200, body = [TargetOut])))]
+pub async fn list_targets(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<TargetOut>>, ApiError> {
+    let mut out = Vec::new();
+    for row in db::list_targets(&st.db).await? {
+        let used = db::target_users(&st.db, row.id).await?;
+        out.push(to_out(row, used)?);
+    }
+    Ok(Json(out))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/targets", tag = "targets", request_body = TargetDef,
+    responses((status = 201, body = TargetOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn create_target(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(def): ApiJson<TargetDef>,
+) -> Result<(StatusCode, Json<TargetOut>), ApiError> {
+    let def = validated(def)?;
+    let json = serde_json::to_string(&def).map_err(ApiError::internal)?;
+    let id = db::insert_target(&st.db, &def.name, &json, crate::now()).await?.ok_or_else(conflict_name)?;
+    audit(&st, &principal, "target_created", id, json!({ "name": def.name })).await?;
+    let row = db::get_target(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    Ok((StatusCode::CREATED, Json(to_out(row, vec![])?)))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/targets/{id}", tag = "targets", params(("id" = i64, Path)),
+    responses((status = 200, body = TargetOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_target(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<TargetOut>, ApiError> {
+    let row = db::get_target(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let used = db::target_users(&st.db, row.id).await?;
+    Ok(Json(to_out(row, used)?))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/targets/{id}", tag = "targets", params(("id" = i64, Path)), request_body = TargetDef,
+    responses((status = 200, body = TargetOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn update_target(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(def): ApiJson<TargetDef>,
+) -> Result<Json<TargetOut>, ApiError> {
+    let id = valid_id(id)?;
+    let def = validated(def)?;
+    let json = serde_json::to_string(&def).map_err(ApiError::internal)?;
+    match db::update_target(&st.db, id, &def.name, &json, crate::now()).await? {
+        Update::Done => {}
+        Update::NotFound => return Err(ApiError::NOT_FOUND),
+        Update::NameTaken => return Err(conflict_name()),
+    }
+    audit(&st, &principal, "target_updated", id, json!({ "name": def.name })).await?;
+    reevaluate(&st, id).await?;
+    let row = db::get_target(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let used = db::target_users(&st.db, id).await?;
+    Ok(Json(to_out(row, used)?))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/targets/{id}", tag = "targets", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn delete_target(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let id = valid_id(id)?;
+    if !db::target_users(&st.db, id).await?.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "target_in_use",
+            "An instance still uses this target. Change its assignments first.",
+        ));
+    }
+    if !db::delete_target(&st.db, id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit(&st, &principal, "target_deleted", id, json!({})).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn split_langs(column: &str) -> Vec<String> {
+    column.split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect()
+}
+
+/// Dry-run a target definition against the library. Writes nothing.
+#[utoipa::path(
+    post, path = "/api/v1/targets/preview", tag = "targets", request_body = PreviewRequest,
+    responses((status = 200, body = PreviewOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn preview_target(
+    State(st): State<AppState>,
+    _: Principal,
+    ApiJson(req): ApiJson<PreviewRequest>,
+) -> Result<Json<PreviewOut>, ApiError> {
+    let def = validated(req.definition)?;
+    if let Some(id) = req.instance_id {
+        db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    }
+    let policies: HashMap<i64, Policy> = db::list_instances(&st.db)
+        .await?
+        .into_iter()
+        .map(|i| {
+            let s = InstanceSettings::from_db(&i.settings_json);
+            (i.id, Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased })
+        })
+        .collect();
+    let rows = item_db::preview_rows(&st.db, req.instance_id).await?;
+    let out = tokio::task::spawn_blocking(move || preview(&def, &rows, &policies)).await?;
+    Ok(Json(out))
+}
+
+fn preview(def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, Policy>) -> PreviewOut {
+    let mut statuses: HashMap<&'static str, usize> = HashMap::new();
+    let mut kind_counts: HashMap<&'static str, usize> = HashMap::new();
+    // One bucket per status rank, each capped, so memory stays bounded.
+    let mut buckets: [Vec<PreviewSample>; 5] = Default::default();
+    for row in rows {
+        let file: Option<FileEvidence> = row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
+        let policy =
+            policies.get(&row.instance_id).copied().unwrap_or(Policy { monitored_only: true, skip_unreleased: true });
+        let facts = Facts {
+            monitored: row.monitored,
+            available: row.available,
+            original: row.original_lang.as_deref().and_then(Lang::parse),
+            file: file.as_ref(),
+        };
+        let f = rules::evaluate(Some(def), &facts, policy);
+        *statuses.entry(f.status.as_str()).or_default() += 1;
+        if matches!(f.status, Status::Violation | Status::Missing) {
+            for k in kinds::names(f.kinds) {
+                *kind_counts.entry(k).or_default() += 1;
+            }
+        }
+        let rank = match f.status {
+            Status::Violation => 0,
+            Status::Unknown => 1,
+            Status::Missing => 2,
+            Status::Ok => 3,
+            Status::Excluded => 4,
+        };
+        if buckets[rank].len() < SAMPLES {
+            buckets[rank].push(PreviewSample {
+                item_id: row.id,
+                instance_id: row.instance_id,
+                title: row.title.clone(),
+                season: row.season,
+                episode: row.episode,
+                status: f.status,
+                kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
+                audio: split_langs(&row.audio_langs),
+                subtitles: split_langs(&row.sub_langs),
+            });
+        }
+    }
+    let mut statuses: Vec<Count> = statuses.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
+    statuses.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut kinds_out: Vec<Count> = kind_counts.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
+    kinds_out.sort_by(|a, b| a.key.cmp(&b.key));
+    PreviewOut {
+        total: rows.len(),
+        statuses,
+        kinds: kinds_out,
+        samples: buckets.into_iter().flatten().take(SAMPLES).collect(),
+    }
+}
+
+/// Every language predatarr knows, for the language picker.
+#[utoipa::path(get, path = "/api/v1/languages", tag = "targets", responses((status = 200, body = [LanguageOut])))]
+pub async fn languages(_: Principal) -> Json<Vec<LanguageOut>> {
+    Json(Lang::all().into_iter().map(|l| LanguageOut { code: l.to_string(), name: l.name().to_owned() }).collect())
+}

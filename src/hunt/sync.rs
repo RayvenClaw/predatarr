@@ -1,0 +1,466 @@
+//! Full library sync (SPEC §5.1). Read-only: only GETs.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use futures_util::stream::{self, StreamExt};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use utoipa::ToSchema;
+
+use super::{Deps, Resolved, Resolver};
+use crate::arr::models::{
+    CustomFormat, Episode, ExtraFile, LanguageRef, MediaFile, MediaManagement, Movie, QualityProfile, Series,
+    SystemStatus, Tag, poster_path,
+};
+use crate::arr::{ArrClient, ArrError, ArrKind};
+use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
+use crate::lang::Lang;
+use crate::rules::{self, FileEvidence, Policy, Tri};
+use crate::settings::InstanceSettings;
+
+/// External subtitle lists are reused for this long (SPEC §5.1).
+const EXTRAS_TTL: i64 = 86_400;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error(transparent)]
+    Arr(#[from] ArrError),
+    #[error("database: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("the stored API key cannot be decrypted with this key file")]
+    Decrypt,
+    #[error("the stored base URL is invalid")]
+    BadUrl,
+}
+
+impl SyncError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Arr(e) => e.code(),
+            Self::Db(_) => "internal",
+            Self::Decrypt => "api_key_unreadable",
+            Self::BadUrl => "invalid_base_url",
+        }
+    }
+}
+
+/// Live progress of a running sync, read by the status endpoint.
+#[derive(Default)]
+pub struct Progress {
+    phase: Mutex<&'static str>,
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Progress {
+    pub fn set_phase(&self, phase: &'static str, total: usize) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = phase;
+        self.total.store(total as u64, Ordering::Relaxed);
+        self.done.store(0, Ordering::Relaxed);
+    }
+
+    pub fn tick(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> (&'static str, u64, u64) {
+        (
+            *self.phase.lock().unwrap_or_else(|e| e.into_inner()),
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, ToSchema)]
+pub struct SyncReport {
+    pub items: usize,
+    /// Records that failed validation and were skipped.
+    pub skipped: usize,
+    pub extras_fetched: usize,
+    pub extras_failed: usize,
+    /// Sonarr series whose episodes could not be fetched (their items were kept).
+    pub failed_series: usize,
+    pub duration_ms: u64,
+    pub version: String,
+}
+
+/// Build a client for a stored instance.
+pub fn client_for(deps: &Deps, inst: &InstanceRow) -> Result<ArrClient, SyncError> {
+    let kind = ArrKind::parse(&inst.kind).ok_or(SyncError::BadUrl)?;
+    let base = crate::arr::validate_base_url(&inst.base_url, inst.allow_http).map_err(|_| SyncError::BadUrl)?;
+    let plain = deps.key.decrypt(&inst.api_key_enc, &db::api_key_aad(inst.id)).map_err(|_| SyncError::Decrypt)?;
+    let key = String::from_utf8(plain.to_vec()).map_err(|_| SyncError::Decrypt)?;
+    Ok(ArrClient::new(&deps.http, kind, base, key.into()))
+}
+
+/// `system/status`, checked against the expected app and minimum version.
+pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> {
+    let status: SystemStatus = client.get("/api/v3/system/status", &[]).await?;
+    let app = client.kind.app_name();
+    if let Some(name) = &status.app_name
+        && !name.eq_ignore_ascii_case(app)
+    {
+        let shown: String = name.chars().take(32).collect();
+        return Err(ArrError::UnsupportedVersion(format!("{shown}, not {app}")));
+    }
+    match status.major() {
+        Some(major) if major >= client.kind.min_major() => Ok(status),
+        _ => {
+            Err(ArrError::UnsupportedVersion(format!("{app} {}", status.version.chars().take(32).collect::<String>())))
+        }
+    }
+}
+
+/// Parse each element on its own so one bad record doesn't sink the sync.
+fn parse_each<T: DeserializeOwned>(values: Vec<Value>, valid: impl Fn(&T) -> bool, skipped: &mut usize) -> Vec<T> {
+    values
+        .into_iter()
+        .filter_map(|v| match serde_json::from_value::<T>(v) {
+            Ok(t) if valid(&t) => Some(t),
+            _ => {
+                *skipped += 1;
+                None
+            }
+        })
+        .collect()
+}
+
+async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow, ArrError> {
+    let mut skipped = 0;
+    let languages: Vec<LanguageRef> =
+        parse_each(client.get("/api/v3/language", &[]).await?, |l: &LanguageRef| l.name.len() <= 64, &mut skipped);
+    let profiles: Vec<QualityProfile> =
+        parse_each(client.get("/api/v3/qualityprofile", &[]).await?, |p: &QualityProfile| p.id > 0, &mut skipped);
+    let formats: Vec<CustomFormat> =
+        parse_each(client.get("/api/v3/customformat", &[]).await?, |c: &CustomFormat| c.id > 0, &mut skipped);
+    let tags: Vec<Tag> =
+        parse_each(client.get("/api/v3/tag", &[]).await?, |t: &Tag| t.id > 0 && t.label.len() <= 256, &mut skipped);
+    let media: MediaManagement = client.get("/api/v3/config/mediamanagement", &[]).await?;
+    Ok(CacheRow {
+        languages_json: to_json(&languages),
+        profiles_json: to_json(&profiles),
+        custom_formats_json: to_json(&formats),
+        tags_json: to_json(&tags),
+        media_mgmt_json: to_json(&media),
+        fetched_at: now,
+    })
+}
+
+fn to_json<T: Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "null".into())
+}
+
+fn parse_time(s: Option<&str>) -> Option<i64> {
+    OffsetDateTime::parse(s?, &Rfc3339).ok().map(|t| t.unix_timestamp())
+}
+
+fn lang_column(langs: &[Lang]) -> String {
+    if langs.is_empty() {
+        String::new()
+    } else {
+        format!(",{},", langs.iter().map(Lang::as_str).collect::<Vec<_>>().join(","))
+    }
+}
+
+fn original(lang: &Option<LanguageRef>) -> (Option<String>, Option<String>) {
+    match lang {
+        Some(l) => (Lang::parse(&l.name).map(|l| l.to_string()), Some(l.name.chars().take(64).collect())),
+        None => (None, None),
+    }
+}
+
+/// Fill the denormalized columns from the evidence and serialize it.
+fn finish(mut rec: ItemRecord, file: Option<FileEvidence>) -> ItemRecord {
+    if let Some(f) = &file {
+        rec.audio_langs = lang_column(&f.audio_langs());
+        rec.sub_langs = lang_column(&f.sub_langs());
+        rec.quality_name = Some(f.quality.name.clone()).filter(|n| !n.is_empty());
+        rec.file_json = serde_json::to_string(f).ok();
+    }
+    rec
+}
+
+fn previous_files(rows: Vec<db::ExistingFile>) -> HashMap<i64, FileEvidence> {
+    rows.into_iter()
+        .filter_map(|r| Some((r.arr_id, serde_json::from_str::<FileEvidence>(r.file_json.as_deref()?).ok()?)))
+        .collect()
+}
+
+/// Reuse a fresh external-subtitle list if the file is unchanged.
+fn reuse_extras(file: &mut FileEvidence, prev: Option<&FileEvidence>, now: i64) {
+    if let Some(prev) = prev
+        && prev.file_id == file.file_id
+        && prev.relative_path == file.relative_path
+        && prev.external_fetched_at.is_some_and(|t| now - t < EXTRAS_TTL)
+    {
+        file.external_subs = prev.external_subs.clone();
+        file.external_fetched_at = prev.external_fetched_at;
+    }
+}
+
+/// Run a full sync and store the result. Returns the report on success.
+pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Result<SyncReport, SyncError> {
+    let started = std::time::Instant::now();
+    let now = crate::now();
+    let client = client_for(deps, inst)?;
+    progress.set_phase("connecting", 0);
+    let status = check_status(&client).await?;
+    db::set_version(&deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
+    progress.set_phase("metadata", 0);
+    let meta = fetch_meta(&client, now).await?;
+    let resolver = Resolver::load(&deps.db, inst.id).await?;
+    let settings = InstanceSettings::from_db(&inst.settings_json);
+
+    let mut report = SyncReport { version: status.version.clone(), ..SyncReport::default() };
+    let (items, keep_series) = match client.kind {
+        ArrKind::Radarr => {
+            (radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, now).await?, vec![])
+        }
+        ArrKind::Sonarr => sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, now).await?,
+    };
+    progress.set_phase("saving", items.len());
+    report.items = items.len();
+    db::put_cache(&deps.db, inst.id, &meta).await?;
+    db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
+    report.duration_ms = started.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn radarr(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    resolver: &Resolver,
+    settings: &InstanceSettings,
+    progress: &Progress,
+    report: &mut SyncReport,
+    now: i64,
+) -> Result<Vec<ItemRecord>, SyncError> {
+    progress.set_phase("movies", 0);
+    let raw: Vec<Value> = client.get_list("/api/v3/movie", &[]).await?;
+    let movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
+    let prev = previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
+    let policy = Policy { monitored_only: false, skip_unreleased: false };
+
+    let mut out: Vec<(ItemRecord, Option<FileEvidence>)> = Vec::with_capacity(movies.len());
+    let mut wanted: Vec<(usize, i64, Option<String>)> = Vec::new();
+    for m in movies {
+        let (original_lang, original_lang_raw) = original(&m.original_language);
+        let mut file = m.movie_file.as_ref().map(MediaFile::evidence);
+        if let Some(f) = &mut file {
+            reuse_extras(f, prev.get(&m.id), now);
+            // Lazy (SPEC §5.1): only when a subtitle rule could use external files
+            // and embedded tracks don't already settle it.
+            if f.external_subs.is_none()
+                && let Resolved::Target(_, target) = resolver.resolve(&m.tags)
+                && target.wants_external_subs()
+            {
+                let facts = rules::Facts {
+                    monitored: true,
+                    available: true,
+                    original: original_lang.as_deref().and_then(Lang::parse),
+                    file: Some(f),
+                };
+                if rules::evaluate(Some(target), &facts, policy).trace.accept != Some(Tri::Pass) {
+                    let stem = m.movie_file.as_ref().and_then(|mf| mf.video_stem()).map(str::to_owned);
+                    wanted.push((out.len(), m.id, stem));
+                }
+            }
+        }
+        let rec = ItemRecord {
+            kind: "movie",
+            arr_id: m.id,
+            sort_title: m.sort_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| m.title.to_lowercase()),
+            title: m.title,
+            year: m.year,
+            monitored: m.monitored,
+            available: m.is_available,
+            quality_profile_id: Some(m.quality_profile_id).filter(|&p| p > 0),
+            original_lang,
+            original_lang_raw,
+            tags: m.tags,
+            poster_path: poster_path(&m.images),
+            added_at: parse_time(m.added.as_deref()),
+            ..ItemRecord::default()
+        };
+        out.push((rec, file));
+    }
+
+    progress.set_phase("subtitles", wanted.len());
+    let file_ids: Vec<i64> = wanted.iter().map(|&(idx, _, _)| out[idx].1.as_ref().map_or(0, |f| f.file_id)).collect();
+    let mut results = stream::iter(wanted.into_iter().zip(file_ids))
+        .map(|((idx, movie_id, stem), file_id)| async move {
+            let res = client.get::<Vec<Value>>("/api/v3/extrafile", &[("movieId", movie_id.to_string())]).await;
+            (idx, file_id, stem, res)
+        })
+        .buffer_unordered(settings.http_concurrency as usize);
+    while let Some((idx, file_id, stem, res)) = results.next().await {
+        progress.tick();
+        match res {
+            Ok(values) => {
+                let extras: Vec<ExtraFile> = parse_each(values, ExtraFile::valid, &mut report.skipped);
+                let subs = extras
+                    .iter()
+                    .filter(|e| e.movie_file_id.is_none_or(|id| id == file_id))
+                    .filter_map(|e| e.subtitle(stem.as_deref()))
+                    .take(64)
+                    .collect();
+                if let Some(f) = out[idx].1.as_mut() {
+                    f.external_subs = Some(subs);
+                    f.external_fetched_at = Some(now);
+                }
+                report.extras_fetched += 1;
+            }
+            Err(e @ ArrError::Auth(_)) => return Err(e.into()),
+            Err(e) => {
+                tracing::warn!(instance = inst.id, error = %e, "fetching external subtitles failed");
+                report.extras_failed += 1;
+            }
+        }
+    }
+    drop(results);
+    Ok(out.into_iter().map(|(rec, file)| finish(rec, file)).collect())
+}
+
+type SeriesData = (Series, Vec<Episode>, Vec<MediaFile>, Option<Vec<ExtraFile>>);
+
+async fn fetch_series(client: &ArrClient, series: Series, want_extras: bool) -> (i64, Result<SeriesData, ArrError>) {
+    let id = series.id;
+    let q = [("seriesId", id.to_string())];
+    let fut = async {
+        let mut skipped = 0;
+        let episodes = parse_each(client.get_list("/api/v3/episode", &q).await?, Episode::valid, &mut skipped);
+        let files = parse_each(client.get_list("/api/v3/episodefile", &q).await?, MediaFile::valid, &mut skipped);
+        let extras = if want_extras {
+            match client.get::<Vec<Value>>("/api/v3/extrafile", &q).await {
+                Ok(v) => Some(parse_each(v, ExtraFile::valid, &mut skipped)),
+                Err(e @ ArrError::Auth(_)) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(series = id, error = %e, "fetching external subtitles failed");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok((series, episodes, files, extras))
+    };
+    (id, fut.await)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn sonarr(
+    _deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    resolver: &Resolver,
+    settings: &InstanceSettings,
+    progress: &Progress,
+    report: &mut SyncReport,
+    now: i64,
+) -> Result<(Vec<ItemRecord>, Vec<i64>), SyncError> {
+    progress.set_phase("series", 0);
+    let raw: Vec<Value> = client.get_list("/api/v3/series", &[]).await?;
+    let series: Vec<Series> = parse_each(raw, Series::valid, &mut report.skipped);
+    progress.set_phase("episodes", series.len());
+
+    let jobs = series.into_iter().map(|s| {
+        let want = matches!(resolver.resolve(&s.tags), Resolved::Target(_, t) if t.wants_external_subs());
+        fetch_series(client, s, want)
+    });
+    let mut stream = stream::iter(jobs).buffer_unordered(settings.http_concurrency as usize);
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    while let Some((series_id, res)) = stream.next().await {
+        progress.tick();
+        let (s, episodes, files, extras) = match res {
+            Ok(data) => data,
+            Err(e @ ArrError::Auth(_)) => return Err(e.into()),
+            Err(e) => {
+                tracing::warn!(instance = inst.id, series = series_id, error = %e, "fetching a series failed");
+                failed.push(series_id);
+                continue;
+            }
+        };
+        let (original_lang, original_lang_raw) = original(&s.original_language);
+        let files: HashMap<i64, &MediaFile> = files.iter().map(|f| (f.id, f)).collect();
+        let sort_title = s.sort_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| s.title.to_lowercase());
+        let poster = poster_path(&s.images);
+        let added = parse_time(s.added.as_deref());
+        for ep in episodes {
+            let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
+            let file = media.map(|mf| {
+                let mut ev = mf.evidence();
+                if let Some(extras) = &extras {
+                    let stem = mf.video_stem();
+                    ev.external_subs = Some(
+                        extras
+                            .iter()
+                            .filter(|e| e.episode_file_id == Some(mf.id))
+                            .filter_map(|e| e.subtitle(stem))
+                            .take(64)
+                            .collect(),
+                    );
+                    ev.external_fetched_at = Some(now);
+                }
+                ev
+            });
+            let air = parse_time(ep.air_date_utc.as_deref());
+            let rec = ItemRecord {
+                kind: "episode",
+                arr_id: ep.id,
+                series_arr_id: Some(s.id),
+                season: Some(ep.season_number),
+                episode: Some(ep.episode_number),
+                title: s.title.clone(),
+                episode_title: ep.title.clone(),
+                year: s.year,
+                sort_title: sort_title.clone(),
+                monitored: s.monitored && ep.monitored,
+                available: air.is_some_and(|t| t <= now),
+                quality_profile_id: Some(s.quality_profile_id).filter(|&p| p > 0),
+                original_lang: original_lang.clone(),
+                original_lang_raw: original_lang_raw.clone(),
+                tags: s.tags.clone(),
+                poster_path: poster.clone(),
+                added_at: added,
+                air_date: air,
+                ..ItemRecord::default()
+            };
+            items.push(finish(rec, file));
+        }
+    }
+    report.failed_series = failed.len();
+    Ok((items, failed))
+}
+
+/// Parsed metadata cache, for the preflight and the tag list.
+pub struct Meta {
+    pub languages: Vec<LanguageRef>,
+    pub profiles: Vec<QualityProfile>,
+    pub custom_formats: Vec<CustomFormat>,
+    pub tags: Vec<Tag>,
+    pub media: Option<MediaManagement>,
+}
+
+impl Meta {
+    pub fn from_cache(c: Option<&CacheRow>) -> Self {
+        fn parse<T: DeserializeOwned>(s: Option<&str>) -> Vec<T> {
+            s.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+        }
+        Self {
+            languages: parse(c.map(|c| c.languages_json.as_str())),
+            profiles: parse(c.map(|c| c.profiles_json.as_str())),
+            custom_formats: parse(c.map(|c| c.custom_formats_json.as_str())),
+            tags: parse(c.map(|c| c.tags_json.as_str())),
+            media: c.and_then(|c| serde_json::from_str(&c.media_mgmt_json).ok()),
+        }
+    }
+}

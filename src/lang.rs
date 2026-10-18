@@ -365,10 +365,11 @@ pub fn normalize(raw: &str) -> Norm {
 }
 
 /// One raw value plus its meaning, as stored for the UI ("raw tag → normalized").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Track {
     pub raw: String,
     /// `None` = undetermined.
+    #[schema(value_type = Option<String>)]
     pub lang: Option<Lang>,
 }
 
@@ -395,9 +396,10 @@ fn truncate(s: &str) -> String {
 pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "sup", "vtt"];
 
 /// An external subtitle file's language and flags.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExternalSub {
     pub path: String,
+    #[schema(value_type = Option<String>)]
     pub lang: Option<Lang>,
     pub forced: bool,
     pub sdh: bool,

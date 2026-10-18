@@ -1,0 +1,9 @@
+[
+  {
+    "id": 1, "name": "German DL", "includeCustomFormatWhenRenaming": false,
+    "specifications": [
+      { "name": "German", "implementation": "LanguageSpecification", "negate": false, "required": true,
+        "fields": [ { "order": 0, "name": "value", "label": "Language", "value": 4 }, { "order": 1, "name": "exceptLanguage", "value": false } ] }
+    ]
+  }
+]

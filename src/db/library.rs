@@ -1,0 +1,526 @@
+//! Instances, targets, assignments, items, findings, checkpoints.
+
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct InstanceRow {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_key_enc: Vec<u8>,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub settings_json: String,
+    pub paused_reason: Option<String>,
+    pub version: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+pub fn api_key_aad(instance_id: i64) -> Vec<u8> {
+    format!("instance:{instance_id}:api_key").into_bytes()
+}
+
+const INSTANCE_COLS: &str = "id, kind, name, base_url, api_key_enc, allow_http, enabled, settings_json, \
+                             paused_reason, version, created_at, updated_at";
+
+pub async fn list_instances(db: &SqlitePool) -> Result<Vec<InstanceRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance ORDER BY name")).fetch_all(db).await
+}
+
+pub async fn get_instance(db: &SqlitePool, id: i64) -> Result<Option<InstanceRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance WHERE id = ?")).bind(id).fetch_optional(db).await
+}
+
+pub struct NewInstance<'a> {
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub base_url: &'a str,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub settings_json: &'a str,
+}
+
+/// Insert an instance and encrypt its API key under the new row's id, atomically.
+/// Returns `None` if the name is taken.
+pub async fn insert_instance(
+    db: &SqlitePool,
+    new: &NewInstance<'_>,
+    encrypt: impl FnOnce(i64) -> Vec<u8>,
+    now: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let res = sqlx::query(
+        "INSERT INTO instance (kind, name, base_url, api_key_enc, allow_http, enabled, settings_json, created_at, updated_at)
+         VALUES (?, ?, ?, x'', ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(new.kind)
+    .bind(new.name)
+    .bind(new.base_url)
+    .bind(new.allow_http)
+    .bind(new.enabled)
+    .bind(new.settings_json)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let id = res.last_insert_rowid();
+    sqlx::query("UPDATE instance SET api_key_enc = ? WHERE id = ?")
+        .bind(encrypt(id))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(id))
+}
+
+/// Overwrite the editable fields. Returns false if the new name is taken.
+pub async fn update_instance(db: &SqlitePool, row: &InstanceRow, now: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE instance SET name = ?, base_url = ?, api_key_enc = ?, allow_http = ?, enabled = ?,
+                settings_json = ?, paused_reason = ?, updated_at = ?
+         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM instance WHERE name = ? AND id <> ?)",
+    )
+    .bind(&row.name)
+    .bind(&row.base_url)
+    .bind(&row.api_key_enc)
+    .bind(row.allow_http)
+    .bind(row.enabled)
+    .bind(&row.settings_json)
+    .bind(&row.paused_reason)
+    .bind(now)
+    .bind(row.id)
+    .bind(&row.name)
+    .bind(row.id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn set_paused(db: &SqlitePool, id: i64, reason: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE instance SET paused_reason = ? WHERE id = ?").bind(reason).bind(id).execute(db).await?;
+    Ok(())
+}
+
+pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE instance SET version = ? WHERE id = ?").bind(version).bind(id).execute(db).await?;
+    Ok(())
+}
+
+pub async fn delete_instance(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM instance WHERE id = ?").bind(id).execute(db).await?;
+    Ok(res.rows_affected() > 0)
+}
+
+// --- targets -----------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct TargetRow {
+    pub id: i64,
+    pub name: String,
+    pub definition_json: String,
+    pub updated_at: i64,
+}
+
+pub async fn list_targets(db: &SqlitePool) -> Result<Vec<TargetRow>, sqlx::Error> {
+    sqlx::query_as("SELECT id, name, definition_json, updated_at FROM target ORDER BY name").fetch_all(db).await
+}
+
+pub async fn get_target(db: &SqlitePool, id: i64) -> Result<Option<TargetRow>, sqlx::Error> {
+    sqlx::query_as("SELECT id, name, definition_json, updated_at FROM target WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Returns `None` if the name is taken.
+pub async fn insert_target(db: &SqlitePool, name: &str, json: &str, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO target (name, definition_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(name)
+    .bind(json)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
+}
+
+pub enum Update {
+    Done,
+    NotFound,
+    NameTaken,
+}
+
+pub async fn update_target(db: &SqlitePool, id: i64, name: &str, json: &str, now: i64) -> Result<Update, sqlx::Error> {
+    if get_target(db, id).await?.is_none() {
+        return Ok(Update::NotFound);
+    }
+    let res = sqlx::query(
+        "UPDATE target SET name = ?, definition_json = ?, updated_at = ?
+         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM target WHERE name = ? AND id <> ?)",
+    )
+    .bind(name)
+    .bind(json)
+    .bind(now)
+    .bind(id)
+    .bind(name)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(if res.rows_affected() == 1 { Update::Done } else { Update::NameTaken })
+}
+
+/// Instances whose assignments reference the target.
+pub async fn target_users(db: &SqlitePool, target_id: i64) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT DISTINCT instance_id FROM assignment WHERE target_id = ?")
+        .bind(target_id)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn delete_target(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM target WHERE id = ?").bind(id).execute(db).await?;
+    Ok(res.rows_affected() > 0)
+}
+
+// --- assignments -----------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct AssignmentRow {
+    pub arr_tag_id: Option<i64>,
+    pub target_id: Option<i64>,
+}
+
+pub async fn assignments(db: &SqlitePool, instance_id: i64) -> Result<Vec<AssignmentRow>, sqlx::Error> {
+    sqlx::query_as("SELECT arr_tag_id, target_id FROM assignment WHERE instance_id = ? ORDER BY position")
+        .bind(instance_id)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn set_assignments(db: &SqlitePool, instance_id: i64, rows: &[AssignmentRow]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM assignment WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
+    for (position, row) in rows.iter().enumerate() {
+        sqlx::query("INSERT INTO assignment (instance_id, position, arr_tag_id, target_id) VALUES (?, ?, ?, ?)")
+            .bind(instance_id)
+            .bind(position as i64)
+            .bind(row.arr_tag_id)
+            .bind(row.target_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+// --- items -----------------------------------------------------------------------
+
+/// One synced movie or episode, ready to upsert.
+#[derive(Debug, Clone, Default)]
+pub struct ItemRecord {
+    pub kind: &'static str,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub title: String,
+    pub episode_title: Option<String>,
+    pub year: Option<i64>,
+    pub sort_title: String,
+    pub monitored: bool,
+    pub available: bool,
+    pub quality_profile_id: Option<i64>,
+    pub original_lang: Option<String>,
+    pub original_lang_raw: Option<String>,
+    pub tags: Vec<i64>,
+    pub file_json: Option<String>,
+    pub poster_path: Option<String>,
+    pub added_at: Option<i64>,
+    pub air_date: Option<i64>,
+    pub audio_langs: String,
+    pub sub_langs: String,
+    pub quality_name: Option<String>,
+}
+
+pub struct ExistingFile {
+    pub arr_id: i64,
+    pub file_json: Option<String>,
+}
+
+/// The stored file evidence per arr id, to reuse cached extrafile results.
+pub async fn existing_files(db: &SqlitePool, instance_id: i64, kind: &str) -> Result<Vec<ExistingFile>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> =
+        sqlx::query_as("SELECT arr_id, file_json FROM item WHERE instance_id = ? AND kind = ?")
+            .bind(instance_id)
+            .bind(kind)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
+}
+
+/// Replace the instance's library with `items` in one transaction. Items not in
+/// `items` are deleted, except episodes of `keep_series` (series whose fetch
+/// failed this time and must not lose their rows).
+pub async fn replace_items(
+    db: &SqlitePool,
+    instance_id: i64,
+    items: &[ItemRecord],
+    keep_series: &[i64],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    for it in items {
+        sqlx::query(
+            "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
+                               sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
+                               tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
+                               quality_name, synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
+               series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
+               title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
+               sort_title = excluded.sort_title, monitored = excluded.monitored, available = excluded.available,
+               quality_profile_id = excluded.quality_profile_id, original_lang = excluded.original_lang,
+               original_lang_raw = excluded.original_lang_raw, tags_json = excluded.tags_json,
+               file_json = excluded.file_json, poster_path = excluded.poster_path, added_at = excluded.added_at,
+               air_date = excluded.air_date, audio_langs = excluded.audio_langs, sub_langs = excluded.sub_langs,
+               quality_name = excluded.quality_name, synced_at = excluded.synced_at",
+        )
+        .bind(instance_id)
+        .bind(it.kind)
+        .bind(it.arr_id)
+        .bind(it.series_arr_id)
+        .bind(it.season)
+        .bind(it.episode)
+        .bind(&it.title)
+        .bind(&it.episode_title)
+        .bind(it.year)
+        .bind(&it.sort_title)
+        .bind(it.monitored)
+        .bind(it.available)
+        .bind(it.quality_profile_id)
+        .bind(&it.original_lang)
+        .bind(&it.original_lang_raw)
+        .bind(serde_json::to_string(&it.tags).unwrap_or_else(|_| "[]".into()))
+        .bind(&it.file_json)
+        .bind(&it.poster_path)
+        .bind(it.added_at)
+        .bind(it.air_date)
+        .bind(&it.audio_langs)
+        .bind(&it.sub_langs)
+        .bind(&it.quality_name)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let mut del: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE instance_id = ");
+    del.push_bind(instance_id).push(" AND synced_at < ").push_bind(now);
+    if !keep_series.is_empty() {
+        del.push(" AND NOT (kind = 'episode' AND series_arr_id IN (");
+        let mut sep = del.separated(", ");
+        for s in keep_series {
+            sep.push_bind(*s);
+        }
+        sep.push_unseparated("))");
+    }
+    del.build().execute(&mut *tx).await?;
+    tx.commit().await
+}
+
+/// What the evaluator reads per item.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct EvalRow {
+    pub id: i64,
+    pub monitored: bool,
+    pub available: bool,
+    pub quality_profile_id: Option<i64>,
+    pub original_lang: Option<String>,
+    pub tags_json: String,
+    pub file_json: Option<String>,
+}
+
+pub async fn eval_rows(db: &SqlitePool, instance_id: i64) -> Result<Vec<EvalRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, file_json
+         FROM item WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+pub struct FindingRecord {
+    pub item_id: i64,
+    pub target_id: Option<i64>,
+    pub status: &'static str,
+    pub kinds: u8,
+    pub inferred: bool,
+    pub blocked_reason: Option<&'static str>,
+    pub warnings_json: String,
+}
+
+/// Replace all findings of an instance's items.
+pub async fn write_findings(
+    db: &SqlitePool,
+    instance_id: i64,
+    findings: &[FindingRecord],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM finding WHERE item_id IN (SELECT id FROM item WHERE instance_id = ?)")
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
+    for f in findings {
+        sqlx::query(
+            "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)",
+        )
+        .bind(f.item_id)
+        .bind(f.target_id)
+        .bind(f.status)
+        .bind(f.kinds as i64)
+        .bind(f.inferred)
+        .bind(f.blocked_reason)
+        .bind(&f.warnings_json)
+        .bind(now)
+        .bind(f.item_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+// --- arr metadata cache & checkpoints --------------------------------------------
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct CacheRow {
+    pub languages_json: String,
+    pub profiles_json: String,
+    pub custom_formats_json: String,
+    pub tags_json: String,
+    pub media_mgmt_json: String,
+    pub fetched_at: i64,
+}
+
+pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<CacheRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT languages_json, profiles_json, custom_formats_json, tags_json, media_mgmt_json, fetched_at
+         FROM arr_cache WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn put_cache(db: &SqlitePool, instance_id: i64, c: &CacheRow) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO arr_cache (instance_id, languages_json, profiles_json, custom_formats_json, tags_json,
+                                media_mgmt_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET languages_json = excluded.languages_json,
+           profiles_json = excluded.profiles_json, custom_formats_json = excluded.custom_formats_json,
+           tags_json = excluded.tags_json, media_mgmt_json = excluded.media_mgmt_json,
+           fetched_at = excluded.fetched_at",
+    )
+    .bind(instance_id)
+    .bind(&c.languages_json)
+    .bind(&c.profiles_json)
+    .bind(&c.custom_formats_json)
+    .bind(&c.tags_json)
+    .bind(&c.media_mgmt_json)
+    .bind(c.fetched_at)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct CheckpointRow {
+    pub history_since: Option<i64>,
+    pub last_full_sync_at: Option<i64>,
+    pub last_sync_ok: Option<bool>,
+    pub last_sync_error: Option<String>,
+    pub last_sync_report: Option<String>,
+}
+
+pub async fn get_checkpoint(db: &SqlitePool, instance_id: i64) -> Result<CheckpointRow, sqlx::Error> {
+    let row = sqlx::query_as(
+        "SELECT history_since, last_full_sync_at, last_sync_ok, last_sync_error, last_sync_report
+         FROM checkpoint WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.unwrap_or_default())
+}
+
+/// Record a sync attempt. `full_sync_at` and `history_since` only move on success.
+pub async fn record_sync(
+    db: &SqlitePool,
+    instance_id: i64,
+    full_sync_at: Option<i64>,
+    history_since: Option<i64>,
+    ok: bool,
+    error: Option<&str>,
+    report_json: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, history_since, last_full_sync_at, last_sync_ok, last_sync_error,
+                                 last_sync_report)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET
+           history_since = COALESCE(excluded.history_since, checkpoint.history_since),
+           last_full_sync_at = COALESCE(excluded.last_full_sync_at, checkpoint.last_full_sync_at),
+           last_sync_ok = excluded.last_sync_ok, last_sync_error = excluded.last_sync_error,
+           last_sync_report = excluded.last_sync_report",
+    )
+    .bind(instance_id)
+    .bind(history_since)
+    .bind(full_sync_at)
+    .bind(ok)
+    .bind(error)
+    .bind(report_json)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn item_count(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM item WHERE instance_id = ?").bind(instance_id).fetch_one(db).await
+}
+
+/// Seconds to store as `ignored_until` for "ignore forever".
+pub const IGNORE_FOREVER: i64 = i64::MAX / 2;
+
+pub async fn set_ignored(
+    db: &SqlitePool,
+    item_ids: &[i64],
+    until: Option<i64>,
+    reason: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let mut changed = 0;
+    for id in item_ids {
+        let res = sqlx::query(
+            "INSERT INTO item_hunt (item_id, ignored_until, ignore_reason)
+             SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+             ON CONFLICT (item_id) DO UPDATE SET ignored_until = excluded.ignored_until,
+                                                 ignore_reason = excluded.ignore_reason",
+        )
+        .bind(id)
+        .bind(until)
+        .bind(reason)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        changed += res.rows_affected();
+    }
+    tx.commit().await?;
+    Ok(changed)
+}

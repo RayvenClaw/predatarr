@@ -1,0 +1,2 @@
+[ { "movieId": 5, "movieFileId": 105, "relativePath": "Movie/Movie.de.forced.srt", "extension": ".srt", "languageTags": ["forced"], "type": "subtitle", "id": 51 },
+  { "movieId": 5, "movieFileId": 105, "relativePath": "Movie/Movie.nfo", "extension": ".nfo", "type": "metadata", "id": 52 } ]
