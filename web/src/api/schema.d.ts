@@ -121,6 +121,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backup/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The secret-free configuration of this predatarr. */
+        get: operations["export_config"];
+        put?: never;
+        /**
+         * Apply a configuration backup to this predatarr. Targets are matched by name and
+         *     replaced; instances are matched by name and kind and get the backed-up settings
+         *     and assignments. Nothing is deleted, and no URL or API key changes.
+         */
+        post: operations["restore_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a consistent snapshot of the SQLite database. It excludes sessions and
+         *     predatarr API keys; the *arr API keys in it are encrypted under the secret key file,
+         *     so a restore needs that file too.
+         */
+        get: operations["download_database"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/actions": {
         parameters: {
             query?: never;
@@ -821,6 +864,31 @@ export interface components {
             id: number;
             target?: string | null;
         };
+        BackupInstance: {
+            /** @description Informational. Restore never changes the URL or the API key. */
+            base_url: string;
+            /** @description Target name for items no override matches; `null` excludes them. */
+            default_target?: string | null;
+            kind: components["schemas"]["ArrKind"];
+            /** @description Restore matches an existing instance by this name (case-insensitive). */
+            name: string;
+            overrides: components["schemas"]["BackupOverride"][];
+            settings: components["schemas"]["InstanceSettings"];
+        };
+        BackupOverride: {
+            /** Format: int64 */
+            tag_id: number;
+            /** @description Target name; `null` excludes items with this tag. */
+            target?: string | null;
+        };
+        BackupRule: {
+            definition: components["schemas"]["RuleDef"];
+            /** Format: int64 */
+            position: number;
+        };
+        BackupTarget: {
+            definition: components["schemas"]["TargetDef"];
+        };
         CandidateDetail: components["schemas"]["CandidateOut"] & {
             evidence: components["schemas"]["Evidence"];
             prequels: number[];
@@ -870,6 +938,20 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "confirmed" | "inferred" | "conflict" | "unmapped";
+        ConfigBackup: {
+            /** @description Exported for reference; restore leaves rules alone because they point at Sonarr instance ids. */
+            discovery_rules?: components["schemas"]["BackupRule"][];
+            /** @description The discovery settings object, if any were saved. */
+            discovery_settings?: Record<string, never> | null;
+            /** Format: int64 */
+            exported_at: number;
+            /** @description Always `predatarr-config`. */
+            format: string;
+            instances: components["schemas"]["BackupInstance"][];
+            targets: components["schemas"]["BackupTarget"][];
+            /** Format: int32 */
+            version: number;
+        };
         ConnectionTest: {
             allow_http?: boolean;
             /** @description Omit to test with the stored key of `instance_id` (same URL only). */
@@ -1709,6 +1791,17 @@ export interface components {
             result: components["schemas"]["Tri"];
             use_arr_cutoff: boolean;
         };
+        RestoreReport: {
+            /** @description Rules in the file that were not applied. */
+            discovery_rules_ignored: number;
+            discovery_settings_restored: boolean;
+            dry_run: boolean;
+            instances_restored: string[];
+            /** @description Backed-up instances that don't exist here; add them (with their API key) and restore again. */
+            instances_skipped: string[];
+            targets_created: string[];
+            targets_updated: string[];
+        };
         /** @description A stored rule's definition (everything but id and position). */
         RuleDef: {
             action?: components["schemas"]["Action"];
@@ -2219,6 +2312,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigBackup"];
+                };
+            };
+        };
+    };
+    restore_config: {
+        parameters: {
+            query?: {
+                /** @description Validate and report without changing anything. */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigBackup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreReport"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A SQLite database file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
                 };
             };
         };

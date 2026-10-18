@@ -38,6 +38,16 @@ pub async fn app(env: &[(&str, &str)]) -> TestApp {
     TestApp { router: http::router(state.clone(), None), state }
 }
 
+/// Like `app`, on a database file in `dir`: SQLite's `VACUUM INTO` does nothing for `:memory:`.
+pub async fn app_on_disk(env: &[(&str, &str)], dir: &std::path::Path) -> TestApp {
+    let mut map: HashMap<String, String> = [("PREDATARR_SECRET_KEY_FILE".to_owned(), "/unused".to_owned())].into();
+    map.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
+    let pool = db::open(dir).await.unwrap();
+    let state = AppState::new(pool, cfg, SecretKey::from_bytes([0; 32]), HttpClient::new(None).unwrap());
+    TestApp { router: http::router(state.clone(), None), state }
+}
+
 pub async fn app_with_user(env: &[(&str, &str)]) -> TestApp {
     let app = app(env).await;
     app.add_user("admin", PASSWORD).await;
@@ -49,6 +59,7 @@ pub struct Resp {
     pub headers: HeaderMap,
     pub body: Value,
     pub raw: String,
+    pub bytes: Vec<u8>,
 }
 
 impl Resp {
@@ -134,7 +145,7 @@ impl TestApp {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let raw = String::from_utf8_lossy(&bytes).into_owned();
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        Resp { status, headers, body, raw }
+        Resp { status, headers, body, raw, bytes: bytes.to_vec() }
     }
 
     /// Log in as `admin` and return the `name=value` cookie pair.

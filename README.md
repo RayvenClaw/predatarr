@@ -31,6 +31,20 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `api.jikan.moe` | Optional second fallback (off by default) |
 | `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
 
+## Backups
+
+Three API endpoints (session cookie or `X-Api-Key`):
+
+| Endpoint | What it gives you |
+|---|---|
+| `GET /api/v1/backup/config` | JSON with targets, per-instance settings and tag assignments, discovery settings and rules. No API keys, password hashes or sessions, so it is safe to keep in git. |
+| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. Bodies are limited to 64 KiB. |
+| `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions and predatarr API keys. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
+
+```sh
+curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:8080/api/v1/backup/database -o predatarr.db
+```
+
 ## HTTPS
 
 The session cookie is `Secure`, so browsers on other machines need https. predatarr serves it

@@ -276,6 +276,91 @@
         }
       }
     },
+    "/api/v1/backup/config": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "The secret-free configuration of this predatarr.",
+        "operationId": "export_config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigBackup"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Apply a configuration backup to this predatarr. Targets are matched by name and\nreplaced; instances are matched by name and kind and get the backed-up settings\nand assignments. Nothing is deleted, and no URL or API key changes.",
+        "operationId": "restore_config",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report without changing anything.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigBackup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backup/database": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Download a consistent snapshot of the SQLite database. It excludes sessions and\npredatarr API keys; the *arr API keys in it are encrypted under the secret key file,\nso a restore needs that file too.",
+        "operationId": "download_database",
+        "responses": {
+          "200": {
+            "description": "A SQLite database file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/actions": {
       "post": {
         "tags": [
@@ -2787,6 +2872,95 @@
           }
         }
       },
+      "BackupInstance": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "base_url",
+          "settings",
+          "overrides"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "Informational. Restore never changes the URL or the API key."
+          },
+          "default_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target name for items no override matches; `null` excludes them."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ArrKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing instance by this name (case-insensitive)."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupOverride"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/InstanceSettings"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupOverride": {
+        "type": "object",
+        "required": [
+          "tag_id"
+        ],
+        "properties": {
+          "tag_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target name; `null` excludes items with this tag."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupRule": {
+        "type": "object",
+        "required": [
+          "position",
+          "definition"
+        ],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/RuleDef"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupTarget": {
+        "type": "object",
+        "required": [
+          "definition"
+        ],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/TargetDef"
+          }
+        },
+        "additionalProperties": false
+      },
       "CandidateDetail": {
         "allOf": [
           {
@@ -3010,6 +3184,58 @@
           "conflict",
           "unmapped"
         ]
+      },
+      "ConfigBackup": {
+        "type": "object",
+        "required": [
+          "format",
+          "version",
+          "exported_at",
+          "targets",
+          "instances"
+        ],
+        "properties": {
+          "discovery_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupRule"
+            },
+            "description": "Exported for reference; restore leaves rules alone because they point at Sonarr instance ids."
+          },
+          "discovery_settings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The discovery settings object, if any were saved."
+          },
+          "exported_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "format": {
+            "type": "string",
+            "description": "Always `predatarr-config`."
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupInstance"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupTarget"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "ConnectionTest": {
         "type": "object",
@@ -5438,6 +5664,56 @@
           },
           "use_arr_cutoff": {
             "type": "boolean"
+          }
+        }
+      },
+      "RestoreReport": {
+        "type": "object",
+        "required": [
+          "dry_run",
+          "targets_created",
+          "targets_updated",
+          "instances_restored",
+          "instances_skipped",
+          "discovery_settings_restored",
+          "discovery_rules_ignored"
+        ],
+        "properties": {
+          "discovery_rules_ignored": {
+            "type": "integer",
+            "description": "Rules in the file that were not applied.",
+            "minimum": 0
+          },
+          "discovery_settings_restored": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "instances_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instances_skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Backed-up instances that don't exist here; add them (with their API key) and restore again."
+          },
+          "targets_created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targets_updated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
