@@ -79,6 +79,8 @@ pub enum ArrError {
     Invalid(&'static str, String),
     #[error("this is {0}, which predatarr does not support")]
     UnsupportedVersion(String),
+    #[error("predatarr never deletes files, series or movies: {0}")]
+    Forbidden(&'static str),
 }
 
 impl ArrError {
@@ -92,6 +94,7 @@ impl ArrError {
             Self::TooLarge(_) => "instance_response_too_large",
             Self::Invalid(..) => "instance_invalid_response",
             Self::UnsupportedVersion(_) => "unsupported_version",
+            Self::Forbidden(_) => "request_forbidden",
         }
     }
 
@@ -106,6 +109,7 @@ impl ArrError {
             Self::TooLarge(_) => "The instance sent a response that is too large.",
             Self::Invalid(..) => "The instance sent a response predatarr does not understand.",
             Self::UnsupportedVersion(_) => "This version is not supported (Radarr 5+ or Sonarr 4+ required).",
+            Self::Forbidden(_) => "Predatarr never deletes files, series or movies.",
         }
     }
 
@@ -269,6 +273,7 @@ impl ArrClient {
         cap: usize,
         client_errors: bool,
     ) -> Result<(StatusCode, Vec<u8>), ArrError> {
+        guard_request(&method, url.path(), body)?;
         let timeout = match size {
             Size::Normal => REQUEST_TIMEOUT,
             Size::List => LIST_TIMEOUT,
@@ -382,6 +387,48 @@ fn map_reqwest(e: reqwest::Error) -> ArrError {
 }
 
 /// 250 ms → 500 ms → 1 s (capped at 2 s), each scaled by a random 50–100 %.
+/// `/api/v3/command` names predatarr may send; none of them deletes anything.
+const ALLOWED_COMMANDS: &[&str] = &["MoviesSearch", "EpisodeSearch", "SeasonSearch", "RescanMovie", "RescanSeries"];
+
+/// Refuses every request that could delete a file, series or movie: any
+/// method other than GET/POST/PUT, `DELETE`-style endpoints (`/bulk`,
+/// `/editor`, file removal), commands outside the allowlist, and bodies that
+/// ask for `deleteFiles`. Checked on every request, whatever the caller.
+fn guard_request(method: &Method, path: &str, body: Option<&serde_json::Value>) -> Result<(), ArrError> {
+    if !matches!(*method, Method::GET | Method::POST | Method::PUT) {
+        return Err(ArrError::Forbidden("method"));
+    }
+    if *method == Method::GET {
+        return Ok(());
+    }
+    let path = path.to_ascii_lowercase();
+    if path.ends_with("/bulk") || path.contains("/editor") || path.contains("file") {
+        return Err(ArrError::Forbidden("endpoint"));
+    }
+    if path.ends_with("/api/v3/command") {
+        let name = body.and_then(|b| b.get("name")).and_then(|n| n.as_str());
+        if !name.is_some_and(|n| ALLOWED_COMMANDS.contains(&n)) {
+            return Err(ArrError::Forbidden("command"));
+        }
+    }
+    if body.is_some_and(asks_to_delete) {
+        return Err(ArrError::Forbidden("body"));
+    }
+    Ok(())
+}
+
+/// True if any key anywhere in the body is `deleteFiles` or `deleteFile` and set.
+fn asks_to_delete(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => m.iter().any(|(k, v)| {
+            let k = k.to_ascii_lowercase();
+            ((k == "deletefiles" || k == "deletefile") && *v != serde_json::Value::Bool(false)) || asks_to_delete(v)
+        }),
+        serde_json::Value::Array(a) => a.iter().any(asks_to_delete),
+        _ => false,
+    }
+}
+
 fn backoff(attempt: u32) -> Duration {
     let base = (250u64 << (attempt.saturating_sub(1)).min(3)).min(2000);
     let jitter = 50 + u64::from(crate::secrets::random_bytes::<1>()[0]) % 51;
@@ -425,6 +472,27 @@ mod tests {
         for ip in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "fec0::1", "8.8.8.8"] {
             assert!(!forbidden_ip(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn deleting_requests_are_refused() {
+        use serde_json::json;
+        let forbidden = |m: Method, p: &str, b: Option<serde_json::Value>| {
+            matches!(guard_request(&m, p, b.as_ref()), Err(ArrError::Forbidden(_)))
+        };
+        assert!(forbidden(Method::DELETE, "/api/v3/series/1", None));
+        assert!(forbidden(Method::DELETE, "/api/v3/moviefile/1", None));
+        assert!(forbidden(Method::PATCH, "/api/v3/series/1", None));
+        assert!(forbidden(Method::PUT, "/api/v3/series/editor", Some(json!({}))));
+        assert!(forbidden(Method::DELETE, "/api/v3/movie/editor", Some(json!({}))));
+        assert!(forbidden(Method::POST, "/api/v3/episodefile/bulk", Some(json!({}))));
+        assert!(forbidden(Method::POST, "/api/v3/command", Some(json!({ "name": "DeleteFiles" }))));
+        assert!(forbidden(Method::POST, "/api/v3/command", Some(json!({}))));
+        assert!(forbidden(Method::PUT, "/api/v3/series/1", Some(json!({ "x": [{ "deleteFiles": true }] }))));
+        assert!(!forbidden(Method::GET, "/api/v3/series", None));
+        assert!(!forbidden(Method::POST, "/api/v3/command", Some(json!({ "name": "MoviesSearch", "movieIds": [1] }))));
+        assert!(!forbidden(Method::POST, "/api/v3/series", Some(json!({ "title": "x", "deleteFiles": false }))));
+        assert!(!forbidden(Method::PUT, "/api/v3/series/1", Some(json!({ "monitored": true }))));
     }
 
     #[test]
