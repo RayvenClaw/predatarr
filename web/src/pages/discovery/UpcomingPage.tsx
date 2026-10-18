@@ -183,14 +183,14 @@ export function UpcomingPage() {
       />
       <StatusBar />
 
-      <div className={s.tabs} role="tablist" aria-label="Show">
+      <div className={ui.tabs} role="tablist" aria-label="Show">
         {VIEWS.map((v) => (
           <button
             key={v.key}
             type="button"
             role="tab"
             aria-selected={v.key === view}
-            className={s.tab}
+            className={ui.tab}
             onClick={() => setParam("view", v.key === "proposed" ? "" : v.key)}
           >
             {v.label}

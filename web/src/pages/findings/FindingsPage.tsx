@@ -15,6 +15,7 @@ import {
   Modal,
   Select,
   Skeleton,
+  PageHeader,
   ui,
 } from "../../components/ui";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
@@ -57,31 +58,31 @@ function MultiMenu({
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button size="sm" className={value.length ? s.activeFilter : undefined}>
+        <Button size="sm" className={value.length ? ui.activeFilter : undefined}>
           {label}
-          {value.length > 0 && <span className={s.badge}>{value.length}</span>}
+          {value.length > 0 && <span className={ui.badge}>{value.length}</span>}
           <span aria-hidden="true">▾</span>
         </Button>
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content className={s.menu} align="start" sideOffset={4}>
+        <Menu.Content className={ui.menu} align="start" sideOffset={4}>
           {options.map((o) => (
             <Menu.CheckboxItem
               key={o}
-              className={s.menuItem}
+              className={ui.menuItem}
               checked={value.includes(o)}
               onSelect={(e) => e.preventDefault()}
               onCheckedChange={(c) => onChange(c ? [...value, o] : value.filter((x) => x !== o))}
             >
-              <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
+              <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
               <span>{labels[o] ?? o}</span>
-              {counts && <span className={s.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
+              {counts && <span className={ui.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
             </Menu.CheckboxItem>
           ))}
           {value.length > 0 && (
             <>
-              <Menu.Separator className={s.menuSep} />
-              <Menu.Item className={s.menuItem} onSelect={() => onChange([])}>
+              <Menu.Separator className={ui.menuSep} />
+              <Menu.Item className={ui.menuItem} onSelect={() => onChange([])}>
                 Clear
               </Menu.Item>
             </>
@@ -106,27 +107,27 @@ function InstanceMenu({
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button size="sm" className={value !== null ? s.activeFilter : undefined}>
+        <Button size="sm" className={value !== null ? ui.activeFilter : undefined}>
           {current ? `Instance: ${current.name}` : "Instance"}
           <span aria-hidden="true">▾</span>
         </Button>
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content className={s.menu} align="start" sideOffset={4}>
+        <Menu.Content className={ui.menu} align="start" sideOffset={4}>
           <Menu.RadioGroup
             value={value === null ? "" : String(value)}
             onValueChange={(v) => onChange(v ? Number(v) : null)}
           >
-            <Menu.RadioItem value="" className={s.menuItem}>
-              <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
+            <Menu.RadioItem value="" className={ui.menuItem}>
+              <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
               All instances
             </Menu.RadioItem>
             {instances.data?.map((i) => (
-              <Menu.RadioItem key={i.id} value={String(i.id)} className={s.menuItem}>
-                <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
+              <Menu.RadioItem key={i.id} value={String(i.id)} className={ui.menuItem}>
+                <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
                 <span>{i.name}</span>
                 {counts && (
-                  <span className={s.menuCount}>{formatCount(counts[String(i.id)] ?? 0)}</span>
+                  <span className={ui.menuCount}>{formatCount(counts[String(i.id)] ?? 0)}</span>
                 )}
               </Menu.RadioItem>
             ))}
@@ -154,9 +155,9 @@ function MoreFilters({
     LANG_FILTERS.filter((k) => filters[k]).length;
   return (
     <>
-      <Button size="sm" className={n ? s.activeFilter : undefined} onClick={() => setOpen(true)}>
+      <Button size="sm" className={n ? ui.activeFilter : undefined} onClick={() => setOpen(true)}>
         More filters
-        {n > 0 && <span className={s.badge}>{n}</span>}
+        {n > 0 && <span className={ui.badge}>{n}</span>}
       </Button>
       <Modal
         open={open}
@@ -310,7 +311,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debounced]);
   return (
-    <div className={s.search}>
+    <div className={ui.search}>
       <label htmlFor="findings-search" className="visually-hidden">
         Search titles
       </label>
@@ -565,21 +566,21 @@ export function FindingsPage() {
 
   return (
     <div className={s.page}>
-      <header className={s.header}>
-        <div>
-          <h1>Findings</h1>
-          <p className={ui.muted} role="status">
+      <PageHeader
+        title="Findings"
+        description={
+          <span role="status">
             {total === undefined
               ? "Counting…"
               : `${formatCount(total)} ${total === 1 ? "item" : "items"} match${total === 1 ? "es" : ""}`}
             {rows.length > 0 && total !== undefined && rows.length < total
               ? ` · ${formatCount(rows.length)} loaded`
               : ""}
-          </p>
-        </div>
-      </header>
+          </span>
+        }
+      />
 
-      <div className={s.toolbar} role="toolbar" aria-label="Filters">
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SearchBox value={filters.q} onChange={(q) => update({ ...filters, q }, true)} />
         <MultiMenu
           label="Status"
@@ -605,8 +606,8 @@ export function FindingsPage() {
           blockedCount={facets.data?.blocked}
           onChange={(f) => update(f)}
         />
-        <div className={s.toolbarEnd}>
-          <label className={s.inline}>
+        <div className={ui.toolbarEnd}>
+          <label className={ui.inline}>
             <span>Sort</span>
             <Select
               value={filters.sort}
@@ -619,7 +620,7 @@ export function FindingsPage() {
               ))}
             </Select>
           </label>
-          <label className={s.inline}>
+          <label className={ui.inline}>
             <input
               type="checkbox"
               checked={filters.group}

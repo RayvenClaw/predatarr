@@ -10,6 +10,7 @@ import {
   EmptyState,
   ErrorState,
   Loading,
+  PageHeader,
   Select,
   ui,
   type Tone,
@@ -171,19 +172,19 @@ export function LogsPage() {
 
   return (
     <div className={s.page}>
-      <header className={s.header}>
-        <div>
-          <h1>Logs</h1>
-          <p className={ui.muted} role="status">
+      <PageHeader
+        title="Logs"
+        description={
+          <span role="status">
             {buffer.length} {buffer.length === 1 ? "line" : "lines"}
             {buffer.length >= LOG_CAP && ` (newest ${LOG_CAP} kept)`} ·{" "}
             {live === "open" && level !== "debug" ? "live" : `refreshing every ${POLL_MS / 1000} s`}
-          </p>
-        </div>
-      </header>
+          </span>
+        }
+      />
 
-      <div className={s.toolbar} role="toolbar" aria-label="Log filters">
-        <label className={s.inline}>
+      <div className={ui.toolbar} role="toolbar" aria-label="Log filters">
+        <label className={ui.inline}>
           <span>Level</span>
           <Select value={level} onChange={(e) => setParam("level", e.target.value, "info")}>
             <option value="error">Errors</option>
@@ -192,7 +193,7 @@ export function LogsPage() {
             <option value="debug">Debug and up</option>
           </Select>
         </label>
-        <div className={s.search}>
+        <div className={ui.search}>
           <label htmlFor="log-search" className="visually-hidden">
             Search logs
           </label>

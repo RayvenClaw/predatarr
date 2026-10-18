@@ -1,6 +1,5 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import s from "./CheckMenu.module.css";
-import { Button } from "./ui";
+import { Button, ui as s } from "./ui";
 
 /** A dropdown of checkboxes for a multi-value filter. */
 export function CheckMenu({
@@ -19,7 +18,7 @@ export function CheckMenu({
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button size="sm" className={value.length ? s.active : undefined}>
+        <Button size="sm" className={value.length ? s.activeFilter : undefined}>
           {label}
           {value.length > 0 && <span className={s.badge}>{value.length}</span>}
           <span aria-hidden="true">▾</span>
@@ -30,21 +29,21 @@ export function CheckMenu({
           {options.map((o) => (
             <Menu.CheckboxItem
               key={o}
-              className={s.item}
+              className={s.menuItem}
               checked={value.includes(o)}
               onSelect={(e) => e.preventDefault()}
               onCheckedChange={(c) =>
                 onChange(options.filter((x) => (x === o ? c : value.includes(x))))
               }
             >
-              <Menu.ItemIndicator className={s.check}>✓</Menu.ItemIndicator>
+              <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
               {labels[o] ?? o}
             </Menu.CheckboxItem>
           ))}
           {value.length > 0 && (
             <>
-              <Menu.Separator className={s.sep} />
-              <Menu.Item className={s.item} onSelect={() => onChange([])}>
+              <Menu.Separator className={s.menuSep} />
+              <Menu.Item className={s.menuItem} onSelect={() => onChange([])}>
                 Clear
               </Menu.Item>
             </>

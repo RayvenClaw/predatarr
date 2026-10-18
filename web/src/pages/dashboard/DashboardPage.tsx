@@ -18,6 +18,7 @@ import {
 } from "../../components/InstanceControls";
 import {
   buttonClass,
+  cx,
   Card,
   EmptyState,
   ErrorState,
@@ -57,7 +58,7 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
         {stats ? (
           <>
             <div>
-              <h3 className={s.groupTitle}>By status</h3>
+              <h3 className={cx(ui.eyebrow, s.groupTitle)}>By status</h3>
               <ul className={s.counts}>
                 {STATUSES.map((st) => (
                   <li key={st}>
@@ -70,7 +71,7 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
               </ul>
             </div>
             <div>
-              <h3 className={s.groupTitle}>Actionable by kind</h3>
+              <h3 className={cx(ui.eyebrow, s.groupTitle)}>Actionable by kind</h3>
               <ul className={s.counts}>
                 {KINDS.map((k) => (
                   <li key={k}>
@@ -96,7 +97,7 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
         <SyncSummary inst={inst} />
 
         <section aria-labelledby={`hunt-${inst.id}`} className={s.hunting}>
-          <h3 id={`hunt-${inst.id}`} className={s.groupTitle}>
+          <h3 id={`hunt-${inst.id}`} className={cx(ui.eyebrow, s.groupTitle)}>
             Hunting
           </h3>
           <HuntStatusBlock inst={inst} />

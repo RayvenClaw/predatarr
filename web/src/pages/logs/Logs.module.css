@@ -1,34 +1,9 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
   flex: 1;
   min-height: 0;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-3);
-}
-
-.inline {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-sm);
-}
-
-.inline select {
-  width: auto;
-  min-height: 1.875rem;
-  font-size: var(--fs-sm);
-}
-
-.search {
-  flex: 1 1 14rem;
-  max-width: 24rem;
 }
 
 .card {
@@ -87,8 +62,4 @@
 }
 
 @media (max-width: 639px) {
-  .search {
-    max-width: none;
-    flex-basis: 100%;
-  }
 }

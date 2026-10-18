@@ -145,7 +145,7 @@ export function ActivityPage() {
         description="Every search and rescan predatarr sent, newest first."
       />
       <div className={s.toolbar} role="toolbar" aria-label="Filters">
-        <label className={s.inline}>
+        <label className={ui.inline}>
           <span>Instance</span>
           <Select
             value={filters.instance ?? ""}

@@ -169,7 +169,7 @@ function Editor({ target }: { target?: Target }) {
           </div>
 
           <Card>
-            <h3 className={s.sectionTitle}>Quality</h3>
+            <h3 className={ui.cardTitle}>Quality</h3>
             <div className={s.quality}>
               <Checkbox
                 label="Use the *arr's cutoff"

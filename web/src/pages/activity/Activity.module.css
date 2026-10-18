@@ -2,21 +2,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2) var(--sp-3);
   margin-bottom: var(--sp-4);
-}
-
-.inline {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-sm);
-}
-
-.inline select {
-  width: auto;
-  min-height: 1.875rem;
-  font-size: var(--fs-sm);
 }
 
 .list {

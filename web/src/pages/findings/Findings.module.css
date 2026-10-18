@@ -1,119 +1,9 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
   flex: 1;
   min-height: 0;
-}
-
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: var(--sp-3);
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.search {
-  flex: 1 1 14rem;
-  max-width: 22rem;
-}
-
-.toolbarEnd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-3);
-  margin-left: auto;
-}
-
-.inline {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-}
-
-.inline select {
-  min-height: 1.875rem;
-  width: auto;
-  font-size: var(--fs-sm);
-}
-
-.inline input[type="checkbox"] {
-  accent-color: var(--accent);
-  width: 1rem;
-  height: 1rem;
-  margin: 0;
-}
-
-.activeFilter {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-.badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.15rem;
-  height: 1.15rem;
-  padding: 0 0.3rem;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: var(--fs-xs);
-}
-
-.menu {
-  z-index: 50;
-  min-width: 12rem;
-  padding: var(--sp-1);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-}
-
-.menuItem {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-5);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  outline: none;
-  font-size: var(--fs-md);
-}
-
-.menuItem[data-highlighted] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.menuCheck {
-  position: absolute;
-  left: var(--sp-2);
-}
-
-.menuCount {
-  margin-left: auto;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-sm);
-}
-
-.menuSep {
-  height: 1px;
-  margin: var(--sp-1) 0;
-  background: var(--border);
 }
 
 .moreGrid {
@@ -522,14 +412,6 @@
   gap: var(--sp-2);
 }
 
-.sectionTitle {
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
 .subhead {
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -631,15 +513,6 @@
 }
 
 @media (max-width: 639px) {
-  .search {
-    max-width: none;
-    flex-basis: 100%;
-  }
-
-  .toolbarEnd {
-    margin-left: 0;
-  }
-
   .keys {
     display: none;
   }

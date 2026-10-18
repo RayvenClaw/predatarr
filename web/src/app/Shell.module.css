@@ -55,6 +55,10 @@
 }
 
 .navLink {
+  position: relative;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -80,9 +84,21 @@
   color: var(--accent-text);
 }
 
+.active::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--sp-3) * -1 + 2px);
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
 .navIcon {
-  width: 1.1rem;
-  text-align: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
 }
 
 .user {
@@ -128,6 +144,7 @@
 }
 
 .main {
+  max-width: 100%;
   min-width: 0;
   padding: var(--sp-5) var(--sp-5) var(--sp-6);
   outline: none;
@@ -177,7 +194,21 @@
   left: var(--sp-2);
 }
 
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
 .overlay {
+  animation: fade 0.18s var(--ease);
+  backdrop-filter: blur(2px);
   position: fixed;
   inset: 0;
   background: var(--overlay);
@@ -185,6 +216,7 @@
 }
 
 .drawer {
+  animation: slideIn 0.22s var(--ease);
   position: fixed;
   z-index: 41;
   top: 0;
@@ -224,7 +256,8 @@
     align-items: center;
     justify-content: space-between;
     padding: var(--sp-2) var(--sp-3);
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 85%, transparent);
+    backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
   }
 

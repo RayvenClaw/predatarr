@@ -50,7 +50,7 @@ function TriBadge({ value }: { value: Tri | null | undefined }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={s.section}>
-      <h3 className={s.sectionTitle}>{title}</h3>
+      <h3 className={ui.eyebrow}>{title}</h3>
       {children}
     </section>
   );

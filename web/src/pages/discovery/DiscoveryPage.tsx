@@ -72,7 +72,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
   const save = (p: Partial<DiscoverySettings>) => patch.mutate(p);
   return (
     <Card>
-      <h2 className={s.cardTitle}>Settings</h2>
+      <h2 className={ui.cardTitle}>Settings</h2>
       <Checkbox
         label="Check AniList automatically"
         hint="Off: only “Check now” on the Upcoming page runs discovery."
@@ -148,7 +148,7 @@ function SourcesCard() {
   >;
   return (
     <Card>
-      <h2 className={s.cardTitle}>Sources</h2>
+      <h2 className={ui.cardTitle}>Sources</h2>
       <table className={ui.table}>
         <thead>
           <tr>

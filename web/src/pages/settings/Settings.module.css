@@ -4,11 +4,6 @@
   max-width: 64rem;
 }
 
-.cardTitle {
-  font-size: var(--fs-lg);
-  margin-bottom: var(--sp-2);
-}
-
 .form {
   display: grid;
   gap: var(--sp-4);

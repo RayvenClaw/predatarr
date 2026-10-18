@@ -18,8 +18,14 @@
   cursor: pointer;
   text-decoration: none;
   transition:
-    background 0.12s,
-    border-color 0.12s;
+    background 0.15s var(--ease),
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease),
+    transform 0.1s var(--ease);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .button:hover:not(:disabled) {
@@ -32,6 +38,7 @@
 }
 
 .primary {
+  box-shadow: var(--shadow-sm);
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
@@ -58,7 +65,7 @@
 }
 
 .sm {
-  min-height: 1.875rem;
+  min-height: var(--control-h-sm);
   padding: 0 var(--sp-2);
   font-size: var(--fs-sm);
 }
@@ -69,7 +76,7 @@
 }
 
 .iconButton.sm {
-  width: 1.875rem;
+  width: var(--control-h-sm);
 }
 
 .card {
@@ -173,6 +180,9 @@
 
 .input,
 .select {
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
   width: 100%;
   min-height: var(--control-h);
   padding: 0 var(--sp-3);
@@ -181,6 +191,11 @@
   background: var(--surface);
   color: var(--text);
   font-size: var(--fs-md);
+}
+
+.input:hover:not(:disabled),
+.select:hover:not(:disabled) {
+  border-color: var(--text-muted);
 }
 
 .input[aria-invalid="true"] {
@@ -506,4 +521,160 @@ textarea.input {
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
   box-shadow: var(--shadow-lg);
+}
+
+/* Filter toolbars: a wrapping row of controls above a list or table. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.toolbarEnd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-left: auto;
+}
+
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.inline select {
+  width: auto;
+  min-height: var(--control-h-sm);
+  font-size: var(--fs-sm);
+}
+
+.inline input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+}
+
+.search {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.activeFilter {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--fs-xs);
+}
+
+/* Dropdown menus (Radix). */
+.menu {
+  z-index: 50;
+  min-width: 12rem;
+  padding: var(--sp-1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.menuItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-5);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  outline: none;
+  font-size: var(--fs-md);
+}
+
+.menuItem[data-highlighted] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.menuCheck {
+  position: absolute;
+  left: var(--sp-2);
+}
+
+.menuCount {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-sm);
+}
+
+.menuSep {
+  height: 1px;
+  margin: var(--sp-1) 0;
+  background: var(--border);
+}
+
+/* Tabs: used for both Radix tab lists and plain tablists. */
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--sp-4);
+  overflow-x: auto;
+}
+
+.tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.tab[data-state="active"],
+.tab[aria-selected="true"] {
+  color: var(--accent-text);
+  border-bottom-color: var(--accent);
+}
+
+/* Headings inside cards and sheets. */
+.cardTitle {
+  font-size: var(--fs-lg);
+  margin-bottom: var(--sp-3);
+}
+
+.eyebrow {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
 }

@@ -31,18 +31,13 @@
   text-decoration: underline;
 }
 
+.groupTitle {
+  margin-bottom: var(--sp-2);
+}
+
 .body {
   display: grid;
   gap: var(--sp-4);
-}
-
-.groupTitle {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  margin-bottom: var(--sp-2);
 }
 
 .counts {

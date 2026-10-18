@@ -66,7 +66,7 @@ function PasswordCard() {
 
   return (
     <Card aria-labelledby="pw-title">
-      <h2 id="pw-title" className={s.cardTitle}>
+      <h2 id="pw-title" className={ui.cardTitle}>
         Password
       </h2>
       <form className={s.form} onSubmit={submit} noValidate>
@@ -135,7 +135,7 @@ function SessionsCard() {
   });
   return (
     <Card aria-labelledby="sessions-title">
-      <h2 id="sessions-title" className={s.cardTitle}>
+      <h2 id="sessions-title" className={ui.cardTitle}>
         Sessions
       </h2>
       <p className={ui.hint}>Browsers signed in to predatarr. Revoke any you do not recognise.</p>
@@ -330,7 +330,7 @@ function ApiKeysCard() {
     <Card aria-labelledby="keys-title">
       <div className={ui.cardHeader}>
         <div>
-          <h2 id="keys-title" className={s.cardTitle}>
+          <h2 id="keys-title" className={ui.cardTitle}>
             API keys
           </h2>
           <p className={ui.hint}>For scripts and integrations. Every key has full access.</p>
@@ -418,7 +418,7 @@ function AuditCard() {
   const rows = audit.data?.pages.flat() ?? [];
   return (
     <Card aria-labelledby="audit-title">
-      <h2 id="audit-title" className={s.cardTitle}>
+      <h2 id="audit-title" className={ui.cardTitle}>
         Audit log
       </h2>
       <p className={ui.hint}>Sign-ins, changes and revocations, newest first.</p>
@@ -477,7 +477,7 @@ export function SettingsPage() {
           <PasswordCard />
         ) : (
           <Card>
-            <h2 className={s.cardTitle}>Password</h2>
+            <h2 className={ui.cardTitle}>Password</h2>
             <p className={ui.muted}>
               Signed in through {me.data?.kind === "proxy" ? "the reverse proxy" : "an API key"};
               there is no password to change here.

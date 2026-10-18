@@ -67,36 +67,6 @@
   display: none;
 }
 
-.tabs {
-  display: flex;
-  gap: var(--sp-1);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--sp-4);
-  overflow-x: auto;
-}
-
-.tab {
-  appearance: none;
-  border: 0;
-  background: none;
-  padding: var(--sp-2) var(--sp-3);
-  color: var(--text-muted);
-  font-weight: 500;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.tab:hover {
-  color: var(--text);
-}
-
-.tab[data-state="active"] {
-  color: var(--accent-text);
-  border-bottom-color: var(--accent);
-}
-
 .tabPanel {
   outline: none;
 }
@@ -106,10 +76,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
   gap: var(--sp-4);
   align-items: start;
-}
-
-.cardTitle {
-  margin-bottom: var(--sp-3);
 }
 
 .stack {

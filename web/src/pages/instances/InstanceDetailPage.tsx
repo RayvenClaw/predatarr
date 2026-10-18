@@ -59,7 +59,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   return (
     <div className={s.overview}>
       <Card>
-        <h3 className={s.cardTitle}>Status</h3>
+        <h3 className={ui.cardTitle}>Status</h3>
         <div className={s.stack}>
           <InstanceAlerts inst={inst} />
           <SyncProgress inst={inst} />
@@ -93,12 +93,12 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       </Card>
 
       <Card>
-        <h3 className={s.cardTitle}>Hunting</h3>
+        <h3 className={ui.cardTitle}>Hunting</h3>
         <HuntStatusBlock inst={inst} />
       </Card>
 
       <Card>
-        <h3 className={s.cardTitle}>Last sync report</h3>
+        <h3 className={ui.cardTitle}>Last sync report</h3>
         {report ? (
           <dl className={s.facts}>
             <dt>Finished</dt>
@@ -129,7 +129,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       </Card>
 
       <Card>
-        <h3 className={s.cardTitle}>Connection</h3>
+        <h3 className={ui.cardTitle}>Connection</h3>
         <div className={s.stack}>
           <div className={ui.actions}>
             <Button onClick={onEdit}>Edit connection</Button>
@@ -215,17 +215,17 @@ export function InstanceDetailPage() {
           setParams(next, { replace: true });
         }}
       >
-        <Tabs.List className={s.tabs} aria-label="Instance sections">
-          <Tabs.Trigger className={s.tab} value="overview">
+        <Tabs.List className={ui.tabs} aria-label="Instance sections">
+          <Tabs.Trigger className={ui.tab} value="overview">
             Overview
           </Tabs.Trigger>
-          <Tabs.Trigger className={s.tab} value="assignments">
+          <Tabs.Trigger className={ui.tab} value="assignments">
             Assignments
           </Tabs.Trigger>
-          <Tabs.Trigger className={s.tab} value="settings">
+          <Tabs.Trigger className={ui.tab} value="settings">
             Settings
           </Tabs.Trigger>
-          <Tabs.Trigger className={s.tab} value="preflight">
+          <Tabs.Trigger className={ui.tab} value="preflight">
             Preflight
           </Tabs.Trigger>
         </Tabs.List>
