@@ -14,6 +14,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::instances::{arr_error, client_for};
 use super::valid_id;
 use crate::arr::client::{POSTER_CAP, Size};
+use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
 use crate::http::auth::Principal;
@@ -383,6 +384,12 @@ pub async fn item_poster(State(st): State<AppState>, _: Principal, Path(id): Pat
 pub enum ItemAction {
     Ignore,
     Unignore,
+    /// Search now, ahead of the cycle. Still obeys the search caps.
+    Hunt,
+    /// Clear attempts, cooldown and exhaustion.
+    Reset,
+    /// Ask the *arr to rescan the file (refreshes mediaInfo).
+    Rescan,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -420,6 +427,9 @@ pub async fn item_actions(
     let mut ids = req.item_ids.clone();
     ids.sort_unstable();
     ids.dedup();
+    if !matches!(req.action, ItemAction::Ignore) && (req.until.is_some() || req.reason.is_some()) {
+        return Err(ApiError::invalid("until and reason only apply to ignore."));
+    }
     let now = crate::now();
     let (affected, action) = match req.action {
         ItemAction::Ignore => {
@@ -436,11 +446,17 @@ pub async fn item_actions(
             let reason = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
             (db::set_ignored(&st.db, &ids, Some(until), reason).await?, "items_ignored")
         }
-        ItemAction::Unignore => {
-            if req.until.is_some() || req.reason.is_some() {
-                return Err(ApiError::invalid("until and reason only apply to ignore."));
-            }
-            (db::set_ignored(&st.db, &ids, None, None).await?, "items_unignored")
+        ItemAction::Unignore => (db::set_ignored(&st.db, &ids, None, None).await?, "items_unignored"),
+        ItemAction::Reset => (hunts::reset_items(&st.db, &ids, now).await?, "items_reset"),
+        ItemAction::Hunt => {
+            let n = hunts::queue_items(&st.db, &ids, now).await?;
+            wake(&st, &ids).await?;
+            (n, "items_hunt_requested")
+        }
+        ItemAction::Rescan => {
+            let n = hunts::request_rescan(&st.db, &ids, now).await?;
+            wake(&st, &ids).await?;
+            (n, "items_rescan_requested")
         }
     };
     crate::db::auth::audit(
@@ -494,4 +510,13 @@ pub async fn stats(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<
         }
     }
     Ok(Json(by.into_values().collect()))
+}
+
+/// Run a cycle now on every instance the items belong to.
+async fn wake(st: &AppState, ids: &[i64]) -> Result<(), ApiError> {
+    for instance in item_db::instances_of(&st.db, ids).await? {
+        st.hunt.start(instance);
+        st.hunt.send(instance, crate::hunt::Control::Cycle);
+    }
+    Ok(())
 }

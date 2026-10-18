@@ -118,7 +118,11 @@ pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> 
 }
 
 /// Parse each element on its own so one bad record doesn't sink the sync.
-fn parse_each<T: DeserializeOwned>(values: Vec<Value>, valid: impl Fn(&T) -> bool, skipped: &mut usize) -> Vec<T> {
+pub(crate) fn parse_each<T: DeserializeOwned>(
+    values: Vec<Value>,
+    valid: impl Fn(&T) -> bool,
+    skipped: &mut usize,
+) -> Vec<T> {
     values
         .into_iter()
         .filter_map(|v| match serde_json::from_value::<T>(v) {
@@ -176,7 +180,7 @@ fn original(lang: &Option<LanguageRef>) -> (Option<String>, Option<String>) {
 }
 
 /// Fill the denormalized columns from the evidence and serialize it.
-fn finish(mut rec: ItemRecord, file: Option<FileEvidence>) -> ItemRecord {
+pub(crate) fn finish(mut rec: ItemRecord, file: Option<FileEvidence>) -> ItemRecord {
     if let Some(f) = &file {
         rec.audio_langs = lang_column(&f.audio_langs());
         rec.sub_langs = lang_column(&f.sub_langs());
@@ -186,7 +190,7 @@ fn finish(mut rec: ItemRecord, file: Option<FileEvidence>) -> ItemRecord {
     rec
 }
 
-fn previous_files(rows: Vec<db::ExistingFile>) -> HashMap<i64, FileEvidence> {
+pub(crate) fn previous_files(rows: Vec<db::ExistingFile>) -> HashMap<i64, FileEvidence> {
     rows.into_iter()
         .filter_map(|r| Some((r.arr_id, serde_json::from_str::<FileEvidence>(r.file_json.as_deref()?).ok()?)))
         .collect()
@@ -232,6 +236,131 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     Ok(report)
 }
 
+/// Whether the item's target could be satisfied by external subtitle files.
+pub(crate) fn wants_extras(resolver: &Resolver, tags: &[i64]) -> bool {
+    matches!(resolver.resolve(tags), Resolved::Target(_, t) if t.wants_external_subs())
+}
+
+/// A movie's record and file evidence. The third value is `Some(video stem)`
+/// when its external subtitles should be fetched: only when a subtitle rule
+/// could use them and embedded tracks don't already settle it (SPEC §5.1).
+pub(crate) fn movie_record(
+    m: Movie,
+    prev: Option<&FileEvidence>,
+    resolver: &Resolver,
+    now: i64,
+) -> (ItemRecord, Option<FileEvidence>, Option<Option<String>>) {
+    let (original_lang, original_lang_raw) = original(&m.original_language);
+    let mut file = m.movie_file.as_ref().map(MediaFile::evidence);
+    let mut fetch = None;
+    if let Some(f) = &mut file {
+        reuse_extras(f, prev, now);
+        if f.external_subs.is_none()
+            && let Resolved::Target(_, target) = resolver.resolve(&m.tags)
+            && target.wants_external_subs()
+        {
+            let facts = rules::Facts {
+                monitored: true,
+                available: true,
+                original: original_lang.as_deref().and_then(Lang::parse),
+                file: Some(f),
+            };
+            let policy = Policy { monitored_only: false, skip_unreleased: false };
+            if rules::evaluate(Some(target), &facts, policy).trace.accept != Some(Tri::Pass) {
+                fetch = Some(m.movie_file.as_ref().and_then(|mf| mf.video_stem()).map(str::to_owned));
+            }
+        }
+    }
+    let rec = ItemRecord {
+        kind: "movie",
+        arr_id: m.id,
+        sort_title: m.sort_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| m.title.to_lowercase()),
+        title: m.title,
+        year: m.year,
+        monitored: m.monitored,
+        available: m.is_available,
+        quality_profile_id: Some(m.quality_profile_id).filter(|&p| p > 0),
+        original_lang,
+        original_lang_raw,
+        tags: m.tags,
+        poster_path: poster_path(&m.images),
+        added_at: parse_time(m.added.as_deref()),
+        ..ItemRecord::default()
+    };
+    (rec, file, fetch)
+}
+
+/// A movie's external subtitles, as parsed from its extra files.
+pub(crate) async fn movie_extras(
+    client: &ArrClient,
+    movie_id: i64,
+    file_id: i64,
+    stem: Option<&str>,
+    skipped: &mut usize,
+) -> Result<Vec<ExternalSub>, ArrError> {
+    let values: Vec<Value> = client.get("/api/v3/extrafile", &[("movieId", movie_id.to_string())]).await?;
+    let extras: Vec<ExtraFile> = parse_each(values, ExtraFile::valid, skipped);
+    Ok(extras
+        .iter()
+        // Subtitles found by a disk scan aren't linked to a file yet (movieFileId 0).
+        .filter(|e| e.movie_file_id.is_none_or(|id| id == 0 || id == file_id))
+        .filter_map(|e| e.subtitle(stem))
+        .take(64)
+        .collect())
+}
+
+/// Item records for every episode of a series.
+pub(crate) fn series_records(
+    s: &Series,
+    episodes: Vec<Episode>,
+    files: &[MediaFile],
+    extras: Option<&HashMap<i64, Vec<ExternalSub>>>,
+    now: i64,
+) -> Vec<ItemRecord> {
+    let (original_lang, original_lang_raw) = original(&s.original_language);
+    let files: HashMap<i64, &MediaFile> = files.iter().map(|f| (f.id, f)).collect();
+    let sort_title = s.sort_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| s.title.to_lowercase());
+    let poster = poster_path(&s.images);
+    let added = parse_time(s.added.as_deref());
+    episodes
+        .into_iter()
+        .map(|ep| {
+            let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
+            let file = media.map(|mf| {
+                let mut ev = mf.evidence();
+                if let Some(extras) = extras {
+                    ev.external_subs = Some(extras.get(&mf.id).cloned().unwrap_or_default());
+                    ev.external_fetched_at = Some(now);
+                }
+                ev
+            });
+            let air = parse_time(ep.air_date_utc.as_deref());
+            let rec = ItemRecord {
+                kind: "episode",
+                arr_id: ep.id,
+                series_arr_id: Some(s.id),
+                season: Some(ep.season_number),
+                episode: Some(ep.episode_number),
+                title: s.title.clone(),
+                episode_title: ep.title,
+                year: s.year,
+                sort_title: sort_title.clone(),
+                monitored: s.monitored && ep.monitored,
+                available: air.is_some_and(|t| t <= now),
+                quality_profile_id: Some(s.quality_profile_id).filter(|&p| p > 0),
+                original_lang: original_lang.clone(),
+                original_lang_raw: original_lang_raw.clone(),
+                tags: s.tags.clone(),
+                poster_path: poster.clone(),
+                added_at: added,
+                air_date: air,
+                ..ItemRecord::default()
+            };
+            finish(rec, file)
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn radarr(
     deps: &Deps,
@@ -247,72 +376,31 @@ async fn radarr(
     let raw: Vec<Value> = client.get_list("/api/v3/movie", &[]).await?;
     let movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
     let prev = previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
-    let policy = Policy { monitored_only: false, skip_unreleased: false };
 
     let mut out: Vec<(ItemRecord, Option<FileEvidence>)> = Vec::with_capacity(movies.len());
-    let mut wanted: Vec<(usize, i64, Option<String>)> = Vec::new();
+    let mut wanted: Vec<(usize, i64, i64, Option<String>)> = Vec::new();
     for m in movies {
-        let (original_lang, original_lang_raw) = original(&m.original_language);
-        let mut file = m.movie_file.as_ref().map(MediaFile::evidence);
-        if let Some(f) = &mut file {
-            reuse_extras(f, prev.get(&m.id), now);
-            // Lazy (SPEC §5.1): only when a subtitle rule could use external files
-            // and embedded tracks don't already settle it.
-            if f.external_subs.is_none()
-                && let Resolved::Target(_, target) = resolver.resolve(&m.tags)
-                && target.wants_external_subs()
-            {
-                let facts = rules::Facts {
-                    monitored: true,
-                    available: true,
-                    original: original_lang.as_deref().and_then(Lang::parse),
-                    file: Some(f),
-                };
-                if rules::evaluate(Some(target), &facts, policy).trace.accept != Some(Tri::Pass) {
-                    let stem = m.movie_file.as_ref().and_then(|mf| mf.video_stem()).map(str::to_owned);
-                    wanted.push((out.len(), m.id, stem));
-                }
-            }
+        let id = m.id;
+        let (rec, file, fetch) = movie_record(m, prev.get(&id), resolver, now);
+        if let (Some(stem), Some(f)) = (fetch, &file) {
+            wanted.push((out.len(), id, f.file_id, stem));
         }
-        let rec = ItemRecord {
-            kind: "movie",
-            arr_id: m.id,
-            sort_title: m.sort_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| m.title.to_lowercase()),
-            title: m.title,
-            year: m.year,
-            monitored: m.monitored,
-            available: m.is_available,
-            quality_profile_id: Some(m.quality_profile_id).filter(|&p| p > 0),
-            original_lang,
-            original_lang_raw,
-            tags: m.tags,
-            poster_path: poster_path(&m.images),
-            added_at: parse_time(m.added.as_deref()),
-            ..ItemRecord::default()
-        };
         out.push((rec, file));
     }
 
     progress.set_phase("subtitles", wanted.len());
-    let file_ids: Vec<i64> = wanted.iter().map(|&(idx, _, _)| out[idx].1.as_ref().map_or(0, |f| f.file_id)).collect();
-    let mut results = stream::iter(wanted.into_iter().zip(file_ids))
-        .map(|((idx, movie_id, stem), file_id)| async move {
-            let res = client.get::<Vec<Value>>("/api/v3/extrafile", &[("movieId", movie_id.to_string())]).await;
-            (idx, file_id, stem, res)
+    let mut results = stream::iter(wanted)
+        .map(|(idx, movie_id, file_id, stem)| async move {
+            let mut skipped = 0;
+            let res = movie_extras(client, movie_id, file_id, stem.as_deref(), &mut skipped).await;
+            (idx, res, skipped)
         })
         .buffer_unordered(settings.http_concurrency as usize);
-    while let Some((idx, file_id, stem, res)) = results.next().await {
+    while let Some((idx, res, skipped)) = results.next().await {
         progress.tick();
+        report.skipped += skipped;
         match res {
-            Ok(values) => {
-                let extras: Vec<ExtraFile> = parse_each(values, ExtraFile::valid, &mut report.skipped);
-                let subs = extras
-                    .iter()
-                    // Subtitles found by a disk scan aren't linked to a file yet (movieFileId 0).
-                    .filter(|e| e.movie_file_id.is_none_or(|id| id == 0 || id == file_id))
-                    .filter_map(|e| e.subtitle(stem.as_deref()))
-                    .take(64)
-                    .collect();
+            Ok(subs) => {
                 if let Some(f) = out[idx].1.as_mut() {
                     f.external_subs = Some(subs);
                     f.external_fetched_at = Some(now);
@@ -356,7 +444,11 @@ async fn series_subtitles(client: &ArrClient, files: &[MediaFile]) -> Result<Has
         .collect())
 }
 
-async fn fetch_series(client: &ArrClient, series: Series, want_extras: bool) -> (i64, Result<SeriesData, ArrError>) {
+pub(crate) async fn fetch_series(
+    client: &ArrClient,
+    series: Series,
+    want_extras: bool,
+) -> (i64, Result<SeriesData, ArrError>) {
     let id = series.id;
     let q = [("seriesId", id.to_string())];
     let fut = async {
@@ -397,7 +489,7 @@ async fn sonarr(
     progress.set_phase("episodes", series.len());
 
     let jobs = series.into_iter().map(|s| {
-        let want = matches!(resolver.resolve(&s.tags), Resolved::Target(_, t) if t.wants_external_subs());
+        let want = wants_extras(resolver, &s.tags);
         fetch_series(client, s, want)
     });
     let mut stream = stream::iter(jobs).buffer_unordered(settings.http_concurrency as usize);
@@ -405,53 +497,15 @@ async fn sonarr(
     let mut failed = Vec::new();
     while let Some((series_id, res)) = stream.next().await {
         progress.tick();
-        let (s, episodes, files, extras) = match res {
-            Ok(data) => data,
+        match res {
+            Ok((s, episodes, files, extras)) => {
+                items.extend(series_records(&s, episodes, &files, extras.as_ref(), now));
+            }
             Err(e @ ArrError::Auth(_)) => return Err(e.into()),
             Err(e) => {
                 tracing::warn!(instance = inst.id, series = series_id, error = %e, "fetching a series failed");
                 failed.push(series_id);
-                continue;
             }
-        };
-        let (original_lang, original_lang_raw) = original(&s.original_language);
-        let files: HashMap<i64, &MediaFile> = files.iter().map(|f| (f.id, f)).collect();
-        let sort_title = s.sort_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| s.title.to_lowercase());
-        let poster = poster_path(&s.images);
-        let added = parse_time(s.added.as_deref());
-        for ep in episodes {
-            let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
-            let file = media.map(|mf| {
-                let mut ev = mf.evidence();
-                if let Some(extras) = &extras {
-                    ev.external_subs = Some(extras.get(&mf.id).cloned().unwrap_or_default());
-                    ev.external_fetched_at = Some(now);
-                }
-                ev
-            });
-            let air = parse_time(ep.air_date_utc.as_deref());
-            let rec = ItemRecord {
-                kind: "episode",
-                arr_id: ep.id,
-                series_arr_id: Some(s.id),
-                season: Some(ep.season_number),
-                episode: Some(ep.episode_number),
-                title: s.title.clone(),
-                episode_title: ep.title.clone(),
-                year: s.year,
-                sort_title: sort_title.clone(),
-                monitored: s.monitored && ep.monitored,
-                available: air.is_some_and(|t| t <= now),
-                quality_profile_id: Some(s.quality_profile_id).filter(|&p| p > 0),
-                original_lang: original_lang.clone(),
-                original_lang_raw: original_lang_raw.clone(),
-                tags: s.tags.clone(),
-                poster_path: poster.clone(),
-                added_at: added,
-                air_date: air,
-                ..ItemRecord::default()
-            };
-            items.push(finish(rec, file));
         }
     }
     report.failed_series = failed.len();

@@ -121,6 +121,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live updates: `item.updated`, `hunt.updated`, `sync.progress`,
+         *     `instance.status`, and `log` (info and above).
+         */
+        get: operations["events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -130,6 +150,23 @@ export interface paths {
         };
         /** Liveness. Public, so it reveals nothing, not even the version. */
         get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hunts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search and rescan commands predatarr sent, newest first. */
+        get: operations["list_hunts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -390,6 +427,23 @@ export interface paths {
         };
         /** Every language predatarr knows, for the language picker. */
         get: operations["languages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest log entries (an in-memory ring of 10 000). */
+        get: operations["list_logs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -669,6 +723,68 @@ export interface components {
             last_searched_at?: number | null;
             state: string;
         };
+        HuntItem: {
+            /** Format: int64 */
+            episode?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            season?: number | null;
+            title: string;
+        };
+        HuntOut: {
+            /** @description MoviesSearch, EpisodeSearch, SeasonSearch, RescanMovie or RescanSeries. */
+            command: string;
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            dispatched_at?: number | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            item_count: number;
+            /** @description The first 25 items. */
+            items: components["schemas"]["HuntItem"][];
+            outcome: Record<string, never>;
+            /** Format: int64 */
+            search_units: number;
+            /** Format: int64 */
+            season?: number | null;
+            state: string;
+            /** @description `auto` or `manual`. */
+            trigger: string;
+        };
+        HuntStatus: {
+            /** Format: int64 */
+            consecutive_failures: number;
+            /** Format: int32 */
+            daily_cap: number;
+            /** Format: int32 */
+            hourly_cap: number;
+            /** Format: int64 */
+            last_cycle_at?: number | null;
+            /** @description Error code of the last cycle, if it failed (e.g. `instance_auth_failed`). */
+            last_cycle_error?: string | null;
+            outstanding?: components["schemas"]["HuntOut"] | null;
+            /** Format: int64 */
+            queue_checked_at?: number | null;
+            /**
+             * Format: int64
+             * @description The *arr download queue size when last checked.
+             */
+            queue_total?: number | null;
+            /** Format: int64 */
+            units_last_day: number;
+            /**
+             * Format: int64
+             * @description Search units spent in the last hour / 24 hours (sliding windows).
+             */
+            units_last_hour: number;
+        };
         InstanceCreate: {
             allow_http?: boolean;
             /** @description Write-only; never returned. */
@@ -688,6 +804,7 @@ export interface components {
             /** Format: int64 */
             created_at: number;
             enabled: boolean;
+            hunt: components["schemas"]["HuntStatus"];
             /** Format: int64 */
             id: number;
             /** Format: int64 */
@@ -816,7 +933,7 @@ export interface components {
             total: number;
         };
         /** @enum {string} */
-        ItemAction: "ignore" | "unignore";
+        ItemAction: "ignore" | "unignore" | "hunt" | "reset" | "rescan";
         ItemActions: {
             action: components["schemas"]["ItemAction"];
             /** @description 1–1000 item ids. */
@@ -912,6 +1029,23 @@ export interface components {
             error?: string | null;
             ok?: boolean | null;
             report?: components["schemas"]["SyncReport"] | null;
+        };
+        LogEntry: {
+            fields: Record<string, never>;
+            /** @description `error`, `warn`, `info`, `debug` or `trace`. */
+            level: string;
+            message: string;
+            /**
+             * Format: int64
+             * @description Increasing sequence number; pass as `after` to get newer entries.
+             */
+            seq: number;
+            target: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            ts: number;
         };
         LoginRequest: {
             password: string;
@@ -1019,10 +1153,17 @@ export interface components {
             done: number;
             /**
              * Format: int64
+             * @description When the next hunt cycle runs (Unix seconds).
+             */
+            next_cycle_at?: number | null;
+            /**
+             * Format: int64
              * @description When the next full sync is due (Unix seconds).
              */
             next_sync_at?: number | null;
             phase?: string | null;
+            /** @description Commands planned for this cycle but not yet sent. */
+            planned: number;
             running: boolean;
             syncing: boolean;
             /** Format: int64 */
@@ -1366,6 +1507,26 @@ export interface operations {
             };
         };
     };
+    events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -1381,6 +1542,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    list_hunts: {
+        parameters: {
+            query?: {
+                instance?: number;
+                /** @description Only hunts that covered this item. */
+                item?: number;
+                /** @description Comma-separated hunt states. */
+                state?: string;
+                /** @description Return hunts older than this id. */
+                before?: number;
+                /** @description 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntOut"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -2037,6 +2235,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LanguageOut"][];
+                };
+            };
+        };
+    };
+    list_logs: {
+        parameters: {
+            query?: {
+                /** @description Minimum level: error, warn, info (default), debug, trace. */
+                level?: string;
+                /** @description Substring search, at most 200 characters. */
+                q?: string;
+                /** @description Only entries with a larger `seq`. */
+                after?: number;
+                /** @description 1–1000, default 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogEntry"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

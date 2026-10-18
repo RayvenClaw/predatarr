@@ -432,3 +432,17 @@ pub async fn preview_rows(db: &SqlitePool, instance: Option<i64>) -> Result<Vec<
     qb.push(" ORDER BY sort_title, season, episode, id");
     qb.build_query_as().fetch_all(db).await
 }
+
+/// Distinct instances owning `ids`.
+pub async fn instances_of(db: &SqlitePool, ids: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT DISTINCT instance_id FROM item WHERE id IN (");
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(*id);
+    }
+    sep.push_unseparated(")");
+    qb.build_query_scalar().fetch_all(db).await
+}

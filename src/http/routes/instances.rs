@@ -14,9 +14,11 @@ use utoipa::ToSchema;
 use super::valid_id;
 use crate::arr::models::Tag;
 use crate::arr::{ArrClient, ArrError, ArrKind, validate_base_url};
+use crate::db::hunts;
 use crate::db::items as item_db;
 use crate::db::library::{self as db, AssignmentRow, InstanceRow, NewInstance};
 use crate::http::auth::Principal;
+use crate::http::routes::hunts::{HuntOut, hunt_out};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::{Preflight, PreflightReport};
 use crate::hunt::sync::{Meta, SyncReport, check_status};
@@ -72,6 +74,24 @@ pub struct LastSync {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct HuntStatus {
+    /// Search units spent in the last hour / 24 hours (sliding windows).
+    pub units_last_hour: i64,
+    pub units_last_day: i64,
+    pub hourly_cap: u32,
+    pub daily_cap: u32,
+    /// The *arr download queue size when last checked.
+    pub queue_total: Option<i64>,
+    pub queue_checked_at: Option<i64>,
+    pub last_cycle_at: Option<i64>,
+    pub consecutive_failures: i64,
+    /// Error code of the last cycle, if it failed (e.g. `instance_auth_failed`).
+    pub last_cycle_error: Option<String>,
+    /// The command predatarr is waiting on, if any.
+    pub outstanding: Option<HuntOut>,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct InstanceOut {
     pub id: i64,
     pub kind: ArrKind,
@@ -87,6 +107,7 @@ pub struct InstanceOut {
     pub items: i64,
     pub run: RunState,
     pub last_sync: LastSync,
+    pub hunt: HuntStatus,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -158,6 +179,22 @@ fn url_error(msg: &'static str) -> ApiError {
 async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError> {
     let cp = db::get_checkpoint(&st.db, row.id).await?;
     let items = db::item_count(&st.db, row.id).await?;
+    let settings = InstanceSettings::from_db(&row.settings_json);
+    let now = crate::now();
+    let hcp = hunts::hunt_checkpoint(&st.db, row.id).await?;
+    let outstanding = hunt_out(st, hunts::open_hunts(&st.db, row.id).await?).await?.into_iter().next();
+    let hunt = HuntStatus {
+        units_last_hour: hunts::units_since(&st.db, row.id, now - 3600).await?,
+        units_last_day: hunts::units_since(&st.db, row.id, now - 86_400).await?,
+        hourly_cap: settings.hourly_search_cap,
+        daily_cap: settings.daily_search_cap,
+        queue_total: hcp.queue_total,
+        queue_checked_at: hcp.queue_checked_at,
+        last_cycle_at: hcp.last_cycle_at,
+        consecutive_failures: hcp.consecutive_failures,
+        last_cycle_error: hcp.last_cycle_error,
+        outstanding,
+    };
     Ok(InstanceOut {
         id: row.id,
         kind: ArrKind::parse(&row.kind).unwrap_or(ArrKind::Radarr),
@@ -168,9 +205,10 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         api_key_set: !row.api_key_enc.is_empty(),
         paused_reason: row.paused_reason,
         version: row.version,
-        settings: InstanceSettings::from_db(&row.settings_json),
+        settings,
         items,
         run: st.hunt.run_state(row.id),
+        hunt,
         last_sync: LastSync {
             at: cp.last_full_sync_at,
             ok: cp.last_sync_ok,

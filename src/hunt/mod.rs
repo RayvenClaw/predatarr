@@ -1,7 +1,7 @@
 //! Per-instance workers: sync → evaluate (SPEC §5). M1 runs full syncs on
 //! schedule and on demand; hunting (select/dispatch/track) arrives in M2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,11 +12,13 @@ use tokio::sync::{broadcast, mpsc};
 use utoipa::ToSchema;
 
 use crate::arr::{ArrError, HttpClient};
+use crate::db::hunts;
 use crate::db::library as db;
 use crate::rules::TargetDef;
 use crate::secrets::SecretKey;
 use crate::settings::InstanceSettings;
 
+pub mod cycle;
 pub mod evaluate;
 pub mod preflight;
 pub mod sync;
@@ -96,6 +98,8 @@ impl Resolver {
 pub enum Control {
     /// Run a full sync now.
     Sync,
+    /// Run a hunt cycle now (manual hunt or rescan requests are queued).
+    Cycle,
     /// Settings changed; recompute the schedule.
     Reload,
 }
@@ -107,6 +111,7 @@ pub enum Event {
     InstanceStatus { instance_id: i64 },
     SyncProgress { instance_id: i64, phase: String, done: u64, total: u64 },
     ItemsUpdated { instance_id: i64 },
+    HuntUpdated { instance_id: i64, hunt_id: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -118,6 +123,10 @@ pub struct RunState {
     pub total: u64,
     /// When the next full sync is due (Unix seconds).
     pub next_sync_at: Option<i64>,
+    /// When the next hunt cycle runs (Unix seconds).
+    pub next_cycle_at: Option<i64>,
+    /// Commands planned for this cycle but not yet sent.
+    pub planned: usize,
 }
 
 #[derive(Default)]
@@ -125,6 +134,8 @@ struct Shared {
     progress: Progress,
     syncing: AtomicBool,
     next_sync_at: AtomicI64,
+    next_cycle_at: AtomicI64,
+    planned: std::sync::atomic::AtomicUsize,
 }
 
 struct Worker {
@@ -218,6 +229,7 @@ impl Supervisor {
         let syncing = shared.syncing.load(Ordering::Relaxed);
         let (phase, done, total) = shared.progress.snapshot();
         let next = shared.next_sync_at.load(Ordering::Relaxed);
+        let cycle = shared.next_cycle_at.load(Ordering::Relaxed);
         RunState {
             running,
             syncing,
@@ -225,6 +237,8 @@ impl Supervisor {
             done,
             total,
             next_sync_at: (next > 0).then_some(next),
+            next_cycle_at: (cycle > 0).then_some(cycle),
+            planned: shared.planned.load(Ordering::Relaxed),
         }
     }
 
@@ -245,7 +259,20 @@ impl Supervisor {
         shared.syncing.store(true, Ordering::Relaxed);
         self.emit(Event::InstanceStatus { instance_id: inst.id });
         let started = crate::now();
+        // Publish progress once a second while the sync runs.
+        let ticker = {
+            let (shared, events, id) = (shared.clone(), self.events.clone(), inst.id);
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    every.tick().await;
+                    let (phase, done, total) = shared.progress.snapshot();
+                    let _ = events.send(Event::SyncProgress { instance_id: id, phase: phase.to_owned(), done, total });
+                }
+            })
+        };
         let result = sync::full(&self.deps, inst, &shared.progress).await;
+        ticker.abort();
         let outcome = match result {
             Ok(report) => {
                 let json = serde_json::to_string(&report).unwrap_or_default();
@@ -277,9 +304,44 @@ impl Supervisor {
         outcome
     }
 
+    /// One hunt tick: track, (re)plan when a cycle is due, dispatch the next
+    /// command. Holds the instance lock throughout. The worker calls it; tests
+    /// call it directly to step through cycles deterministically.
+    pub async fn tick(
+        &self,
+        inst: &db::InstanceRow,
+        settings: &InstanceSettings,
+        plan: &mut VecDeque<cycle::Planned>,
+        cycle_due: bool,
+    ) -> Result<(), SyncError> {
+        let lock = self.lock_for(inst.id);
+        let _guard = lock.lock().await;
+        let now = crate::now();
+        let client = sync::client_for(&self.deps, inst)?;
+        let report = cycle::track(&self.deps, inst, &client, settings, now).await?;
+        if report.items_changed || report.grabbed + report.imported + report.failed > 0 {
+            self.emit(Event::ItemsUpdated { instance_id: inst.id });
+        }
+        for h in &report.finished_hunts {
+            self.emit(Event::HuntUpdated { instance_id: inst.id, hunt_id: *h });
+        }
+        if cycle_due {
+            *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
+            hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;
+        }
+        match cycle::dispatch_next(&self.deps, inst, &client, settings, plan, now, &self.events).await? {
+            Some(Err(gate)) => tracing::debug!(instance = inst.id, ?gate, "dispatch held back"),
+            Some(Ok(_)) => self.emit(Event::ItemsUpdated { instance_id: inst.id }),
+            None => {}
+        }
+        Ok(())
+    }
+
     async fn run(self: Arc<Self>, id: i64, mut rx: mpsc::Receiver<Control>, shared: Arc<Shared>) {
-        let mut forced = false;
+        let mut forced_sync = false;
+        let mut forced_cycle = false;
         let mut retry_at = 0;
+        let mut plan: VecDeque<cycle::Planned> = VecDeque::new();
         loop {
             let now = crate::now();
             let inst = match db::get_instance(&self.deps.db, id).await {
@@ -292,27 +354,67 @@ impl Supervisor {
                 }
             };
             let settings = InstanceSettings::from_db(&inst.settings_json);
-            let last = db::get_checkpoint(&self.deps.db, id).await.ok().and_then(|c| c.last_full_sync_at);
-            let due_at = last.map_or(0, |t| t + i64::from(settings.full_sync_interval)).max(retry_at);
+            let cycle_secs = i64::from(settings.cycle_interval);
             let active = inst.enabled && inst.paused_reason.is_none();
+            let last_full = db::get_checkpoint(&self.deps.db, id).await.ok().and_then(|c| c.last_full_sync_at);
+            let sync_due = last_full.map_or(0, |t| t + i64::from(settings.full_sync_interval)).max(retry_at);
+            let cp = hunts::hunt_checkpoint(&self.deps.db, id).await.unwrap_or_default();
+            let cycle_due_at = cp.last_cycle_at.map_or(0, |t| t + cycle_secs).max(retry_at);
 
-            if active && (forced || now >= due_at) {
-                forced = false;
-                if self.sync_now(&inst).await.is_err() {
-                    // Failed syncs retry after a cycle, never in a tight loop.
-                    retry_at = crate::now() + i64::from(settings.cycle_interval);
-                } else {
-                    retry_at = 0;
-                }
+            if active && (forced_sync || now >= sync_due) {
+                forced_sync = false;
+                retry_at = match self.sync_now(&inst).await {
+                    Ok(_) => 0,
+                    Err(_) => crate::now() + cycle_secs,
+                };
                 continue;
             }
-            forced = false;
-            shared.next_sync_at.store(if active { due_at } else { 0 }, Ordering::Relaxed);
-            let wait = if active { (due_at - now).clamp(1, i64::from(settings.cycle_interval)) } else { 3600 };
+
+            let mut busy = false;
+            if active {
+                let cycle_due = forced_cycle || now >= cycle_due_at;
+                forced_cycle = false;
+                match self.tick(&inst, &settings, &mut plan, cycle_due).await {
+                    Ok(()) => {}
+                    Err(e) => {
+                        tracing::warn!(instance = id, error = %e, code = e.code(), "hunt cycle failed");
+                        if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
+                            let _ = db::set_paused(&self.deps.db, id, Some("auth_failed")).await;
+                        }
+                        let _ = hunts::record_cycle(&self.deps.db, id, crate::now(), Some(e.code())).await;
+                        plan.clear();
+                        retry_at = crate::now() + cycle_secs.min(300);
+                    }
+                }
+                let outstanding = hunts::open_hunts(&self.deps.db, id).await.map(|h| !h.is_empty()).unwrap_or(false);
+                busy = outstanding || !plan.is_empty();
+            } else {
+                plan.clear();
+            }
+            self.emit(Event::InstanceStatus { instance_id: id });
+
+            let now = crate::now();
+            let next_cycle = hunts::hunt_checkpoint(&self.deps.db, id)
+                .await
+                .ok()
+                .and_then(|c| c.last_cycle_at)
+                .map_or(now, |t| t + cycle_secs)
+                .max(retry_at);
+            shared.next_sync_at.store(if active { sync_due } else { 0 }, Ordering::Relaxed);
+            shared.next_cycle_at.store(if active { next_cycle } else { 0 }, Ordering::Relaxed);
+            shared.planned.store(plan.len(), Ordering::Relaxed);
+            let wait = if !active {
+                3600
+            } else if busy {
+                POLL_SECS
+            } else {
+                (next_cycle.min(sync_due) - now).clamp(1, cycle_secs)
+            };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
                 msg = rx.recv() => match msg {
-                    Some(Control::Sync) => forced = true,
+                    Some(Control::Sync) => forced_sync = true,
+                    Some(Control::Cycle) => forced_cycle = true,
                     Some(Control::Reload) => {}
                     None => break,
                 },
@@ -321,3 +423,6 @@ impl Supervisor {
         tracing::debug!(instance = id, "worker stopped");
     }
 }
+
+/// How often a busy worker (command outstanding or planned) checks back.
+const POLL_SECS: i64 = 5;

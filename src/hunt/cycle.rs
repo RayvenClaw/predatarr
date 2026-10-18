@@ -1,0 +1,767 @@
+//! The hunt cycle (SPEC §5.1–§5.4): incremental sync, tracking, selection
+//! and crash-safe dispatch. Called by the instance worker.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+use serde_json::{Value, json};
+
+use super::sync::{self, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records};
+use super::{Deps, Event, Resolver};
+use crate::arr::models::{Command, HistoryRecord, Movie, QueueStatus, Series};
+use crate::arr::{ArrClient, ArrError, ArrKind};
+use crate::db::hunts::{self as hdb, Candidate, hunt_state};
+use crate::db::library::{self as db, InstanceRow};
+use crate::rules::kinds;
+use crate::settings::{InstanceSettings, Order, SubtitleFix};
+
+/// History is re-read with this overlap so events written while the previous
+/// read ran aren't missed; processing is idempotent.
+const HISTORY_OVERLAP: i64 = 120;
+/// SPEC §5.3: items lacking mediaInfo get one rescan per 7 days.
+pub const RESCAN_INTERVAL: i64 = 7 * 86_400;
+/// Rescans dispatched per cycle (each is a command of its own).
+const RESCANS_PER_CYCLE: usize = 5;
+/// A `dispatching` row younger than this may still be in flight in this process.
+const DISPATCH_GRACE: i64 = 60;
+/// Clock skew tolerated between predatarr and the *arr when attributing
+/// history events to a hunt.
+const CLOCK_SKEW: i64 = 120;
+
+/// A command to send, with the items it covers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Spec {
+    MoviesSearch(Vec<i64>),
+    EpisodeSearch(Vec<i64>),
+    SeasonSearch { series: i64, season: i64 },
+    RescanMovie(i64),
+    RescanSeries(i64),
+}
+
+impl Spec {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::MoviesSearch(_) => "MoviesSearch",
+            Self::EpisodeSearch(_) => "EpisodeSearch",
+            Self::SeasonSearch { .. } => "SeasonSearch",
+            Self::RescanMovie(_) => "RescanMovie",
+            Self::RescanSeries(_) => "RescanSeries",
+        }
+    }
+
+    pub fn body(&self) -> Value {
+        match self {
+            Self::MoviesSearch(ids) => json!({ "name": "MoviesSearch", "movieIds": ids }),
+            Self::EpisodeSearch(ids) => json!({ "name": "EpisodeSearch", "episodeIds": ids }),
+            Self::SeasonSearch { series, season } => {
+                json!({ "name": "SeasonSearch", "seriesId": series, "seasonNumber": season })
+            }
+            Self::RescanMovie(id) => json!({ "name": "RescanMovie", "movieId": id }),
+            Self::RescanSeries(id) => json!({ "name": "RescanSeries", "seriesId": id }),
+        }
+    }
+
+    /// SPEC §2 "search unit".
+    pub fn units(&self) -> i64 {
+        match self {
+            Self::MoviesSearch(ids) | Self::EpisodeSearch(ids) => ids.len() as i64,
+            Self::SeasonSearch { .. } => 1,
+            Self::RescanMovie(_) | Self::RescanSeries(_) => 0,
+        }
+    }
+
+    fn is_search(&self) -> bool {
+        self.units() > 0 || matches!(self, Self::SeasonSearch { .. })
+    }
+
+    fn series_season(&self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Self::SeasonSearch { series, season } => (Some(*series), Some(*season)),
+            Self::RescanSeries(series) => (Some(*series), None),
+            _ => (None, None),
+        }
+    }
+
+    /// Does a command the *arr reports correspond to this spec?
+    pub fn matches(&self, cmd: &Command) -> bool {
+        if cmd.name != self.name() {
+            return false;
+        }
+        let ids = |key: &str| -> Vec<i64> {
+            let mut v: Vec<i64> = cmd
+                .body
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            v.sort_unstable();
+            v
+        };
+        let num = |key: &str| cmd.body.get(key).and_then(Value::as_i64);
+        match self {
+            Self::MoviesSearch(want) | Self::EpisodeSearch(want) => {
+                let key = if matches!(self, Self::MoviesSearch(_)) { "movieIds" } else { "episodeIds" };
+                let mut want = want.clone();
+                want.sort_unstable();
+                ids(key) == want
+            }
+            Self::SeasonSearch { series, season } => {
+                num("seriesId") == Some(*series) && num("seasonNumber") == Some(*season)
+            }
+            Self::RescanMovie(id) => num("movieId") == Some(*id),
+            Self::RescanSeries(id) => num("seriesId") == Some(*id),
+        }
+    }
+
+    /// Rebuild the spec of a stored hunt (crash recovery).
+    fn from_hunt(h: &hdb::HuntRow, arr_ids: &[i64]) -> Option<Self> {
+        Some(match h.command.as_str() {
+            "MoviesSearch" => Self::MoviesSearch(arr_ids.to_vec()),
+            "EpisodeSearch" => Self::EpisodeSearch(arr_ids.to_vec()),
+            "SeasonSearch" => Self::SeasonSearch { series: h.series_arr_id?, season: h.season? },
+            "RescanMovie" => Self::RescanMovie(*arr_ids.first()?),
+            "RescanSeries" => Self::RescanSeries(h.series_arr_id?),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Planned {
+    pub spec: Spec,
+    pub items: Vec<i64>,
+    pub trigger: &'static str,
+}
+
+fn arr_time(ts: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(ts)
+        .ok()
+        .and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok())
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+}
+
+fn parse_time(s: Option<&str>) -> Option<i64> {
+    time::OffsetDateTime::parse(s?, &time::format_description::well_known::Rfc3339).ok().map(|t| t.unix_timestamp())
+}
+
+/// What a tracking pass changed (for logs and events).
+#[derive(Debug, Default)]
+pub struct TrackReport {
+    pub finished_hunts: Vec<i64>,
+    pub grabbed: usize,
+    pub imported: usize,
+    pub resolved: usize,
+    pub failed: usize,
+    pub refetched: usize,
+    pub items_changed: bool,
+}
+
+/// Recover crashed dispatches, follow outstanding commands, read history,
+/// refetch changed items, and move tracked items through §5.4.
+pub async fn track(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    now: i64,
+) -> Result<TrackReport, SyncError> {
+    let mut report = TrackReport::default();
+    let cooldown = i64::from(settings.item_cooldown);
+    let max_attempts = i64::from(settings.max_attempts);
+
+    // 1. Outstanding hunts.
+    for h in hdb::open_hunts(&deps.db, inst.id).await? {
+        if h.state == hunt_state::DISPATCHING {
+            if now - h.created_at < DISPATCH_GRACE {
+                continue;
+            }
+            recover(deps, client, &h, now, cooldown).await?;
+            continue;
+        }
+        let Some(cmd_id) = h.arr_command_id else { continue };
+        match client.get::<Command>(&format!("/api/v3/command/{cmd_id}"), &[]).await {
+            Ok(cmd) if cmd.finished() => {
+                let state = match cmd.status.as_str() {
+                    "completed" => hunt_state::COMPLETED,
+                    "failed" => hunt_state::FAILED,
+                    _ => hunt_state::ABORTED,
+                };
+                hdb::finish_hunt(&deps.db, h.id, state, now).await?;
+                report.finished_hunts.push(h.id);
+            }
+            Ok(_) => {}
+            // The *arr keeps commands in memory; after its restart the id is gone.
+            Err(ArrError::Status(404)) => {
+                hdb::finish_hunt(&deps.db, h.id, hunt_state::COMPLETED, now).await?;
+                report.finished_hunts.push(h.id);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    // 2. History since the checkpoint.
+    let cp = hdb::hunt_checkpoint(&deps.db, inst.id).await?;
+    let read_at = now;
+    let Some(since) = cp.history_since else {
+        hdb::set_history_since(&deps.db, inst.id, read_at - HISTORY_OVERLAP).await?;
+        return Ok(report);
+    };
+    let raw: Vec<Value> = client.get_list("/api/v3/history/since", &[("date", arr_time(since))]).await?;
+    let mut skipped = 0;
+    let events: Vec<HistoryRecord> = parse_each(raw, HistoryRecord::valid, &mut skipped);
+
+    let ids = hdb::item_ids_by_arr(&deps.db, inst.id).await?;
+    let by_arr: HashMap<(String, i64), i64> = ids.into_iter().map(|(k, a, id)| ((k, a), id)).collect();
+    let tracked: HashMap<i64, hdb::Tracked> =
+        hdb::tracked(&deps.db, inst.id).await?.into_iter().map(|t| (t.item_id, t)).collect();
+
+    let mut touched_movies: HashSet<i64> = HashSet::new();
+    let mut touched_series: HashSet<i64> = HashSet::new();
+    let mut imported: HashSet<i64> = HashSet::new();
+    let mut failed: HashSet<i64> = HashSet::new();
+    for ev in &events {
+        let key = match (ev.movie_id, ev.episode_id) {
+            (Some(m), _) if m > 0 => ("movie".to_owned(), m),
+            (_, Some(e)) if e > 0 => ("episode".to_owned(), e),
+            _ => continue,
+        };
+        if ev.touches_file() {
+            match (inst.kind.as_str(), ev.movie_id, ev.series_id) {
+                ("radarr", Some(m), _) => {
+                    touched_movies.insert(m);
+                }
+                ("sonarr", _, Some(s)) if s > 0 => {
+                    touched_series.insert(s);
+                }
+                _ => {}
+            }
+        }
+        let Some(&item_id) = by_arr.get(&key) else { continue };
+        let Some(t) = tracked.get(&item_id) else { continue };
+        let at = parse_time(ev.date.as_deref()).unwrap_or(now);
+        // Only events after this hunt's dispatch belong to it (SPEC §5.4).
+        if t.dispatched_at.is_none_or(|d| at + CLOCK_SKEW < d) {
+            continue;
+        }
+        if ev.is_grab() && t.state != "grabbed" {
+            hdb::set_grabbed(&deps.db, item_id, at, now).await?;
+            report.grabbed += 1;
+        } else if ev.is_import() {
+            imported.insert(item_id);
+        } else if ev.is_failure() {
+            failed.insert(item_id);
+        }
+    }
+    for item in &failed {
+        if !imported.contains(item) {
+            hdb::end_attempt(&deps.db, *item, true, false, now + cooldown, max_attempts, now).await?;
+            report.failed += 1;
+        }
+    }
+
+    // 3. Refetch what changed, then re-evaluate.
+    if !touched_movies.is_empty() || !touched_series.is_empty() {
+        report.refetched = refetch(deps, inst, client, settings, &touched_movies, &touched_series, now).await?;
+        super::evaluate::instance(deps, inst.id)
+            .await
+            .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+        report.items_changed = true;
+    }
+
+    // 4. Imports: resolved if the new file meets the target, else a failed attempt.
+    let imported: Vec<i64> = imported.into_iter().collect();
+    for (item, status) in hdb::statuses(&deps.db, &imported).await? {
+        if status == "violation" || status == "missing" {
+            hdb::end_attempt(&deps.db, item, true, false, now + cooldown, max_attempts, now).await?;
+            report.failed += 1;
+        } else {
+            hdb::set_resolved(&deps.db, item, now).await?;
+            report.resolved += 1;
+        }
+        report.imported += 1;
+    }
+
+    // 5. Searched without a grab → cooldown; grabbed without an import in time → stalled.
+    let import_timeout = i64::from(settings.import_timeout);
+    for t in hdb::tracked(&deps.db, inst.id).await? {
+        let hunt_done = match t.hunt_id {
+            Some(h) => hdb::get_hunt(&deps.db, h).await?.is_none_or(|h| h.state != hunt_state::DISPATCHED),
+            None => true,
+        };
+        if t.state == "searched" && hunt_done {
+            hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
+        } else if t.state == "grabbed" && t.grabbed_at.is_some_and(|g| now - g > import_timeout) {
+            hdb::end_attempt(&deps.db, t.item_id, true, true, now + cooldown, max_attempts, now).await?;
+            report.failed += 1;
+        }
+    }
+    hdb::revive_exhausted(&deps.db, inst.id, i64::from(settings.exhausted_retry_after), now).await?;
+    hdb::set_history_since(&deps.db, inst.id, read_at - HISTORY_OVERLAP).await?;
+
+    // Record per-hunt outcomes for the Activity page.
+    for h in &report.finished_hunts {
+        if let Some(row) = hdb::get_hunt(&deps.db, *h).await? {
+            let items = row.item_ids();
+            let st = hdb::statuses(&deps.db, &items).await?;
+            let outcome = json!({ "items": items.len(), "still_violating": st.iter().filter(|(_, s)| s == "violation" || s == "missing").count() });
+            hdb::set_outcome(&deps.db, *h, &outcome).await?;
+        }
+    }
+    Ok(report)
+}
+
+/// A `dispatching` hunt left by a crash: find the command the *arr got, or
+/// give up on it without resending (SPEC §5.3).
+async fn recover(deps: &Deps, client: &ArrClient, h: &hdb::HuntRow, now: i64, cooldown: i64) -> Result<(), SyncError> {
+    let items = h.item_ids();
+    let arr: HashMap<i64, i64> =
+        hdb::item_ids_by_arr(&deps.db, h.instance_id).await?.into_iter().map(|(_, arr_id, id)| (id, arr_id)).collect();
+    let arr_ids: Vec<i64> = items.iter().filter_map(|i| arr.get(i).copied()).collect();
+    let spec = Spec::from_hunt(h, &arr_ids);
+    let commands: Vec<Command> = client.get("/api/v3/command", &[]).await.unwrap_or_default();
+    let found = spec.as_ref().and_then(|spec| {
+        commands.iter().find(|c| {
+            spec.matches(c) && parse_time(c.queued.as_deref()).is_none_or(|q| q >= h.created_at - DISPATCH_GRACE)
+        })
+    });
+    match found {
+        Some(cmd) => {
+            tracing::info!(hunt = h.id, command = cmd.id, "recovered a dispatch interrupted by a restart");
+            hdb::mark_dispatched(&deps.db, h.id, cmd.id, now).await?;
+        }
+        None => {
+            tracing::warn!(hunt = h.id, "a dispatch was interrupted and no matching command exists; not resending");
+            hdb::mark_dispatch_unknown(&deps.db, h.id, now, now + cooldown).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Refetch single movies / whole series (SPEC §3 "single item refresh").
+async fn refetch(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    movies: &HashSet<i64>,
+    series: &HashSet<i64>,
+    now: i64,
+) -> Result<usize, SyncError> {
+    let resolver = Resolver::load(&deps.db, inst.id).await?;
+    let mut n = 0;
+    let mut skipped = 0;
+    if !movies.is_empty() {
+        let prev = sync::previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
+        let mut records = Vec::new();
+        for &id in movies {
+            let m: Movie = match client.get(&format!("/api/v3/movie/{id}"), &[]).await {
+                Ok(m) => m,
+                Err(ArrError::Status(404)) => {
+                    db::delete_movie(&deps.db, inst.id, id).await?;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if !m.valid() {
+                continue;
+            }
+            let (rec, mut file, fetch) = movie_record(m, prev.get(&id), &resolver, now);
+            if let (Some(stem), Some(f)) = (fetch, file.as_mut())
+                && let Ok(subs) = movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await
+            {
+                f.external_subs = Some(subs);
+                f.external_fetched_at = Some(now);
+            }
+            records.push(finish(rec, file));
+        }
+        n += records.len();
+        db::upsert_items(&deps.db, inst.id, &records, now).await?;
+    }
+    for &sid in series {
+        let s: Series = match client.get(&format!("/api/v3/series/{sid}"), &[]).await {
+            Ok(s) => s,
+            Err(ArrError::Status(404)) => {
+                db::delete_series_except(&deps.db, inst.id, sid, &[]).await?;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !s.valid() {
+            continue;
+        }
+        let want = sync::wants_extras(&resolver, &s.tags);
+        let (_, res) = fetch_series(client, s, want).await;
+        let (s, episodes, files, extras) = res?;
+        let records = series_records(&s, episodes, &files, extras.as_ref(), now);
+        let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
+        n += records.len();
+        db::upsert_items(&deps.db, inst.id, &records, now).await?;
+        db::delete_series_except(&deps.db, inst.id, sid, &keep).await?;
+    }
+    let _ = settings;
+    Ok(n)
+}
+
+fn kind_enabled(kinds_mask: i64, s: &InstanceSettings) -> bool {
+    let k = kinds_mask as u8;
+    (k & kinds::MISSING != 0 && s.hunt_missing)
+        || (k & kinds::QUALITY != 0 && s.hunt_quality)
+        || (k & kinds::AUDIO != 0 && s.hunt_audio)
+        || (k & kinds::SUBTITLE != 0 && s.subtitle_fix == SubtitleFix::Search)
+}
+
+fn shuffle<T>(v: &mut [T]) {
+    for i in (1..v.len()).rev() {
+        let r = u64::from_le_bytes(crate::secrets::random_bytes::<8>());
+        v.swap(i, (r % (i as u64 + 1)) as usize);
+    }
+}
+
+pub fn order(cands: &mut [Candidate], order: Order) {
+    match order {
+        Order::LeastRecentlySearched => {
+            cands.sort_by_key(|c| (c.last_searched_at.unwrap_or(i64::MIN), c.item_id));
+        }
+        Order::Newest => cands.sort_by_key(|c| (std::cmp::Reverse(c.added_at.unwrap_or(0)), c.item_id)),
+        Order::Oldest => cands.sort_by_key(|c| (c.added_at.unwrap_or(i64::MAX), c.item_id)),
+        Order::Random => shuffle(cands),
+    }
+}
+
+/// One unit of selection: a single item, or a whole season (Sonarr).
+enum Pick {
+    One(Candidate),
+    Season { series: i64, season: i64, items: Vec<i64> },
+}
+
+/// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2).
+fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64) -> Vec<Pick> {
+    let mut groups: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (i, c) in cands.iter().enumerate() {
+        if let (Some(s), Some(season)) = (c.series_arr_id, c.season) {
+            groups.entry((s, season)).or_default().push(i);
+        }
+    }
+    let mut packed: HashMap<usize, (i64, i64)> = HashMap::new();
+    for ((series, season), idx) in &groups {
+        let size = sizes.get(&(*series, *season)).copied().unwrap_or(0);
+        if idx.len() >= 2 && size > 0 && idx.len() as f64 / size as f64 >= threshold {
+            for &i in idx {
+                packed.insert(i, (*series, *season));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut emitted: HashSet<(i64, i64)> = HashSet::new();
+    let mut members: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
+    for (i, c) in cands.iter().enumerate() {
+        if let Some(key) = packed.get(&i) {
+            members.entry(*key).or_default().push(c.item_id);
+        }
+    }
+    for (i, c) in cands.into_iter().enumerate() {
+        match packed.get(&i) {
+            Some(&key) => {
+                if emitted.insert(key) {
+                    out.push(Pick::Season {
+                        series: key.0,
+                        season: key.1,
+                        items: members.remove(&key).unwrap_or_default(),
+                    });
+                }
+            }
+            None => out.push(Pick::One(c)),
+        }
+    }
+    out
+}
+
+/// Turn picks into commands: one MoviesSearch/EpisodeSearch for singles plus
+/// one SeasonSearch per pack.
+fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Planned> {
+    let mut singles_items = Vec::new();
+    let mut singles_arr = Vec::new();
+    let mut out = Vec::new();
+    for p in picks {
+        match p {
+            Pick::One(c) => {
+                singles_items.push(c.item_id);
+                singles_arr.push(c.arr_id);
+            }
+            Pick::Season { series, season, items } => {
+                out.push(Planned { spec: Spec::SeasonSearch { series, season }, items, trigger });
+            }
+        }
+    }
+    if !singles_items.is_empty() {
+        let spec = match kind {
+            ArrKind::Radarr => Spec::MoviesSearch(singles_arr),
+            ArrKind::Sonarr => Spec::EpisodeSearch(singles_arr),
+        };
+        out.insert(0, Planned { spec, items: singles_items, trigger });
+    }
+    out
+}
+
+fn pick_units(p: &Pick) -> u32 {
+    match p {
+        Pick::One(_) | Pick::Season { .. } => 1,
+    }
+}
+
+/// Plan this cycle's commands: manual requests, rescans, then automatic
+/// candidates within the batch sizes.
+pub async fn plan(
+    deps: &Deps,
+    inst: &InstanceRow,
+    settings: &InstanceSettings,
+    now: i64,
+) -> Result<Vec<Planned>, sqlx::Error> {
+    let kind = ArrKind::parse(&inst.kind).unwrap_or(ArrKind::Radarr);
+    let mut out = Vec::new();
+
+    // Manual hunts come first and ignore batch sizes (caps still apply at dispatch).
+    let queued = hdb::queued(&deps.db, inst.id).await?;
+    if !queued.is_empty() {
+        out.extend(commands(kind, queued.into_iter().map(Pick::One).collect(), "manual"));
+    }
+
+    // Rescans for items without mediaInfo.
+    let mut seen_series = HashSet::new();
+    for r in
+        hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await?.into_iter().take(RESCANS_PER_CYCLE * 20)
+    {
+        let spec = match (kind, r.series_arr_id) {
+            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
+            (ArrKind::Sonarr, Some(s)) if seen_series.insert(s) => Spec::RescanSeries(s),
+            _ => continue,
+        };
+        out.push(Planned { spec, items: vec![r.item_id], trigger: "auto" });
+        if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
+            break;
+        }
+    }
+
+    // Automatic candidates.
+    let mut cands: Vec<Candidate> = hdb::candidates(&deps.db, inst.id, now)
+        .await?
+        .into_iter()
+        .filter(|c| kind_enabled(c.kinds, settings))
+        .collect();
+    order(&mut cands, settings.order);
+    let (missing, upgrade): (Vec<Candidate>, Vec<Candidate>) =
+        cands.into_iter().partition(|c| c.kinds as u8 & kinds::MISSING != 0);
+    let sizes: HashMap<(i64, i64), i64> =
+        hdb::season_sizes(&deps.db, inst.id).await?.into_iter().map(|(s, n, c)| ((s, n), c)).collect();
+    let mut picks = Vec::new();
+    for (group, batch) in [(missing, settings.batch_missing), (upgrade, settings.batch_upgrade)] {
+        let grouped = match kind {
+            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold),
+            ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
+        };
+        let mut used = 0;
+        for p in grouped {
+            if used >= batch {
+                break;
+            }
+            used += pick_units(&p);
+            picks.push(p);
+        }
+    }
+    out.extend(commands(kind, picks, "auto"));
+    Ok(out)
+}
+
+/// Why nothing was dispatched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    Outstanding,
+    Queue(i64),
+    Caps,
+}
+
+/// Dispatch the next planned command, if the gates allow (SPEC §5.3).
+/// Returns the hunt id, or the gate that held it back.
+pub async fn dispatch_next(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    queue: &mut VecDeque<Planned>,
+    now: i64,
+    events: &tokio::sync::broadcast::Sender<Event>,
+) -> Result<Option<Result<i64, Gate>>, SyncError> {
+    let Some(next) = queue.front() else { return Ok(None) };
+    // At most one outstanding predatarr command per instance.
+    if !hdb::open_hunts(&deps.db, inst.id).await?.is_empty() {
+        return Ok(Some(Err(Gate::Outstanding)));
+    }
+    let mut planned = next.clone();
+    if planned.spec.is_search() {
+        if settings.max_queue > 0 {
+            let status: QueueStatus = client.get("/api/v3/queue/status", &[]).await?;
+            hdb::record_queue(&deps.db, inst.id, status.total_count, now).await?;
+            if status.total_count >= i64::from(settings.max_queue) {
+                // Skip the rest of this cycle's searches; manual requests stay queued.
+                queue.retain(|p| !p.spec.is_search());
+                return Ok(Some(Err(Gate::Queue(status.total_count))));
+            }
+        }
+        let hour = hdb::units_since(&deps.db, inst.id, now - 3600).await?;
+        let day = hdb::units_since(&deps.db, inst.id, now - 86_400).await?;
+        let left = (i64::from(settings.hourly_search_cap) - hour).min(i64::from(settings.daily_search_cap) - day);
+        if left <= 0 || planned.spec.units() > left && !trim(&mut planned, left) {
+            queue.retain(|p| !p.spec.is_search());
+            return Ok(Some(Err(Gate::Caps)));
+        }
+    }
+    queue.pop_front();
+
+    let (series, season) = planned.spec.series_season();
+    let new = hdb::NewHunt {
+        instance_id: inst.id,
+        command: planned.spec.name(),
+        trigger: planned.trigger,
+        item_ids: &planned.items,
+        series_arr_id: series,
+        season,
+        search_units: planned.spec.units(),
+    };
+    let hunt = hdb::begin_hunt(&deps.db, &new, now).await?;
+    // Step 2: POST /command, never retried.
+    match client.post::<Command, _>("/api/v3/command", &planned.spec.body()).await {
+        Ok(cmd) => {
+            hdb::mark_dispatched(&deps.db, hunt, cmd.id, crate::now()).await?;
+            tracing::info!(
+                instance = inst.id,
+                hunt,
+                command = planned.spec.name(),
+                units = planned.spec.units(),
+                items = planned.items.len(),
+                "dispatched"
+            );
+        }
+        Err(e) => {
+            hdb::mark_dispatch_failed(&deps.db, hunt, crate::now(), e.code()).await?;
+            tracing::warn!(instance = inst.id, hunt, error = %e, "dispatch refused");
+            let _ = events.send(Event::HuntUpdated { instance_id: inst.id, hunt_id: hunt });
+            if matches!(e, ArrError::Auth(_)) {
+                return Err(e.into());
+            }
+            return Ok(Some(Ok(hunt)));
+        }
+    }
+    let _ = events.send(Event::HuntUpdated { instance_id: inst.id, hunt_id: hunt });
+    Ok(Some(Ok(hunt)))
+}
+
+/// Shrink a multi-item search to `left` units. False if it can't be split.
+fn trim(p: &mut Planned, left: i64) -> bool {
+    let left = left as usize;
+    match &mut p.spec {
+        Spec::MoviesSearch(ids) | Spec::EpisodeSearch(ids) if left > 0 => {
+            ids.truncate(left);
+            p.items.truncate(left);
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cand(
+        id: i64,
+        series: Option<i64>,
+        season: Option<i64>,
+        kinds: i64,
+        searched: Option<i64>,
+        added: Option<i64>,
+    ) -> Candidate {
+        Candidate {
+            item_id: id,
+            kind: if series.is_some() { "episode".into() } else { "movie".into() },
+            arr_id: id * 10,
+            series_arr_id: series,
+            season,
+            kinds,
+            added_at: added,
+            last_searched_at: searched,
+            hunt_state: "idle".into(),
+        }
+    }
+
+    #[test]
+    fn spec_bodies_units_and_matching() {
+        let s = Spec::MoviesSearch(vec![3, 1]);
+        assert_eq!(s.body(), json!({ "name": "MoviesSearch", "movieIds": [3, 1] }));
+        assert_eq!(s.units(), 2);
+        let cmd =
+            |name: &str, body: Value| Command { id: 1, name: name.into(), status: "queued".into(), queued: None, body };
+        assert!(s.matches(&cmd("MoviesSearch", json!({ "movieIds": [1, 3] }))));
+        assert!(!s.matches(&cmd("MoviesSearch", json!({ "movieIds": [1] }))));
+        assert!(!s.matches(&cmd("EpisodeSearch", json!({ "episodeIds": [1, 3] }))));
+        let season = Spec::SeasonSearch { series: 5, season: 2 };
+        assert_eq!(season.units(), 1);
+        assert!(season.matches(&cmd("SeasonSearch", json!({ "seriesId": 5, "seasonNumber": 2 }))));
+        assert_eq!(Spec::RescanMovie(9).units(), 0);
+        assert!(!Spec::RescanMovie(9).is_search());
+    }
+
+    #[test]
+    fn ordering() {
+        let mut c = vec![
+            cand(1, None, None, 4, Some(50), Some(1)),
+            cand(2, None, None, 4, None, Some(3)),
+            cand(3, None, None, 4, Some(10), Some(2)),
+        ];
+        order(&mut c, Order::LeastRecentlySearched);
+        assert_eq!(c.iter().map(|c| c.item_id).collect::<Vec<_>>(), [2, 3, 1]);
+        order(&mut c, Order::Newest);
+        assert_eq!(c.iter().map(|c| c.item_id).collect::<Vec<_>>(), [2, 3, 1]);
+        order(&mut c, Order::Oldest);
+        assert_eq!(c.iter().map(|c| c.item_id).collect::<Vec<_>>(), [1, 3, 2]);
+        order(&mut c, Order::Random);
+        assert_eq!(c.len(), 3);
+    }
+
+    #[test]
+    fn season_packs_need_the_threshold() {
+        let sizes = HashMap::from([((7, 1), 4), ((7, 2), 10)]);
+        let cands = vec![
+            cand(1, Some(7), Some(1), 4, None, None),
+            cand(2, Some(7), Some(1), 4, None, None),
+            cand(3, Some(7), Some(2), 4, None, None),
+            cand(4, Some(7), Some(2), 4, None, None),
+        ];
+        // Season 1: 2 of 4 = 0.5 ≥ 0.5 → pack. Season 2: 2 of 10 → singles.
+        let picks = season_packs(cands, &sizes, 0.5);
+        let planned = commands(ArrKind::Sonarr, picks, "auto");
+        assert_eq!(planned.len(), 2);
+        assert_eq!(planned[0].spec, Spec::EpisodeSearch(vec![30, 40]));
+        assert_eq!(planned[1].spec, Spec::SeasonSearch { series: 7, season: 1 });
+        assert_eq!(planned[1].items, [1, 2]);
+    }
+
+    #[test]
+    fn kind_toggles() {
+        let mut s = InstanceSettings::default();
+        assert!(kind_enabled(i64::from(kinds::AUDIO), &s));
+        assert!(!kind_enabled(i64::from(kinds::SUBTITLE), &s), "subtitles are report-only by default");
+        s.subtitle_fix = SubtitleFix::Search;
+        assert!(kind_enabled(i64::from(kinds::SUBTITLE), &s));
+        s.hunt_audio = false;
+        assert!(!kind_enabled(i64::from(kinds::AUDIO), &s));
+        assert!(kind_enabled(i64::from(kinds::AUDIO | kinds::QUALITY), &s));
+    }
+
+    #[test]
+    fn trimming_to_the_cap() {
+        let mut p = Planned { spec: Spec::MoviesSearch(vec![1, 2, 3]), items: vec![10, 20, 30], trigger: "auto" };
+        assert!(trim(&mut p, 2));
+        assert_eq!((p.spec.units(), p.items.len()), (2, 2));
+        let mut s = Planned { spec: Spec::SeasonSearch { series: 1, season: 1 }, items: vec![1], trigger: "auto" };
+        assert!(!trim(&mut s, 0));
+    }
+}

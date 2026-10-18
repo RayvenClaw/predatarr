@@ -481,6 +481,70 @@ pub struct MediaManagement {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HistoryRecord {
+    #[serde(default)]
+    pub event_type: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub movie_id: Option<i64>,
+    #[serde(default)]
+    pub episode_id: Option<i64>,
+    #[serde(default)]
+    pub series_id: Option<i64>,
+}
+
+impl HistoryRecord {
+    pub fn valid(&self) -> bool {
+        self.event_type.len() <= 64 && ok_opt(&self.date)
+    }
+
+    pub fn is_grab(&self) -> bool {
+        self.event_type == "grabbed"
+    }
+
+    pub fn is_import(&self) -> bool {
+        matches!(self.event_type.as_str(), "downloadFolderImported" | "movieFolderImported" | "seriesFolderImported")
+    }
+
+    pub fn is_failure(&self) -> bool {
+        self.event_type == "downloadFailed"
+    }
+
+    /// Events that change the item's file and call for a refetch (SPEC §5.1).
+    pub fn touches_file(&self) -> bool {
+        self.is_grab()
+            || self.is_import()
+            || self.is_failure()
+            || self.event_type.ends_with("FileDeleted")
+            || self.event_type.ends_with("FileRenamed")
+    }
+}
+
+/// A command as `/api/v3/command` reports it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Command {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub queued: Option<String>,
+    #[serde(default)]
+    pub body: serde_json::Value,
+}
+
+impl Command {
+    /// completed, failed, aborted, cancelled or orphaned.
+    pub fn finished(&self) -> bool {
+        matches!(self.status.as_str(), "completed" | "failed" | "aborted" | "cancelled" | "orphaned")
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QueueStatus {
     #[serde(default)]
     pub total_count: i64,

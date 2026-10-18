@@ -89,17 +89,6 @@ impl Arr {
             .map(|c| (c["name"].as_str().unwrap_or("").to_owned(), c["status"].as_str().unwrap_or("").to_owned()))
             .collect()
     }
-
-    /// Commands the *arr has run; predatarr must never have sent a search.
-    async fn command_names(&self) -> Vec<String> {
-        self.get("/api/v3/command")
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["name"].as_str().unwrap_or("").to_owned())
-            .collect()
-    }
 }
 
 const MOVIES: &[(i64, &str)] = &[
@@ -302,7 +291,6 @@ async fn real_radarr_and_sonarr_produce_the_expected_findings() {
     let radarr = Arr { base: env("E2E_RADARR"), key: key.clone(), http: http.clone() };
     let sonarr = Arr { base: env("E2E_SONARR"), key, http: http.clone() };
     tokio::join!(setup_radarr(&radarr), setup_sonarr(&sonarr));
-    let radarr_commands_before = radarr.command_names().await;
 
     let p = Predatarr::login(env("E2E_PREDATARR"), http).await;
     let target = p
@@ -365,12 +353,78 @@ async fn real_radarr_and_sonarr_produce_the_expected_findings() {
         failures.join("\n")
     );
 
-    // M1 is read-only: predatarr never asked either *arr to search.
-    let new_radarr: Vec<String> =
-        radarr.command_names().await.into_iter().filter(|c| !radarr_commands_before.contains(c)).collect();
-    for name in new_radarr.iter().chain(sonarr.command_names().await.iter()) {
-        assert!(!name.contains("Search"), "a search command ran: {name}");
+    // M2: predatarr hunts on its own. Radarr's default "Any" profile has
+    // upgrades disabled, so every Radarr violation is blocked and only the
+    // missing movie may be searched; subtitle findings are report-only. On
+    // Sonarr that leaves the missing episode. Neither *arr has indexers, so
+    // the searches finish without a grab and the items cool down.
+    let hunts = wait_for("predatarr to hunt on both instances", 240, || async {
+        let hunts = p.get("/hunts?state=completed,failed").await;
+        let done: Vec<Value> = hunts
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["command"].as_str().unwrap_or("").ends_with("Search"))
+            .cloned()
+            .collect();
+        let both = [r_id, s_id].iter().all(|id| done.iter().any(|h| h["instance_id"] == *id));
+        both.then_some(done)
+    })
+    .await;
+    let mut searched: Vec<String> = hunts
+        .iter()
+        .flat_map(|h| h["items"].as_array().unwrap().iter())
+        .map(|i| match (i["season"].as_i64(), i["episode"].as_i64()) {
+            (Some(s), Some(e)) => format!("{} S{s:02}E{e:02}", i["title"].as_str().unwrap()),
+            _ => i["title"].as_str().unwrap().to_owned(),
+        })
+        .collect();
+    searched.sort();
+    searched.dedup();
+    assert_eq!(searched, ["Breaking Bad S01E03", "The Godfather"], "only the missing items are hunted");
+    for h in &hunts {
+        assert_eq!(h["trigger"], "auto");
+        assert!(h["search_units"].as_i64().unwrap() >= 1);
     }
+
+    // Each hunt reached the *arr as exactly that command, and nothing else was searched.
+    let godfather_arr =
+        radarr.get("/api/v3/movie").await.as_array().unwrap().iter().find(|m| m["tmdbId"] == 238).unwrap()["id"]
+            .clone();
+    let radarr_searches: Vec<Value> = radarr
+        .get("/api/v3/command")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"].as_str().unwrap_or("").contains("Search"))
+        .cloned()
+        .collect();
+    assert!(!radarr_searches.is_empty(), "Radarr never saw the search");
+    for c in &radarr_searches {
+        assert_eq!(c["name"], "MoviesSearch", "{c}");
+        assert_eq!(c["body"]["movieIds"], json!([godfather_arr]), "a blocked or report-only movie was searched: {c}");
+    }
+    for c in sonarr.get("/api/v3/command").await.as_array().unwrap() {
+        let name = c["name"].as_str().unwrap_or("");
+        if name.contains("Search") {
+            assert_eq!(name, "EpisodeSearch", "{c}");
+            assert_eq!(c["body"]["episodeIds"].as_array().map(Vec::len), Some(1), "{c}");
+        }
+    }
+
+    // No grab came, so the tracked items moved on to cooldown.
+    let godfather =
+        items["items"].as_array().unwrap().iter().find(|i| i["title"] == "The Godfather").unwrap()["id"].clone();
+    let state = wait_for("the hunted movie to cool down", 120, || async {
+        let d = p.get(&format!("/items/{godfather}")).await;
+        (d["hunt"]["state"] == "cooldown").then_some(d)
+    })
+    .await;
+    assert!(state["hunt"]["cooldown_until"].as_i64().unwrap() > predatarr::now() + 86_400);
+    let inst = p.get(&format!("/instances/{r_id}")).await;
+    assert!(inst["hunt"]["units_last_hour"].as_i64().unwrap() >= 1);
+    println!("e2e: {} hunts tracked to cooldown", hunts.len());
 
     // The item detail explains the inferred finding.
     let boot = items["items"].as_array().unwrap().iter().find(|i| i["title"] == "Das Boot").unwrap()["id"].clone();

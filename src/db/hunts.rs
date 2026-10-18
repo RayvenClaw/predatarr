@@ -1,0 +1,602 @@
+//! Hunts and per-item hunt state (SPEC §5.3, §5.4).
+
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+/// Item hunt states. `cooldown` and `stalled` items become eligible again
+/// once `cooldown_until` passes.
+pub mod state {
+    pub const IDLE: &str = "idle";
+    pub const QUEUED: &str = "queued";
+    pub const DISPATCHED: &str = "dispatched";
+    pub const SEARCHED: &str = "searched";
+    pub const GRABBED: &str = "grabbed";
+    pub const RESOLVED: &str = "resolved";
+    pub const COOLDOWN: &str = "cooldown";
+    pub const STALLED: &str = "stalled";
+    pub const EXHAUSTED: &str = "exhausted";
+}
+
+/// Hunt (command) states.
+pub mod hunt_state {
+    pub const DISPATCHING: &str = "dispatching";
+    pub const DISPATCHED: &str = "dispatched";
+    pub const COMPLETED: &str = "completed";
+    pub const FAILED: &str = "failed";
+    pub const ABORTED: &str = "aborted";
+    pub const DISPATCH_FAILED: &str = "dispatch_failed";
+    pub const DISPATCH_UNKNOWN: &str = "dispatch_unknown";
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct HuntRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub command: String,
+    pub trigger: String,
+    pub arr_command_id: Option<i64>,
+    pub item_ids_json: String,
+    pub series_arr_id: Option<i64>,
+    pub season: Option<i64>,
+    pub search_units: i64,
+    pub state: String,
+    pub created_at: i64,
+    pub dispatched_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub outcome_json: String,
+}
+
+impl HuntRow {
+    pub fn item_ids(&self) -> Vec<i64> {
+        serde_json::from_str(&self.item_ids_json).unwrap_or_default()
+    }
+
+    pub fn is_search(&self) -> bool {
+        self.command.ends_with("Search")
+    }
+}
+
+const HUNT_COLS: &str = "id, instance_id, command, trigger, arr_command_id, item_ids_json, series_arr_id, season, \
+                         search_units, state, created_at, dispatched_at, finished_at, outcome_json";
+
+pub struct NewHunt<'a> {
+    pub instance_id: i64,
+    pub command: &'a str,
+    pub trigger: &'a str,
+    pub item_ids: &'a [i64],
+    pub series_arr_id: Option<i64>,
+    pub season: Option<i64>,
+    pub search_units: i64,
+}
+
+/// Step 1 of a crash-safe dispatch: record the hunt as `dispatching` and mark
+/// its items, before anything is sent.
+pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i64, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let id = sqlx::query(
+        "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, series_arr_id, season, search_units, state,
+                           created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatching', ?)",
+    )
+    .bind(h.instance_id)
+    .bind(h.command)
+    .bind(h.trigger)
+    .bind(serde_json::to_string(h.item_ids).unwrap_or_else(|_| "[]".into()))
+    .bind(h.series_arr_id)
+    .bind(h.season)
+    .bind(h.search_units)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    let search = h.command.ends_with("Search");
+    for item in h.item_ids {
+        if search {
+            sqlx::query(
+                "INSERT INTO item_hunt (item_id, state, hunt_id, dispatched_at, last_searched_at, grabbed_at, updated_at)
+                 VALUES (?, 'dispatched', ?, ?, ?, NULL, ?)
+                 ON CONFLICT (item_id) DO UPDATE SET state = 'dispatched', hunt_id = excluded.hunt_id,
+                   dispatched_at = excluded.dispatched_at, last_searched_at = excluded.last_searched_at,
+                   grabbed_at = NULL, updated_at = excluded.updated_at",
+            )
+            .bind(item)
+            .bind(id)
+            .bind(now)
+            .bind(now)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO item_hunt (item_id, last_rescan_at, rescan_requested, updated_at) VALUES (?, ?, 0, ?)
+                 ON CONFLICT (item_id) DO UPDATE SET last_rescan_at = excluded.last_rescan_at, rescan_requested = 0,
+                   updated_at = excluded.updated_at",
+            )
+            .bind(item)
+            .bind(now)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Step 3: the *arr accepted the command.
+pub async fn mark_dispatched(db: &SqlitePool, hunt_id: i64, arr_command_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE hunt SET state = 'dispatched', arr_command_id = ?, dispatched_at = ? WHERE id = ?")
+        .bind(arr_command_id)
+        .bind(now)
+        .bind(hunt_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The *arr refused the POST: nothing ran, so the items go back to idle.
+pub async fn mark_dispatch_failed(db: &SqlitePool, hunt_id: i64, now: i64, error: &str) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE hunt SET state = 'dispatch_failed', finished_at = ?, outcome_json = ? WHERE id = ?")
+        .bind(now)
+        .bind(serde_json::json!({ "error": error }).to_string())
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE item_hunt SET state = 'idle', hunt_id = NULL, updated_at = ? WHERE hunt_id = ? AND state = 'dispatched'")
+        .bind(now)
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// A crash between steps 1 and 3 with no matching command found: never
+/// resend blindly; the items wait out a cooldown instead.
+pub async fn mark_dispatch_unknown(
+    db: &SqlitePool,
+    hunt_id: i64,
+    now: i64,
+    cooldown_until: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE hunt SET state = 'dispatch_unknown', finished_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE item_hunt SET state = 'cooldown', cooldown_until = ?, updated_at = ? WHERE hunt_id = ? AND state = 'dispatched'",
+    )
+    .bind(cooldown_until)
+    .bind(now)
+    .bind(hunt_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// The command finished in the *arr. Search items move from dispatched to searched.
+pub async fn finish_hunt(db: &SqlitePool, hunt_id: i64, state: &str, now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE hunt SET state = ?, finished_at = ? WHERE id = ?")
+        .bind(state)
+        .bind(now)
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE item_hunt SET state = 'searched', updated_at = ? WHERE hunt_id = ? AND state = 'dispatched'")
+        .bind(now)
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+pub async fn set_outcome(db: &SqlitePool, hunt_id: i64, outcome: &serde_json::Value) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE hunt SET outcome_json = ? WHERE id = ?")
+        .bind(outcome.to_string())
+        .bind(hunt_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Hunts not yet finished (`dispatching` or `dispatched`), oldest first.
+pub async fn open_hunts(db: &SqlitePool, instance_id: i64) -> Result<Vec<HuntRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {HUNT_COLS} FROM hunt WHERE instance_id = ? AND state IN ('dispatching', 'dispatched') ORDER BY id"
+    ))
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_hunt(db: &SqlitePool, id: i64) -> Result<Option<HuntRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {HUNT_COLS} FROM hunt WHERE id = ?")).bind(id).fetch_optional(db).await
+}
+
+/// Newest first, optionally filtered; `before` is an exclusive id cursor.
+pub async fn list_hunts(
+    db: &SqlitePool,
+    instance: Option<i64>,
+    item: Option<i64>,
+    states: &[&str],
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<HuntRow>, sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {HUNT_COLS} FROM hunt WHERE id < "));
+    q.push_bind(before.unwrap_or(i64::MAX));
+    if let Some(i) = instance {
+        q.push(" AND instance_id = ").push_bind(i);
+    }
+    if let Some(item) = item {
+        q.push(" AND EXISTS (SELECT 1 FROM json_each(item_ids_json) WHERE value = ").push_bind(item).push(")");
+    }
+    if !states.is_empty() {
+        q.push(" AND state IN (");
+        let mut sep = q.separated(", ");
+        for s in states {
+            sep.push_bind(*s);
+        }
+        sep.push_unseparated(")");
+    }
+    q.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Search units spent since `since` (sliding windows survive restarts; SPEC §5.3).
+pub async fn units_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(search_units), 0) FROM hunt
+         WHERE instance_id = ? AND created_at > ? AND state <> 'dispatch_failed'",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
+/// An item the hunt engine may search for.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Candidate {
+    pub item_id: i64,
+    pub kind: String,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+    pub season: Option<i64>,
+    pub kinds: i64,
+    pub added_at: Option<i64>,
+    pub last_searched_at: Option<i64>,
+    pub hunt_state: String,
+}
+
+const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
+    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state \
+    FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
+    WHERE i.instance_id = ";
+
+/// Automatic candidates (SPEC §5.2): violation or missing, not blocked, not
+/// ignored, not in cooldown, not exhausted, not already being hunted.
+/// Kind toggles are applied by the caller.
+pub async fn candidates(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<Candidate>, sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
+    q.push_bind(instance_id);
+    q.push(" AND f.status IN ('violation', 'missing') AND f.blocked_reason IS NULL");
+    q.push(" AND (h.ignored_until IS NULL OR h.ignored_until <= ").push_bind(now).push(")");
+    q.push(" AND (h.cooldown_until IS NULL OR h.cooldown_until <= ").push_bind(now).push(")");
+    q.push(" AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed', 'exhausted', 'queued')");
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Items a user asked to hunt (`queued`), in request order.
+pub async fn queued(db: &SqlitePool, instance_id: i64) -> Result<Vec<Candidate>, sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
+    q.push_bind(instance_id);
+    q.push(" AND h.state = 'queued' ORDER BY h.updated_at, i.id");
+    q.build_query_as().fetch_all(db).await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct RescanCandidate {
+    pub item_id: i64,
+    pub kind: String,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+}
+
+/// Items to rescan: requested by a user, or `unknown` for lack of mediaInfo and
+/// not rescanned in `interval` seconds (SPEC §5.3: one rescan per 7 days).
+pub async fn rescan_candidates(
+    db: &SqlitePool,
+    instance_id: i64,
+    now: i64,
+    interval: i64,
+) -> Result<Vec<RescanCandidate>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id FROM item i
+         LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id
+         WHERE i.instance_id = ? AND (
+           COALESCE(h.rescan_requested, 0) = 1
+           OR (f.media_info_missing = 1 AND (h.last_rescan_at IS NULL OR h.last_rescan_at <= ?)
+               AND (h.ignored_until IS NULL OR h.ignored_until <= ?))
+         )
+         ORDER BY COALESCE(h.rescan_requested, 0) DESC, h.last_rescan_at, i.id",
+    )
+    .bind(instance_id)
+    .bind(now - interval)
+    .bind(now)
+    .fetch_all(db)
+    .await
+}
+
+/// An item with a hunt in flight.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Tracked {
+    pub item_id: i64,
+    pub kind: String,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+    pub state: String,
+    pub hunt_id: Option<i64>,
+    pub dispatched_at: Option<i64>,
+    pub grabbed_at: Option<i64>,
+    pub attempts: i64,
+}
+
+pub async fn tracked(db: &SqlitePool, instance_id: i64) -> Result<Vec<Tracked>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT h.item_id, i.kind, i.arr_id, i.series_arr_id, h.state, h.hunt_id, h.dispatched_at, h.grabbed_at,
+                h.attempts
+         FROM item_hunt h JOIN item i ON i.id = h.item_id
+         WHERE i.instance_id = ? AND h.state IN ('dispatched', 'searched', 'grabbed')",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn set_grabbed(db: &SqlitePool, item_id: i64, at: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE item_hunt SET state = 'grabbed', grabbed_at = ?, updated_at = ? WHERE item_id = ?")
+        .bind(at)
+        .bind(now)
+        .bind(item_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_resolved(db: &SqlitePool, item_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE item_hunt SET state = 'resolved', attempts = 0, cooldown_until = NULL, updated_at = ? WHERE item_id = ?",
+    )
+    .bind(now)
+    .bind(item_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// End an attempt: cooldown (or stalled), counting the attempt if `failed`;
+/// `exhausted` once attempts reach `max_attempts`.
+pub async fn end_attempt(
+    db: &SqlitePool,
+    item_id: i64,
+    failed: bool,
+    stalled: bool,
+    cooldown_until: i64,
+    max_attempts: i64,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let inc = i64::from(failed);
+    let next = if stalled { state::STALLED } else { state::COOLDOWN };
+    sqlx::query(
+        "UPDATE item_hunt SET attempts = attempts + ?,
+           state = CASE WHEN attempts + ? >= ? THEN 'exhausted' ELSE ? END,
+           exhausted_at = CASE WHEN attempts + ? >= ? THEN ? ELSE NULL END,
+           cooldown_until = ?, updated_at = ?
+         WHERE item_id = ?",
+    )
+    .bind(inc)
+    .bind(inc)
+    .bind(max_attempts)
+    .bind(next)
+    .bind(inc)
+    .bind(max_attempts)
+    .bind(now)
+    .bind(cooldown_until)
+    .bind(now)
+    .bind(item_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Exhausted items get another chance after `retry_after` seconds (0 = never).
+pub async fn revive_exhausted(
+    db: &SqlitePool,
+    instance_id: i64,
+    retry_after: i64,
+    now: i64,
+) -> Result<u64, sqlx::Error> {
+    if retry_after <= 0 {
+        return Ok(0);
+    }
+    let res = sqlx::query(
+        "UPDATE item_hunt SET state = 'idle', attempts = 0, exhausted_at = NULL, cooldown_until = NULL, updated_at = ?
+         WHERE state = 'exhausted' AND exhausted_at <= ?
+           AND item_id IN (SELECT id FROM item WHERE instance_id = ?)",
+    )
+    .bind(now)
+    .bind(now - retry_after)
+    .bind(instance_id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+fn in_list<'a>(q: &mut QueryBuilder<'a, Sqlite>, ids: &'a [i64]) {
+    q.push(" item_id IN (");
+    let mut sep = q.separated(", ");
+    for id in ids {
+        sep.push_bind(*id);
+    }
+    sep.push_unseparated(")");
+}
+
+/// Manual hunt: queue the items (picked up ahead of automatic candidates).
+pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for id in item_ids {
+        n += sqlx::query(
+            "INSERT INTO item_hunt (item_id, state, updated_at) SELECT ?, 'queued', ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+             ON CONFLICT (item_id) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at
+             WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')",
+        )
+        .bind(id)
+        .bind(now)
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected();
+    }
+    Ok(n)
+}
+
+/// Clear attempts, cooldown and exhaustion.
+pub async fn reset_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    if item_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE item_hunt SET state = 'idle', attempts = 0, ");
+    q.push("cooldown_until = NULL, exhausted_at = NULL, grabbed_at = NULL, updated_at = ").push_bind(now);
+    q.push(" WHERE state NOT IN ('dispatched', 'searched', 'grabbed') AND");
+    in_list(&mut q, item_ids);
+    Ok(q.build().execute(db).await?.rows_affected())
+}
+
+pub async fn request_rescan(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for id in item_ids {
+        n += sqlx::query(
+            "INSERT INTO item_hunt (item_id, rescan_requested, updated_at) SELECT ?, 1, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+             ON CONFLICT (item_id) DO UPDATE SET rescan_requested = 1, updated_at = excluded.updated_at",
+        )
+        .bind(id)
+        .bind(now)
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected();
+    }
+    Ok(n)
+}
+
+/// `(item id, status)` of the given items' findings.
+pub async fn statuses(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    if item_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT item_id, status FROM finding WHERE");
+    in_list(&mut q, item_ids);
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Map (kind, arr id) → item id for the instance.
+pub async fn item_ids_by_arr(db: &SqlitePool, instance_id: i64) -> Result<Vec<(String, i64, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT kind, arr_id, id FROM item WHERE instance_id = ?").bind(instance_id).fetch_all(db).await
+}
+
+/// Aired, monitored episodes per season of a series (for season packs).
+pub async fn season_sizes(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64, i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT series_arr_id, season, COUNT(*) FROM item
+         WHERE instance_id = ? AND kind = 'episode' AND monitored = 1 AND available = 1
+         GROUP BY series_arr_id, season",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn record_queue(db: &SqlitePool, instance_id: i64, total: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, queue_total, queue_checked_at) VALUES (?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET queue_total = excluded.queue_total,
+           queue_checked_at = excluded.queue_checked_at",
+    )
+    .bind(instance_id)
+    .bind(total)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Record a cycle; `error` is the error code of a failed one.
+pub async fn record_cycle(db: &SqlitePool, instance_id: i64, now: i64, error: Option<&str>) -> Result<(), sqlx::Error> {
+    let ok = error.is_none();
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, last_cycle_at, consecutive_failures, last_cycle_error) VALUES (?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET last_cycle_at = excluded.last_cycle_at,
+           last_cycle_error = excluded.last_cycle_error,
+           consecutive_failures = CASE WHEN ? THEN 0 ELSE checkpoint.consecutive_failures + 1 END",
+    )
+    .bind(instance_id)
+    .bind(now)
+    .bind(if ok { 0 } else { 1 })
+    .bind(error)
+    .bind(ok)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_history_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, history_since) VALUES (?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET history_since = excluded.history_since",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct HuntCheckpoint {
+    pub history_since: Option<i64>,
+    pub queue_total: Option<i64>,
+    pub queue_checked_at: Option<i64>,
+    pub last_cycle_at: Option<i64>,
+    pub consecutive_failures: i64,
+    pub last_cycle_error: Option<String>,
+}
+
+pub async fn hunt_checkpoint(db: &SqlitePool, instance_id: i64) -> Result<HuntCheckpoint, sqlx::Error> {
+    Ok(sqlx::query_as(
+        "SELECT history_since, queue_total, queue_checked_at, last_cycle_at, consecutive_failures, last_cycle_error
+         FROM checkpoint WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or_default())
+}
+
+/// `(item id, title, season, episode)` for display.
+pub async fn titles(
+    db: &SqlitePool,
+    item_ids: &[i64],
+) -> Result<Vec<(i64, String, Option<i64>, Option<i64>)>, sqlx::Error> {
+    if item_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT id, title, season, episode FROM item WHERE id IN (");
+    let mut sep = q.separated(", ");
+    for id in item_ids {
+        sep.push_bind(*id);
+    }
+    sep.push_unseparated(")");
+    q.build_query_as().fetch_all(db).await
+}

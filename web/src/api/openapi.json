@@ -276,6 +276,23 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Live updates: `item.updated`, `hunt.updated`, `sync.progress`,\n`instance.status`, and `log` (info and above).",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "Server-sent events",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -297,6 +314,88 @@
         "security": [
           {}
         ]
+      }
+    },
+    "/api/v1/hunts": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Search and rescan commands predatarr sent, newest first.",
+        "operationId": "list_hunts",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "Only hunts that covered this item.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Comma-separated hunt states.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Return hunts older than this id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–200, default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HuntOut"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/instances": {
@@ -1364,6 +1463,79 @@
         }
       }
     },
+    "/api/v1/logs": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "The newest log entries (an in-memory ring of 10 000).",
+        "operationId": "list_logs",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Minimum level: error, warn, info (default), debug, trace.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Substring search, at most 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only entries with a larger `seq`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–1000, default 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions": {
       "get": {
         "tags": [
@@ -2247,6 +2419,194 @@
           }
         }
       },
+      "HuntItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "HuntOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "instance_id",
+          "instance_name",
+          "command",
+          "trigger",
+          "state",
+          "search_units",
+          "item_count",
+          "items",
+          "created_at",
+          "outcome"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "MoviesSearch, EpisodeSearch, SeasonSearch, RescanMovie or RescanSeries."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dispatched_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HuntItem"
+            },
+            "description": "The first 25 items."
+          },
+          "outcome": {
+            "type": "object"
+          },
+          "search_units": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string",
+            "description": "`auto` or `manual`."
+          }
+        }
+      },
+      "HuntStatus": {
+        "type": "object",
+        "required": [
+          "units_last_hour",
+          "units_last_day",
+          "hourly_cap",
+          "daily_cap",
+          "consecutive_failures"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "daily_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "hourly_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "last_cycle_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_cycle_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Error code of the last cycle, if it failed (e.g. `instance_auth_failed`)."
+          },
+          "outstanding": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HuntOut",
+                "description": "The command predatarr is waiting on, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue_checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queue_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr download queue size when last checked."
+          },
+          "units_last_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "units_last_hour": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Search units spent in the last hour / 24 hours (sliding windows)."
+          }
+        }
+      },
       "InstanceCreate": {
         "type": "object",
         "required": [
@@ -2299,6 +2659,7 @@
           "items",
           "run",
           "last_sync",
+          "hunt",
           "created_at",
           "updated_at"
         ],
@@ -2319,6 +2680,9 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "hunt": {
+            "$ref": "#/components/schemas/HuntStatus"
           },
           "id": {
             "type": "integer",
@@ -2572,7 +2936,10 @@
         "type": "string",
         "enum": [
           "ignore",
-          "unignore"
+          "unignore",
+          "hunt",
+          "reset",
+          "rescan"
         ]
       },
       "ItemActions": {
@@ -2957,6 +3324,43 @@
           }
         }
       },
+      "LogEntry": {
+        "type": "object",
+        "required": [
+          "seq",
+          "ts",
+          "level",
+          "target",
+          "message",
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "object"
+          },
+          "level": {
+            "type": "string",
+            "description": "`error`, `warn`, `info`, `debug` or `trace`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Increasing sequence number; pass as `after` to get newer entries.",
+            "minimum": 0
+          },
+          "target": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -3306,13 +3710,22 @@
           "running",
           "syncing",
           "done",
-          "total"
+          "total",
+          "planned"
         ],
         "properties": {
           "done": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "next_cycle_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next hunt cycle runs (Unix seconds)."
           },
           "next_sync_at": {
             "type": [
@@ -3327,6 +3740,11 @@
               "string",
               "null"
             ]
+          },
+          "planned": {
+            "type": "integer",
+            "description": "Commands planned for this cycle but not yet sent.",
+            "minimum": 0
           },
           "running": {
             "type": "boolean"

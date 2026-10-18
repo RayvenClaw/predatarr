@@ -332,7 +332,7 @@ async fn findings_browsing_end_to_end() {
     assert_eq!(un.body["affected"], 2);
     assert!(titles(&c.get("/api/v1/items?status=ignored").await.body).is_empty());
     assert_eq!(
-        c.post("/api/v1/items/actions", json!({ "action": "hunt", "item_ids": [item] })).await.status,
+        c.post("/api/v1/items/actions", json!({ "action": "explode", "item_ids": [item] })).await.status,
         StatusCode::BAD_REQUEST
     );
 
@@ -487,7 +487,13 @@ async fn pause_resume_and_auth_failure() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(paused["paused_reason"], "auth_failed");
-    assert_eq!(paused["last_sync"]["error"], "instance_auth_failed");
+    // Whichever ran into the 401 first (a full sync or a hunt cycle) reports it.
+    let error = if paused["last_sync"]["error"].is_null() {
+        &paused["hunt"]["last_cycle_error"]
+    } else {
+        &paused["last_sync"]["error"]
+    };
+    assert_eq!(error, "instance_auth_failed");
     // Upstream stops rejecting the key, so the resync after the fix can't re-pause it.
     server.reset().await;
     let fixed = c.send(Method::PATCH, &format!("/api/v1/instances/{id}"), json!({ "api_key": "a-new-key" })).await;
@@ -518,7 +524,11 @@ async fn the_arr_api_key_never_leaks() {
     assert!(!String::from_utf8_lossy(&stored).contains(ARR_KEY), "API key stored in clear");
     let logs = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
     assert!(logs.contains("sync finished"), "log capture works");
-    assert!(!logs.contains(ARR_KEY), "API key in the logs");
+    // The mock *arr (wiremock) logs the requests it receives, headers included;
+    // that is the test double, not predatarr.
+    let leaks: Vec<&str> =
+        logs.lines().filter(|l| l.contains(ARR_KEY) && !l.contains("\"target\":\"wiremock")).take(3).collect();
+    assert!(leaks.is_empty(), "API key in the logs: {leaks:#?}");
 }
 
 #[tokio::test]

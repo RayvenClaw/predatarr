@@ -60,6 +60,7 @@ pub fn compute(rows: &[EvalRow], resolver: &Resolver, preflight: &Preflight, pol
             inferred: finding.inferred,
             blocked_reason: blocked,
             warnings_json: serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".into()),
+            media_info_missing: finding.status == rules::Status::Unknown && finding.trace.media_info_missing,
         });
     }
     out

@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod hunts;
 pub mod instances;
 pub mod items;
 pub mod keys;

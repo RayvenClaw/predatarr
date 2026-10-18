@@ -16,7 +16,6 @@ use axum::routing::{any, get};
 use sqlx::SqlitePool;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
-use tower_http::timeout::TimeoutLayer;
 use tracing::Instrument;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::openapi::{OpenApi as OpenApiDoc, SecurityRequirement};
@@ -156,6 +155,9 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::items::item_actions))
         .routes(routes!(routes::items::stats))
         .routes(routes!(routes::keys::list_audit))
+        .routes(routes!(routes::hunts::list_hunts))
+        .routes(routes!(routes::hunts::list_logs))
+        .routes(routes!(routes::hunts::events))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();
     doc.merge(public_doc);
@@ -228,9 +230,21 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("no-referrer"),
     ))
-    .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, REQUEST_TIMEOUT))
+    .layer(from_fn(timeout_except_streams))
     .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
     .layer(from_fn(request_context))
+}
+
+/// A 30 s limit on producing the response head, except for the SSE stream,
+/// whose response legitimately stays open.
+async fn timeout_except_streams(req: Request, next: Next) -> Response {
+    if req.uri().path().ends_with("/api/v1/events") {
+        return next.run(req).await;
+    }
+    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
+        Ok(resp) => resp,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 /// Outermost layer: assigns a request id, logs the request (method, path,

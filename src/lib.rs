@@ -6,6 +6,7 @@ pub mod db;
 pub mod http;
 pub mod hunt;
 pub mod lang;
+pub mod logs;
 pub mod rules;
 pub mod secrets;
 pub mod settings;

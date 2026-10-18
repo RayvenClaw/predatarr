@@ -33,6 +33,25 @@ async fn get_q(server: &MockServer, p: &str, key: &str, value: &str, body: serde
 }
 
 async fn meta(server: &MockServer, kind: &str) {
+    // Hunting endpoints: an empty queue and history, commands accepted.
+    get(server, "/api/v3/queue/status", serde_json::json!({ "totalCount": 0 })).await;
+    get(server, "/api/v3/history/since", serde_json::json!([])).await;
+    get(server, "/api/v3/command", serde_json::json!([])).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v3/command"))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1, "name": "x", "status": "queued" })),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/command/1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "id": 1, "name": "x", "status": "completed" })),
+        )
+        .mount(server)
+        .await;
     get(server, "/api/v3/system/status", fixture(kind, "system_status")).await;
     get(server, "/api/v3/language", fixture(kind, "language")).await;
     get(server, "/api/v3/qualityprofile", fixture(kind, "qualityprofile")).await;

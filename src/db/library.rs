@@ -274,6 +274,69 @@ pub async fn replace_items(
     now: i64,
 ) -> Result<(), sqlx::Error> {
     let mut tx = db.begin().await?;
+    upsert(&mut tx, instance_id, items, now).await?;
+    let mut del: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE instance_id = ");
+    del.push_bind(instance_id).push(" AND synced_at < ").push_bind(now);
+    if !keep_series.is_empty() {
+        del.push(" AND NOT (kind = 'episode' AND series_arr_id IN (");
+        let mut sep = del.separated(", ");
+        for s in keep_series {
+            sep.push_bind(*s);
+        }
+        sep.push_unseparated("))");
+    }
+    del.build().execute(&mut *tx).await?;
+    tx.commit().await
+}
+
+/// Insert or update items without touching others (incremental refetch).
+pub async fn upsert_items(
+    db: &SqlitePool,
+    instance_id: i64,
+    items: &[ItemRecord],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    upsert(&mut tx, instance_id, items, now).await?;
+    tx.commit().await
+}
+
+/// Remove one movie, or the episodes of `series` not in `keep` (refetch saw them gone).
+pub async fn delete_movie(db: &SqlitePool, instance_id: i64, arr_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM item WHERE instance_id = ? AND kind = 'movie' AND arr_id = ?")
+        .bind(instance_id)
+        .bind(arr_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_series_except(
+    db: &SqlitePool,
+    instance_id: i64,
+    series: i64,
+    keep: &[i64],
+) -> Result<(), sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE kind = 'episode' AND instance_id = ");
+    q.push_bind(instance_id).push(" AND series_arr_id = ").push_bind(series);
+    if !keep.is_empty() {
+        q.push(" AND arr_id NOT IN (");
+        let mut sep = q.separated(", ");
+        for k in keep {
+            sep.push_bind(*k);
+        }
+        sep.push_unseparated(")");
+    }
+    q.build().execute(db).await?;
+    Ok(())
+}
+
+async fn upsert(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    instance_id: i64,
+    items: &[ItemRecord],
+    now: i64,
+) -> Result<(), sqlx::Error> {
     for it in items {
         sqlx::query(
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
@@ -315,21 +378,10 @@ pub async fn replace_items(
         .bind(&it.sub_langs)
         .bind(&it.quality_name)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    let mut del: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE instance_id = ");
-    del.push_bind(instance_id).push(" AND synced_at < ").push_bind(now);
-    if !keep_series.is_empty() {
-        del.push(" AND NOT (kind = 'episode' AND series_arr_id IN (");
-        let mut sep = del.separated(", ");
-        for s in keep_series {
-            sep.push_bind(*s);
-        }
-        sep.push_unseparated("))");
-    }
-    del.build().execute(&mut *tx).await?;
-    tx.commit().await
+    Ok(())
 }
 
 /// What the evaluator reads per item.
@@ -362,6 +414,8 @@ pub struct FindingRecord {
     pub inferred: bool,
     pub blocked_reason: Option<&'static str>,
     pub warnings_json: String,
+    /// `unknown` only because the file has no mediaInfo (a rescan may help).
+    pub media_info_missing: bool,
 }
 
 /// Replace all findings of an instance's items.
@@ -378,8 +432,9 @@ pub async fn write_findings(
         .await?;
     for f in findings {
         sqlx::query(
-            "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)",
+            "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at,
+                                  media_info_missing)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)",
         )
         .bind(f.item_id)
         .bind(f.target_id)
@@ -389,6 +444,7 @@ pub async fn write_findings(
         .bind(f.blocked_reason)
         .bind(&f.warnings_json)
         .bind(now)
+        .bind(f.media_info_missing)
         .bind(f.item_id)
         .execute(&mut *tx)
         .await?;
