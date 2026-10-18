@@ -1,0 +1,941 @@
+//! Targets and their evaluation (SPEC §4). Pure: no I/O.
+//!
+//! Evaluation is three-valued (Kleene), so missing data never masquerades as
+//! a violation: a clause is Pass, Fail or Unknown; an alternative is the AND
+//! of its clauses; `accept` is the OR of the alternatives.
+
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use utoipa::ToSchema;
+
+use crate::lang::{ExternalSub, Lang, Track};
+
+pub const MAX_ALTERNATIVES: usize = 8;
+pub const MAX_LANGS: usize = 16;
+pub const NAME_MAX: usize = 64;
+pub const RESOLUTIONS: &[u32] = &[480, 576, 720, 1080, 2160];
+
+/// Violation kind bits, as stored in `finding.kinds`.
+pub mod kinds {
+    pub const MISSING: u8 = 1;
+    pub const QUALITY: u8 = 2;
+    pub const AUDIO: u8 = 4;
+    pub const SUBTITLE: u8 = 8;
+
+    pub fn names(bits: u8) -> Vec<&'static str> {
+        [(MISSING, "missing"), (QUALITY, "quality"), (AUDIO, "audio"), (SUBTITLE, "subtitle")]
+            .into_iter()
+            .filter(|(b, _)| bits & b != 0)
+            .map(|(_, n)| n)
+            .collect()
+    }
+
+    pub fn from_name(name: &str) -> Option<u8> {
+        match name {
+            "missing" => Some(MISSING),
+            "quality" => Some(QUALITY),
+            "audio" => Some(AUDIO),
+            "subtitle" => Some(SUBTITLE),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Schema (SPEC §4.1)
+// ---------------------------------------------------------------------------
+
+/// A language in a target: a code, or `$original` (the item's original language).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LangRef {
+    Original,
+    Code(Lang),
+}
+
+impl Serialize for LangRef {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Original => s.serialize_str("$original"),
+            Self::Code(l) => l.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LangRef {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        if raw == "$original" {
+            return Ok(Self::Original);
+        }
+        Lang::parse(&raw).map(Self::Code).ok_or_else(|| serde::de::Error::custom("unknown language code"))
+    }
+}
+
+impl fmt::Display for LangRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Original => f.write_str("$original"),
+            Self::Code(l) => write!(f, "{l}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub any_of: Option<Vec<LangRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub all_of: Option<Vec<LangRef>>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubSource {
+    Embedded,
+    External,
+    #[default]
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Forced {
+    /// Forced subtitles don't count.
+    #[default]
+    Exclude,
+    Include,
+    Only,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Sdh {
+    #[default]
+    Include,
+    Exclude,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubtitleRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub any_of: Option<Vec<LangRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub all_of: Option<Vec<LangRef>>,
+    #[serde(default)]
+    pub source: SubSource,
+    #[serde(default)]
+    pub forced: Forced,
+    #[serde(default)]
+    pub sdh: Sdh,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Alternative {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<SubtitleRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QualityRule {
+    /// Violation iff the *arr reports `qualityCutoffNotMet`.
+    #[serde(default = "yes")]
+    pub use_arr_cutoff: bool,
+    /// 480, 576, 720, 1080 or 2160.
+    #[serde(default)]
+    pub min_resolution: Option<u32>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for QualityRule {
+    fn default() -> Self {
+        Self { use_arr_cutoff: true, min_resolution: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UndeterminedAudio {
+    #[default]
+    Unknown,
+    AssumeOriginal,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDef {
+    pub name: String,
+    pub accept: Vec<Alternative>,
+    #[serde(default)]
+    pub quality: QualityRule,
+    #[serde(default)]
+    pub undetermined_audio: UndeterminedAudio,
+}
+
+/// `any_of` xor `all_of`, as a typed set.
+#[derive(Debug, Clone, Copy)]
+enum Mode {
+    Any,
+    All,
+}
+
+fn lang_set<'a>(any_of: &'a Option<Vec<LangRef>>, all_of: &'a Option<Vec<LangRef>>) -> (Mode, &'a [LangRef]) {
+    match (any_of, all_of) {
+        (Some(v), _) => (Mode::Any, v),
+        (None, Some(v)) => (Mode::All, v),
+        (None, None) => (Mode::Any, &[]),
+    }
+}
+
+fn validate_set(any_of: &Option<Vec<LangRef>>, all_of: &Option<Vec<LangRef>>) -> Result<(), &'static str> {
+    match (any_of, all_of) {
+        (Some(v), None) | (None, Some(v)) if (1..=MAX_LANGS).contains(&v.len()) => Ok(()),
+        (Some(_), None) | (None, Some(_)) => Err("A language list must hold 1–16 languages."),
+        _ => Err("Each audio/subtitles rule needs exactly one of any_of or all_of."),
+    }
+}
+
+impl TargetDef {
+    /// Enforce the schema limits (SPEC §4.1) and normalize the name.
+    pub fn validate(&mut self) -> Result<(), &'static str> {
+        self.name = self.name.trim().to_owned();
+        if self.name.is_empty() || self.name.chars().count() > NAME_MAX || self.name.chars().any(char::is_control) {
+            return Err("Name must be 1–64 characters without control characters.");
+        }
+        if self.accept.is_empty() || self.accept.len() > MAX_ALTERNATIVES {
+            return Err("A target needs 1–8 alternatives.");
+        }
+        for alt in &self.accept {
+            if alt.audio.is_none() && alt.subtitles.is_none() {
+                return Err("Each alternative needs an audio rule, a subtitles rule, or both.");
+            }
+            if let Some(a) = &alt.audio {
+                validate_set(&a.any_of, &a.all_of)?;
+            }
+            if let Some(s) = &alt.subtitles {
+                validate_set(&s.any_of, &s.all_of)?;
+            }
+        }
+        if let Some(r) = self.quality.min_resolution
+            && !RESOLUTIONS.contains(&r)
+        {
+            return Err("min_resolution must be 480, 576, 720, 1080 or 2160.");
+        }
+        Ok(())
+    }
+
+    pub fn has_subtitle_rule(&self) -> bool {
+        self.accept.iter().any(|a| a.subtitles.is_some())
+    }
+
+    /// Whether any subtitle rule can be satisfied by external files.
+    pub fn wants_external_subs(&self) -> bool {
+        self.accept.iter().filter_map(|a| a.subtitles.as_ref()).any(|s| s.source != SubSource::Embedded)
+    }
+
+    /// Audio languages any alternative asks for, `$original` resolved.
+    pub fn audio_langs(&self, original: Option<Lang>) -> Vec<Lang> {
+        let mut out: Vec<Lang> = self
+            .accept
+            .iter()
+            .filter_map(|a| a.audio.as_ref())
+            .flat_map(|a| lang_set(&a.any_of, &a.all_of).1.iter())
+            .filter_map(|r| resolve(*r, original))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+fn resolve(r: LangRef, original: Option<Lang>) -> Option<Lang> {
+    match r {
+        LangRef::Code(l) => Some(l),
+        LangRef::Original => original,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Evidence: what predatarr knows about an item's file (SPEC §3.1)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct QualityInfo {
+    pub name: String,
+    /// Vertical resolution; 0 = unknown.
+    pub resolution: u32,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct FileEvidence {
+    pub file_id: i64,
+    pub relative_path: String,
+    pub release_name: Option<String>,
+    pub size: i64,
+    /// `None`: the *arr has no mediaInfo for the file.
+    #[schema(value_type = Option<Vec<Object>>)]
+    pub audio: Option<Vec<Track>>,
+    #[schema(value_type = Option<Vec<Object>>)]
+    pub embedded_subs: Option<Vec<Track>>,
+    /// `None`: not fetched (or the fetch failed).
+    #[schema(value_type = Option<Vec<Object>>)]
+    pub external_subs: Option<Vec<ExternalSub>>,
+    /// Languages the *arr parsed from the release name.
+    #[schema(value_type = Vec<Object>)]
+    pub release_langs: Vec<Track>,
+    pub quality: QualityInfo,
+    pub cf_score: i64,
+    pub cutoff_not_met: bool,
+}
+
+impl FileEvidence {
+    pub fn audio_langs(&self) -> Vec<Lang> {
+        langs_of(self.audio.iter().flatten())
+    }
+
+    pub fn sub_langs(&self) -> Vec<Lang> {
+        let mut out = langs_of(self.embedded_subs.iter().flatten());
+        out.extend(self.external_subs.iter().flatten().filter_map(|s| s.lang));
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+fn langs_of<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<Lang> {
+    let mut out: Vec<Lang> = tracks.filter_map(|t| t.lang).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Item facts the evaluator needs besides the file.
+pub struct Facts<'a> {
+    pub monitored: bool,
+    pub available: bool,
+    pub original: Option<Lang>,
+    pub file: Option<&'a FileEvidence>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Policy {
+    pub monitored_only: bool,
+    pub skip_unreleased: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Evaluation (SPEC §4.2)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Tri {
+    Pass,
+    Fail,
+    Unknown,
+}
+
+impl Tri {
+    pub fn and(self, other: Tri) -> Tri {
+        match (self, other) {
+            (Tri::Fail, _) | (_, Tri::Fail) => Tri::Fail,
+            (Tri::Unknown, _) | (_, Tri::Unknown) => Tri::Unknown,
+            _ => Tri::Pass,
+        }
+    }
+
+    pub fn or(self, other: Tri) -> Tri {
+        match (self, other) {
+            (Tri::Pass, _) | (_, Tri::Pass) => Tri::Pass,
+            (Tri::Unknown, _) | (_, Tri::Unknown) => Tri::Unknown,
+            _ => Tri::Fail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Excluded,
+    Missing,
+    Violation,
+    Unknown,
+    Ok,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Excluded => "excluded",
+            Self::Missing => "missing",
+            Self::Violation => "violation",
+            Self::Unknown => "unknown",
+            Self::Ok => "ok",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct LangTrace {
+    /// What the rule asked for: `deu`, or `$original` / `$original=eng`.
+    pub want: String,
+    pub result: Tri,
+    /// Human-readable evidence: `track ger`, `release name`, `external Movie.de.srt`…
+    pub via: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ClauseTrace {
+    /// `audio` or `subtitles`.
+    pub clause: String,
+    /// `any_of` or `all_of`.
+    pub mode: String,
+    pub result: Tri,
+    pub langs: Vec<LangTrace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AlternativeTrace {
+    pub result: Tri,
+    pub clauses: Vec<ClauseTrace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct QualityTrace {
+    pub result: Tri,
+    pub cutoff_not_met: bool,
+    pub use_arr_cutoff: bool,
+    pub resolution: u32,
+    pub min_resolution: Option<u32>,
+}
+
+/// The "why" behind a finding, shown in the item drawer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Trace {
+    /// Why an item is excluded: `tag`, `unmonitored`, `unreleased`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<Tri>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<AlternativeTrace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<QualityTrace>,
+    /// The file has no mediaInfo; a rescan may fill it in.
+    #[serde(default)]
+    pub media_info_missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finding {
+    pub status: Status,
+    pub kinds: u8,
+    /// The accepting alternative relied on release-name languages.
+    pub inferred: bool,
+    pub trace: Trace,
+}
+
+impl Finding {
+    fn excluded(reason: &str) -> Self {
+        Finding {
+            status: Status::Excluded,
+            kinds: 0,
+            inferred: false,
+            trace: Trace { excluded: Some(reason.into()), ..Trace::default() },
+        }
+    }
+}
+
+/// Evaluate an item. `target` is `None` when a tag maps the item to `exclude`.
+pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -> Finding {
+    let Some(target) = target else { return Finding::excluded("tag") };
+    if policy.monitored_only && !facts.monitored {
+        return Finding::excluded("unmonitored");
+    }
+    if policy.skip_unreleased && !facts.available {
+        return Finding::excluded("unreleased");
+    }
+    let Some(file) = facts.file else {
+        return Finding { status: Status::Missing, kinds: kinds::MISSING, inferred: false, trace: Trace::default() };
+    };
+
+    let mut alternatives = Vec::with_capacity(target.accept.len());
+    let mut accept = Tri::Fail;
+    let mut inferred = false;
+    let mut audio_ok_subs_missing = false;
+    for alt in &target.accept {
+        let mut clauses = Vec::new();
+        let mut result = Tri::Pass;
+        let mut alt_inferred = false;
+        let mut non_sub = Tri::Pass;
+        if let Some(rule) = &alt.audio {
+            let (clause, used_release) = audio_clause(rule, target.undetermined_audio, facts.original, file);
+            result = result.and(clause.result);
+            non_sub = clause.result;
+            alt_inferred = used_release;
+            clauses.push(clause);
+        }
+        if let Some(rule) = &alt.subtitles {
+            let clause = subtitle_clause(rule, facts.original, file);
+            result = result.and(clause.result);
+            if non_sub == Tri::Pass && clause.result == Tri::Fail {
+                audio_ok_subs_missing = true;
+            }
+            clauses.push(clause);
+        }
+        if result == Tri::Pass && accept != Tri::Pass {
+            inferred = alt_inferred;
+        }
+        accept = accept.or(result);
+        alternatives.push(AlternativeTrace { result, clauses });
+    }
+
+    let quality = quality_check(&target.quality, file);
+    let mut bits = 0;
+    if accept == Tri::Fail {
+        bits |= if audio_ok_subs_missing { kinds::SUBTITLE } else { kinds::AUDIO };
+    }
+    if quality.result == Tri::Fail {
+        bits |= kinds::QUALITY;
+    }
+    let status = if bits != 0 {
+        Status::Violation
+    } else if accept == Tri::Unknown || quality.result == Tri::Unknown {
+        Status::Unknown
+    } else {
+        Status::Ok
+    };
+    Finding {
+        status,
+        kinds: bits,
+        inferred: inferred && accept == Tri::Pass,
+        trace: Trace {
+            excluded: None,
+            accept: Some(accept),
+            alternatives,
+            quality: Some(quality),
+            media_info_missing: file.audio.is_none(),
+        },
+    }
+}
+
+fn want_label(r: LangRef, original: Option<Lang>) -> String {
+    match (r, original) {
+        (LangRef::Code(l), _) => l.to_string(),
+        (LangRef::Original, Some(o)) => format!("$original={o}"),
+        (LangRef::Original, None) => "$original".into(),
+    }
+}
+
+fn combine(mode: Mode, results: impl Iterator<Item = Tri>) -> Tri {
+    match mode {
+        Mode::Any => results.fold(Tri::Fail, Tri::or),
+        Mode::All => results.fold(Tri::Pass, Tri::and),
+    }
+}
+
+/// Returns the clause trace and whether a Pass relied on release-name languages.
+fn audio_clause(
+    rule: &AudioRule,
+    policy: UndeterminedAudio,
+    original: Option<Lang>,
+    file: &FileEvidence,
+) -> (ClauseTrace, bool) {
+    let (mode, refs) = lang_set(&rule.any_of, &rule.all_of);
+    let tracks: &[Track] = file.audio.as_deref().unwrap_or(&[]);
+    let all_undetermined = tracks.iter().all(|t| t.lang.is_none());
+    let has_undetermined = file.audio.is_none() || all_undetermined || tracks.iter().any(|t| t.lang.is_none());
+
+    let mut used_release = false;
+    let langs: Vec<LangTrace> = refs
+        .iter()
+        .map(|&r| {
+            let want = want_label(r, original);
+            let Some(lang) = resolve(r, original) else {
+                return LangTrace { want, result: Tri::Unknown, via: Some("original language unknown".into()) };
+            };
+            if let Some(t) = tracks.iter().find(|t| t.lang == Some(lang)) {
+                return LangTrace { want, result: Tri::Pass, via: Some(format!("track {}", t.raw)) };
+            }
+            if all_undetermined && file.release_langs.iter().any(|t| t.lang == Some(lang)) {
+                used_release = true;
+                return LangTrace { want, result: Tri::Pass, via: Some("release name".into()) };
+            }
+            if has_undetermined {
+                let (result, via) = match (policy, original) {
+                    (UndeterminedAudio::AssumeOriginal, Some(o)) if o == lang => {
+                        (Tri::Pass, "undetermined track assumed original")
+                    }
+                    (UndeterminedAudio::AssumeOriginal, Some(_)) => (Tri::Fail, "undetermined track assumed original"),
+                    (UndeterminedAudio::AssumeOriginal, None) => (Tri::Unknown, "original language unknown"),
+                    (UndeterminedAudio::Fail, _) => (Tri::Fail, "undetermined audio counts as a failure"),
+                    (UndeterminedAudio::Unknown, _) if file.audio.is_none() => (Tri::Unknown, "no mediaInfo"),
+                    (UndeterminedAudio::Unknown, _) => (Tri::Unknown, "undetermined audio track"),
+                };
+                return LangTrace { want, result, via: Some(via.into()) };
+            }
+            LangTrace { want, result: Tri::Fail, via: None }
+        })
+        .collect();
+    let result = combine(mode, langs.iter().map(|l| l.result));
+    let mode_name = match mode {
+        Mode::Any => "any_of",
+        Mode::All => "all_of",
+    };
+    // A release-name match only matters if it decided the clause.
+    let used_release = used_release && result == Tri::Pass;
+    (ClauseTrace { clause: "audio".into(), mode: mode_name.into(), result, langs }, used_release)
+}
+
+fn subtitle_clause(rule: &SubtitleRule, original: Option<Lang>, file: &FileEvidence) -> ClauseTrace {
+    let (mode, refs) = lang_set(&rule.any_of, &rule.all_of);
+    // Embedded tracks count as full, non-SDH subtitles (SPEC §3.1).
+    let embedded_allowed = rule.source != SubSource::External && rule.forced != Forced::Only;
+    let external_allowed = rule.source != SubSource::Embedded;
+    let forced_ok = |forced: bool| match rule.forced {
+        Forced::Exclude => !forced,
+        Forced::Include => true,
+        Forced::Only => forced,
+    };
+    let sdh_ok = |sdh: bool| rule.sdh == Sdh::Include || !sdh;
+    let embedded_uncertain = file.embedded_subs.as_ref().is_none_or(|subs| subs.iter().any(|t| t.lang.is_none()));
+    let external_uncertain = file.external_subs.as_ref().is_none_or(|subs| subs.iter().any(|s| s.lang.is_none()));
+
+    let langs: Vec<LangTrace> = refs
+        .iter()
+        .map(|&r| {
+            let want = want_label(r, original);
+            let Some(lang) = resolve(r, original) else {
+                return LangTrace { want, result: Tri::Unknown, via: Some("original language unknown".into()) };
+            };
+            if embedded_allowed && let Some(t) = file.embedded_subs.iter().flatten().find(|t| t.lang == Some(lang)) {
+                return LangTrace { want, result: Tri::Pass, via: Some(format!("embedded {}", t.raw)) };
+            }
+            if external_allowed
+                && let Some(s) = file
+                    .external_subs
+                    .iter()
+                    .flatten()
+                    .find(|s| s.lang == Some(lang) && forced_ok(s.forced) && sdh_ok(s.sdh))
+            {
+                let name = s.path.rsplit(['/', '\\']).next().unwrap_or(&s.path);
+                return LangTrace { want, result: Tri::Pass, via: Some(format!("external {name}")) };
+            }
+            if (embedded_allowed && embedded_uncertain) || (external_allowed && external_uncertain) {
+                return LangTrace { want, result: Tri::Unknown, via: Some("subtitle data incomplete".into()) };
+            }
+            LangTrace { want, result: Tri::Fail, via: None }
+        })
+        .collect();
+    let result = combine(mode, langs.iter().map(|l| l.result));
+    let mode_name = match mode {
+        Mode::Any => "any_of",
+        Mode::All => "all_of",
+    };
+    ClauseTrace { clause: "subtitles".into(), mode: mode_name.into(), result, langs }
+}
+
+fn quality_check(rule: &QualityRule, file: &FileEvidence) -> QualityTrace {
+    let cutoff = if rule.use_arr_cutoff && file.cutoff_not_met { Tri::Fail } else { Tri::Pass };
+    let resolution = match rule.min_resolution {
+        None => Tri::Pass,
+        Some(_) if file.quality.resolution == 0 => Tri::Unknown,
+        Some(min) if file.quality.resolution < min => Tri::Fail,
+        Some(_) => Tri::Pass,
+    };
+    QualityTrace {
+        result: cutoff.and(resolution),
+        cutoff_not_met: file.cutoff_not_met,
+        use_arr_cutoff: rule.use_arr_cutoff,
+        resolution: file.quality.resolution,
+        min_resolution: rule.min_resolution,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::{parse_subtitle_filename, parse_track_list};
+
+    fn spec_target() -> TargetDef {
+        serde_json::from_value(serde_json::json!({
+            "name": "German household",
+            "accept": [
+                { "audio": { "any_of": ["deu"] } },
+                { "audio": { "any_of": ["$original"] },
+                  "subtitles": { "any_of": ["deu"], "source": "any", "forced": "exclude", "sdh": "include" } }
+            ],
+            "quality": { "use_arr_cutoff": true, "min_resolution": null },
+            "undetermined_audio": "unknown"
+        }))
+        .unwrap()
+    }
+
+    fn lang(c: &str) -> Lang {
+        Lang::parse(c).unwrap()
+    }
+
+    fn file(audio: &str) -> FileEvidence {
+        FileEvidence {
+            relative_path: "Movie (2020)/Movie (2020).mkv".into(),
+            audio: Some(parse_track_list(audio)),
+            embedded_subs: Some(vec![]),
+            external_subs: Some(vec![]),
+            quality: QualityInfo { name: "Bluray-1080p".into(), resolution: 1080, source: "bluray".into() },
+            ..FileEvidence::default()
+        }
+    }
+
+    fn eval(target: &TargetDef, f: Option<&FileEvidence>, original: &str, available: bool) -> Finding {
+        let facts = Facts { monitored: true, available, original: Some(lang(original)), file: f };
+        evaluate(Some(target), &facts, Policy { monitored_only: true, skip_unreleased: true })
+    }
+
+    fn summary(f: &Finding) -> (Status, Vec<&'static str>, bool) {
+        (f.status, kinds::names(f.kinds), f.inferred)
+    }
+
+    /// SPEC §4.3, row by row.
+    #[test]
+    fn acceptance_table() {
+        let t = spec_target();
+        let ext = |names: &[&str]| {
+            names.iter().map(|n| parse_subtitle_filename(n, Some("Movie"), &[]).unwrap()).collect::<Vec<_>>()
+        };
+
+        // audio eng, no subs → violation subtitle
+        assert_eq!(summary(&eval(&t, Some(&file("eng")), "eng", true)), (Status::Violation, vec!["subtitle"], false));
+
+        // audio ger/eng → ok
+        assert_eq!(summary(&eval(&t, Some(&file("ger/eng")), "eng", true)), (Status::Ok, vec![], false));
+
+        // audio und, release [German] → ok, inferred
+        let mut f = file("und");
+        f.release_langs = parse_track_list("German");
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)), (Status::Ok, vec![], true));
+
+        // audio und, release [] → unknown
+        assert_eq!(summary(&eval(&t, Some(&file("und")), "eng", true)), (Status::Unknown, vec![], false));
+
+        // audio und, release [], assume_original, no subs → violation subtitle
+        let mut assume = t.clone();
+        assume.undetermined_audio = UndeterminedAudio::AssumeOriginal;
+        assert_eq!(
+            summary(&eval(&assume, Some(&file("und")), "eng", true)),
+            (Status::Violation, vec!["subtitle"], false)
+        );
+
+        // audio eng, external Movie.de.forced.srt only → violation subtitle
+        let mut f = file("eng");
+        f.external_subs = Some(ext(&["Movie.de.forced.srt"]));
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)), (Status::Violation, vec!["subtitle"], false));
+
+        // audio eng, external Movie.de.srt → ok
+        let mut f = file("eng");
+        f.external_subs = Some(ext(&["Movie.de.srt"]));
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)), (Status::Ok, vec![], false));
+
+        // audio jpn (original jpn), embedded subs ger → ok via alternative 2 (ger→deu)
+        let mut f = file("jpn");
+        f.embedded_subs = Some(parse_track_list("ger"));
+        let r = eval(&t, Some(&f), "jpn", true);
+        assert_eq!(summary(&r), (Status::Ok, vec![], false));
+        assert_eq!(r.trace.alternatives[0].result, Tri::Fail);
+        assert_eq!(r.trace.alternatives[1].result, Tri::Pass);
+        assert_eq!(r.trace.alternatives[1].clauses[1].langs[0].via.as_deref(), Some("embedded ger"));
+
+        // audio fre → violation audio
+        assert_eq!(summary(&eval(&t, Some(&file("fre")), "eng", true)), (Status::Violation, vec!["audio"], false));
+
+        // no file, monitored, available → missing
+        assert_eq!(summary(&eval(&t, None, "eng", true)), (Status::Missing, vec!["missing"], false));
+
+        // no file, isAvailable: false → excluded
+        let r = eval(&t, None, "eng", false);
+        assert_eq!((r.status, r.trace.excluded.as_deref()), (Status::Excluded, Some("unreleased")));
+    }
+
+    #[test]
+    fn kleene_tables() {
+        use Tri::*;
+        for (a, b, and, or) in [
+            (Pass, Pass, Pass, Pass),
+            (Pass, Fail, Fail, Pass),
+            (Pass, Unknown, Unknown, Pass),
+            (Fail, Fail, Fail, Fail),
+            (Fail, Unknown, Fail, Unknown),
+            (Unknown, Unknown, Unknown, Unknown),
+        ] {
+            assert_eq!(a.and(b), and, "{a:?} and {b:?}");
+            assert_eq!(b.and(a), and);
+            assert_eq!(a.or(b), or, "{a:?} or {b:?}");
+            assert_eq!(b.or(a), or);
+        }
+    }
+
+    #[test]
+    fn exclusions_take_precedence() {
+        let t = spec_target();
+        let f = file("fre");
+        let facts = |monitored, available| Facts { monitored, available, original: None, file: Some(&f) };
+        let on = Policy { monitored_only: true, skip_unreleased: true };
+        assert_eq!(evaluate(None, &facts(true, true), on).trace.excluded.as_deref(), Some("tag"));
+        assert_eq!(evaluate(Some(&t), &facts(false, true), on).trace.excluded.as_deref(), Some("unmonitored"));
+        let off = Policy { monitored_only: false, skip_unreleased: false };
+        assert_eq!(evaluate(Some(&t), &facts(false, false), off).status, Status::Violation);
+    }
+
+    #[test]
+    fn original_unknown_makes_clause_unknown() {
+        let t = spec_target();
+        let f = file("eng");
+        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f) };
+        let r = evaluate(Some(&t), &facts, Policy { monitored_only: true, skip_unreleased: true });
+        // alt1 fails (no deu); alt2 audio $original unknown → alt2 Unknown AND Fail(subs) = Fail.
+        assert_eq!(r.trace.alternatives[1].clauses[0].result, Tri::Unknown);
+        assert_eq!(r.status, Status::Violation);
+        assert_eq!(kinds::names(r.kinds), ["audio"]);
+    }
+
+    #[test]
+    fn missing_media_info_is_unknown_not_violation() {
+        let t = spec_target();
+        let mut f = file("");
+        f.audio = None;
+        f.embedded_subs = None;
+        let r = eval(&t, Some(&f), "eng", true);
+        assert_eq!(r.status, Status::Unknown);
+        assert!(r.trace.media_info_missing);
+    }
+
+    #[test]
+    fn undetermined_fail_policy() {
+        let mut t = spec_target();
+        t.undetermined_audio = UndeterminedAudio::Fail;
+        assert_eq!(summary(&eval(&t, Some(&file("und")), "eng", true)).0, Status::Violation);
+    }
+
+    #[test]
+    fn mixed_determined_and_undetermined_tracks_skip_release_fallback() {
+        let t = spec_target();
+        let mut f = file("eng/und");
+        f.release_langs = parse_track_list("German");
+        // eng is determined, so the release name isn't trusted; und → Unknown.
+        assert_eq!(eval(&t, Some(&f), "eng", true).status, Status::Unknown);
+    }
+
+    #[test]
+    fn all_of_needs_every_language() {
+        let t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "Dual", "accept": [{ "audio": { "all_of": ["deu", "eng"] } }]
+        }))
+        .unwrap();
+        assert_eq!(eval(&t, Some(&file("ger/eng")), "eng", true).status, Status::Ok);
+        assert_eq!(eval(&t, Some(&file("ger")), "eng", true).status, Status::Violation);
+    }
+
+    #[test]
+    fn subtitle_source_forced_and_sdh() {
+        let mk = |rule: serde_json::Value| -> TargetDef {
+            serde_json::from_value(serde_json::json!({ "name": "S", "accept": [{ "subtitles": rule }] })).unwrap()
+        };
+        let mut f = file("eng");
+        f.embedded_subs = Some(parse_track_list("ger"));
+        f.external_subs = Some(vec![parse_subtitle_filename("Movie.en.sdh.srt", Some("Movie"), &[]).unwrap()]);
+
+        let ext_only = mk(serde_json::json!({ "any_of": ["deu"], "source": "external" }));
+        assert_eq!(eval(&ext_only, Some(&f), "eng", true).status, Status::Violation);
+        let emb = mk(serde_json::json!({ "any_of": ["deu"], "source": "embedded" }));
+        assert_eq!(eval(&emb, Some(&f), "eng", true).status, Status::Ok);
+        let no_sdh = mk(serde_json::json!({ "any_of": ["eng"], "sdh": "exclude" }));
+        assert_eq!(eval(&no_sdh, Some(&f), "eng", true).status, Status::Violation);
+        let sdh = mk(serde_json::json!({ "any_of": ["eng"] }));
+        assert_eq!(eval(&sdh, Some(&f), "eng", true).status, Status::Ok);
+        let forced_only = mk(serde_json::json!({ "any_of": ["deu"], "forced": "only" }));
+        assert_eq!(eval(&forced_only, Some(&f), "eng", true).status, Status::Violation);
+        // A subtitles-only alternative that fails is a subtitle violation.
+        assert_eq!(kinds::names(eval(&ext_only, Some(&f), "eng", true).kinds), ["subtitle"]);
+
+        // External list not fetched → Unknown, not a violation.
+        f.external_subs = None;
+        assert_eq!(eval(&ext_only, Some(&f), "eng", true).status, Status::Unknown);
+    }
+
+    #[test]
+    fn quality_rules() {
+        let mut t = spec_target();
+        let mut f = file("ger");
+        f.cutoff_not_met = true;
+        assert_eq!(kinds::names(eval(&t, Some(&f), "eng", true).kinds), ["quality"]);
+        t.quality.use_arr_cutoff = false;
+        assert_eq!(eval(&t, Some(&f), "eng", true).status, Status::Ok);
+        t.quality.min_resolution = Some(2160);
+        assert_eq!(kinds::names(eval(&t, Some(&f), "eng", true).kinds), ["quality"]);
+        f.quality.resolution = 0;
+        assert_eq!(eval(&t, Some(&f), "eng", true).status, Status::Unknown);
+        // Audio and quality together.
+        let mut f = file("fre");
+        f.cutoff_not_met = true;
+        let t = spec_target();
+        assert_eq!(kinds::names(eval(&t, Some(&f), "eng", true).kinds), ["quality", "audio"]);
+    }
+
+    #[test]
+    fn schema_validation() {
+        let parse = |v: serde_json::Value| serde_json::from_value::<TargetDef>(v);
+        let ok = |v: serde_json::Value| {
+            let mut t = parse(v).unwrap();
+            t.validate()
+        };
+        assert!(ok(serde_json::json!({ "name": " x ", "accept": [{ "audio": { "any_of": ["de"] } }] })).is_ok());
+        assert!(ok(serde_json::json!({ "name": "", "accept": [{ "audio": { "any_of": ["de"] } }] })).is_err());
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [] })).is_err());
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [{}] })).is_err());
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [{ "audio": {} }] })).is_err());
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": [] } }] })).is_err());
+        assert!(
+            ok(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": ["de"], "all_of": ["en"] } }] }))
+                .is_err()
+        );
+        let many: Vec<_> = (0..17).map(|_| "de").collect();
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": many } }] })).is_err());
+        let alts: Vec<_> = (0..9).map(|_| serde_json::json!({ "audio": { "any_of": ["de"] } })).collect();
+        assert!(ok(serde_json::json!({ "name": "x", "accept": alts })).is_err());
+        assert!(
+            ok(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": ["de"] } }], "quality": { "min_resolution": 1000 } }))
+                .is_err()
+        );
+        assert!(parse(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": ["klingon"] } }] })).is_err());
+        assert!(parse(serde_json::json!({ "name": "x", "accept": [], "extra": 1 })).is_err());
+        // Codes are stored canonically.
+        let t = parse(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": ["ger", "$original"] } }] }))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&t).unwrap()["accept"][0]["audio"]["any_of"],
+            serde_json::json!(["deu", "$original"])
+        );
+    }
+
+    #[test]
+    fn audio_langs_resolves_original() {
+        let t = spec_target();
+        assert_eq!(t.audio_langs(Some(lang("jpn"))), [lang("deu"), lang("jpn")]);
+        assert_eq!(t.audio_langs(None), [lang("deu")]);
+        assert!(t.wants_external_subs());
+    }
+}

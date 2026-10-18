@@ -3,7 +3,10 @@
 pub mod config;
 pub mod db;
 pub mod http;
+pub mod lang;
+pub mod rules;
 pub mod secrets;
+pub mod settings;
 pub mod users;
 
 /// Current time as Unix seconds.
