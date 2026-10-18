@@ -19,7 +19,7 @@ import {
 } from "../../components/ui";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
 import { useDebounced, useMediaQuery } from "../../lib/hooks";
-import { useItemAction } from "./actions";
+import { HUNT_CONFIRM_OVER, useItemAction, type ItemActionName } from "./actions";
 import {
   activeFilterCount,
   EMPTY_FILTERS,
@@ -330,27 +330,57 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
 function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   const action = useItemAction();
   const [ignoring, setIgnoring] = useState(false);
+  const [confirmHunt, setConfirmHunt] = useState(false);
+  const [running, setRunning] = useState<ItemActionName | null>(null);
   const [note, setNote] = useState("");
   const done = (verb: string) => (affected: number) => {
     setNote(`${verb} ${formatCount(affected)} ${affected === 1 ? "item" : "items"}.`);
     setIgnoring(false);
+    setConfirmHunt(false);
     onClear();
   };
+  const run = (name: ItemActionName, verb: string) => {
+    setRunning(name);
+    action.mutate({ action: name, ids }, { onSuccess: done(verb) });
+  };
+  const hunt = () => run("hunt", "Queued a hunt for");
   return (
     <>
       {ids.length > 0 && (
         <div className={s.bulk} role="region" aria-label="Bulk actions">
           <strong>{formatCount(ids.length)} selected</strong>
           <div className={ui.actions}>
+            <Button
+              size="sm"
+              variant="primary"
+              busy={action.isPending && running === "hunt" && !confirmHunt}
+              title="Manual hunts still obey the search caps."
+              onClick={() => (ids.length > HUNT_CONFIRM_OVER ? setConfirmHunt(true) : hunt())}
+            >
+              Hunt
+            </Button>
+            <Button
+              size="sm"
+              busy={action.isPending && running === "rescan"}
+              onClick={() => run("rescan", "Requested a rescan of")}
+            >
+              Rescan
+            </Button>
+            <Button
+              size="sm"
+              busy={action.isPending && running === "reset"}
+              title="Clears attempts, cooldown and exhausted state."
+              onClick={() => run("reset", "Reset")}
+            >
+              Reset
+            </Button>
             <Button size="sm" onClick={() => setIgnoring(true)}>
               Ignore…
             </Button>
             <Button
               size="sm"
-              busy={action.isPending && !ignoring}
-              onClick={() =>
-                action.mutate({ action: "unignore", ids }, { onSuccess: done("Unignored") })
-              }
+              busy={action.isPending && running === "unignore"}
+              onClick={() => run("unignore", "Unignored")}
             >
               Unignore
             </Button>
@@ -358,12 +388,34 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               Clear selection
             </Button>
           </div>
-          {!ignoring && <ErrorText error={action.error} />}
+          <span className={ui.hint}>Manual hunts still obey the search caps.</span>
+          {!ignoring && !confirmHunt && <ErrorText error={action.error} />}
         </div>
       )}
       <p className="visually-hidden" role="status">
         {note}
       </p>
+      {confirmHunt && (
+        <Modal
+          open={confirmHunt}
+          onOpenChange={(o) => {
+            setConfirmHunt(o);
+            if (!o) action.reset();
+          }}
+          title={`Hunt ${formatCount(ids.length)} items?`}
+          description="They are queued ahead of the regular cycle. Manual hunts still obey the hourly and daily search caps, so a large batch is sent over several cycles."
+          footer={
+            <>
+              <Button onClick={() => setConfirmHunt(false)}>Cancel</Button>
+              <Button variant="primary" busy={action.isPending} onClick={hunt}>
+                Hunt {formatCount(ids.length)} items
+              </Button>
+            </>
+          }
+        >
+          <ErrorText error={action.error} />
+        </Modal>
+      )}
       {ignoring && (
         <IgnoreDialog
           count={ids.length}
@@ -374,9 +426,10 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
           }}
           busy={action.isPending}
           error={action.error}
-          onConfirm={(options) =>
-            action.mutate({ action: "ignore", ids, options }, { onSuccess: done("Ignored") })
-          }
+          onConfirm={(options) => {
+            setRunning("ignore");
+            action.mutate({ action: "ignore", ids, options }, { onSuccess: done("Ignored") });
+          }}
         />
       )}
     </>

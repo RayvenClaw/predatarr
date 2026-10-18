@@ -92,6 +92,47 @@ export const HUNT_STATE_LABEL: Record<string, string> = {
   exhausted: "Exhausted",
 };
 
+/** States of a hunt record (one *arr command), as opposed to an item's hunt_state. */
+export const HUNT_RECORD_STATES = [
+  "dispatching",
+  "dispatched",
+  "completed",
+  "failed",
+  "aborted",
+  "dispatch_failed",
+  "dispatch_unknown",
+] as const;
+
+export const HUNT_RECORD_LABEL: Record<string, string> = {
+  dispatching: "Sending",
+  dispatched: "Running",
+  completed: "Completed",
+  failed: "Failed",
+  aborted: "Aborted",
+  dispatch_failed: "Not sent",
+  dispatch_unknown: "Send unconfirmed",
+};
+
+export const COMMAND_LABEL: Record<string, string> = {
+  MoviesSearch: "Movie search",
+  EpisodeSearch: "Episode search",
+  SeasonSearch: "Season search",
+  RescanMovie: "Rescan movie",
+  RescanSeries: "Rescan series",
+};
+
+export const LOG_LEVELS = ["error", "warn", "info", "debug"] as const;
+const LEVEL_RANK: Record<string, number> = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 };
+/** Whether a line at `level` passes a minimum-level filter. */
+export const levelAtLeast = (level: string, min: string) =>
+  (LEVEL_RANK[level] ?? 2) <= (LEVEL_RANK[min] ?? 2);
+
+/** Human text for a hunt cycle's error code. */
+export function cycleErrorText(code: string | null | undefined): string {
+  if (!code) return "The last hunt cycle failed.";
+  return SYNC_ERROR_LABEL[code] ?? `The last hunt cycle failed (${code}).`;
+}
+
 export const BLOCKED_LABEL: Record<string, string> = {
   upgrades_disabled: "Upgrades disabled in the profile",
   profile_ignores_language: "Profile does not score the language",

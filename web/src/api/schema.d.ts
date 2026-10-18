@@ -749,7 +749,7 @@ export interface components {
             item_count: number;
             /** @description The first 25 items. */
             items: components["schemas"]["HuntItem"][];
-            outcome: Record<string, never>;
+            outcome: components["schemas"]["HuntOutcome"];
             /** Format: int64 */
             search_units: number;
             /** Format: int64 */
@@ -757,6 +757,15 @@ export interface components {
             state: string;
             /** @description `auto` or `manual`. */
             trigger: string;
+        };
+        /** @description What a hunt achieved, filled in when it finishes. */
+        HuntOutcome: {
+            /** @description Error code when the *arr refused the command. */
+            error?: string | null;
+            /** @description Items the command covered. */
+            items?: number | null;
+            /** @description Of those, still in violation or missing when it finished. */
+            still_violating?: number | null;
         };
         HuntStatus: {
             /** Format: int64 */

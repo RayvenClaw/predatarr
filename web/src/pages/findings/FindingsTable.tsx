@@ -19,7 +19,8 @@ import { Link } from "react-router";
 import type { ItemSummary } from "../../api/queries";
 import { StatusChips } from "../../components/StatusChips";
 import { Button, cx, Lang, Spinner } from "../../components/ui";
-import { formatRelative, HUNT_STATE_LABEL, itemTitle, label } from "../../lib/format";
+import { HuntStateChip } from "../../components/HuntChips";
+import { formatRelative, itemTitle } from "../../lib/format";
 import s from "./Findings.module.css";
 
 type Entry =
@@ -117,9 +118,9 @@ function Quality({ item }: { item: ItemSummary }) {
 
 function Hunt({ item }: { item: ItemSummary }) {
   return (
-    <span>
-      {label(HUNT_STATE_LABEL, item.hunt_state)}
-      {item.attempts > 0 && <span className={s.cf}> · {item.attempts}×</span>}
+    <span className={s.chips}>
+      <HuntStateChip state={item.hunt_state} attempts={item.attempts} />
+      {item.attempts > 0 && <span className={s.cf}>{item.attempts}×</span>}
     </span>
   );
 }

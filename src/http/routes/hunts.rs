@@ -64,8 +64,21 @@ pub struct HuntOut {
     pub created_at: i64,
     pub dispatched_at: Option<i64>,
     pub finished_at: Option<i64>,
-    #[schema(value_type = Object)]
-    pub outcome: serde_json::Value,
+    pub outcome: HuntOutcome,
+}
+
+/// What a hunt achieved, filled in when it finishes.
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+pub struct HuntOutcome {
+    /// Items the command covered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<usize>,
+    /// Of those, still in violation or missing when it finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_violating: Option<usize>,
+    /// Error code when the *arr refused the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>) -> Result<Vec<HuntOut>, ApiError> {
@@ -87,7 +100,7 @@ pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>) -> Result<Vec<Hu
             item_count: ids.len(),
             items,
             season: h.season,
-            outcome: serde_json::from_str(&h.outcome_json).unwrap_or(serde_json::Value::Null),
+            outcome: serde_json::from_str(&h.outcome_json).unwrap_or_default(),
             command: h.command,
             trigger: h.trigger,
             state: h.state,

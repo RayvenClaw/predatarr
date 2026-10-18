@@ -12,6 +12,7 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: "▦", end: true },
   { to: "/findings", label: "Findings", icon: "☰", end: false },
   { to: "/targets", label: "Targets", icon: "◎", end: false },
+  { to: "/activity", label: "Activity", icon: "↯", end: false },
   { to: "/instances", label: "Instances", icon: "⛁", end: false },
   { to: "/settings", label: "Settings", icon: "⚙", end: false },
 ];

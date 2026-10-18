@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
+import { HuntStatusBlock } from "../../components/HuntStatus";
 import {
   keys,
   syncAwareInterval,
@@ -92,6 +93,13 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
         )}
 
         <SyncSummary inst={inst} />
+
+        <section aria-labelledby={`hunt-${inst.id}`} className={s.hunting}>
+          <h3 id={`hunt-${inst.id}`} className={s.groupTitle}>
+            Hunting
+          </h3>
+          <HuntStatusBlock inst={inst} />
+        </section>
       </div>
 
       <div className={s.footer}>

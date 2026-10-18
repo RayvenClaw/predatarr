@@ -1,0 +1,72 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { instance } from "../test/fixtures";
+import { mockApi } from "../test/mockApi";
+import { renderPage } from "../test/render";
+import { HuntStatusBlock } from "./HuntStatus";
+
+describe("hunt status block", () => {
+  it("shows the caps as meters, queue, outstanding command, cycle error and recent hunts", async () => {
+    const api = mockApi({
+      "GET /hunts": {
+        status: 200,
+        body: [
+          {
+            id: 4,
+            instance_id: 1,
+            instance_name: "Radarr",
+            command: "EpisodeSearch",
+            trigger: "auto",
+            state: "failed",
+            search_units: 2,
+            item_count: 2,
+            items: [{ id: 1, title: "Show", season: 1, episode: 2 }],
+            created_at: 1_700_000_000,
+            outcome: {},
+          },
+        ],
+      },
+    });
+    const inst = instance({
+      hunt: {
+        units_last_hour: 20,
+        units_last_day: 57,
+        hourly_cap: 20,
+        daily_cap: 200,
+        queue_total: 12,
+        queue_checked_at: null,
+        last_cycle_at: null,
+        consecutive_failures: 3,
+        last_cycle_error: "instance_unreachable",
+        outstanding: {
+          id: 5,
+          instance_id: 1,
+          instance_name: "Radarr",
+          command: "MoviesSearch",
+          trigger: "manual",
+          state: "dispatched",
+          search_units: 1,
+          item_count: 1,
+          items: [{ id: 2, title: "Heat" }],
+          created_at: 1_700_000_000,
+          outcome: {},
+        },
+      },
+    });
+    renderPage(<HuntStatusBlock inst={inst} />);
+    const hour = screen.getByRole("meter", { name: "Searches this hour" });
+    expect(hour.getAttribute("aria-valuenow")).toBe("20");
+    expect(hour.getAttribute("aria-valuemax")).toBe("20");
+    expect(screen.getByText("20 / 20 · cap reached")).toBeTruthy();
+    expect(
+      screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuenow"),
+    ).toBe("57");
+    expect(screen.getByText(/12 in the \*arr queue · hunting waits for the queue/)).toBeTruthy();
+    expect(screen.getByText(/Movie search: Heat/)).toBeTruthy();
+    expect(screen.getByText("Last hunt cycle failed (3 times in a row)")).toBeTruthy();
+    expect(screen.getByText("Could not reach the instance.")).toBeTruthy();
+    expect(await screen.findByText(/Episode search: Show/)).toBeTruthy();
+    expect(screen.getByText("Failed")).toBeTruthy();
+    expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("limit")).toBe("5");
+  });
+});

@@ -302,6 +302,8 @@ pub struct RescanCandidate {
     pub kind: String,
     pub arr_id: i64,
     pub series_arr_id: Option<i64>,
+    /// A user asked for it (vs. missing mediaInfo).
+    pub requested: bool,
 }
 
 /// Items to rescan: requested by a user, or `unknown` for lack of mediaInfo and
@@ -313,8 +315,8 @@ pub async fn rescan_candidates(
     interval: i64,
 ) -> Result<Vec<RescanCandidate>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id FROM item i
-         LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id
+        "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, COALESCE(h.rescan_requested, 0) = 1 AS requested
+         FROM item i LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id
          WHERE i.instance_id = ? AND (
            COALESCE(h.rescan_requested, 0) = 1
            OR (f.media_info_missing = 1 AND (h.last_rescan_at IS NULL OR h.last_rescan_at <= ?)

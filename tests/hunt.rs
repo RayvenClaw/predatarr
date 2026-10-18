@@ -449,3 +449,16 @@ async fn logs_and_events_are_served() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["content-type"], "text/event-stream");
 }
+
+#[tokio::test]
+async fn requested_rescans_are_manual_and_cost_no_units() {
+    let mut h = Hunt::new(json!({ "batch_missing": 0, "batch_upgrade": 0 })).await;
+    let dual = h.item("Dual").await;
+    hdb::request_rescan(&h.app.state.db, &[dual], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts, [json!({ "name": "RescanMovie", "movieId": 2 })]);
+    let hunt = &h.hunts().await[0];
+    assert_eq!((hunt.command.as_str(), hunt.trigger.as_str(), hunt.search_units), ("RescanMovie", "manual", 0));
+    assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 0);
+}

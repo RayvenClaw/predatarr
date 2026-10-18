@@ -24,6 +24,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
+import { HuntStatusBlock } from "../../components/HuntStatus";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
@@ -89,6 +90,11 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
           <SyncSummary inst={inst} />
           <InstanceButtons inst={inst} />
         </div>
+      </Card>
+
+      <Card>
+        <h3 className={s.cardTitle}>Hunting</h3>
+        <HuntStatusBlock inst={inst} />
       </Card>
 
       <Card>

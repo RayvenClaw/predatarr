@@ -1,0 +1,134 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { item } from "../../test/fixtures";
+import { mockApi } from "../../test/mockApi";
+import { renderPage } from "../../test/render";
+import { FindingsPage } from "./FindingsPage";
+
+function server(items = [item(1), item(2), item(3)], extra = {}) {
+  return mockApi({
+    "GET /items": { status: 200, body: { items, next_cursor: null } },
+    "GET /items/facets": {
+      status: 200,
+      body: { total: items.length, status: {}, kind: {}, instance: {}, blocked: 0 },
+    },
+    "GET /instances": { status: 200, body: [] },
+    "GET /languages": { status: 200, body: [] },
+    "POST /items/actions": (c) => ({
+      status: 200,
+      body: { affected: (c.body as { item_ids: number[] }).item_ids.length },
+    }),
+    ...extra,
+  });
+}
+
+const renderFindings = (path = "/findings") =>
+  renderPage(<FindingsPage />, { path, route: "/findings" });
+
+describe("bulk hunting actions", () => {
+  it("hunts the selected items with a bare action body", async () => {
+    const api = server();
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 3 (2020)"));
+    expect(screen.getByText("Manual hunts still obey the search caps.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    expect(api.find("POST", "/items/actions")[0]?.body).toEqual({
+      action: "hunt",
+      item_ids: [1, 3],
+    });
+    expect(await screen.findByText("Queued a hunt for 2 items.")).toBeTruthy();
+  });
+
+  it("sends rescan and reset for the selection", async () => {
+    const api = server();
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(2));
+    expect(api.find("POST", "/items/actions").map((c) => c.body)).toEqual([
+      { action: "rescan", item_ids: [2] },
+      { action: "reset", item_ids: [2] },
+    ]);
+  });
+
+  it("asks before hunting more than 50 items and mentions the caps", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => item(i + 1));
+    const api = server(many);
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
+    expect(within(dialog).getByText(/still obey the hourly and daily search caps/)).toBeTruthy();
+    expect(api.find("POST", "/items/actions")).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt 60 items" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    const body = api.find("POST", "/items/actions")[0]?.body as {
+      action: string;
+      item_ids: number[];
+    };
+    expect(body.action).toBe("hunt");
+    expect(body.item_ids).toHaveLength(60);
+  });
+});
+
+describe("item drawer hunting", () => {
+  it("shows the hunt timeline and hunts the item", async () => {
+    const api = server([item(1)], {
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          item: item(1, { hunt_state: "cooldown" }),
+          original_language: { code: "eng", name: "English", raw: "English" },
+          target: null,
+          warnings: [],
+          tags: [],
+          hunt: {
+            state: "cooldown",
+            attempts: 2,
+            cooldown_until: 1_800_000_000,
+            last_searched_at: 1_700_000_000,
+          },
+          file: null,
+          trace: { accept: null, alternatives: [] },
+        },
+      },
+      "GET /hunts": {
+        status: 200,
+        body: [
+          {
+            id: 9,
+            instance_id: 1,
+            instance_name: "Radarr",
+            command: "MoviesSearch",
+            trigger: "manual",
+            state: "completed",
+            search_units: 1,
+            item_count: 3,
+            items: [{ id: 1, title: "Movie 1" }],
+            created_at: 1_700_000_000,
+            finished_at: 1_700_000_500,
+            outcome: { items: 3, still_violating: 1 },
+          },
+        ],
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const timeline = await within(dialog).findByRole("list", { name: "Hunt timeline" });
+    expect(within(timeline).getByText("Completed")).toBeTruthy();
+    expect(within(timeline).getByText("Movie search")).toBeTruthy();
+    expect(within(timeline).getByText("3 items checked · 1 still violating")).toBeTruthy();
+    expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("item")).toBe("1");
+    expect(within(dialog).getByText(/Cooldown until \w/)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt now" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    expect(api.find("POST", "/items/actions")[0]?.body).toEqual({ action: "hunt", item_ids: [1] });
+    expect(await within(dialog).findByText(/Hunt queued/)).toBeTruthy();
+  });
+});

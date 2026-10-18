@@ -535,7 +535,8 @@ pub async fn plan(
             (ArrKind::Sonarr, Some(s)) if seen_series.insert(s) => Spec::RescanSeries(s),
             _ => continue,
         };
-        out.push(Planned { spec, items: vec![r.item_id], trigger: "auto" });
+        let trigger = if r.requested { "manual" } else { "auto" };
+        out.push(Planned { spec, items: vec![r.item_id], trigger });
         if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
             break;
         }

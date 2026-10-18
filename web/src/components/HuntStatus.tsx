@@ -1,0 +1,150 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { api, unwrap } from "../api/client";
+import type { Hunt, Instance } from "../api/queries";
+import { COMMAND_LABEL, cycleErrorText, formatCount, formatRelative, label } from "../lib/format";
+import { HuntRecordChip, outcomeText } from "./HuntChips";
+import s from "./HuntStatus.module.css";
+import { Alert, cx, ErrorText, ui } from "./ui";
+
+/** A labelled meter: text always states the numbers, the bar is decoration. */
+export function Meter({ label: text, value, max }: { label: string; value: number; max: number }) {
+  const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
+  const level = pct >= 100 ? s.full : pct >= 80 ? s.high : undefined;
+  return (
+    <div className={s.meter}>
+      <div className={s.meterHead}>
+        <span>{text}</span>
+        <span className={s.meterValue}>
+          {formatCount(value)} / {formatCount(max)}
+          {pct >= 100 && " · cap reached"}
+        </span>
+      </div>
+      <div
+        className={s.track}
+        role="meter"
+        aria-label={text}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.min(value, max)}
+        aria-valuetext={`${value} of ${max} search units`}
+      >
+        <div className={cx(s.bar, level)} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function huntSummary(h: Hunt): string {
+  const first = h.items[0]?.title;
+  const more = h.item_count > 1 ? ` +${h.item_count - 1}` : "";
+  return `${label(COMMAND_LABEL, h.command)}${first ? `: ${first}${more}` : ""}`;
+}
+
+export function RecentHunts({ instanceId }: { instanceId: number }) {
+  const q = useQuery({
+    queryKey: ["hunts", { instance: instanceId, limit: 5 }],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/hunts", { params: { query: { instance: instanceId, limit: 5 } } })),
+  });
+  if (q.isError) return <ErrorText error={q.error} />;
+  if (!q.data) return <p className={ui.hint}>Loading recent hunts…</p>;
+  if (q.data.length === 0) return <p className={ui.hint}>No hunts yet.</p>;
+  return (
+    <ul className={s.recent}>
+      {q.data.map((h) => (
+        <li key={h.id}>
+          <HuntRecordChip state={h.state} />
+          <span className={s.recentText}>
+            {huntSummary(h)}
+            <span className={ui.hint}>
+              {" "}
+              · {formatRelative(h.finished_at ?? h.dispatched_at ?? h.created_at)}
+              {outcomeText(h.outcome) && ` · ${outcomeText(h.outcome)}`}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Search budget, queue, cycle timing and the outstanding command of one instance. */
+export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recent?: boolean }) {
+  const h = inst.hunt;
+  const paused = !!inst.paused_reason || !inst.enabled;
+  return (
+    <div className={s.block}>
+      <div className={s.meters}>
+        <Meter label="Searches this hour" value={h.units_last_hour} max={h.hourly_cap} />
+        <Meter label="Searches today" value={h.units_last_day} max={h.daily_cap} />
+      </div>
+      <dl className={ui.meta}>
+        <div>
+          <dt>Queue</dt>
+          <dd>
+            {h.queue_total == null
+              ? "not checked yet"
+              : `${formatCount(h.queue_total)} in the *arr queue`}
+            {h.queue_checked_at ? ` (checked ${formatRelative(h.queue_checked_at)})` : ""}
+            {h.queue_total != null &&
+              inst.settings.max_queue > 0 &&
+              h.queue_total >= inst.settings.max_queue &&
+              " · hunting waits for the queue"}
+          </dd>
+        </div>
+        <div>
+          <dt>Next cycle</dt>
+          <dd>
+            {paused
+              ? "paused"
+              : inst.run.next_cycle_at
+                ? formatRelative(inst.run.next_cycle_at)
+                : "not scheduled"}
+            {inst.run.planned > 0 && ` · ${inst.run.planned} planned`}
+          </dd>
+        </div>
+        <div>
+          <dt>Last cycle</dt>
+          <dd>{formatRelative(h.last_cycle_at)}</dd>
+        </div>
+        <div>
+          <dt>Waiting on</dt>
+          <dd>
+            {h.outstanding ? (
+              <>
+                {huntSummary(h.outstanding)} (sent{" "}
+                {formatRelative(h.outstanding.dispatched_at ?? h.outstanding.created_at)})
+              </>
+            ) : (
+              "nothing"
+            )}
+          </dd>
+        </div>
+      </dl>
+      {h.last_cycle_error && (
+        <Alert tone="danger" icon="!">
+          <strong>
+            Last hunt cycle failed
+            {h.consecutive_failures > 1 && ` (${h.consecutive_failures} times in a row)`}
+          </strong>
+          <span>{cycleErrorText(h.last_cycle_error)}</span>
+          {h.last_cycle_error === "instance_auth_failed" && (
+            <Link to={`/instances/${inst.id}?edit=1`}>Update the API key</Link>
+          )}
+        </Alert>
+      )}
+      {recent && (
+        <div>
+          <h3 className={s.title}>
+            Recent hunts{" "}
+            <Link className={s.more} to={`/activity?instance=${inst.id}`}>
+              all activity →
+            </Link>
+          </h3>
+          <RecentHunts instanceId={inst.id} />
+        </div>
+      )}
+    </div>
+  );
+}

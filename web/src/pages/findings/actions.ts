@@ -5,6 +5,11 @@ import { keys } from "../../api/queries";
 const MAX_IDS = 1000;
 export const REASON_MAX = 200;
 
+export type ItemActionName = "ignore" | "unignore" | "hunt" | "reset" | "rescan";
+
+/** Above this many items a manual hunt asks for confirmation. */
+export const HUNT_CONFIRM_OVER = 50;
+
 export interface IgnoreOptions {
   reason?: string;
   /** Unix seconds; undefined = forever. */
@@ -20,14 +25,14 @@ export function useItemAction() {
       ids,
       options = {},
     }: {
-      action: "ignore" | "unignore";
+      action: ItemActionName;
       ids: number[];
       options?: IgnoreOptions;
     }) => {
       let affected = 0;
       for (let i = 0; i < ids.length; i += MAX_IDS) {
         const body: {
-          action: "ignore" | "unignore";
+          action: ItemActionName;
           item_ids: number[];
           reason?: string;
           until?: number;
@@ -47,6 +52,8 @@ export function useItemAction() {
       void qc.invalidateQueries({ queryKey: keys.facets });
       void qc.invalidateQueries({ queryKey: keys.stats });
       void qc.invalidateQueries({ queryKey: ["item"] });
+      void qc.invalidateQueries({ queryKey: keys.hunts });
+      void qc.invalidateQueries({ queryKey: keys.instances });
     },
   });
 }

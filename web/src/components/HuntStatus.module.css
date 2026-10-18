@@ -1,0 +1,83 @@
+.block {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.meter {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.meterHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.meterValue {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.track {
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.bar {
+  height: 100%;
+  background: var(--accent);
+}
+
+.high {
+  background: var(--warn);
+}
+
+.full {
+  background: var(--danger);
+}
+
+.title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: var(--sp-2);
+}
+
+.more {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.recent li {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+}
+
+.recentText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

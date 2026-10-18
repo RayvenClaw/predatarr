@@ -2510,7 +2510,7 @@
             "description": "The first 25 items."
           },
           "outcome": {
-            "type": "object"
+            "$ref": "#/components/schemas/HuntOutcome"
           },
           "search_units": {
             "type": "integer",
@@ -2529,6 +2529,35 @@
           "trigger": {
             "type": "string",
             "description": "`auto` or `manual`."
+          }
+        }
+      },
+      "HuntOutcome": {
+        "type": "object",
+        "description": "What a hunt achieved, filled in when it finishes.",
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Error code when the *arr refused the command."
+          },
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Items the command covered.",
+            "minimum": 0
+          },
+          "still_violating": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Of those, still in violation or missing when it finished.",
+            "minimum": 0
           }
         }
       },

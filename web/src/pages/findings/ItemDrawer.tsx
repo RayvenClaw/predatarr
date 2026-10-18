@@ -19,12 +19,13 @@ import {
   formatBytes,
   formatDateTime,
   formatRelative,
-  HUNT_STATE_LABEL,
   itemTitle,
   label,
   WARNING_LABEL,
 } from "../../lib/format";
-import { useItemAction } from "./actions";
+import { useItemAction, type ItemActionName } from "./actions";
+import { HuntTimeline } from "./HuntTimeline";
+import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
 import s from "./Findings.module.css";
 
@@ -179,7 +180,13 @@ function Body({ detail }: { detail: ItemDetail }) {
   const action = useItemAction();
   const [ignoring, setIgnoring] = useState(false);
   const [note, setNote] = useState("");
+  const [running, setRunning] = useState<ItemActionName | null>(null);
   const ignored = item.status === "ignored";
+  const run = (name: ItemActionName, done: string) => {
+    setRunning(name);
+    setNote("");
+    action.mutate({ action: name, ids: [item.id] }, { onSuccess: () => setNote(done) });
+  };
 
   return (
     <div className={s.drawerBody}>
@@ -218,16 +225,36 @@ function Body({ detail }: { detail: ItemDetail }) {
             )}
           </p>
           <div className={ui.actions}>
+            <Button
+              size="sm"
+              variant="primary"
+              busy={action.isPending && running === "hunt"}
+              disabled={ignored}
+              title="Manual hunts still obey the search caps."
+              onClick={() => run("hunt", "Hunt queued. It still obeys the search caps.")}
+            >
+              Hunt now
+            </Button>
+            <Button
+              size="sm"
+              busy={action.isPending && running === "rescan"}
+              onClick={() => run("rescan", "Rescan requested.")}
+            >
+              Rescan
+            </Button>
+            <Button
+              size="sm"
+              busy={action.isPending && running === "reset"}
+              title="Clears attempts, cooldown and exhausted state."
+              onClick={() => run("reset", "Hunt state reset.")}
+            >
+              Reset
+            </Button>
             {ignored ? (
               <Button
                 size="sm"
-                busy={action.isPending}
-                onClick={() =>
-                  action.mutate(
-                    { action: "unignore", ids: [item.id] },
-                    { onSuccess: () => setNote("Item unignored.") },
-                  )
-                }
+                busy={action.isPending && running === "unignore"}
+                onClick={() => run("unignore", "Item unignored.")}
               >
                 Unignore
               </Button>
@@ -237,7 +264,7 @@ function Body({ detail }: { detail: ItemDetail }) {
               </Button>
             )}
           </div>
-          <span className="visually-hidden" role="status">
+          <span className={ui.hint} role="status">
             {note}
           </span>
           {!ignoring && <ErrorText error={action.error} />}
@@ -359,7 +386,9 @@ function Body({ detail }: { detail: ItemDetail }) {
       <Section title="Hunt">
         <dl className={s.facts}>
           <dt>State</dt>
-          <dd>{label(HUNT_STATE_LABEL, hunt.state)}</dd>
+          <dd>
+            <HuntStateChip state={hunt.state} cooldownUntil={hunt.cooldown_until} />
+          </dd>
           <dt>Attempts</dt>
           <dd>{hunt.attempts}</dd>
           <dt>Last searched</dt>
@@ -383,6 +412,8 @@ function Body({ detail }: { detail: ItemDetail }) {
             </>
           )}
         </dl>
+        <h4 className={s.subhead}>Timeline</h4>
+        <HuntTimeline itemId={item.id} />
       </Section>
 
       <Section title="Tags">
