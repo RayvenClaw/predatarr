@@ -982,7 +982,7 @@
         "tags": [
           "events"
         ],
-        "summary": "Live updates: `item.updated`, `hunt.updated`, `sync.progress`,\n`instance.status`, and `log` (info and above).",
+        "summary": "Live updates: `item.updated`, `hunt.updated`, `sync.progress`,\n`instance.status`, `discovery.updated`, and `log` (info and above).",
         "operationId": "events",
         "responses": {
           "200": {
@@ -3498,38 +3498,15 @@
             ]
           },
           "prequel": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": false,
-            "prefixItems": [
+            "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "$ref": "#/components/schemas/PrequelAnswer",
+                "description": "The prequel the walk found, and its answer."
               },
               {
-                "type": "object",
-                "description": "One source's answer: a TVDB series and, if known, the season.",
-                "required": [
-                  "tvdb_id"
-                ],
-                "properties": {
-                  "season": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "format": "int64"
-                  },
-                  "tvdb_id": {
-                    "type": "integer",
-                    "format": "int64"
-                  }
-                }
+                "type": "null"
               }
-            ],
-            "description": "AniList id of the prequel the walk found, and its answer."
+            ]
           }
         }
       },
@@ -5221,6 +5198,31 @@
           },
           "upgrade_allowed": {
             "type": "boolean"
+          }
+        }
+      },
+      "PrequelAnswer": {
+        "type": "object",
+        "description": "A prequel-walk hit: which AniList entry mapped, and to what.",
+        "required": [
+          "anilist_id",
+          "tvdb_id"
+        ],
+        "properties": {
+          "anilist_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

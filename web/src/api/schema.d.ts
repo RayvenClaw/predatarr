@@ -322,7 +322,7 @@ export interface paths {
         };
         /**
          * Live updates: `item.updated`, `hunt.updated`, `sync.progress`,
-         *     `instance.status`, and `log` (info and above).
+         *     `instance.status`, `discovery.updated`, and `log` (info and above).
          */
         get: operations["events"];
         put?: never;
@@ -1045,16 +1045,7 @@ export interface components {
             fribb?: components["schemas"]["Answer"] | null;
             kometa?: components["schemas"]["Answer"] | null;
             manual?: components["schemas"]["Answer"] | null;
-            /** @description AniList id of the prequel the walk found, and its answer. */
-            prequel?: [
-                number,
-                {
-                    /** Format: int64 */
-                    season?: number | null;
-                    /** Format: int64 */
-                    tvdb_id: number;
-                }
-            ] | null;
+            prequel?: components["schemas"]["PrequelAnswer"] | null;
         };
         /** @description An external subtitle file's language and flags. */
         ExternalSub: {
@@ -1635,6 +1626,15 @@ export interface components {
             profile_name: string;
             reason?: string | null;
             upgrade_allowed: boolean;
+        };
+        /** @description A prequel-walk hit: which AniList entry mapped, and to what. */
+        PrequelAnswer: {
+            /** Format: int64 */
+            anilist_id: number;
+            /** Format: int64 */
+            season?: number | null;
+            /** Format: int64 */
+            tvdb_id: number;
         };
         PreviewOut: {
             kinds: components["schemas"]["Count"][];

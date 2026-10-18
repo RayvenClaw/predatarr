@@ -1,0 +1,336 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useState, type ReactNode } from "react";
+import { useInstances } from "../../api/queries";
+import {
+  Alert,
+  Button,
+  Chip,
+  ErrorState,
+  ErrorText,
+  Field,
+  Select,
+  Skeleton,
+  ui,
+} from "../../components/ui";
+import { formatCount, formatRelative } from "../../lib/format";
+import {
+  FORMAT_LABEL,
+  STATE_LABEL,
+  STATE_TONE,
+  WARNING_TEXT,
+  formatPartialDate,
+  mappingText,
+  planText,
+  reasonText,
+  type CandidateDetail,
+} from "./model";
+import { useCandidate, useDiscoveryAction, useSuggestions } from "./queries";
+import s from "./Discovery.module.css";
+
+/** The proxied cover, or a placeholder (no cover, or the proxy refused it). */
+export function Cover({
+  id,
+  has,
+  title,
+  small = false,
+}: {
+  id: number;
+  has: boolean;
+  title: string;
+  small?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const cls = small ? s.coverSmall : s.cover;
+  if (!has || failed) {
+    return (
+      <div className={`${cls} ${s.coverEmpty}`} role="img" aria-label={`No cover for ${title}`}>
+        <span aria-hidden="true">✦</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      className={cls}
+      // Relative to <base href>; the server fetches only fixed image hosts.
+      src={`api/v1/discovery/candidates/${id}/cover`}
+      alt={`Cover of ${title}`}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className={s.section}>
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const SOURCE_NAMES: [keyof CandidateDetail["evidence"], string][] = [
+  ["manual", "Picked by hand"],
+  ["arm", "ARM"],
+  ["kometa", "Kometa Anime-IDs"],
+  ["fribb", "Fribb anime-lists"],
+];
+
+function MapPicker({ detail }: { detail: CandidateDetail }) {
+  const instances = useInstances();
+  const sonarrs = (instances.data ?? []).filter((i) => i.kind === "sonarr");
+  const [instanceId, setInstanceId] = useState<number>(detail.decision?.instance_id ?? 0);
+  const chosen = instanceId || sonarrs[0]?.id || 0;
+  const [asked, setAsked] = useState(false);
+  const suggestions = useSuggestions(detail.anilist_id, chosen, asked);
+  const [tvdb, setTvdb] = useState("");
+  const [season, setSeason] = useState("");
+  const action = useDiscoveryAction();
+  const tvdbId = Number(tvdb);
+  const seasonNo = season === "" ? null : Number(season);
+  const valid =
+    Number.isInteger(tvdbId) &&
+    tvdbId > 0 &&
+    (seasonNo === null || (Number.isInteger(seasonNo) && seasonNo >= 0 && seasonNo <= 1000));
+
+  return (
+    <div className={s.mapPicker}>
+      {sonarrs.length > 1 && (
+        <Field label="Look up in">
+          {(p) => (
+            <Select {...p} value={chosen} onChange={(e) => setInstanceId(Number(e.target.value))}>
+              {sonarrs.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+      <Button size="sm" disabled={!chosen} onClick={() => setAsked(true)}>
+        Find on TVDB by title
+      </Button>
+      {suggestions.isError && <ErrorText error={suggestions.error} />}
+      {suggestions.data && suggestions.data.length === 0 && (
+        <span className={ui.hint}>Sonarr found nothing for this title.</span>
+      )}
+      {suggestions.data && suggestions.data.length > 0 && (
+        <ul className={s.suggestions}>
+          {suggestions.data.map((sug) => (
+            <li key={sug.tvdb_id}>
+              <button
+                type="button"
+                className={s.linkButton}
+                onClick={() => setTvdb(String(sug.tvdb_id))}
+              >
+                {sug.title}
+                {sug.year ? ` (${sug.year})` : ""}
+              </button>
+              <span className={ui.hint}>
+                TVDB {sug.tvdb_id} · {sug.seasons} seasons
+                {sug.in_library && " · in Sonarr"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={s.mapFields}>
+        <Field label="TVDB id">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              inputMode="numeric"
+              value={tvdb}
+              onChange={(e) => setTvdb(e.target.value.replace(/\D/g, "").slice(0, 10))}
+            />
+          )}
+        </Field>
+        <Field label="Season" hint="Leave empty if TVDB has no season for it yet.">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              inputMode="numeric"
+              value={season}
+              onChange={(e) => setSeason(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            />
+          )}
+        </Field>
+      </div>
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={!valid}
+        busy={action.isPending}
+        onClick={() =>
+          action.mutate({
+            action: "map",
+            ids: [detail.anilist_id],
+            tvdb_id: tvdbId,
+            tvdb_season: seasonNo,
+          })
+        }
+      >
+        Use this mapping
+      </Button>
+      {action.isSuccess && (
+        <span className={ui.hint} role="status">
+          Saved. The show is re-planned in a moment.
+        </span>
+      )}
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
+function Body({ detail }: { detail: CandidateDetail }) {
+  const d = detail.decision;
+  const action = useDiscoveryAction();
+  const act = (kind: "approve" | "reject" | "reset") =>
+    action.mutate({ action: kind, ids: [detail.anilist_id] });
+  const m = detail.mapping;
+  const needsPick = !m || m.tvdb_id == null || m.confidence !== "confirmed";
+
+  return (
+    <div className={s.drawerBody}>
+      <div className={s.drawerTop}>
+        <Cover id={detail.anilist_id} has={detail.has_cover} title={detail.title} />
+        <div className={s.facts}>
+          {detail.titles.native && <span lang="ja">{detail.titles.native}</span>}
+          <span>
+            {formatPartialDate(detail.start)} · {FORMAT_LABEL[detail.format] ?? detail.format}
+            {detail.episodes ? ` · ${detail.episodes} episodes` : ""}
+          </span>
+          {detail.studios.length > 0 && <span>{detail.studios.join(", ")}</span>}
+          {detail.genres.length > 0 && <span>{detail.genres.join(", ")}</span>}
+          {detail.source === "anilist" && (
+            <span>{formatCount(detail.popularity)} AniList users</span>
+          )}
+          {detail.site_url && (
+            <a href={detail.site_url} target="_blank" rel="noopener noreferrer">
+              Open on{" "}
+              {detail.source === "anilist"
+                ? "AniList"
+                : detail.source === "kitsu"
+                  ? "Kitsu"
+                  : "MyAnimeList"}{" "}
+              ↗
+            </a>
+          )}
+        </div>
+      </div>
+
+      <Section title="Decision">
+        {d ? (
+          <>
+            <p>
+              <Chip tone={STATE_TONE[d.state]}>{STATE_LABEL[d.state]}</Chip> {reasonText(d.reason)}
+            </p>
+            {d.plan && <p>Plan: {planText(d.plan)}</p>}
+            {d.warnings.map((w) => (
+              <Alert key={w} tone="warn">
+                {WARNING_TEXT[w] ?? w}
+              </Alert>
+            ))}
+            <p className={ui.hint}>updated {formatRelative(d.updated_at)}</p>
+          </>
+        ) : (
+          <p className={ui.hint}>Not decided yet.</p>
+        )}
+        <div className={s.drawerActions}>
+          {(d?.state === "proposed" || d?.state === "failed") && d.plan && (
+            <Button variant="primary" busy={action.isPending} onClick={() => act("approve")}>
+              {d.state === "failed" ? "Retry" : "Add to Sonarr"}
+            </Button>
+          )}
+          {d &&
+            !["rejected", "adding", "added", "season_monitored", "approved"].includes(d.state) && (
+              <Button disabled={action.isPending} onClick={() => act("reject")}>
+                Reject
+              </Button>
+            )}
+          {d && !["adding", "approved", "pending"].includes(d.state) && (
+            <Button variant="ghost" disabled={action.isPending} onClick={() => act("reset")}>
+              Reset
+            </Button>
+          )}
+        </div>
+        <ErrorText error={action.error} />
+      </Section>
+
+      <Section title="Rules">
+        {detail.trace.length === 0 ? (
+          <p className={ui.hint}>No rule has looked at this show yet.</p>
+        ) : (
+          <ul className={s.trace}>
+            {detail.trace.map((t) => (
+              <li key={t.rule_id}>
+                <strong>{t.rule}</strong>:{" "}
+                {t.result === "match" ? "✓ matches" : `✕ ${reasonText(t.result)}`}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title="TVDB mapping">
+        <p>
+          {mappingText(m)}
+          {m && ` · via ${m.via} · ${m.confidence}`}
+        </p>
+        <ul className={s.trace}>
+          {SOURCE_NAMES.map(([key, name]) => {
+            const a = detail.evidence[key] as
+              { tvdb_id: number; season?: number | null } | null | undefined;
+            return (
+              <li key={key}>
+                {name}: {a ? `TVDB ${a.tvdb_id}${a.season != null ? ` · S${a.season}` : ""}` : "—"}
+              </li>
+            );
+          })}
+          {detail.evidence.prequel && (
+            <li>
+              Prequel AniList {detail.evidence.prequel.anilist_id}: TVDB{" "}
+              {detail.evidence.prequel.tvdb_id}
+            </li>
+          )}
+        </ul>
+        {needsPick && <MapPicker detail={detail} />}
+      </Section>
+    </div>
+  );
+}
+
+/** The candidate detail as a side sheet. */
+export function CandidateDrawer({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const detail = useCandidate(id);
+  return (
+    <Dialog.Root open={id !== null} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={ui.overlay} />
+        <Dialog.Content className={ui.sheet} aria-describedby={undefined}>
+          <div className={s.drawerHead}>
+            <Dialog.Title className={s.drawerTitle}>{detail.data?.title ?? "Show"}</Dialog.Title>
+            <Dialog.Close asChild>
+              <Button variant="ghost" icon aria-label="Close details">
+                ✕
+              </Button>
+            </Dialog.Close>
+          </div>
+          {detail.isPending && (
+            <div className={s.drawerBody} aria-busy="true">
+              <Skeleton height="10rem" />
+              <Skeleton height="6rem" />
+            </div>
+          )}
+          {detail.isError && (
+            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+          )}
+          {detail.data && <Body detail={detail.data} />}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

@@ -27,6 +27,7 @@ import {
 } from "../../components/ui";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
 import s from "./Dashboard.module.css";
+import { DiscoveryCard } from "./DiscoveryCard";
 
 function findingsLink(instanceId: number, extra: Record<string, string>) {
   const p = new URLSearchParams({ instance: String(instanceId), ...extra });
@@ -158,6 +159,7 @@ export function DashboardPage() {
         </div>
       )}
       {stats.isError && <ErrorState title="Could not load the counts" error={stats.error} />}
+      <DiscoveryCard />
     </>
   );
 }

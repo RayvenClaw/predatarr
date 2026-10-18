@@ -53,6 +53,14 @@ impl Answer {
     }
 }
 
+/// A prequel-walk hit: which AniList entry mapped, and to what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrequelAnswer {
+    pub anilist_id: i64,
+    pub tvdb_id: i64,
+    pub season: Option<i64>,
+}
+
 /// Everything known about one candidate's mapping, per source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Evidence {
@@ -60,8 +68,8 @@ pub struct Evidence {
     pub arm: Option<Answer>,
     pub kometa: Option<Answer>,
     pub fribb: Option<Answer>,
-    /// AniList id of the prequel the walk found, and its answer.
-    pub prequel: Option<(i64, Answer)>,
+    /// The prequel the walk found, and its answer.
+    pub prequel: Option<PrequelAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -116,7 +124,7 @@ pub fn combine(evidence: Evidence) -> Mapping {
         let confidence = if confirmed { Confidence::Confirmed } else { Confidence::Inferred };
         return mapping(Some(first.tvdb_id), season, via, confidence, evidence);
     }
-    if let Some((_, a)) = evidence.prequel {
+    if let Some(a) = evidence.prequel {
         // The franchise is known, the season is not.
         return mapping(Some(a.tvdb_id), None, "prequel", Confidence::Inferred, evidence);
     }
@@ -166,7 +174,10 @@ mod tests {
         assert_eq!(s.season, Some(3));
 
         // Prequel walk: franchise known, season unknown.
-        let p = combine(Evidence { prequel: Some((9, Answer { tvdb_id: 5, season: Some(2) })), ..Default::default() });
+        let p = combine(Evidence {
+            prequel: Some(PrequelAnswer { anilist_id: 9, tvdb_id: 5, season: Some(2) }),
+            ..Default::default()
+        });
         assert_eq!(
             (p.tvdb_id, p.season, p.via.as_str(), p.confidence),
             (Some(5), None, "prequel", Confidence::Inferred)

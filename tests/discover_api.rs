@@ -350,3 +350,48 @@ async fn library_series_seasons_are_listed_with_their_plan() {
     );
     assert_eq!(r.body["is_sequel"], true);
 }
+
+#[tokio::test]
+async fn discovery_changes_are_pushed_over_sse() {
+    use http_body_util::BodyExt;
+    let c = Ctx::new().await;
+    let mut events = c.app.state.discover.events.subscribe();
+    c.run().await;
+    let phases: Vec<&str> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| e.phase).collect();
+    assert_eq!(phases.first(), Some(&"run_started"));
+    assert!(phases.contains(&"run_finished"), "{phases:?}");
+
+    let resp = tower::ServiceExt::oneshot(
+        c.app.router.clone(),
+        axum::http::Request::builder()
+            .uri("/api/v1/events")
+            .header("host", HOST)
+            .header("cookie", &c.cookie)
+            .extension(axum::extract::ConnectInfo(PEER.parse::<std::net::SocketAddr>().unwrap()))
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut body = resp.into_body();
+    // An approval through the API is announced to every open GUI.
+    c.post("/api/v1/discovery/actions", json!({ "action": "reject", "ids": [1] })).await;
+    c.app.state.discover.emit("decisions", None);
+    let text = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut seen = String::new();
+        while let Some(frame) = body.frame().await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                seen.push_str(&String::from_utf8_lossy(&data));
+                if seen.contains("discovery.updated") {
+                    return seen;
+                }
+            }
+        }
+        seen
+    })
+    .await
+    .expect("an event within 5 s");
+    assert!(text.contains("event: discovery.updated"), "{text}");
+    assert!(text.contains(r#"data: {"phase":"decisions"}"#), "{text}");
+}

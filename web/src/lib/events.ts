@@ -75,6 +75,8 @@ const INVALIDATES: Record<string, readonly string[]> = {
   "item.updated": ["items", "facets", "stats", "item"],
   "hunt.updated": ["hunts", "instances", "items", "item", "facets", "stats"],
   "instance.status": ["instances", "stats", "preflight"],
+  // Every discovery query key starts with "discovery" (pages/discovery/queries.ts).
+  "discovery.updated": ["discovery"],
 };
 
 export interface ConnectOptions {
@@ -144,7 +146,7 @@ export function connectEvents(
       attempt = 0;
       setStatus("open");
       // Anything may have changed while we were away.
-      invalidate(["instances", "stats", "hunts"]);
+      invalidate(["instances", "stats", "hunts", "discovery"]);
     };
     es.onerror = () => {
       es.close();

@@ -52,6 +52,15 @@ describe("SSE events", () => {
     await waitFor(() => expect(families(invalidate)).toEqual(["instances", "preflight", "stats"]));
   });
 
+  it("refreshes every discovery query on discovery.updated and on reconnect", async () => {
+    const { es, invalidate } = setup();
+    es.emit("discovery.updated", { phase: "run_finished", outcome: "ok" });
+    await waitFor(() => expect(families(invalidate)).toEqual(["discovery"]));
+    invalidate.mockClear();
+    es.open();
+    await waitFor(() => expect(families(invalidate)).toContain("discovery"));
+  });
+
   it("patches sync progress into the cached instances", () => {
     const { qc, es } = setup();
     qc.setQueryData(["instances"], [instance({ id: 1 }), instance({ id: 2, name: "Other" })]);

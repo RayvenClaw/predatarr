@@ -85,8 +85,8 @@ One tokio task (`src/discover/service.rs`) runs a non-overlapping loop every `fe
 **fetch → normalize → map → filter → resolve → act**. Mapping comes before filtering because the
 `library_only` sequel mode needs to know whether the franchise is already in Sonarr. "Run now",
 rule and mapping changes (re-evaluate without fetching) and approvals (act only) arrive over the
-worker's `mpsc` channel. The GUI polls `GET /discovery/status`; SSE events wait for M2's
-`/events` route.
+worker's `mpsc` channel. Changes go out as `discovery.updated` on M2's `GET /api/v1/events`
+stream (§7.3); the GUI polls `GET /discovery/status` only while that stream is down.
 
 ### 4.1 Fetch
 
@@ -397,6 +397,7 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `GET /discovery/candidates/{id}/cover` | Proxied cover: fixed hosts, `image/{jpeg,png,webp}` by magic number, ≤ 5 MiB, `Cache-Control: private, max-age=86400` |
 | `GET /discovery/candidates/{id}/tvdb-suggestions?instance_id=` | `title_guess` list via Sonarr `series/lookup`; ≤ 10 results; ≤ 1 call/s (429 otherwise) |
 | `POST /discovery/actions` | `{action: approve\|reject\|reset\|map, ids: [1–200], tvdb_id?, tvdb_season?}`. `approve` takes `proposed` rows with a plan and `failed` rows (retry); a conflict needs `map` first. `map` is single-id only and wins over every source. Approved writes past `max_adds_per_day` wait in `approved`. |
+| SSE `GET /events` (M2) | `event: discovery.updated`, `data: {"phase": "run_started" \| "run_finished" \| "decisions" \| "settings", "outcome"?}`. Sent when a run starts or finishes, after every Sonarr write, after approve/reject/reset/map and settings changes. The GUI refreshes every `discovery` query on it (coalesced), and on reconnect. |
 
 ### 7.4 Web GUI
 
@@ -405,7 +406,7 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | **Upcoming** (new) | Season tabs (`Fall 2026`, `Winter 2027`, …, `Undated sequels`). Card or table view with cover, title (English, then romaji), start date (partial dates shown as "Jan 2027" or "2027"), format, studio, episodes, popularity, matched rule, mapping chip (`TVDB 424536 · S3` / `inferred` / `conflict` / `unmapped`), state chip with reason text, and an "In Sonarr" badge. Facets stored in the URL. Bulk approve and reject. |
 | Candidate drawer | AniList and MAL links (`rel="noopener noreferrer"`), rule trace ("rule *Seasonal TV*: format ✓ country ✓ popularity 3 100 < 5 000 ✗"), mapping per source, plan preview (the exact Sonarr change), a TVDB picker from `tvdb-suggestions` for unmapped or conflicting entries, and the decision history. |
 | Discovery rules | Builder for §4.3 with genre/tag pickers from AniList's vocabulary, Sonarr root folder, profile and tag pickers loaded live from the instance, and a **live preview** before saving. |
-| Dashboard | Discovery tile: next run, last outcome, open proposals, adds today versus cap, source health. |
+| Dashboard | Discovery tile: last and next check, last outcome, counts (to review, added, waiting for TVDB, failed) linking into the Upcoming views, Sonarr changes in the last 24 h versus the cap, failing sources; "Set up discovery" when no rule exists. Hidden if the discovery API can't be loaded. |
 
 ## 8. Security
 
@@ -509,8 +510,8 @@ Re-run the probe before implementation starts; these services change.
 | M4b | **Approve and add:** `add_series`, `monitor_season`, `ensure_new_items`, audit, caps, crash reconciliation | done; verified against a real Sonarr (§10.2) |
 | M4c | **Auto-add:** `action: add` | done; proposals stay the default |
 
-Depends on M1 (Sonarr client, instances); built on the `m1-identify` branch. SSE events and the
-dashboard tile wait for M2's `/events` route and dashboard.
+Depends on M1 (Sonarr client, instances). Live updates and the dashboard tile build on M2's
+`/events` stream and dashboard.
 
 ## 12. Rejected designs
 

@@ -1,0 +1,119 @@
+import { Link } from "react-router";
+import { Alert, buttonClass, Card, Chip, ui } from "../../components/ui";
+import { formatCount, formatRelative } from "../../lib/format";
+import { useDiscoveryStatus, useRules } from "../discovery/queries";
+import s from "./Dashboard.module.css";
+
+/** Sources whose last attempt failed (newer error than success). */
+function failingSources(sources: Record<string, unknown>): string[] {
+  const NAMES: Record<string, string> = {
+    anilist: "AniList",
+    arm: "ARM",
+    kometa: "Kometa",
+    fribb: "Fribb",
+    kitsu: "Kitsu",
+    jikan: "Jikan",
+  };
+  return Object.entries(NAMES)
+    .filter(([key]) => {
+      const h = sources[key] as
+        { last_ok_at?: number | null; last_error_at?: number | null } | undefined;
+      return !!h?.last_error_at && (!h.last_ok_at || h.last_error_at > h.last_ok_at);
+    })
+    .map(([, name]) => name);
+}
+
+const sum = (counts: Record<string, number>, states: string[]) =>
+  states.reduce((n, st) => n + (counts[st] ?? 0), 0);
+
+/** Upcoming-anime discovery at a glance. Hidden if its API isn't reachable. */
+export function DiscoveryCard() {
+  const status = useDiscoveryStatus();
+  const rules = useRules();
+  const st = status.data;
+  if (!st || !rules.data) return null;
+
+  const counts = st.counts;
+  const tiles = [
+    { label: "To review", value: sum(counts, ["proposed"]), view: "" },
+    {
+      label: "Added",
+      value: sum(counts, ["approved", "adding", "added", "season_monitored"]),
+      view: "done",
+    },
+    { label: "Waiting for TVDB", value: sum(counts, ["unmapped", "pending"]), view: "waiting" },
+    { label: "Failed", value: sum(counts, ["failed"]), view: "rejected" },
+  ];
+  const failing = failingSources(st.sources as unknown as Record<string, unknown>);
+  const noRules = rules.data.length === 0;
+
+  return (
+    <section aria-labelledby="discovery-card" className={s.grid}>
+      <Card className={s.card}>
+        <div className={ui.cardHeader}>
+          <div className={s.title}>
+            <h2 id="discovery-card" className={s.name}>
+              <Link to="/upcoming">Upcoming anime</Link>
+            </h2>
+            <span className={ui.hint}>
+              {st.running
+                ? "Checking AniList now…"
+                : st.last_run
+                  ? `Checked ${formatRelative(st.last_run.started_at)}`
+                  : "Never checked"}
+              {st.enabled ? ` · next ${formatRelative(st.next_run_at)}` : " · automatic checks off"}
+            </span>
+          </div>
+          {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (
+            <Chip tone={st.last_run.outcome === "failed" ? "danger" : "warn"}>
+              last check {st.last_run.outcome}
+            </Chip>
+          )}
+        </div>
+
+        <div className={s.body}>
+          {noRules ? (
+            <p className={ui.hint}>
+              No discovery rules yet. A rule picks which announced shows you want and whether they
+              go to Sonarr automatically or wait for you here.
+            </p>
+          ) : (
+            <ul className={s.counts}>
+              {tiles.map((t) => (
+                <li key={t.label}>
+                  <Link className={s.count} to={t.view ? `/upcoming?view=${t.view}` : "/upcoming"}>
+                    <span className={s.countValue}>{formatCount(t.value)}</span>
+                    <span className={s.countLabel}>{t.label}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {failing.length > 0 && (
+            <Alert tone="warn">
+              {failing.join(", ")} failed on the last attempt. See Discovery for details.
+            </Alert>
+          )}
+          <span className={ui.hint}>
+            {st.writes_last_24h}/{st.max_adds_per_day} Sonarr changes in the last 24 h
+          </span>
+        </div>
+
+        <div className={s.footer}>
+          {noRules ? (
+            <Link className={buttonClass("primary", "sm")} to="/discovery">
+              Set up discovery
+            </Link>
+          ) : (
+            <Link className={buttonClass("secondary", "sm")} to="/upcoming">
+              Review shows
+            </Link>
+          )}
+          <Link className={buttonClass("ghost", "sm")} to="/discovery">
+            Rules & settings →
+          </Link>
+        </div>
+      </Card>
+    </section>
+  );
+}

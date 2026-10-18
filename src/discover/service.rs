@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use utoipa::ToSchema;
 
 use super::anilist::AniList;
@@ -113,6 +113,16 @@ impl RunReport {
     }
 }
 
+/// A live update for the GUI, sent over SSE as `discovery.updated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiscoveryEvent {
+    /// `run_started`, `run_finished`, `decisions` or `settings`.
+    pub phase: &'static str,
+    /// The run's outcome, for `run_finished`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
 /// One rule-trace line: the rule and its outcome (`match` or a miss code).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TraceLine {
@@ -132,6 +142,8 @@ pub struct Discovery {
     health: Mutex<SourcesHealth>,
     libraries: Mutex<HashMap<i64, Arc<Library>>>,
     suggest_gate: Mutex<Option<Instant>>,
+    /// Live updates (`GET /api/v1/events`).
+    pub events: broadcast::Sender<DiscoveryEvent>,
 }
 
 /// A Sonarr instance as one run sees it.
@@ -203,6 +215,7 @@ impl Discovery {
             health: Mutex::default(),
             libraries: Mutex::default(),
             suggest_gate: Mutex::default(),
+            events: broadcast::channel(64).0,
         })
     }
 
@@ -218,6 +231,11 @@ impl Discovery {
 
     pub fn http(&self) -> &crate::arr::HttpClient {
         &self.deps.http
+    }
+
+    /// Tell open GUIs that discovery state changed. Nobody listening is fine.
+    pub fn emit(&self, phase: &'static str, outcome: Option<&str>) {
+        let _ = self.events.send(DiscoveryEvent { phase, outcome: outcome.map(str::to_owned) });
     }
 
     pub fn is_running(&self) -> bool {
@@ -386,22 +404,34 @@ impl Discovery {
     pub async fn run_once(&self) -> anyhow::Result<RunReport> {
         let _guard = self.run_lock.lock().await;
         self.running.store(true, Ordering::Relaxed);
+        self.emit("run_started", None);
         let started = Instant::now();
         let now = crate::now();
-        let run_id = db::start_run(&self.deps.db, now).await?;
+        let run_id = match db::start_run(&self.deps.db, now).await {
+            Ok(id) => id,
+            Err(e) => {
+                self.running.store(false, Ordering::Relaxed);
+                self.emit("run_finished", Some("failed"));
+                return Err(e.into());
+            }
+        };
         let result = self.run_inner(now).await;
         let mut report = match result {
             Ok(r) => r,
             Err(e) => {
                 self.running.store(false, Ordering::Relaxed);
+                self.emit("run_finished", Some("failed"));
                 db::finish_run(&self.deps.db, run_id, crate::now(), None, "failed", "{}").await?;
                 return Err(e);
             }
         };
         report.duration_ms = started.elapsed().as_millis() as u64;
         let json = serde_json::to_string(&report).unwrap_or_else(|_| "{}".into());
-        db::finish_run(&self.deps.db, run_id, crate::now(), report.source.as_deref(), &report.outcome, &json).await?;
+        let finished =
+            db::finish_run(&self.deps.db, run_id, crate::now(), report.source.as_deref(), &report.outcome, &json).await;
         self.running.store(false, Ordering::Relaxed);
+        self.emit("run_finished", Some(&report.outcome));
+        finished?;
         Ok(report)
     }
 
@@ -437,6 +467,7 @@ impl Discovery {
         self.decide(&s, &candidates, now, &mut report).await?;
         self.act_inner(&s, now, &mut report).await?;
         report.duration_ms = started.elapsed().as_millis() as u64;
+        self.emit("decisions", None);
         Ok(report)
     }
 
@@ -448,6 +479,7 @@ impl Discovery {
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
         self.act_inner(&s, crate::now(), &mut report).await?;
         report.duration_ms = started.elapsed().as_millis() as u64;
+        self.emit("decisions", None);
         Ok(report)
     }
 
@@ -722,8 +754,10 @@ impl Discovery {
             self.lists_evidence(c.anilist_id, &mut ev);
             ev.prequel = None;
             if !ev.has_direct() && !c.prequels.is_empty() && !expired(c, s, today) {
-                ev.prequel =
-                    self.walk(anilist, &arm, &c.prequels, &by_id, &mut arm_cache, &mut arm_ok, now, report).await?;
+                ev.prequel = self
+                    .walk(anilist, &arm, &c.prequels, &by_id, &mut arm_cache, &mut arm_ok, now, report)
+                    .await?
+                    .map(|(id, a)| mapping::PrequelAnswer { anilist_id: id, tvdb_id: a.tvdb_id, season: a.season });
             }
             let m = mapping::combine(ev);
             if m.tvdb_id.is_some() {
@@ -1085,6 +1119,8 @@ impl Discovery {
         d.reason = reason.map(str::to_owned);
         d.updated_at = now;
         db::put_decision(&self.deps.db, d).await?;
+        // Each Sonarr write shows up as it happens (the GUI coalesces bursts).
+        self.emit("decisions", None);
         Ok(())
     }
 

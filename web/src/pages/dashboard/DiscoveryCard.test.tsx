@@ -1,0 +1,72 @@
+import { screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockApi, type Reply } from "../../test/mockApi";
+import { renderApp } from "../../test/render";
+
+const LOAD = { timeout: 5_000 };
+const STATUS = {
+  enabled: true,
+  running: false,
+  next_run_at: 4_000_000_000,
+  last_run: { started_at: 1_700_000_000, finished_at: 1_700_000_100, outcome: "ok", report: null },
+  sources: {
+    anilist: { last_ok_at: 1_700_000_000 },
+    arm: { last_ok_at: 1_600_000_000, last_error_at: 1_700_000_000, last_error: "source_error" },
+    kometa: {},
+    fribb: {},
+    kitsu: {},
+    jikan: {},
+  },
+  lists: [],
+  writes_last_24h: 3,
+  max_adds_per_day: 25,
+  counts: { proposed: 4, added: 2, season_monitored: 1, unmapped: 5, failed: 1 },
+};
+
+function server(rules: unknown[], status: Reply = { status: 200, body: STATUS }) {
+  return mockApi({
+    "GET /auth/me": { status: 200, body: { kind: "user", name: "admin" } },
+    "GET /instances": { status: 200, body: [] },
+    "GET /stats": { status: 200, body: [] },
+    "GET /discovery/status": status,
+    "GET /discovery/rules": { status: 200, body: rules },
+  });
+}
+
+describe("dashboard discovery card", () => {
+  it("summarizes discovery with links into the Upcoming views", async () => {
+    server([{ id: 1, position: 0, updated_at: 1, definition: { name: "x", sonarr: {} } }]);
+    renderApp("/");
+    const review = await screen.findByRole("link", { name: /4\s*To review/ }, LOAD);
+    expect(review.getAttribute("href")).toBe("/upcoming");
+    expect(screen.getByRole("link", { name: /3\s*Added/ }).getAttribute("href")).toBe(
+      "/upcoming?view=done",
+    );
+    expect(screen.getByRole("link", { name: /5\s*Waiting for TVDB/ }).getAttribute("href")).toBe(
+      "/upcoming?view=waiting",
+    );
+    expect(
+      screen.getByText("ARM failed on the last attempt. See Discovery for details."),
+    ).toBeTruthy();
+    expect(screen.getByText("3/25 Sonarr changes in the last 24 h")).toBeTruthy();
+  });
+
+  it("points to the setup when no rule exists", async () => {
+    server([]);
+    renderApp("/");
+    expect(await screen.findByRole("link", { name: "Set up discovery" }, LOAD)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /To review/ })).toBeNull();
+  });
+
+  it("stays out of the way when discovery can't be loaded", async () => {
+    server([], {
+      status: 500,
+      body: { error: { code: "internal", message: "x", request_id: "r" } },
+    });
+    renderApp("/");
+    expect(await screen.findByRole("heading", { name: "Dashboard" }, LOAD)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Upcoming anime" })).toBeNull(),
+    );
+  });
+});

@@ -380,6 +380,7 @@ pub async fn patch_settings(
     db::put_settings(&st.db, &serde_json::to_string(&next).map_err(ApiError::internal)?).await?;
     let fields: Vec<&String> = patch.as_object().map(|o| o.keys().collect()).unwrap_or_default();
     audit_action(&st, &principal, "discovery_settings_changed", None, json!({ "fields": fields })).await?;
+    st.discover.emit("settings", None);
     st.discover.trigger(Control::Wake);
     Ok(Json(next))
 }
@@ -819,6 +820,7 @@ pub async fn actions(
     if !affected.is_empty() {
         let detail = json!({ "ids": affected, "tvdb_id": req.tvdb_id, "tvdb_season": req.tvdb_season });
         audit_action(&st, &principal, name, None, detail).await?;
+        st.discover.emit("decisions", None);
         st.discover.trigger(control);
     }
     Ok(Json(DiscoveryActionResult { affected, skipped }))

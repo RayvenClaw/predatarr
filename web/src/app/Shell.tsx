@@ -15,6 +15,8 @@ const NAV = [
   { to: "/activity", label: "Activity", icon: "↯", end: false },
   { to: "/logs", label: "Logs", icon: "▤", end: false },
   { to: "/instances", label: "Instances", icon: "⛁", end: false },
+  { to: "/upcoming", label: "Upcoming", icon: "✦", end: false },
+  { to: "/discovery", label: "Discovery", icon: "⌖", end: false },
   { to: "/settings", label: "Settings", icon: "⚙", end: false },
 ];
 

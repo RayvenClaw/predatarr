@@ -189,7 +189,7 @@ fn sse_event(e: &Event) -> SseEvent {
 }
 
 /// Live updates: `item.updated`, `hunt.updated`, `sync.progress`,
-/// `instance.status`, and `log` (info and above).
+/// `instance.status`, `discovery.updated`, and `log` (info and above).
 #[utoipa::path(
     get, path = "/api/v1/events", tag = "events",
     responses((status = 200, content_type = "text/event-stream", description = "Server-sent events")),
@@ -197,20 +197,31 @@ fn sse_event(e: &Event) -> SseEvent {
 pub async fn events(State(st): State<AppState>, _: Principal) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let hunt_rx = st.hunt.events.subscribe();
     let log_rx = LogBuffer::global().subscribe();
-    let stream = stream::unfold((hunt_rx, log_rx), |(mut hunt_rx, mut log_rx)| async move {
+    let disc_rx = st.discover.events.subscribe();
+    let stream = stream::unfold((hunt_rx, log_rx, disc_rx), |(mut hunt_rx, mut log_rx, mut disc_rx)| async move {
         loop {
             tokio::select! {
                 e = hunt_rx.recv() => match e {
-                    Ok(e) => return Some((Ok(sse_event(&e)), (hunt_rx, log_rx))),
+                    Ok(e) => return Some((Ok(sse_event(&e)), (hunt_rx, log_rx, disc_rx))),
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return None,
                 },
                 l = log_rx.recv() => match l {
                     Ok(entry) if entry.level != "debug" && entry.level != "trace" => {
                         let data = serde_json::to_string(&entry).unwrap_or_default();
-                        return Some((Ok(SseEvent::default().event("log").data(data)), (hunt_rx, log_rx)));
+                        return Some((Ok(SseEvent::default().event("log").data(data)), (hunt_rx, log_rx, disc_rx)));
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return None,
+                },
+                d = disc_rx.recv() => match d {
+                    Ok(d) => {
+                        let data = serde_json::to_string(&d).unwrap_or_default();
+                        let event = SseEvent::default().event("discovery.updated").data(data);
+                        return Some((Ok(event), (hunt_rx, log_rx, disc_rx)));
+                    }
+                    // A missed update only means one extra refetch later.
+                    Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return None,
                 },
             }

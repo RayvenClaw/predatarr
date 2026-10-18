@@ -198,7 +198,7 @@ pub fn decide(c: &Candidate, action: Action, mapping: &Mapping, lib: &Library, e
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discover::mapping::{Answer, Evidence, combine};
+    use crate::discover::mapping::{Answer, Evidence, PrequelAnswer, combine};
     use crate::discover::rules::tests::candidate;
 
     fn lib() -> Library {
@@ -269,7 +269,10 @@ mod tests {
 
         // Inferred via prequel: existing series yes, new series no.
         let via_prequel = |tvdb| {
-            combine(Evidence { prequel: Some((7, Answer { tvdb_id: tvdb, season: Some(2) })), ..Default::default() })
+            combine(Evidence {
+                prequel: Some(PrequelAnswer { anilist_id: 7, tvdb_id: tvdb, season: Some(2) }),
+                ..Default::default()
+            })
         };
         let d = decide(&c, Action::Add, &via_prequel(424536), &l, false);
         assert_eq!(

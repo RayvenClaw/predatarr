@@ -1,0 +1,269 @@
+/** Labels and pure helpers for the discovery pages (docs/specs/anime-discovery.md). */
+import type { Schemas } from "../../api/client";
+
+export type Candidate = Schemas["CandidateOut"];
+export type CandidateDetail = Schemas["CandidateDetail"];
+export type DecisionState = Schemas["State"];
+export type Plan = Schemas["Plan"];
+export type PartialDate = Schemas["PartialDate"];
+export type RuleDef = Schemas["RuleDef"];
+export type RuleOut = Schemas["RuleOut"];
+export type DiscoverySettings = Schemas["DiscoverySettings"];
+export type Match = Schemas["Match"];
+export type SonarrDest = Required<Schemas["SonarrDest"]>;
+
+/** A rule with every server default filled in (the generated type marks them optional). */
+export interface RuleDraft {
+  name: string;
+  enabled: boolean;
+  action: "propose" | "add";
+  match: Match;
+  sonarr: SonarrDest;
+}
+
+export const STATE_LABEL: Record<DecisionState, string> = {
+  pending: "Pending",
+  filtered_out: "Filtered out",
+  unmapped: "Not on TVDB yet",
+  expired: "Gave up mapping",
+  skipped: "Nothing to do",
+  proposed: "Proposed",
+  approved: "Approved",
+  adding: "Adding…",
+  added: "Added",
+  season_monitored: "Season monitored",
+  rejected: "Rejected",
+  failed: "Failed",
+};
+
+export const STATE_TONE: Record<
+  DecisionState,
+  "ok" | "warn" | "danger" | "neutral" | "info" | "outline"
+> = {
+  pending: "outline",
+  filtered_out: "outline",
+  unmapped: "warn",
+  expired: "neutral",
+  skipped: "neutral",
+  proposed: "info",
+  approved: "info",
+  adding: "info",
+  added: "ok",
+  season_monitored: "ok",
+  rejected: "neutral",
+  failed: "danger",
+};
+
+/** The tabs of the Upcoming page: which decision states each shows. */
+export const VIEWS = [
+  { key: "proposed", label: "To review", states: ["proposed"] },
+  { key: "done", label: "Added", states: ["approved", "adding", "added", "season_monitored"] },
+  { key: "waiting", label: "Waiting for TVDB", states: ["unmapped", "pending"] },
+  { key: "skipped", label: "Skipped", states: ["skipped", "filtered_out", "expired"] },
+  { key: "rejected", label: "Rejected / failed", states: ["rejected", "failed"] },
+  { key: "all", label: "All", states: [] },
+] as const satisfies readonly { key: string; label: string; states: readonly DecisionState[] }[];
+
+export type ViewKey = (typeof VIEWS)[number]["key"];
+
+/** Why something was filtered or skipped, in words. */
+export const REASON_LABEL: Record<string, string> = {
+  adult: "Adult content",
+  format: "Format not selected",
+  country: "Country not selected",
+  title_exclude: "Title excluded",
+  genres: "Genre filter",
+  tags: "Tag filter",
+  sources: "Source material filter",
+  popularity: "Below minimum popularity",
+  episodes: "Too few episodes",
+  sequel: "Sequels are skipped",
+  sequel_not_in_library: "Sequel of a show not in Sonarr",
+  no_rules: "No discovery rule",
+  sonarr_unavailable: "Sonarr was unreachable",
+  excluded_in_sonarr: "Excluded in Sonarr's import list exclusions",
+  unmonitored_in_sonarr: "Series is unmonitored in Sonarr",
+  already_monitored: "Already monitored in Sonarr",
+  conflict: "Sources disagree on the TVDB series: pick one",
+  cap_reached: "Auto-add cap reached; review by hand",
+  add_unknown: "Sonarr didn't confirm the add; check Sonarr, then retry",
+  root_folder_missing: "The rule's root folder no longer exists in Sonarr",
+  quality_profile_missing: "The rule's quality profile no longer exists in Sonarr",
+  tvdb_not_found: "Sonarr's lookup doesn't know this TVDB id",
+  series_exists: "Already added in Sonarr; reset to re-plan",
+  rule_deleted: "Its rule was deleted",
+  unmapped: "No TVDB mapping",
+  sonarr_rejected: "Sonarr rejected the change",
+  instance_unreachable: "Could not reach Sonarr",
+  instance_error: "Sonarr answered with an error",
+};
+
+export const WARNING_TEXT: Record<string, string> = {
+  series_type_mismatch: "The series is not of type anime in Sonarr; predatarr won't change that.",
+};
+
+export const FORMAT_LABEL: Record<string, string> = {
+  TV: "TV",
+  TV_SHORT: "TV short",
+  ONA: "ONA",
+  OVA: "OVA",
+  SPECIAL: "Special",
+  MOVIE: "Movie",
+  MUSIC: "Music",
+  OTHER: "Other",
+};
+
+export const SERIES_FORMATS = ["TV", "TV_SHORT", "ONA", "OVA", "SPECIAL"] as const;
+
+/** AniList's fixed genre vocabulary (the server rejects anything else). */
+export const GENRES = [
+  "Action",
+  "Adventure",
+  "Comedy",
+  "Drama",
+  "Ecchi",
+  "Fantasy",
+  "Hentai",
+  "Horror",
+  "Mahou Shoujo",
+  "Mecha",
+  "Music",
+  "Mystery",
+  "Psychological",
+  "Romance",
+  "Sci-Fi",
+  "Slice of Life",
+  "Sports",
+  "Supernatural",
+  "Thriller",
+] as const;
+
+export const MONITOR_LABEL: Record<string, string> = {
+  future: "Future episodes (recommended)",
+  all: "All episodes",
+  firstSeason: "First season",
+  latestSeason: "Latest season",
+  none: "None",
+};
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "12 Jan 2027", "Jan 2027", "2027" or "TBA". */
+export function formatPartialDate(d: PartialDate): string {
+  if (!d.year) return "TBA";
+  if (!d.month) return String(d.year);
+  const m = MONTHS[d.month - 1] ?? "";
+  return d.day ? `${d.day} ${m} ${d.year}` : `${m} ${d.year}`;
+}
+
+/** What approving will do in Sonarr, in words. */
+export function planText(plan: Plan | null | undefined): string {
+  if (!plan) return "—";
+  switch (plan.kind) {
+    case "add_series":
+      return `Add series (TVDB ${plan.tvdb_id})`;
+    case "monitor_season":
+      return `Monitor season ${plan.season}`;
+    case "ensure_new_items":
+      return "Monitor new seasons";
+  }
+}
+
+export function reasonText(code: string | null | undefined): string | undefined {
+  if (!code) return undefined;
+  return REASON_LABEL[code] ?? code.replace(/_/g, " ");
+}
+
+export function mappingText(m: Candidate["mapping"]): string {
+  if (!m || m.tvdb_id == null) return m?.confidence === "conflict" ? "Conflict" : "Unmapped";
+  const season = m.season != null ? ` · S${m.season}` : "";
+  return `TVDB ${m.tvdb_id}${season}`;
+}
+
+export interface Quarter {
+  key: string;
+  label: string;
+  from: number;
+  to: number;
+}
+
+const QUARTER_NAMES = ["Winter", "Spring", "Summer", "Fall"];
+
+/**
+ * Broadcast quarters from the current one, as start-date bounds for the API
+ * (`YYYYMMDD`, unknown day/month `00`). Matches the server's window (spec §4.1).
+ */
+export function quarters(today: Date, count: number): Quarter[] {
+  const out: Quarter[] = [];
+  const q0 = Math.floor(today.getMonth() / 3);
+  for (let i = 0; i < count; i++) {
+    const q = q0 + i;
+    const year = today.getFullYear() + Math.floor(q / 4);
+    const idx = q % 4;
+    const first = idx * 3 + 1;
+    out.push({
+      key: `${year}-${idx + 1}`,
+      label: `${QUARTER_NAMES[idx]} ${year}`,
+      from: year * 10000 + first * 100,
+      to: year * 10000 + (first + 2) * 100 + 99,
+    });
+  }
+  return out;
+}
+
+/** A new rule pointed at `instanceId`, with the spec's defaults. */
+export function blankRule(instanceId: number, rootFolder = "", profileId = 0): RuleDraft {
+  return {
+    name: "",
+    enabled: true,
+    action: "propose",
+    match: {
+      formats: ["TV", "ONA"],
+      countries: ["JP"],
+      min_popularity: 5000,
+      min_episodes: null,
+      genres: { include_any: [], exclude_any: ["Hentai"] },
+      tags: { include_any: [], exclude_any: [], min_rank: 60 },
+      sources: { include_any: [], exclude_any: [] },
+      title_exclude: ["recap"],
+      sequels: "library_only",
+    },
+    sonarr: {
+      instance_id: instanceId,
+      root_folder: rootFolder,
+      quality_profile_id: profileId,
+      tags: ["predatarr-discover"],
+      monitor: "future",
+      season_folder: true,
+      search_on_add: false,
+    },
+  };
+}
+
+/** "a, b ,, c" → ["a", "b", "c"]. */
+export function splitList(text: string): string[] {
+  return text
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t !== "");
+}
+
+/** Fill the server's defaults into a stored rule. */
+export function toDraft(def: RuleDef): RuleDraft {
+  const blank = blankRule(def.sonarr.instance_id);
+  return {
+    name: def.name,
+    enabled: def.enabled ?? true,
+    action: def.action ?? "propose",
+    match: def.match ?? blank.match,
+    sonarr: {
+      instance_id: def.sonarr.instance_id,
+      root_folder: def.sonarr.root_folder,
+      quality_profile_id: def.sonarr.quality_profile_id,
+      tags: def.sonarr.tags ?? blank.sonarr.tags,
+      monitor: def.sonarr.monitor ?? "future",
+      season_folder: def.sonarr.season_folder ?? true,
+      search_on_add: def.sonarr.search_on_add ?? false,
+    },
+  };
+}
