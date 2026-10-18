@@ -1,9 +1,9 @@
 [
-  { "id": 501, "seriesId": 1, "seasonNumber": 1, "relativePath": "Season 01/The Show - S01E01 - Pilot.mkv", "size": 500,
+  { "id": 501, "seriesId": 1, "seasonNumber": 1, "relativePath": "Season 01/The Show - S01E01 - Pilot.mkv", "path": "/media/tv/The Show/Season 01/The Show - S01E01 - Pilot.mkv", "size": 500,
     "languages": [ { "id": 1, "name": "English" } ],
     "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
     "customFormatScore": 0, "qualityCutoffNotMet": false, "mediaInfo": { "audioLanguages": "eng", "subtitles": "" } },
-  { "id": 502, "seriesId": 1, "seasonNumber": 1, "relativePath": "Season 01/The Show - S01E04 - French dub.mkv", "size": 500,
+  { "id": 502, "seriesId": 1, "seasonNumber": 1, "relativePath": "Season 01/The Show - S01E04 - French dub.mkv", "path": "/media/tv/The Show/Season 01/The Show - S01E04 - French dub.mkv", "size": 500,
     "languages": [ { "id": 2, "name": "French" } ],
     "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
     "customFormatScore": 0, "qualityCutoffNotMet": false, "mediaInfo": { "audioLanguages": "fre", "subtitles": "" } }

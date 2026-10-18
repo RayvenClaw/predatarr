@@ -1,37 +1,60 @@
-# Image smoke test (SPEC §11 "Image"): the runtime image starts read-only,
-# with no capabilities and no-new-privileges, creates the admin from a
-# secret file, turns healthy, and enforces auth.
+# Container-level tests (SPEC §11). Every run starts from fresh volumes:
 #
-#   docker compose -f compose.test.yaml run --rm smoke
-#   docker compose -f compose.test.yaml down -v
+#   Image smoke test: the runtime image starts read-only, with no
+#   capabilities and no-new-privileges, creates the admin from a secret
+#   file, turns healthy, and enforces auth.
+#     docker compose -f compose.test.yaml run --rm smoke
+#
+#   E2E: real Radarr and Sonarr (pinned images) import a generated media
+#   library; predatarr syncs both and must report the expected findings.
+#     docker compose -f compose.test.yaml run --rm e2e
+#     docker compose -f compose.test.yaml run --rm ui      (browser, after e2e)
+#
+#   Clean up after either:
+#     docker compose -f compose.test.yaml down -v
 name: predatarr-test
 
 x-alpine: &alpine alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 services:
-  # Throwaway key and admin password, readable only by uid 65532.
+  # Throwaway secrets for this run: predatarr's key (uid 65532 only), the
+  # admin password, and one *arr API key written into each *arr's config.xml.
   secrets-init:
     image: *alpine
     network_mode: none
-    cap_drop: [ALL]
+    <<: *hardened
     cap_add: [CHOWN]
-    security_opt: ["no-new-privileges:true"]
-    volumes: ["smoke-secrets:/out"]
+    volumes:
+      - smoke-secrets:/out
+      - e2e-radarr-config:/radarr
+      - e2e-sonarr-config:/sonarr
     command:
       - sh
       - -euc
       - |
+        # Idempotent: every `compose run` re-runs this service, and an existing
+        # key (0600, uid 65532) can't be rewritten without capabilities anyway.
+        [ -s /out/arr_key ] && exit 0
         umask 077
         od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /out/key
+        chown 65532:65532 /out/key
+        umask 022
         od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > /out/admin_password
-        chown 65532:65532 /out/key /out/admin_password
+        od -An -tx1 -N16 /dev/urandom | tr -d ' \n' > /out/arr_key
+        for app in radarr:7878 sonarr:8989; do
+          dir=/$${app%%:*} port=$${app##*:}
+          printf '<Config>\n  <ApiKey>%s</ApiKey>\n  <AuthenticationMethod>External</AuthenticationMethod>\n  <AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired>\n  <BindAddress>*</BindAddress>\n  <Port>%s</Port>\n  <AnalyticsEnabled>False</AnalyticsEnabled>\n  <UpdateMechanism>Docker</UpdateMechanism>\n</Config>\n' "$$(cat /out/arr_key)" "$$port" > "$$dir/config.xml"
+          chown -R 1000:1000 "$$dir"
+        done
 
   predatarr:
     build: .
     image: predatarr:smoke
     read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    <<: *hardened
     environment:
       PREDATARR_SECRET_KEY_FILE: /run/secrets/key
       PREDATARR_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
@@ -51,8 +74,7 @@ services:
     image: *alpine
     user: "65532:65532"
     read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    <<: *hardened
     volumes:
       - smoke-secrets:/run/secrets:ro
       - ./docker/smoke.sh:/smoke.sh:ro
@@ -61,6 +83,102 @@ services:
       predatarr:
         condition: service_healthy
 
+  # --- E2E -------------------------------------------------------------------
+
+  media:
+    build:
+      context: .
+      dockerfile: docker/e2e/media.Dockerfile
+    image: predatarr-e2e-media:local
+    network_mode: none
+    read_only: true
+    <<: *hardened
+    tmpfs: [/tmp]
+    volumes: ["e2e-media:/media"]
+
+  # Third-party images: s6-overlay starts as root and drops to PUID, so they
+  # keep the capabilities that needs. They see only the media and their config.
+  radarr:
+    image: linuxserver/radarr:version-6.4.4.10685@sha256:ea6822c956d26db648b237919f41340318f32e5b7dcc4ba702cf256a0f5f3c12
+    environment: { PUID: "1000", PGID: "1000", TZ: Etc/UTC }
+    volumes: ["e2e-media:/media", "e2e-radarr-config:/config"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7878/ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      secrets-init: { condition: service_completed_successfully }
+      media: { condition: service_completed_successfully }
+
+  sonarr:
+    image: linuxserver/sonarr:version-4.0.20.3014@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+    environment: { PUID: "1000", PGID: "1000", TZ: Etc/UTC }
+    volumes: ["e2e-media:/media", "e2e-sonarr-config:/config"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8989/ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      secrets-init: { condition: service_completed_successfully }
+      media: { condition: service_completed_successfully }
+
+  # Runs tests/e2e.rs in the dev toolchain image against the services above.
+  e2e:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    image: predatarr-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    <<: *hardened
+    working_dir: /src
+    environment:
+      E2E_PREDATARR: http://predatarr:9797
+      E2E_RADARR: http://radarr:7878
+      E2E_SONARR: http://sonarr:8989
+      E2E_SECRETS: /run/secrets
+    volumes:
+      - .:/src:ro,Z
+      - e2e-cargo-home:/cargo
+      - e2e-target:/target
+      - smoke-secrets:/run/secrets:ro
+    command: ["cargo", "test", "--locked", "--test", "e2e", "--", "--ignored", "--nocapture", "--test-threads=1"]
+    depends_on:
+      predatarr: { condition: service_healthy }
+      radarr: { condition: service_healthy }
+      sonarr: { condition: service_healthy }
+
+  # Browser E2E (web/e2e): run after `e2e`, against the stack it populated.
+  ui:
+    image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:7852dc5a7d72f5fe458a597d690f6c42fbc8e9e26ddfa95f8e6ef552558d9bbf
+    # Share predatarr's network namespace: the browser reaches it as localhost,
+    # the one plain-http origin where browsers keep the `Secure` session cookie.
+    network_mode: "service:predatarr"
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    <<: *hardened
+    working_dir: /src/web
+    environment:
+      E2E_PREDATARR: http://localhost:9797
+      E2E_SECRETS: /run/secrets
+      HOME: /tmp
+      npm_config_cache: /tmp/npm
+    volumes:
+      - .:/src:ro,Z
+      - smoke-secrets:/run/secrets:ro
+      # tmpfs is noexec: Playwright runs through `node`, never a shim.
+      - type: tmpfs
+        target: /src/web/node_modules
+        tmpfs: { mode: 01777 }
+    command: ["sh", "-c", "npm ci --no-audit --no-fund --loglevel=error && node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts"]
+    depends_on:
+      predatarr: { condition: service_healthy }
+
 volumes:
   smoke-secrets:
   smoke-data:
+  e2e-media:
+  e2e-radarr-config:
+  e2e-sonarr-config:
+  e2e-cargo-home:
+  e2e-target:

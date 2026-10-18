@@ -92,6 +92,9 @@ pub struct MediaFile {
     pub media_info: Option<MediaInfo>,
     #[serde(default)]
     pub scene_name: Option<String>,
+    /// Absolute path in the *arr's filesystem; parsed as a string, never opened.
+    #[serde(default)]
+    pub path: Option<String>,
     // Sonarr only.
     #[serde(default)]
     pub series_id: Option<i64>,
@@ -104,10 +107,17 @@ impl MediaFile {
         self.id > 0
             && ok_str(&self.relative_path)
             && ok_opt(&self.scene_name)
+            && ok_opt(&self.path)
             && self.languages.len() <= MAX_LANGS
             && self.languages.iter().all(|l| ok_str(&l.name))
             && ok_str(&self.quality.quality.name)
             && self.media_info.as_ref().is_none_or(|m| ok_opt(&m.audio_languages) && ok_opt(&m.subtitles))
+    }
+
+    /// The directory holding the file (absolute, no trailing slash).
+    pub fn directory(&self) -> Option<&str> {
+        let path = self.path.as_deref()?;
+        path.rsplit_once('/').map(|(dir, _)| dir).filter(|d| d.starts_with('/'))
     }
 
     /// File name without directory and extension: the stem subtitles share.
@@ -296,6 +306,50 @@ impl ExtraFile {
         }
         lang::parse_subtitle_filename(&self.relative_path, video_stem, &self.language_tags)
     }
+}
+
+/// One entry of `/api/v3/filesystem`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct FsEntry {
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A folder listing. Sonarr has no extra-file API, so external subtitles are
+/// found by listing the episode's folder (names are parsed, files never opened).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct FsListing {
+    #[serde(default)]
+    pub files: Vec<FsEntry>,
+}
+
+impl FsListing {
+    /// Subtitle file names, at most 10 000, each at most 4 KiB.
+    pub fn subtitle_names(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|f| f.kind == "file" && f.name.len() <= MAX_STR)
+            .filter(|f| {
+                f.name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| lang::SUBTITLE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+            })
+            .take(10_000)
+            .map(|f| f.name.clone())
+            .collect()
+    }
+}
+
+/// External subtitles among `names` that belong to the video file `stem`.
+pub fn subtitles_for(names: &[String], stem: &str) -> Vec<ExternalSub> {
+    names
+        .iter()
+        .filter(|n| n.len() > stem.len() && n.starts_with(stem) && n.as_bytes()[stem.len()] == b'.')
+        .filter_map(|n| lang::parse_subtitle_filename(n, Some(stem), &[]))
+        .take(64)
+        .collect()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -512,6 +566,27 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(cf.language_ids(), [4]);
+    }
+
+    #[test]
+    fn folder_listings_yield_each_files_subtitles() {
+        let listing: FsListing = serde_json::from_value(serde_json::json!({ "files": [
+            { "type": "file", "name": "Show - S01E01.de.srt" },
+            { "type": "file", "name": "Show - S01E01.en.forced.ass" },
+            { "type": "file", "name": "Show - S01E010.fr.srt" },
+            { "type": "file", "name": "Show - S01E01.mkv" },
+            { "type": "folder", "name": "Show - S01E01.es.srt" }
+        ] }))
+        .unwrap();
+        let names = listing.subtitle_names();
+        assert_eq!(names.len(), 3);
+        let subs = subtitles_for(&names, "Show - S01E01");
+        let langs: Vec<_> = subs.iter().map(|s| (s.lang.map(|l| l.to_string()), s.forced)).collect();
+        assert_eq!(langs, [(Some("deu".into()), false), (Some("eng".into()), true)], "E010 is another episode");
+        let f: MediaFile =
+            serde_json::from_value(serde_json::json!({ "id": 1, "path": "/tv/Show/Season 01/Show - S01E01.mkv" }))
+                .unwrap();
+        assert_eq!(f.directory(), Some("/tv/Show/Season 01"));
     }
 
     #[test]

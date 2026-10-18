@@ -16,9 +16,11 @@ pub async fn instance(deps: &Deps, instance_id: i64) -> anyhow::Result<usize> {
     let resolver = Resolver::load(&deps.db, instance_id).await?;
     let meta = Meta::from_cache(db::get_cache(&deps.db, instance_id).await?.as_ref());
     let rows = db::eval_rows(&deps.db, instance_id).await?;
+    let kind = inst.kind.clone();
     // CPU-bound; 200 000 items must stay well under a second (SPEC §7.7).
     let findings =
-        tokio::task::spawn_blocking(move || compute(&rows, &resolver, &Preflight::new(&meta), policy)).await?;
+        tokio::task::spawn_blocking(move || compute(&rows, &resolver, &Preflight::new(&meta).for_kind(&kind), policy))
+            .await?;
     let n = findings.len();
     db::write_findings(&deps.db, instance_id, &findings, crate::now()).await?;
     Ok(n)

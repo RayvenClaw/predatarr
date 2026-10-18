@@ -199,9 +199,24 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     }
 
     let base = state.cfg.base_path.as_str();
-    let app = if base == "/" { app } else { Router::new().nest(base, app) };
+    let app = if base == "/" {
+        app
+    } else {
+        // `<base href>` is `{base}/`, so the page must answer there too, not only at `{base}`.
+        let root = tower::ServiceBuilder::new()
+            .map_request(|mut req: Request| {
+                let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+                if let Ok(uri) = format!("/{query}").parse() {
+                    *req.uri_mut() = uri;
+                }
+                req
+            })
+            .service(app.clone());
+        Router::new().nest(base, app).route_service(&format!("{base}/"), root)
+    };
 
-    app.layer(SetResponseHeaderLayer::overriding(
+    // `if_not_present`: the GUI page sets its own, nonce-carrying policy.
+    app.layer(SetResponseHeaderLayer::if_not_present(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(CSP),
     ))

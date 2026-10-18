@@ -491,7 +491,7 @@ pub async fn instance_preflight(
     langs.dedup();
     let wants_external = resolver.targets().any(|t| t.wants_external_subs());
     let counts: HashMap<i64, i64> = item_db::profile_counts(&st.db, row.id).await?.into_iter().collect();
-    Ok(Json(Preflight::new(&meta(&st, row.id).await?).report(&langs, &counts, wants_external)))
+    Ok(Json(Preflight::new(&meta(&st, row.id).await?).for_kind(&row.kind).report(&langs, &counts, wants_external)))
 }
 
 #[utoipa::path(
@@ -546,6 +546,11 @@ pub async fn put_assignments(
     db::set_assignments(&st.db, row.id, &rows).await?;
     audit(&st, &principal, "assignments_updated", row.id, json!({ "overrides": req.overrides.len() })).await?;
     st.hunt.evaluate(row.id).await.map_err(ApiError::internal)?;
+    // External subtitles are only fetched for items whose target can use them;
+    // a newly assigned target may need them now, not at the next full sync.
+    if Resolver::load(&st.db, row.id).await?.targets().any(|t| t.wants_external_subs()) {
+        st.hunt.request_sync(row.id);
+    }
     Ok(Json(req))
 }
 

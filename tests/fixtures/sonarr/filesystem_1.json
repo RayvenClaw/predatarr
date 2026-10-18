@@ -1,0 +1,10 @@
+{
+  "parent": "/media/tv/The Show/",
+  "directories": [],
+  "files": [
+    { "type": "file", "name": "The Show - S01E01 - Pilot.de.srt", "path": "/media/tv/The Show/Season 01/The Show - S01E01 - Pilot.de.srt", "extension": ".srt", "size": 38 },
+    { "type": "file", "name": "The Show - S01E01 - Pilot.mkv", "path": "/media/tv/The Show/Season 01/The Show - S01E01 - Pilot.mkv", "extension": ".mkv", "size": 500 },
+    { "type": "file", "name": "The Show - S01E04 - French dub.mkv", "path": "/media/tv/The Show/Season 01/The Show - S01E04 - French dub.mkv", "extension": ".mkv", "size": 500 },
+    { "type": "file", "name": "The Show - S01E04 - French dub.nfo", "path": "/media/tv/The Show/Season 01/The Show - S01E04 - French dub.nfo", "extension": ".nfo", "size": 10 }
+  ]
+}

@@ -92,10 +92,14 @@ async fn audit(st: &AppState, p: &Principal, action: &str, id: i64, detail: serd
     Ok(())
 }
 
-/// Re-evaluate every instance that uses the target.
-async fn reevaluate(st: &AppState, target_id: i64) -> Result<(), ApiError> {
+/// Re-evaluate every instance that uses the target; if it can use external
+/// subtitles, also resync so they are fetched for its items.
+async fn reevaluate(st: &AppState, target_id: i64, wants_external: bool) -> Result<(), ApiError> {
     for instance in db::target_users(&st.db, target_id).await? {
         st.hunt.evaluate(instance).await.map_err(ApiError::internal)?;
+        if wants_external {
+            st.hunt.request_sync(instance);
+        }
     }
     Ok(())
 }
@@ -160,7 +164,7 @@ pub async fn update_target(
         Update::NameTaken => return Err(conflict_name()),
     }
     audit(&st, &principal, "target_updated", id, json!({ "name": def.name })).await?;
-    reevaluate(&st, id).await?;
+    reevaluate(&st, id, def.wants_external_subs()).await?;
     let row = db::get_target(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let used = db::target_users(&st.db, id).await?;
     Ok(Json(to_out(row, used)?))

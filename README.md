@@ -4,7 +4,9 @@ Language-aware hunting for Radarr and Sonarr: finds movies and episodes that are
 the audio language, subtitle language or quality you want, and asks the *arr to search for a fix.
 See [docs/SPEC.md](docs/SPEC.md).
 
-Status: M0 (foundation). Not usable yet.
+Status: M1 (identify). predatarr syncs Radarr 5+ and Sonarr 4+ read-only, evaluates every movie and
+episode against your targets, and explains each finding in the web GUI. Hunting (sending searches)
+arrives with M2.
 
 ## Development
 
@@ -19,6 +21,10 @@ Everything runs in containers; the host needs only Docker.
 | Web build | `docker compose run --rm web sh -c 'npm ci && npm run build'` |
 | Regenerate API types | `docker compose run --rm web npm run gen:api` (after `web/src/api/openapi.json` changes; a test fails on drift) |
 | Image smoke test | `docker compose -f compose.test.yaml run --rm smoke && docker compose -f compose.test.yaml down -v` |
+| E2E, real Radarr + Sonarr | `docker compose -f compose.test.yaml run --rm e2e` |
+| E2E, browser (after the line above) | `docker compose -f compose.test.yaml run --rm ui` |
+| Clean up the test stack | `docker compose -f compose.test.yaml down -v` |
+| Full Rust gate (fmt, clippy, deny, tests) | `docker compose run --rm dev sh docker/check-rust.sh` |
 
 The dev containers run as uid 1000. If your checkout belongs to another uid, set
 `PREDATARR_DEV_UID` / `PREDATARR_DEV_GID` in the shell that runs `docker compose`.

@@ -59,7 +59,7 @@ to log. Redirects are not followed.
 | Version check | `GET /api/v3/system/status` | same |
 | Library | `GET /api/v3/movie` (one call; embeds `movieFile` incl. `mediaInfo`) | `GET /api/v3/series`, then per series `GET /api/v3/episode?seriesId=` and `GET /api/v3/episodefile?seriesId=` |
 | Single item refresh | `GET /api/v3/movie/{id}` | `GET /api/v3/episodefile?seriesId=` |
-| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/extrafile?seriesId=` |
+| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/filesystem?path=<episode folder>/&includeFiles=true` (Sonarr 4 has no extra-file API; see §3.1) |
 | Incremental changes | `GET /api/v3/history/since?date=` | same |
 | Languages (id ↔ name) | `GET /api/v3/language` | same |
 | Quality profiles, custom formats | `GET /api/v3/qualityprofile`, `GET /api/v3/customformat` | same |
@@ -78,6 +78,7 @@ to log. Redirects are not followed.
 | Audio (fallback) | file `languages[]` (`{id,name}`) | Parsed from the release name (`German.DL` → German, English) | Used only when every audio tag is undetermined. The finding is marked `inferred`. |
 | Subtitles, embedded | `mediaInfo.subtitles` | `/`-joined, same as audio | No forced/SDH/default flag is exposed. Embedded tracks count as full, non-SDH. |
 | Subtitles, external | extrafile `type=subtitle`: `relativePath`, `languageTags[]` | The resource has **no language field**. Language is parsed from the filename (§3.2). `languageTags` carries `forced`, `sdh`, … | Visible only if `importExtraFiles` is on and the extension is listed. Preflight warns otherwise. |
+| Subtitles, external (Sonarr) | folder listing of each episode file's directory: file `name` | Names starting with the video file's stem plus `.` belong to it; language and flags are parsed from the name (§3.2). Names are parsed as strings; files are never opened. | Sees what is on disk, whether or not Sonarr imported it, so `extras_not_imported` applies to Radarr only. |
 | Original language | movie / series `originalLanguage` (`{id,name}`) | *arr language name | Resolves `$original` in targets. |
 | Quality | file `quality.quality` (`name`, `resolution`, `source`), `customFormatScore`, `qualityCutoffNotMet` | — | `qualityCutoffNotMet` is the *arr's own verdict. |
 

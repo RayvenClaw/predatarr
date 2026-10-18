@@ -96,6 +96,15 @@ impl Preflight {
         }
     }
 
+    /// Sonarr subtitles come from folder listings, so its extra-file import
+    /// setting doesn't matter; only Radarr reads imported extra files.
+    pub fn for_kind(mut self, kind: &str) -> Self {
+        if kind == "sonarr" {
+            self.extras_ok = true;
+        }
+        self
+    }
+
     /// Custom formats in `p` with score > 0 that match `lang`.
     fn language_formats(&self, p: &QualityProfile, lang: Lang) -> Vec<String> {
         let Some(ids) = self.lang_ids.get(&lang) else { return vec![] };

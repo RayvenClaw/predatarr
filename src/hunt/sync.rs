@@ -14,12 +14,12 @@ use utoipa::ToSchema;
 
 use super::{Deps, Resolved, Resolver};
 use crate::arr::models::{
-    CustomFormat, Episode, ExtraFile, LanguageRef, MediaFile, MediaManagement, Movie, QualityProfile, Series,
-    SystemStatus, Tag, poster_path,
+    CustomFormat, Episode, ExtraFile, FsListing, LanguageRef, MediaFile, MediaManagement, Movie, QualityProfile,
+    Series, SystemStatus, Tag, poster_path, subtitles_for,
 };
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
-use crate::lang::Lang;
+use crate::lang::{ExternalSub, Lang};
 use crate::rules::{self, FileEvidence, Policy, Tri};
 use crate::settings::InstanceSettings;
 
@@ -308,7 +308,8 @@ async fn radarr(
                 let extras: Vec<ExtraFile> = parse_each(values, ExtraFile::valid, &mut report.skipped);
                 let subs = extras
                     .iter()
-                    .filter(|e| e.movie_file_id.is_none_or(|id| id == file_id))
+                    // Subtitles found by a disk scan aren't linked to a file yet (movieFileId 0).
+                    .filter(|e| e.movie_file_id.is_none_or(|id| id == 0 || id == file_id))
                     .filter_map(|e| e.subtitle(stem.as_deref()))
                     .take(64)
                     .collect();
@@ -329,7 +330,31 @@ async fn radarr(
     Ok(out.into_iter().map(|(rec, file)| finish(rec, file)).collect())
 }
 
-type SeriesData = (Series, Vec<Episode>, Vec<MediaFile>, Option<Vec<ExtraFile>>);
+/// A series with its episodes, files, and (if wanted) external subtitles per file id.
+type SeriesData = (Series, Vec<Episode>, Vec<MediaFile>, Option<HashMap<i64, Vec<ExternalSub>>>);
+
+/// Folders listed per series at most (one per season, usually).
+const MAX_DIRS_PER_SERIES: usize = 128;
+
+/// External subtitles of each file, from listings of the files' folders.
+async fn series_subtitles(client: &ArrClient, files: &[MediaFile]) -> Result<HashMap<i64, Vec<ExternalSub>>, ArrError> {
+    let mut dirs: Vec<&str> = files.iter().filter_map(MediaFile::directory).collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    let mut names: HashMap<&str, Vec<String>> = HashMap::new();
+    for dir in dirs.into_iter().take(MAX_DIRS_PER_SERIES) {
+        let q = [("path", format!("{dir}/")), ("includeFiles", "true".to_owned())];
+        let listing: FsListing = client.get("/api/v3/filesystem", &q).await?;
+        names.insert(dir, listing.subtitle_names());
+    }
+    Ok(files
+        .iter()
+        .filter_map(|f| {
+            let in_dir = names.get(f.directory()?)?;
+            Some((f.id, subtitles_for(in_dir, f.video_stem()?)))
+        })
+        .collect())
+}
 
 async fn fetch_series(client: &ArrClient, series: Series, want_extras: bool) -> (i64, Result<SeriesData, ArrError>) {
     let id = series.id;
@@ -339,8 +364,8 @@ async fn fetch_series(client: &ArrClient, series: Series, want_extras: bool) -> 
         let episodes = parse_each(client.get_list("/api/v3/episode", &q).await?, Episode::valid, &mut skipped);
         let files = parse_each(client.get_list("/api/v3/episodefile", &q).await?, MediaFile::valid, &mut skipped);
         let extras = if want_extras {
-            match client.get::<Vec<Value>>("/api/v3/extrafile", &q).await {
-                Ok(v) => Some(parse_each(v, ExtraFile::valid, &mut skipped)),
+            match series_subtitles(client, &files).await {
+                Ok(subs) => Some(subs),
                 Err(e @ ArrError::Auth(_)) => return Err(e),
                 Err(e) => {
                     tracing::warn!(series = id, error = %e, "fetching external subtitles failed");
@@ -399,15 +424,7 @@ async fn sonarr(
             let file = media.map(|mf| {
                 let mut ev = mf.evidence();
                 if let Some(extras) = &extras {
-                    let stem = mf.video_stem();
-                    ev.external_subs = Some(
-                        extras
-                            .iter()
-                            .filter(|e| e.episode_file_id == Some(mf.id))
-                            .filter_map(|e| e.subtitle(stem))
-                            .take(64)
-                            .collect(),
-                    );
+                    ev.external_subs = Some(extras.get(&mf.id).cloned().unwrap_or_default());
                     ev.external_fetched_at = Some(now);
                 }
                 ev

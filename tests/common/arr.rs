@@ -64,7 +64,8 @@ pub async fn sonarr(series2_fails: bool) -> MockServer {
     get(&server, "/api/v3/series", fixture("sonarr", "series")).await;
     get_q(&server, "/api/v3/episode", "seriesId", "1", fixture("sonarr", "episode_1")).await;
     get_q(&server, "/api/v3/episodefile", "seriesId", "1", fixture("sonarr", "episodefile_1")).await;
-    get_q(&server, "/api/v3/extrafile", "seriesId", "1", fixture("sonarr", "extrafile_1")).await;
+    get_q(&server, "/api/v3/filesystem", "path", "/media/tv/The Show/Season 01/", fixture("sonarr", "filesystem_1"))
+        .await;
     if series2_fails {
         Mock::given(query_param("seriesId", "2"))
             .respond_with(ResponseTemplate::new(500))
@@ -74,7 +75,14 @@ pub async fn sonarr(series2_fails: bool) -> MockServer {
     } else {
         get_q(&server, "/api/v3/episode", "seriesId", "2", fixture("sonarr", "episode_2")).await;
         get_q(&server, "/api/v3/episodefile", "seriesId", "2", fixture("sonarr", "episodefile_2")).await;
-        get_q(&server, "/api/v3/extrafile", "seriesId", "2", serde_json::json!([])).await;
+        get_q(
+            &server,
+            "/api/v3/filesystem",
+            "path",
+            "/media/tv/Other Show/Season 01/",
+            serde_json::json!({ "files": [] }),
+        )
+        .await;
     }
     server
 }

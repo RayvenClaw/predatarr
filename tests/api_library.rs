@@ -89,7 +89,10 @@ impl Ctx {
             )
             .await;
         assert_eq!(a.status, StatusCode::OK, "{}", a.raw);
-        self.sync(id).await;
+        // Sync directly and wait for it: the worker the API started may already
+        // have finished a sync from before the assignments existed.
+        let inst = predatarr::db::library::get_instance(&self.app.state.db, id).await.unwrap().unwrap();
+        self.app.state.hunt.sync_now(&inst).await.unwrap();
         id
     }
 
@@ -516,4 +519,43 @@ async fn the_arr_api_key_never_leaks() {
     let logs = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
     assert!(logs.contains("sync finished"), "log capture works");
     assert!(!logs.contains(ARR_KEY), "API key in the logs");
+}
+
+#[tokio::test]
+async fn assigning_a_subtitle_target_after_the_first_sync_fetches_external_subtitles() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let r = c
+        .post(
+            "/api/v1/instances",
+            json!({ "kind": "radarr", "name": "R", "base_url": server.uri(), "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    let id = r.body["id"].as_i64().unwrap();
+    // The worker's first sync runs before any target is assigned.
+    for _ in 0..200 {
+        if c.get(&format!("/api/v1/instances/{id}")).await.body["last_sync"]["ok"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let a = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{id}/assignments"),
+            json!({ "default_target_id": target, "overrides": [] }),
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::OK);
+    // No manual sync: the assignment change itself must lead to the external .de.srt being seen.
+    let mut status = Value::Null;
+    for _ in 0..400 {
+        status = c.get("/api/v1/items?q=External%20Full").await.body["items"][0]["status"].clone();
+        if status == "ok" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(status, "ok");
 }

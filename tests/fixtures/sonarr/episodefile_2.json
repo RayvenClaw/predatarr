@@ -1,4 +1,4 @@
-[ { "id": 601, "seriesId": 2, "seasonNumber": 1, "relativePath": "Season 01/Other Show - S01E01.mkv", "size": 500,
+[ { "id": 601, "seriesId": 2, "seasonNumber": 1, "relativePath": "Season 01/Other Show - S01E01.mkv", "path": "/media/tv/Other Show/Season 01/Other Show - S01E01.mkv", "size": 500,
     "languages": [ { "id": 4, "name": "German" } ],
     "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
     "customFormatScore": 500, "qualityCutoffNotMet": false, "mediaInfo": { "audioLanguages": "deu", "subtitles": "" } } ]
