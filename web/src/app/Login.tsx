@@ -30,8 +30,8 @@ export function Setup() {
       </p>
       <code className={ui.codeBlock}>docker compose exec predatarr /predatarr user add admin</code>
       <p className={ui.muted}>
-        Or set <code>PREDATARR_ADMIN_PASSWORD_FILE</code> to a file holding the password and restart
-        predatarr.
+        Or set <code>PREDATARR_ADMIN_PASSWORD</code> (or <code>PREDATARR_ADMIN_PASSWORD_FILE</code>)
+        and restart predatarr.
       </p>
       <Button onClick={() => window.location.reload()}>Reload</Button>
     </Frame>

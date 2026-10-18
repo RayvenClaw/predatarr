@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use predatarr::arr::HttpClient;
-use predatarr::config::{self, Config, LogFormat};
+use predatarr::config::{self, Config, LogFormat, SecretSource, TlsMode};
 use predatarr::db::{self, auth as db_auth};
 use predatarr::http::{self, AppState};
 use predatarr::secrets::{self, SecretKey};
@@ -40,8 +40,17 @@ enum Command {
         #[command(subcommand)]
         command: UserCommand,
     },
-    /// Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY_FILE.
+    /// Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
     GenKey,
+    /// Write a self-signed cert.pem and key.pem (key mode 0600) for PREDATARR_TLS_CERT_FILE/_KEY_FILE.
+    GenCert {
+        /// Directory to write into; it must exist and must not already hold cert.pem or key.pem.
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// DNS names or IP addresses the certificate is valid for (1–16).
+        #[arg(required = true)]
+        hosts: Vec<String>,
+    },
     /// Print the HTTP API's OpenAPI document (the web GUI's types come from it).
     Openapi,
 }
@@ -61,6 +70,7 @@ fn main() -> ExitCode {
             println!("{}", secrets::generate_key_hex());
             Ok(())
         }
+        Command::GenCert { out, hosts } => gen_cert(&out, &hosts),
         Command::Openapi => {
             match predatarr::http::openapi().to_pretty_json() {
                 Ok(json) => println!("{json}"),
@@ -105,11 +115,34 @@ fn init_tracing(cfg: &Config) {
     tracing_subscriber::registry().with(filter).with(output).with(predatarr::logs::BufferLayer).init();
 }
 
+fn gen_cert(out: &Path, hosts: &[String]) -> anyhow::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let (cert, key) = predatarr::tls::generate(hosts).map_err(anyhow::Error::msg)?;
+    let write = |name: &str, mode: u32, contents: &str| -> anyhow::Result<()> {
+        let path = out.join(name);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&path)
+            .with_context(|| format!("creating {}", path.display()))?;
+        file.write_all(contents.as_bytes())?;
+        Ok(())
+    };
+    write("key.pem", 0o600, &key)?;
+    write("cert.pem", 0o644, &cert)?;
+    eprintln!("Wrote {0}/cert.pem and {0}/key.pem.", out.display());
+    Ok(())
+}
+
 async fn serve() -> anyhow::Result<()> {
     let cfg = Config::from_env()?;
     init_tracing(&cfg);
     cfg.check_data_dir()?;
-    let key = SecretKey::load(&cfg.secret_key_file).context("PREDATARR_SECRET_KEY_FILE")?;
+    let key = match &cfg.secret_key {
+        SecretSource::File(path) => SecretKey::load(path).context("PREDATARR_SECRET_KEY_FILE")?,
+        SecretSource::Inline(value) => SecretKey::from_hex(value.expose()).context("PREDATARR_SECRET_KEY")?,
+    };
     let pool = db::open(&cfg.data_dir).await.context("opening the database")?;
     bootstrap_admin(&cfg, &pool).await?;
 
@@ -120,6 +153,17 @@ async fn serve() -> anyhow::Result<()> {
     let http_client = HttpClient::new(extra_ca.as_deref()).map_err(anyhow::Error::msg)?;
 
     let bind = cfg.bind;
+    let tls = match &cfg.tls {
+        TlsMode::Off => None,
+        TlsMode::Files(files) => Some((files.cert.clone(), files.key.clone())),
+        TlsMode::Auto { hosts } => {
+            let dir = cfg.data_dir.join("tls");
+            let paths = predatarr::tls::ensure_generated(&dir, hosts)
+                .with_context(|| format!("generating a self-signed certificate in {}", dir.display()))?;
+            tracing::info!(dir = %dir.display(), "serving https with a self-signed certificate; set PREDATARR_TLS_CERT_FILE/_KEY_FILE for your own, or PREDATARR_TLS=off behind a TLS proxy");
+            Some(paths)
+        }
+    };
     let state = tokio::task::spawn_blocking(move || AppState::new(pool, cfg, key, http_client)).await?;
     tokio::spawn(purge_sessions(state.db.clone()));
     state.hunt.start_all().await.context("starting instance workers")?;
@@ -127,11 +171,29 @@ async fn serve() -> anyhow::Result<()> {
     let web_dir = Path::new(WEB_DIR);
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
-    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
-    tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), "listening");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let service = app.into_make_service_with_connect_info::<SocketAddr>();
+    if let Some((cert, key)) = tls {
+        predatarr::tls::install_provider();
+        let config = predatarr::tls::load(&cert, &key)
+            .await
+            .context("PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE: cannot load a PEM certificate chain and key")?;
+        let handle = axum_server::Handle::new();
+        let stop = handle.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            stop.graceful_shutdown(Some(Duration::from_secs(10)));
+        });
+        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, "listening");
+        axum_server::bind_rustls(bind, config)
+            .handle(handle)
+            .serve(service)
+            .await
+            .with_context(|| format!("serving {bind}"))?;
+    } else {
+        let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
+        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
+        axum::serve(listener, service).with_graceful_shutdown(shutdown_signal()).await?;
+    }
     Ok(())
 }
 
@@ -156,18 +218,23 @@ async fn purge_sessions(pool: sqlx::SqlitePool) {
     }
 }
 
-/// Create the first user from PREDATARR_ADMIN_PASSWORD_FILE, only while none exists.
+/// Create the first user from PREDATARR_ADMIN_PASSWORD(_FILE), only while none exists.
 async fn bootstrap_admin(cfg: &Config, pool: &sqlx::SqlitePool) -> anyhow::Result<()> {
     if db_auth::count_users(pool).await? > 0 {
         return Ok(());
     }
-    let Some(path) = &cfg.admin_password_file else {
-        tracing::warn!("no user exists; create one with `predatarr user add <name>` or PREDATARR_ADMIN_PASSWORD_FILE");
+    let Some(source) = &cfg.admin_password else {
+        tracing::warn!(
+            "no user exists; create one with `predatarr user add <name>` or PREDATARR_ADMIN_PASSWORD(_FILE)"
+        );
         return Ok(());
     };
-    let password = read_password_file(path).context("PREDATARR_ADMIN_PASSWORD_FILE")?;
+    let password = match source {
+        SecretSource::File(path) => read_password_file(path).context("PREDATARR_ADMIN_PASSWORD_FILE")?,
+        SecretSource::Inline(value) => Zeroizing::new(value.expose().to_owned()),
+    };
     create_user(pool, &cfg.admin_user, password, "bootstrap").await?;
-    tracing::info!(username = %cfg.admin_user, "created the admin user from PREDATARR_ADMIN_PASSWORD_FILE");
+    tracing::info!(username = %cfg.admin_user, "created the admin user from the configured admin password");
     Ok(())
 }
 
@@ -246,7 +313,7 @@ fn read_new_password() -> anyhow::Result<Zeroizing<String>> {
     Ok(Zeroizing::new(line.trim_end_matches(['\n', '\r']).to_owned()))
 }
 
-/// GET /api/v1/health on the configured bind address over plain HTTP/1.1.
+/// GET /api/v1/health on the configured bind address (https when TLS is configured).
 fn healthcheck() -> anyhow::Result<()> {
     let bind: SocketAddr = std::env::var("PREDATARR_BIND")
         .ok()
@@ -266,15 +333,30 @@ fn healthcheck() -> anyhow::Result<()> {
     };
     let addr = SocketAddr::new(ip, bind.port());
     let path = format!("{base}/api/v1/health");
+    // The listener speaks https unless PREDATARR_TLS=off (certificate files or a generated pair).
+    let tls = std::env::var("PREDATARR_TLS").map_or(true, |v| v != "off");
+    if tls {
+        predatarr::tls::install_provider();
+    }
 
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let status_line = rt.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
-            let mut stream = tokio::net::TcpStream::connect(addr).await?;
+            let stream = tokio::net::TcpStream::connect(addr).await?;
             let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-            stream.write_all(request.as_bytes()).await?;
             let mut buf = Vec::with_capacity(512);
-            stream.take(4096).read_to_end(&mut buf).await?;
+            if tls {
+                let connector = tokio_rustls::TlsConnector::from(predatarr::tls::loopback_probe_config());
+                let name = rustls::pki_types::ServerName::try_from("localhost").expect("a valid DNS name");
+                let mut stream = connector.connect(name, stream).await?;
+                stream.write_all(request.as_bytes()).await?;
+                // Servers may close without close_notify; the status line is all we need.
+                let _ = stream.take(4096).read_to_end(&mut buf).await;
+            } else {
+                let mut stream = stream;
+                stream.write_all(request.as_bytes()).await?;
+                stream.take(4096).read_to_end(&mut buf).await?;
+            }
             Ok::<_, std::io::Error>(buf)
         })
         .await

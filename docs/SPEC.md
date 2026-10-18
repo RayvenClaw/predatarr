@@ -356,14 +356,15 @@ Dockerfile  compose.yaml  compose.test.yaml
 |---|---|---|
 | `PREDATARR_BIND` | `127.0.0.1:9797` (image sets `0.0.0.0:9797`) | socket address |
 | `PREDATARR_DATA_DIR` | `/data` | must exist and be writable |
-| `PREDATARR_SECRET_KEY_FILE` | **required** | 64 hex chars (32 bytes). Refuse to start otherwise. Warn if world-readable. |
-| `PREDATARR_ADMIN_USER` / `PREDATARR_ADMIN_PASSWORD_FILE` | `admin` / unset | Read only while no user exists. Password 12–256 chars. |
+| `PREDATARR_SECRET_KEY` / `PREDATARR_SECRET_KEY_FILE` | one **required** | 64 hex chars (32 bytes), inline or in a file; not both. Refuse to start otherwise. Warn if a file is world-readable. |
+| `PREDATARR_ADMIN_USER` / `PREDATARR_ADMIN_PASSWORD` or `_FILE` | `admin` / unset | Password inline or in a file, not both; read only while no user exists. Password 12–256 chars. |
 | `PREDATARR_AUTH_MODE` | `local` | `local` or `proxy` |
 | `PREDATARR_TRUSTED_PROXIES` | empty | CIDR list; required for `proxy` |
 | `PREDATARR_PROXY_USER_HEADER` | `Remote-User` | HTTP token |
-| `PREDATARR_PUBLIC_ORIGIN` | unset (falls back to `Host`) | `https://host[:port]` |
+| `PREDATARR_PUBLIC_ORIGIN` | unset (falls back to `Host`) | `https://host[:port]`; its host is added to a generated certificate |
 | `PREDATARR_BASE_PATH` | `/` | `^/[a-z0-9_/-]{0,64}$`; injected as `<base href>` into `index.html` |
-| `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither |
+| `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a self-signed pair is generated into `<data dir>/tls/` and reused |
+| `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificate |
 | `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
 | `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | tracing filter / `json`, `pretty` |
 

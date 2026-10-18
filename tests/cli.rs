@@ -1,4 +1,4 @@
-//! The binary's subcommands: gen-key, user add/passwd, serve + healthcheck.
+//! The binary's subcommands: gen-key, gen-cert, user add/passwd, serve + healthcheck.
 
 use std::io::Write;
 use std::path::Path;
@@ -61,7 +61,7 @@ fn serve_refuses_to_start_without_a_valid_key_file() {
     let data = tempfile::tempdir().unwrap();
     let missing = run(&["serve"], &[("PREDATARR_DATA_DIR", data.path())], "");
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("PREDATARR_SECRET_KEY_FILE"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("PREDATARR_SECRET_KEY"));
 
     let key = data.path().join("key");
     std::fs::write(&key, "not-a-key-hunter2").unwrap();
@@ -88,6 +88,7 @@ async fn serve_bootstraps_the_admin_and_passes_healthcheck() {
         ("PREDATARR_SECRET_KEY_FILE", key.as_path()),
         ("PREDATARR_ADMIN_PASSWORD_FILE", password.as_path()),
         ("PREDATARR_BIND", bind),
+        ("PREDATARR_TLS", Path::new("off")),
     ];
 
     // Nothing listens yet.
@@ -119,4 +120,143 @@ async fn serve_bootstraps_the_admin_and_passes_healthcheck() {
     // JSON logs by default.
     assert!(logs.lines().next().is_some_and(|l| l.starts_with('{')), "{logs}");
     assert_eq!(usernames(data.path()).await, ["admin"]);
+}
+
+#[test]
+fn gen_cert_writes_a_private_key_and_never_overwrites() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(&["gen-cert", "--out", dir.path().to_str().unwrap(), "192.168.1.2", "predatarr.lan"], &[], "");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::metadata(dir.path().join("key.pem")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(std::fs::read_to_string(dir.path().join("cert.pem")).unwrap().contains("BEGIN CERTIFICATE"));
+    let again = run(&["gen-cert", "--out", dir.path().to_str().unwrap(), "x.lan"], &[], "");
+    assert!(!again.status.success());
+    assert!(!run(&["gen-cert", "--out", dir.path().to_str().unwrap()], &[], "").status.success());
+}
+
+#[test]
+fn serve_over_tls_passes_the_healthcheck_and_speaks_only_tls() {
+    use std::io::Read;
+    let data = tempfile::tempdir().unwrap();
+    let secrets = tempfile::tempdir().unwrap();
+    let key = secrets.path().join("key");
+    std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
+    assert!(run(&["gen-cert", "--out", secrets.path().to_str().unwrap(), "127.0.0.1"], &[], "").status.success());
+    let (cert_pem, key_pem) = (secrets.path().join("cert.pem"), secrets.path().join("key.pem"));
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let bind = format!("127.0.0.1:{port}");
+    let bind = Path::new(&bind);
+    let env = [
+        ("PREDATARR_DATA_DIR", data.path()),
+        ("PREDATARR_SECRET_KEY_FILE", key.as_path()),
+        ("PREDATARR_BIND", bind),
+        ("PREDATARR_TLS_CERT_FILE", cert_pem.as_path()),
+        ("PREDATARR_TLS_KEY_FILE", key_pem.as_path()),
+    ];
+    let mut server = Command::new(BIN)
+        .arg("serve")
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v.as_os_str())))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let healthy = loop {
+        if run(&["healthcheck"], &env, "").status.success() {
+            break true;
+        }
+        if Instant::now() > deadline || server.try_wait().unwrap().is_some() {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // A plain-HTTP request must not get an HTTP answer from the TLS listener.
+    let mut plain = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    plain.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    plain.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut reply = Vec::new();
+    let _ = plain.read_to_end(&mut reply);
+    server.kill().unwrap();
+    let out = server.wait_with_output().unwrap();
+    let logs = String::from_utf8_lossy(&out.stderr);
+    assert!(healthy, "server never became healthy over TLS: {logs}");
+    assert!(!reply.starts_with(b"HTTP/"), "plain HTTP was answered on the TLS port");
+}
+
+#[test]
+fn serve_refuses_an_unreadable_tls_pair() {
+    let data = tempfile::tempdir().unwrap();
+    let secrets = tempfile::tempdir().unwrap();
+    let key = secrets.path().join("key");
+    std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
+    let junk = secrets.path().join("junk.pem");
+    std::fs::write(&junk, "not pem").unwrap();
+    let env = [
+        ("PREDATARR_DATA_DIR", data.path()),
+        ("PREDATARR_SECRET_KEY_FILE", key.as_path()),
+        ("PREDATARR_BIND", Path::new("127.0.0.1:0")),
+        ("PREDATARR_TLS_CERT_FILE", junk.as_path()),
+        ("PREDATARR_TLS_KEY_FILE", junk.as_path()),
+    ];
+    let out = run(&["serve"], &env, "");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("PREDATARR_TLS_CERT_FILE"));
+}
+
+#[tokio::test]
+async fn serve_takes_secrets_from_env_and_generates_its_own_certificate() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let bind = format!("127.0.0.1:{port}");
+    let key = predatarr::secrets::generate_key_hex();
+    let env = [
+        ("PREDATARR_DATA_DIR", data.path()),
+        ("PREDATARR_SECRET_KEY", Path::new(&key)),
+        ("PREDATARR_ADMIN_PASSWORD", Path::new("env bootstrap password")),
+        ("PREDATARR_BIND", Path::new(&bind)),
+    ];
+    let mut server = Command::new(BIN)
+        .arg("serve")
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v.as_os_str())))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let healthy = loop {
+        if run(&["healthcheck"], &env, "").status.success() {
+            break true;
+        }
+        if Instant::now() > deadline || server.try_wait().unwrap().is_some() {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    server.kill().unwrap();
+    let out = server.wait_with_output().unwrap();
+    let logs = String::from_utf8_lossy(&out.stderr);
+    assert!(healthy, "server never became healthy over its generated certificate: {logs}");
+    assert!(!logs.contains("env bootstrap password") && !logs.contains(&key), "a secret leaked into the logs");
+    assert_eq!(usernames(data.path()).await, ["admin"]);
+    let tls = data.path().join("tls");
+    assert!(tls.join("cert.pem").is_file());
+    assert_eq!(std::fs::metadata(tls.join("key.pem")).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn serve_rejects_a_malformed_key_from_env_without_echoing_it() {
+    let data = tempfile::tempdir().unwrap();
+    let out = run(
+        &["serve"],
+        &[("PREDATARR_DATA_DIR", data.path()), ("PREDATARR_SECRET_KEY", Path::new("not-a-key-hunter2"))],
+        "",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("PREDATARR_SECRET_KEY") && stderr.contains("64 hex"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
 }

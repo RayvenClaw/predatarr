@@ -62,6 +62,7 @@ services:
     environment:
       PREDATARR_SECRET_KEY_FILE: /run/secrets/key
       PREDATARR_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      PREDATARR_TLS: "off" # the smoke and e2e clients speak plain http inside the compose network
     volumes:
       - smoke-secrets:/run/secrets:ro
       - smoke-data:/data

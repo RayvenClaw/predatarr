@@ -11,6 +11,7 @@ pub mod logs;
 pub mod rules;
 pub mod secrets;
 pub mod settings;
+pub mod tls;
 pub mod users;
 
 /// Current time as Unix seconds.

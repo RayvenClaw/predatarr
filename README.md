@@ -31,6 +31,20 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `api.jikan.moe` | Optional second fallback (off by default) |
 | `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
 
+## HTTPS
+
+The session cookie is `Secure`, so browsers on other machines need https. predatarr serves it
+itself. With no certificate configured it generates a self-signed one into `<data dir>/tls/` on first
+start and reuses it (names: `localhost`, the bind address, the `PREDATARR_PUBLIC_ORIGIN` host and any
+`PREDATARR_TLS_HOSTS`, comma-separated). Bring your own with `PREDATARR_TLS_CERT_FILE` and
+`PREDATARR_TLS_KEY_FILE` (PEM; `predatarr gen-cert --out DIR HOST...` writes a pair), or set
+`PREDATARR_TLS=off` behind a TLS-terminating proxy. The container healthcheck follows.
+`PREDATARR_PUBLIC_ORIGIN` unset means the login origin check uses the request's `Host`.
+
+The secret key and first admin password can be given directly as `PREDATARR_SECRET_KEY` and
+`PREDATARR_ADMIN_PASSWORD`, or as files via the `_FILE` variants (not both).
+[compose.deploy.yaml](compose.deploy.yaml) is a hardened single-container example.
+
 ## Development
 
 Everything runs in containers; the host needs only Docker.

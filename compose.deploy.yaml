@@ -1,0 +1,39 @@
+# Run predatarr with built-in https (the session cookie is Secure, so browsers
+# on other machines need TLS; SPEC §8). Without a certificate configured,
+# predatarr generates a self-signed one into its data volume on first start.
+#
+#   docker build -t predatarr:local .
+#   cat > .env <<EOF     # .env is gitignored; compose reads it automatically
+#   PREDATARR_SECRET_KEY=$(docker run --rm --network none predatarr:local gen-key)
+#   PREDATARR_ADMIN_PASSWORD=<12-256 characters>
+#   PREDATARR_HOST_IP=192.168.x.y
+#   EOF
+#   docker compose -f compose.deploy.yaml up -d
+#
+# Open https://$PREDATARR_HOST_IP:9797/ (self-signed: accept the warning once).
+#
+# Optional, in .env:
+#   PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797  (unset: derived from the Host header)
+#   PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE    (your own certificate; mount it below)
+services:
+  predatarr:
+    image: predatarr:local
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${PREDATARR_HOST_IP:-127.0.0.1}:9797:9797"
+    environment:
+      PREDATARR_SECRET_KEY: ${PREDATARR_SECRET_KEY:?set PREDATARR_SECRET_KEY (predatarr gen-key)}
+      PREDATARR_ADMIN_PASSWORD: ${PREDATARR_ADMIN_PASSWORD:?set PREDATARR_ADMIN_PASSWORD}
+      # Empty counts as unset: the certificate is generated and the origin follows the Host header.
+      PREDATARR_TLS_CERT_FILE: ${PREDATARR_TLS_CERT_FILE:-}
+      PREDATARR_TLS_KEY_FILE: ${PREDATARR_TLS_KEY_FILE:-}
+      PREDATARR_PUBLIC_ORIGIN: ${PREDATARR_PUBLIC_ORIGIN:-}
+      PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}
+    volumes:
+      - predatarr-data:/data
+
+volumes:
+  predatarr-data:

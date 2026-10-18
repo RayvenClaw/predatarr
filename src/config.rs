@@ -5,9 +5,11 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::http::HeaderName;
 use ipnet::IpNet;
+use secrecy::{ExposeSecret, SecretString};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -25,9 +27,9 @@ pub enum LogFormat {
 pub struct Config {
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
-    pub secret_key_file: PathBuf,
+    pub secret_key: SecretSource,
     pub admin_user: String,
-    pub admin_password_file: Option<PathBuf>,
+    pub admin_password: Option<SecretSource>,
     pub auth_mode: AuthMode,
     pub trusted_proxies: Vec<IpNet>,
     pub proxy_user_header: HeaderName,
@@ -35,9 +37,61 @@ pub struct Config {
     pub public_origin: Option<String>,
     /// `/` or a path without trailing slash, e.g. `/predatarr`.
     pub base_path: String,
+    pub tls: TlsMode,
     pub extra_ca_file: Option<PathBuf>,
     pub log_filter: String,
     pub log_format: LogFormat,
+}
+
+/// A secret given either inline in the environment or as the path of a file holding it.
+/// `Debug` never prints the inline value.
+#[derive(Debug, Clone)]
+pub enum SecretSource {
+    File(PathBuf),
+    Inline(InlineSecret),
+}
+
+#[derive(Clone)]
+pub struct InlineSecret(Arc<SecretString>);
+
+impl InlineSecret {
+    pub fn new(value: String) -> Self {
+        Self(Arc::new(SecretString::from(value)))
+    }
+
+    pub fn expose(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
+impl std::fmt::Debug for InlineSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InlineSecret([redacted])")
+    }
+}
+
+/// How the listener gets its transport security.
+#[derive(Debug, Clone)]
+pub enum TlsMode {
+    /// Plain http (`PREDATARR_TLS=off`), for a listener behind a TLS-terminating proxy.
+    Off,
+    /// No certificate configured: a self-signed pair valid for `hosts` is generated into the
+    /// data dir on first start and reused afterwards.
+    Auto { hosts: Vec<String> },
+    /// Serve https from this PEM certificate chain and private key.
+    Files(TlsFiles),
+}
+
+impl TlsMode {
+    pub fn enabled(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TlsFiles {
+    pub cert: PathBuf,
+    pub key: PathBuf,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +108,7 @@ fn err(var: &'static str, reason: &'static str) -> ConfigError {
 pub const DEFAULT_BIND: &str = "127.0.0.1:9797";
 pub const DEFAULT_DATA_DIR: &str = "/data";
 const MAX_PATH_LEN: usize = 4096;
+const MAX_PASSWORD_LEN: usize = 1024;
 
 /// Headers the proxy user header must never alias.
 const RESERVED_HEADERS: &[&str] =
@@ -68,7 +123,7 @@ impl Config {
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let get = |k: &str| get(k).filter(|v| !v.is_empty());
 
-        let bind = match get("PREDATARR_BIND") {
+        let bind: SocketAddr = match get("PREDATARR_BIND") {
             Some(v) => {
                 v.parse().map_err(|_| err("PREDATARR_BIND", "must be a socket address such as 127.0.0.1:9797"))?
             }
@@ -77,13 +132,16 @@ impl Config {
 
         let data_dir = path_var(get("PREDATARR_DATA_DIR"), "PREDATARR_DATA_DIR")?
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR));
-        let secret_key_file = path_var(get("PREDATARR_SECRET_KEY_FILE"), "PREDATARR_SECRET_KEY_FILE")?
-            .ok_or(err("PREDATARR_SECRET_KEY_FILE", "is required; create one with `predatarr gen-key`"))?;
+        let secret_key = secret_source(&get, "PREDATARR_SECRET_KEY", "PREDATARR_SECRET_KEY_FILE", 64)?.ok_or(err(
+            "PREDATARR_SECRET_KEY",
+            "or PREDATARR_SECRET_KEY_FILE is required; create a key with `predatarr gen-key`",
+        ))?;
 
         let admin_user = get("PREDATARR_ADMIN_USER").unwrap_or_else(|| "admin".into());
         crate::users::validate_username(&admin_user)
             .map_err(|_| err("PREDATARR_ADMIN_USER", "must be 1–64 characters from [A-Za-z0-9._-]"))?;
-        let admin_password_file = path_var(get("PREDATARR_ADMIN_PASSWORD_FILE"), "PREDATARR_ADMIN_PASSWORD_FILE")?;
+        let admin_password =
+            secret_source(&get, "PREDATARR_ADMIN_PASSWORD", "PREDATARR_ADMIN_PASSWORD_FILE", MAX_PASSWORD_LEN)?;
 
         let auth_mode = match get("PREDATARR_AUTH_MODE").as_deref() {
             None | Some("local") => AuthMode::Local,
@@ -122,21 +180,40 @@ impl Config {
             None => "/".into(),
         };
 
-        match (get("PREDATARR_TLS_CERT_FILE"), get("PREDATARR_TLS_KEY_FILE")) {
-            (None, None) => {}
-            (Some(_), Some(_)) => {
-                return Err(err(
-                    "PREDATARR_TLS_CERT_FILE",
-                    "in-process TLS is not available yet; terminate TLS at a reverse proxy",
-                ));
+        let tls = match (
+            path_var(get("PREDATARR_TLS_CERT_FILE"), "PREDATARR_TLS_CERT_FILE")?,
+            path_var(get("PREDATARR_TLS_KEY_FILE"), "PREDATARR_TLS_KEY_FILE")?,
+            get("PREDATARR_TLS").as_deref(),
+        ) {
+            (None, None, None | Some("auto")) => {
+                let mut hosts = parse_tls_hosts(get("PREDATARR_TLS_HOSTS").as_deref())?;
+                hosts.extend(["localhost".to_owned(), "127.0.0.1".to_owned(), "::1".to_owned()]);
+                if !bind.ip().is_unspecified() {
+                    hosts.push(bind.ip().to_string());
+                }
+                if let Some(origin) = &public_origin {
+                    hosts.push(origin_host(origin));
+                }
+                let mut seen = std::collections::HashSet::new();
+                hosts.retain(|h| seen.insert(h.clone()));
+                if hosts.len() > crate::tls::MAX_HOSTS {
+                    return Err(err("PREDATARR_TLS_HOSTS", "lists too many names for the certificate"));
+                }
+                TlsMode::Auto { hosts }
             }
+            (None, None, Some("off")) => TlsMode::Off,
+            (Some(cert), Some(key), None | Some("auto")) => TlsMode::Files(TlsFiles { cert, key }),
+            (Some(_), Some(_), Some(_)) => {
+                return Err(err("PREDATARR_TLS", "must not be set together with PREDATARR_TLS_CERT_FILE"));
+            }
+            (None, None, Some(_)) => return Err(err("PREDATARR_TLS", "must be `auto` or `off`")),
             _ => {
                 return Err(err(
                     "PREDATARR_TLS_CERT_FILE",
                     "PREDATARR_TLS_CERT_FILE and PREDATARR_TLS_KEY_FILE must be set together",
                 ));
             }
-        }
+        };
 
         let extra_ca_file = path_var(get("PREDATARR_EXTRA_CA_FILE"), "PREDATARR_EXTRA_CA_FILE")?;
 
@@ -153,14 +230,15 @@ impl Config {
         Ok(Self {
             bind,
             data_dir,
-            secret_key_file,
+            secret_key,
             admin_user,
-            admin_password_file,
+            admin_password,
             auth_mode,
             trusted_proxies,
             proxy_user_header,
             public_origin,
             base_path,
+            tls,
             extra_ca_file,
             log_filter,
             log_format,
@@ -207,6 +285,45 @@ fn path_var(value: Option<String>, var: &'static str) -> Result<Option<PathBuf>,
         None => Ok(None),
         Some(v) if v.len() > MAX_PATH_LEN || v.contains('\0') => Err(err(var, "is not a valid path")),
         Some(v) => Ok(Some(PathBuf::from(v))),
+    }
+}
+
+/// `inline_var` holds the secret itself, `file_var` the path of a file holding it; at most one.
+fn secret_source(
+    get: &impl Fn(&str) -> Option<String>,
+    inline_var: &'static str,
+    file_var: &'static str,
+    max_len: usize,
+) -> Result<Option<SecretSource>, ConfigError> {
+    match (get(inline_var), path_var(get(file_var), file_var)?) {
+        (None, None) => Ok(None),
+        (Some(_), Some(_)) => Err(err(inline_var, "must not be set together with its _FILE variant")),
+        (Some(v), None) if v.len() > max_len => Err(err(inline_var, "is too long")),
+        (Some(v), None) => Ok(Some(SecretSource::Inline(InlineSecret::new(v)))),
+        (None, Some(path)) => Ok(Some(SecretSource::File(path))),
+    }
+}
+
+fn parse_tls_hosts(v: Option<&str>) -> Result<Vec<String>, ConfigError> {
+    let hosts: Vec<String> =
+        v.unwrap_or("").split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect();
+    if hosts.len() > crate::tls::MAX_HOSTS || hosts.iter().any(|h| !valid_tls_host(h)) {
+        return Err(err("PREDATARR_TLS_HOSTS", "must be a comma-separated list of DNS names or IP addresses"));
+    }
+    Ok(hosts)
+}
+
+fn valid_tls_host(h: &str) -> bool {
+    h.parse::<IpAddr>().is_ok()
+        || (h.len() <= 253 && h.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
+}
+
+/// The host part of an origin already validated by `parse_origin`.
+fn origin_host(origin: &str) -> String {
+    let authority = origin.trim_start_matches("https://");
+    match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or("").to_owned(),
+        None => authority.split(':').next().unwrap_or("").to_owned(),
     }
 }
 
@@ -288,9 +405,23 @@ mod tests {
     }
 
     #[test]
-    fn secret_key_file_is_required() {
+    fn secret_key_is_required() {
         let e = Config::from_lookup(|_| None).unwrap_err();
-        assert_eq!(e.var, "PREDATARR_SECRET_KEY_FILE");
+        assert_eq!(e.var, "PREDATARR_SECRET_KEY");
+    }
+
+    #[test]
+    fn secrets_come_from_env_or_file_but_not_both() {
+        let key = "a".repeat(64);
+        let c = Config::from_lookup(|k| (k == "PREDATARR_SECRET_KEY").then(|| key.clone())).unwrap();
+        assert!(matches!(c.secret_key, SecretSource::Inline(ref s) if s.expose() == key));
+        assert!(!format!("{c:?}").contains(&key), "the inline key leaked through Debug");
+        assert!(parse(&[("PREDATARR_SECRET_KEY", &key)]).is_err());
+        assert!(parse(&[("PREDATARR_ADMIN_PASSWORD", "x"), ("PREDATARR_ADMIN_PASSWORD_FILE", "/p")]).is_err());
+        assert!(parse(&[("PREDATARR_ADMIN_PASSWORD", &"x".repeat(MAX_PASSWORD_LEN + 1))]).is_err());
+        let c = parse(&[("PREDATARR_ADMIN_PASSWORD", "long enough password")]).unwrap();
+        assert!(matches!(c.admin_password, Some(SecretSource::Inline(_))));
+        assert!(!format!("{c:?}").contains("long enough"));
     }
 
     #[test]
@@ -355,6 +486,28 @@ mod tests {
     fn tls_files_together_or_not_at_all() {
         assert!(parse(&[("PREDATARR_TLS_CERT_FILE", "/c")]).is_err());
         assert!(parse(&[("PREDATARR_TLS_KEY_FILE", "/k")]).is_err());
+        let both = parse(&[("PREDATARR_TLS_CERT_FILE", "/c"), ("PREDATARR_TLS_KEY_FILE", "/k")]).unwrap();
+        let TlsMode::Files(tls) = both.tls else { panic!("expected Files") };
+        assert_eq!((tls.cert, tls.key), (PathBuf::from("/c"), PathBuf::from("/k")));
+        let mixed = [("PREDATARR_TLS_CERT_FILE", "/c"), ("PREDATARR_TLS_KEY_FILE", "/k"), ("PREDATARR_TLS", "off")];
+        assert!(parse(&mixed).is_err());
+    }
+
+    #[test]
+    fn tls_is_generated_unless_turned_off() {
+        let TlsMode::Auto { hosts } = parse(&[]).unwrap().tls else { panic!("expected Auto") };
+        assert_eq!(hosts, ["localhost", "127.0.0.1", "::1"]);
+        let c = parse(&[
+            ("PREDATARR_BIND", "192.168.1.2:9797"),
+            ("PREDATARR_PUBLIC_ORIGIN", "https://Predatarr.lan:9797/"),
+            ("PREDATARR_TLS_HOSTS", "nas.lan, 192.168.1.2"),
+        ])
+        .unwrap();
+        let TlsMode::Auto { hosts } = c.tls else { panic!("expected Auto") };
+        assert_eq!(hosts, ["nas.lan", "192.168.1.2", "localhost", "127.0.0.1", "::1", "predatarr.lan"]);
+        assert!(!parse(&[("PREDATARR_TLS", "off")]).unwrap().tls.enabled());
+        assert!(parse(&[("PREDATARR_TLS", "maybe")]).is_err());
+        assert!(parse(&[("PREDATARR_TLS_HOSTS", "bad host")]).is_err());
     }
 
     #[test]
