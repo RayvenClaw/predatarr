@@ -67,6 +67,21 @@ Everything runs in containers; the host needs only Docker.
 The dev containers run as uid 1000. If your checkout belongs to another uid, set
 `PREDATARR_DEV_UID` / `PREDATARR_DEV_GID` in the shell that runs `docker compose`.
 
+## CI
+
+`.gitea/workflows/container.yaml` runs only when a `v*` tag is pushed:
+
+    git tag v1.0.0 && git push origin v1.0.0
+
+It runs the Rust gate and the web gate, then builds the image, runs the hardened smoke test, and
+publishes the tested image to this Gitea's container registry as
+`<registry>/<owner>/predatarr:v1.0.0` and `:latest` and `:sha-<commit>`.
+
+Publishing needs the repository variable `REGISTRY` (the registry's public host name) and the
+repository secret `REGISTRY_TOKEN` (Settings → Actions → Secrets): a personal
+access token of the repository owner with the `write:package` scope. The registry rejects the job's
+built-in token.
+
 ## License
 
 Copyright (C) 2026 the predatarr authors

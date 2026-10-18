@@ -1,0 +1,14 @@
+# CI override for compose.test.yaml. Gitea Actions jobs talk to the runner
+# host's Docker daemon, so bind mounts from the job's workspace resolve on the
+# host, where the checkout does not exist. The smoke script arrives on stdin.
+#
+#   docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml run --rm -T smoke < docker/smoke.sh
+services:
+  # The image the job just built, under a per-run tag.
+  predatarr:
+    image: ${LOCAL_TAG:?set LOCAL_TAG to the image under test}
+    pull_policy: never
+  smoke:
+    volumes: !override
+      - smoke-secrets:/run/secrets:ro
+    command: ["sh", "-s"]
