@@ -1,6 +1,8 @@
 //! predatarr: language-aware Radarr/Sonarr hunting. See `docs/SPEC.md`.
 
 pub mod config;
+pub mod db;
+pub mod http;
 pub mod secrets;
 pub mod users;
 

@@ -1,0 +1,223 @@
+//! The HTTP server: router, middleware stack, OpenAPI (SPEC §7.5, §8).
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use sqlx::SqlitePool;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::timeout::TimeoutLayer;
+use tracing::Instrument;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::openapi::{OpenApi as OpenApiDoc, SecurityRequirement};
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::config::Config;
+use crate::secrets::SecretKey;
+
+pub mod auth;
+mod error;
+pub mod routes;
+mod web;
+
+use error::ErrorInfo;
+pub use error::{ApiError, ApiJson, ErrorBody, ErrorDetail};
+
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const CSP: &str =
+    "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: SqlitePool,
+    pub cfg: Arc<Config>,
+    pub key: Arc<SecretKey>,
+    pub throttle: Arc<auth::LoginThrottle>,
+    /// Verified against for unknown usernames, so timing doesn't reveal them.
+    pub dummy_hash: Arc<str>,
+    pub started: Instant,
+    setup_done: Arc<AtomicBool>,
+}
+
+impl AppState {
+    /// Builds the state; hashes the dummy password, so call it off the async path.
+    pub fn new(db: SqlitePool, cfg: Config, key: SecretKey) -> Self {
+        Self {
+            db,
+            cfg: Arc::new(cfg),
+            key: Arc::new(key),
+            throttle: Arc::default(),
+            dummy_hash: crate::users::dummy_hash().into(),
+            started: Instant::now(),
+            setup_done: Arc::default(),
+        }
+    }
+
+    /// True once at least one user exists. Users can't be deleted, so it latches.
+    pub async fn setup_done(&self) -> Result<bool, sqlx::Error> {
+        if self.setup_done.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        let done = crate::db::auth::count_users(&self.db).await? > 0;
+        if done {
+            self.setup_done.store(true, Ordering::Relaxed);
+        }
+        Ok(done)
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "predatarr", description = "Language-aware hunting for Radarr and Sonarr."),
+    modifiers(&SecurityAddon),
+    components(schemas(ErrorBody, ErrorDetail)),
+)]
+struct ApiDoc;
+
+struct SecurityAddon;
+
+impl Modify for SecurityAddon {
+    fn modify(&self, doc: &mut OpenApiDoc) {
+        let components = doc.components.get_or_insert_with(Default::default);
+        components
+            .add_security_scheme("api_key", SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("X-Api-Key"))));
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::SESSION_COOKIE))),
+        );
+        // Every operation requires one of the two unless it says `security(())`.
+        doc.security = Some(vec![
+            SecurityRequirement::new("api_key", Vec::<String>::new()),
+            SecurityRequirement::new("session", Vec::<String>::new()),
+        ]);
+    }
+}
+
+/// Public routes, protected routes, and the merged OpenAPI document.
+fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
+    let (public, public_doc) = OpenApiRouter::new()
+        .routes(routes!(routes::auth::login))
+        .routes(routes!(routes::system::health))
+        .split_for_parts();
+    let (protected, protected_doc) = OpenApiRouter::new()
+        .routes(routes!(routes::auth::logout))
+        .routes(routes!(routes::auth::me))
+        .routes(routes!(routes::auth::change_password))
+        .routes(routes!(routes::system::status))
+        .routes(routes!(routes::keys::list_api_keys, routes::keys::create_api_key))
+        .routes(routes!(routes::keys::delete_api_key))
+        .routes(routes!(routes::keys::list_sessions))
+        .routes(routes!(routes::keys::delete_session))
+        .split_for_parts();
+    let mut doc = ApiDoc::openapi();
+    doc.merge(public_doc);
+    doc.merge(protected_doc);
+    (public, protected, doc)
+}
+
+/// The OpenAPI document (`GET /api/v1/openapi.json`; the frontend types come from it).
+pub fn openapi() -> OpenApiDoc {
+    api_parts().2
+}
+
+/// The whole application. `web_dir` holds the built GUI, if any.
+pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
+    let (public, protected, doc) = api_parts();
+    let doc_json: Arc<str> = doc.to_json().expect("the OpenAPI document serializes").into();
+
+    // Deny by default: everything not explicitly public sits behind `require_auth`,
+    // including the catch-all, so unknown /api paths answer 401 rather than 404.
+    let protected = protected
+        .route(
+            "/api/v1/openapi.json",
+            get(move || async move { ([(CONTENT_TYPE, "application/json")], doc_json.to_string()) }),
+        )
+        .route("/api/{*rest}", any(|| async { ApiError::NOT_FOUND }))
+        .layer(from_fn_with_state(state.clone(), auth::require_auth));
+
+    let mut app = public
+        .merge(protected)
+        .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(SetResponseHeaderLayer::overriding(CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .with_state(state.clone());
+
+    if let Some(dir) = web_dir {
+        match web::router(dir, &state.cfg.base_path) {
+            Ok(web) => app = app.merge(web),
+            Err(e) => tracing::warn!(error = %e, dir = %dir.display(), "web GUI not served"),
+        }
+    }
+
+    let base = state.cfg.base_path.as_str();
+    let app = if base == "/" { app } else { Router::new().nest(base, app) };
+
+    app.layer(SetResponseHeaderLayer::overriding(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(CSP),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    ))
+    .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, REQUEST_TIMEOUT))
+    .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
+    .layer(from_fn(request_context))
+}
+
+/// Outermost layer: assigns a request id, logs the request (method, path,
+/// status; never headers or query), and wraps every error in the envelope.
+async fn request_context(mut req: Request, next: Next) -> Response {
+    let request_id = hex::encode(crate::secrets::random_bytes::<8>());
+    // A client-supplied id would let callers forge log correlation.
+    req.headers_mut().remove("x-request-id");
+    let span =
+        tracing::info_span!("request", request_id = %request_id, method = %req.method(), path = %req.uri().path());
+    let start = Instant::now();
+    let resp = next.run(req).instrument(span.clone()).await;
+
+    let status = resp.status();
+    let mut resp = if let Some(info) = resp.extensions().get::<ErrorInfo>().copied() {
+        envelope(resp, info, &request_id)
+    } else if status.is_client_error() || status.is_server_error() {
+        let e = ApiError::for_status(status);
+        envelope(resp, ErrorInfo { code: e.code, message: e.message }, &request_id)
+    } else {
+        resp
+    };
+    if let Ok(v) = HeaderValue::from_str(&request_id) {
+        resp.headers_mut().insert("x-request-id", v);
+    }
+    span.in_scope(|| {
+        tracing::info!(status = status.as_u16(), latency_ms = start.elapsed().as_millis() as u64, "request");
+    });
+    resp
+}
+
+fn envelope(resp: Response, info: ErrorInfo, request_id: &str) -> Response {
+    let body = serde_json::json!({
+        "error": { "code": info.code, "message": info.message, "request_id": request_id }
+    });
+    let (mut parts, _) = resp.into_parts();
+    parts.extensions.remove::<ErrorInfo>();
+    parts.headers.remove(CONTENT_LENGTH);
+    parts.headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Response::from_parts(parts, Body::from(body.to_string())).into_response()
+}

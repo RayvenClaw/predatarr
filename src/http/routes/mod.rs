@@ -1,0 +1,8 @@
+pub mod auth;
+pub mod keys;
+pub mod system;
+
+/// Path ids are positive SQLite rowids; anything else can't exist.
+pub(crate) fn valid_id(id: i64) -> Result<i64, crate::http::ApiError> {
+    if id > 0 { Ok(id) } else { Err(crate::http::ApiError::NOT_FOUND) }
+}

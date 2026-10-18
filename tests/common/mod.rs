@@ -1,0 +1,152 @@
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use predatarr::config::Config;
+use predatarr::http::AppState;
+use predatarr::secrets::SecretKey;
+use predatarr::{db, http, users};
+use serde_json::Value;
+use tower::ServiceExt;
+
+pub const HOST: &str = "predatarr.test";
+pub const ORIGIN: &str = "http://predatarr.test";
+pub const PEER: &str = "10.0.0.9:50000";
+pub const PASSWORD: &str = "correct horse battery";
+
+pub struct TestApp {
+    pub router: Router,
+    pub state: AppState,
+}
+
+pub async fn app(env: &[(&str, &str)]) -> TestApp {
+    let mut map: HashMap<String, String> = [("PREDATARR_SECRET_KEY_FILE".to_owned(), "/unused".to_owned())].into();
+    map.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
+    let pool = db::open_memory().await.unwrap();
+    let state = AppState::new(pool, cfg, SecretKey::from_bytes([0; 32]));
+    TestApp { router: http::router(state.clone(), None), state }
+}
+
+pub async fn app_with_user(env: &[(&str, &str)]) -> TestApp {
+    let app = app(env).await;
+    app.add_user("admin", PASSWORD).await;
+    app
+}
+
+pub struct Resp {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+    pub raw: String,
+}
+
+impl Resp {
+    pub fn code(&self) -> &str {
+        self.body["error"]["code"].as_str().unwrap_or("")
+    }
+
+    pub fn cookie(&self) -> String {
+        let set = self.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        set.split(';').next().unwrap().to_owned()
+    }
+}
+
+/// A request builder with the defaults a same-origin browser would send.
+pub struct Req {
+    method: Method,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    peer: SocketAddr,
+}
+
+pub fn req(method: Method, path: &str) -> Req {
+    let mut headers = vec![("host".to_owned(), HOST.to_owned())];
+    if method != Method::GET {
+        headers.push(("origin".to_owned(), ORIGIN.to_owned()));
+        headers.push(("content-type".to_owned(), "application/json".to_owned()));
+    }
+    Req { method, path: path.to_owned(), headers, body: None, peer: PEER.parse().unwrap() }
+}
+
+pub fn get(path: &str) -> Req {
+    req(Method::GET, path)
+}
+
+pub fn post(path: &str, body: Value) -> Req {
+    req(Method::POST, path).body(body.to_string())
+}
+
+impl Req {
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    pub fn without(mut self, name: &str) -> Self {
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        self
+    }
+
+    pub fn cookie(self, cookie: &str) -> Self {
+        self.header("cookie", cookie)
+    }
+
+    pub fn body(mut self, body: String) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    pub fn peer(mut self, peer: &str) -> Self {
+        self.peer = peer.parse().unwrap();
+        self
+    }
+}
+
+impl TestApp {
+    pub async fn add_user(&self, name: &str, password: &str) {
+        let hash = users::hash_password(password);
+        db::auth::insert_user(&self.state.db, name, &hash, predatarr::now()).await.unwrap().unwrap();
+    }
+
+    pub async fn send(&self, r: Req) -> Resp {
+        let mut builder = Request::builder().method(r.method).uri(r.path);
+        for (n, v) in &r.headers {
+            builder = builder.header(n, v);
+        }
+        let mut request = builder.body(r.body.map(Body::from).unwrap_or_else(Body::empty)).unwrap();
+        request.extensions_mut().insert(ConnectInfo(r.peer));
+        let resp = self.router.clone().oneshot(request).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let raw = String::from_utf8_lossy(&bytes).into_owned();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        Resp { status, headers, body, raw }
+    }
+
+    /// Log in as `admin` and return the `name=value` cookie pair.
+    pub async fn login(&self) -> String {
+        self.login_as("admin", PASSWORD).await
+    }
+
+    pub async fn login_as(&self, username: &str, password: &str) -> String {
+        let r = self
+            .send(post("/api/v1/auth/login", serde_json::json!({ "username": username, "password": password })))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.cookie()
+    }
+
+    pub async fn audit_actions(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT action FROM audit ORDER BY id").fetch_all(&self.state.db).await.unwrap()
+    }
+}

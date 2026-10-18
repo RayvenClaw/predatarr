@@ -1,0 +1,349 @@
+//! Authentication, CSRF and login throttling (SPEC §8.1).
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Mutex;
+
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN};
+use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap, HeaderValue, Method};
+use axum::middleware::Next;
+use axum::response::Response;
+use subtle::ConstantTimeEq;
+
+use crate::config::{AuthMode, Config, canonical_ip};
+use crate::db::auth as db;
+use crate::http::{ApiError, AppState};
+use crate::secrets::{is_lower_hex, sha256};
+
+pub const API_KEY_HEADER: &str = "x-api-key";
+pub const SESSION_COOKIE: &str = "predatarr_session";
+pub const SESSION_IDLE_SECS: i64 = 7 * 86_400;
+pub const SESSION_ABSOLUTE_SECS: i64 = 30 * 86_400;
+/// `last_seen_at` is written at most this often per session.
+const SESSION_TOUCH_SECS: i64 = 60;
+const PROXY_USER_MAX: usize = 256;
+
+/// Who made the request. Every principal is an admin in v1.
+#[derive(Debug, Clone)]
+pub enum Principal {
+    User { id: i64, username: String, session_id: i64 },
+    ApiKey { id: i64, name: String },
+    Proxy { username: String },
+}
+
+impl Principal {
+    /// The audit-log actor string.
+    pub fn actor(&self) -> String {
+        match self {
+            Self::User { username, .. } => format!("user:{username}"),
+            Self::ApiKey { id, .. } => format!("api_key:{id}"),
+            Self::Proxy { username } => format!("proxy:{username}"),
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Principal {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        parts.extensions.get::<Principal>().cloned().ok_or(ApiError::UNAUTHORIZED)
+    }
+}
+
+/// The TCP peer address, if the server recorded one.
+pub struct PeerIp(pub IpAddr);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(peer_ip(&parts.extensions).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))))
+    }
+}
+
+fn peer_ip(ext: &Extensions) -> Option<IpAddr> {
+    ext.get::<ConnectInfo<SocketAddr>>().map(|c| canonical_ip(c.0.ip()))
+}
+
+/// Wraps every non-public route: no principal, no response.
+pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Next) -> Result<Response, ApiError> {
+    if st.cfg.auth_mode == AuthMode::Local && !st.setup_done().await? {
+        return Err(ApiError::SETUP_REQUIRED);
+    }
+    let principal = authenticate(&st, req.headers(), peer_ip(req.extensions())).await?;
+    req.extensions_mut().insert(principal);
+    Ok(next.run(req).await)
+}
+
+async fn authenticate(st: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) -> Result<Principal, ApiError> {
+    if let Some(value) = headers.get(API_KEY_HEADER) {
+        return api_key_principal(st, value).await;
+    }
+    if st.cfg.auth_mode == AuthMode::Proxy
+        && let Some(value) = headers.get(&st.cfg.proxy_user_header)
+    {
+        return proxy_principal(st, value, peer).await;
+    }
+    if let Some(token) = session_token(headers)
+        && let Some(principal) = session_principal(st, token).await?
+    {
+        return Ok(principal);
+    }
+    Err(ApiError::UNAUTHORIZED)
+}
+
+/// Parse `pdt_<id>_<64 hex>`.
+fn parse_api_key(raw: &str) -> Option<(i64, &str)> {
+    let (id, secret) = raw.strip_prefix("pdt_")?.split_once('_')?;
+    if id.is_empty() || id.len() > 18 || !id.bytes().all(|b| b.is_ascii_digit()) || !is_lower_hex(secret, 64) {
+        return None;
+    }
+    let id: i64 = id.parse().ok()?;
+    (id > 0).then_some((id, secret))
+}
+
+pub fn format_api_key(id: i64, secret: &str) -> String {
+    format!("pdt_{id}_{secret}")
+}
+
+async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Principal, ApiError> {
+    let Some((id, secret)) = value.to_str().ok().and_then(parse_api_key) else {
+        return Err(ApiError::UNAUTHORIZED);
+    };
+    let Some((name, stored)) = db::api_key_hash(&st.db, id).await? else {
+        return Err(ApiError::UNAUTHORIZED);
+    };
+    if !bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) {
+        return Err(ApiError::UNAUTHORIZED);
+    }
+    db::touch_api_key(&st.db, id, crate::now()).await?;
+    Ok(Principal::ApiKey { id, name })
+}
+
+fn valid_proxy_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= PROXY_USER_MAX
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@' | b'+'))
+}
+
+async fn proxy_principal(st: &AppState, value: &HeaderValue, peer: Option<IpAddr>) -> Result<Principal, ApiError> {
+    let trusted = peer.is_some_and(|ip| st.cfg.is_trusted_proxy(ip));
+    if !trusted {
+        let ip = peer.map(|ip| ip.to_string()).unwrap_or_default();
+        tracing::warn!(peer = %ip, "proxy user header from an untrusted peer");
+        db::audit(&st.db, crate::now(), "anonymous", "proxy_header_rejected", None, serde_json::json!({ "ip": ip }))
+            .await?;
+        return Err(ApiError::UNAUTHORIZED);
+    }
+    match value.to_str() {
+        Ok(name) if valid_proxy_user(name) => Ok(Principal::Proxy { username: name.to_owned() }),
+        _ => Err(ApiError::UNAUTHORIZED),
+    }
+}
+
+/// The session token from the `Cookie` header(s), if well-formed.
+pub fn session_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, value)| value)
+        .filter(|value| is_lower_hex(value, 64))
+}
+
+async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principal>, ApiError> {
+    let Some(session) = db::find_session(&st.db, &sha256(token.as_bytes())).await? else {
+        return Ok(None);
+    };
+    let now = crate::now();
+    if now >= session.expires_at || now - session.last_seen_at >= SESSION_IDLE_SECS {
+        db::delete_session(&st.db, session.id).await?;
+        return Ok(None);
+    }
+    if now - session.last_seen_at >= SESSION_TOUCH_SECS {
+        db::touch_session(&st.db, session.id, now).await?;
+    }
+    Ok(Some(Principal::User { id: session.user_id, username: session.username, session_id: session.id }))
+}
+
+/// Runs in front of every `/api` route, public ones included (login CSRF).
+/// State-changing requests must be JSON; unless they carry an API key, which a
+/// browser can't attach cross-site, their `Origin` must be ours.
+pub async fn csrf_guard(State(st): State<AppState>, req: Request, next: Next) -> Result<Response, ApiError> {
+    if matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) {
+        if !is_json(req.headers()) {
+            return Err(ApiError::UNSUPPORTED_MEDIA_TYPE);
+        }
+        if !req.headers().contains_key(API_KEY_HEADER) && !origin_allowed(&st.cfg, &req) {
+            return Err(ApiError::CSRF);
+        }
+    }
+    Ok(next.run(req).await)
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
+fn origin_allowed(cfg: &Config, req: &Request) -> bool {
+    let Some(origin) = req.headers().get(ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let origin = origin.to_ascii_lowercase();
+    if let Some(expected) = &cfg.public_origin {
+        return origin == *expected;
+    }
+    let host =
+        req.headers().get(HOST).and_then(|v| v.to_str().ok()).or_else(|| req.uri().authority().map(|a| a.as_str()));
+    let Some(host) = host else { return false };
+    let authority = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+    authority.is_some_and(|a| a.eq_ignore_ascii_case(host))
+}
+
+pub const MAX_FAILURES: usize = 5;
+pub const FAILURE_WINDOW_SECS: i64 = 15 * 60;
+pub const LOCKOUT_SECS: i64 = 15 * 60;
+const MAX_TRACKED: usize = 10_000;
+
+/// Failed logins per (lower-cased username, IP). In memory: a restart clears it.
+#[derive(Default)]
+pub struct LoginThrottle {
+    entries: Mutex<HashMap<(String, IpAddr), Attempts>>,
+}
+
+#[derive(Default)]
+struct Attempts {
+    failures: Vec<i64>,
+    locked_until: i64,
+}
+
+impl Attempts {
+    fn last_activity(&self) -> i64 {
+        self.failures.last().copied().unwrap_or(0).max(self.locked_until)
+    }
+}
+
+impl LoginThrottle {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, IpAddr), Attempts>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_locked(&self, username: &str, ip: IpAddr, now: i64) -> bool {
+        self.lock().get(&(username.to_ascii_lowercase(), ip)).is_some_and(|a| a.locked_until > now)
+    }
+
+    /// Record a failure. Returns true if this failure starts a lockout.
+    pub fn record_failure(&self, username: &str, ip: IpAddr, now: i64) -> bool {
+        let mut map = self.lock();
+        let key = (username.to_ascii_lowercase(), ip);
+        if !map.contains_key(&key) && map.len() >= MAX_TRACKED {
+            // Forget stale entries, then the least recently active unlocked one.
+            map.retain(|_, a| a.locked_until > now || a.last_activity() > now - FAILURE_WINDOW_SECS);
+            if map.len() >= MAX_TRACKED {
+                let oldest = map
+                    .iter()
+                    .filter(|(_, a)| a.locked_until <= now)
+                    .min_by_key(|(_, a)| a.last_activity())
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(k) => {
+                        map.remove(&k);
+                    }
+                    // Every slot is a live lockout; this needs ~50 000 failed
+                    // argon2 checks in 15 min, so stop tracking rather than grow.
+                    None => return false,
+                }
+            }
+        }
+        let attempts = map.entry(key).or_default();
+        attempts.failures.retain(|&t| now - t < FAILURE_WINDOW_SECS);
+        attempts.failures.push(now);
+        if attempts.failures.len() >= MAX_FAILURES {
+            attempts.failures.clear();
+            attempts.locked_until = now + LOCKOUT_SECS;
+            return true;
+        }
+        false
+    }
+
+    pub fn clear(&self, username: &str, ip: IpAddr) {
+        self.lock().remove(&(username.to_ascii_lowercase(), ip));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_key_format() {
+        let secret = "a".repeat(64);
+        assert_eq!(parse_api_key(&format_api_key(7, &secret)), Some((7, secret.as_str())));
+        for bad in [
+            format!("pdt_0_{secret}"),
+            format!("pdt_-1_{secret}"),
+            format!("pdt__{secret}"),
+            format!("pdt_7_{}", "A".repeat(64)),
+            format!("pdt_7_{}", "a".repeat(63)),
+            format!("xyz_7_{secret}"),
+            format!("pdt_99999999999999999999_{secret}"),
+            "pdt_7".to_string(),
+        ] {
+            assert_eq!(parse_api_key(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn session_cookie_parsing() {
+        let token = "0123456789abcdef".repeat(4);
+        let mut h = HeaderMap::new();
+        h.insert(COOKIE, format!("a=b; {SESSION_COOKIE}={token}; c=d").parse().unwrap());
+        assert_eq!(session_token(&h), Some(token.as_str()));
+        h.insert(COOKIE, format!("{SESSION_COOKIE}=nothex").parse().unwrap());
+        assert_eq!(session_token(&h), None);
+    }
+
+    #[test]
+    fn throttle_locks_after_five_failures_and_expires() {
+        let t = LoginThrottle::default();
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        for i in 0..4 {
+            assert!(!t.record_failure("Admin", ip, 1000 + i));
+        }
+        assert!(!t.is_locked("admin", ip, 1004));
+        assert!(t.record_failure("admin", ip, 1004));
+        assert!(t.is_locked("ADMIN", ip, 1005));
+        assert!(!t.is_locked("admin", "10.0.0.2".parse().unwrap(), 1005));
+        assert!(!t.is_locked("other", ip, 1005));
+        assert!(!t.is_locked("admin", ip, 1004 + LOCKOUT_SECS));
+    }
+
+    #[test]
+    fn throttle_window_slides() {
+        let t = LoginThrottle::default();
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        for i in 0..4 {
+            t.record_failure("u", ip, i * FAILURE_WINDOW_SECS);
+        }
+        assert!(!t.is_locked("u", ip, 4 * FAILURE_WINDOW_SECS));
+    }
+
+    #[test]
+    fn throttle_memory_is_bounded() {
+        let t = LoginThrottle::default();
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        for i in 0..(MAX_TRACKED + 50) {
+            t.record_failure(&format!("u{i}"), ip, 100);
+        }
+        assert!(t.lock().len() <= MAX_TRACKED);
+    }
+}
