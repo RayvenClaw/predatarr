@@ -1,0 +1,21 @@
+# Secrets and local state
+.env
+.env.*
+secrets/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+
+# Build output
+target/
+web/node_modules/
+web/dist/
+web/coverage/
+
+# Local notes and assistant settings
+CLAUDE.md
+CLAUDE.local.md
+.claude/

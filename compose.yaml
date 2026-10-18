@@ -1,0 +1,24 @@
+# Development services. Every build, lint and test runs in here (CONTRIBUTING.md).
+#
+#   docker compose run --rm dev cargo test
+#
+# Runs as PREDATARR_DEV_UID (default 1000) so files written into the
+# bind-mounted tree belong to the host user.
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    image: predatarr-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    working_dir: /src
+    volumes:
+      - .:/src:Z
+      - cargo-home:/cargo
+      - cargo-target:/target
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  cargo-home:
+  cargo-target:
