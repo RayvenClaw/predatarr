@@ -182,6 +182,11 @@ impl Resolve for GuardedResolver {
 pub struct HttpClient(reqwest::Client);
 
 impl HttpClient {
+    /// The shared hardened client, for non-*arr sources (anime discovery).
+    pub(crate) fn reqwest(&self) -> &reqwest::Client {
+        &self.0
+    }
+
     /// `extra_ca_pem`: PEM bundle added to the built-in roots; verification stays on.
     pub fn new(extra_ca_pem: Option<&[u8]>) -> Result<Self, String> {
         let mut builder = reqwest::Client::builder()
