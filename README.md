@@ -16,6 +16,8 @@ Everything runs in containers; the host needs only Docker.
 | Rust lint | `docker compose run --rm dev sh -c 'cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo deny check'` |
 | Web tests | `docker compose run --rm web sh -c 'npm ci && npm test'` |
 | Web lint | `docker compose run --rm web sh -c 'npm run typecheck && npm run lint'` |
+| Web build | `docker compose run --rm web sh -c 'npm ci && npm run build'` |
+| Regenerate API types | `docker compose run --rm web npm run gen:api` (after `web/src/api/openapi.json` changes; a test fails on drift) |
 | Image smoke test | `docker compose -f compose.test.yaml run --rm smoke && docker compose -f compose.test.yaml down -v` |
 
 The dev containers run as uid 1000. If your checkout belongs to another uid, set

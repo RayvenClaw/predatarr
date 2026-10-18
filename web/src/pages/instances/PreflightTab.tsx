@@ -72,15 +72,17 @@ export function PreflightTab({ inst }: { inst: Instance }) {
                       </Chip>
                     )}
                   </td>
-                  <td className={s.why}>
-                    {r.reason && <strong>{label(BLOCKED_LABEL, r.reason)}</strong>}
-                    {r.fix && <span>{r.fix}</span>}
-                    <span className={ui.hint}>
-                      Upgrades {r.upgrade_allowed ? "allowed" : "disabled"} · cutoff score{" "}
-                      {r.cutoff_format_score}
-                      {r.language_formats.length > 0 &&
-                        ` · formats: ${r.language_formats.join(", ")}`}
-                    </span>
+                  <td>
+                    <div className={s.why}>
+                      {r.reason && <strong>{label(BLOCKED_LABEL, r.reason)}</strong>}
+                      {r.fix && <span>{r.fix}</span>}
+                      <span className={ui.hint}>
+                        Upgrades {r.upgrade_allowed ? "allowed" : "disabled"} · cutoff score{" "}
+                        {r.cutoff_format_score}
+                        {r.language_formats.length > 0 &&
+                          ` · formats: ${r.language_formats.join(", ")}`}
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ))}

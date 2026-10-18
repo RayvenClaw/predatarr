@@ -16,7 +16,7 @@ export function InstanceState({ inst }: { inst: Instance }) {
     );
   if (inst.paused_reason)
     return (
-      <Chip tone="warn" icon="❚❚">
+      <Chip tone="warn" icon="‖">
         Paused
       </Chip>
     );
@@ -62,12 +62,12 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
         </Alert>
       )}
       {inst.paused_reason === "user" && (
-        <Alert tone="warn" icon="❚❚">
+        <Alert tone="warn" icon="‖">
           <span>Paused by a user. Resume to sync again.</span>
         </Alert>
       )}
       {inst.paused_reason && !["auth_failed", "user"].includes(inst.paused_reason) && (
-        <Alert tone="warn" icon="❚❚">
+        <Alert tone="warn" icon="‖">
           <span>Paused ({inst.paused_reason.replace(/_/g, " ")}).</span>
         </Alert>
       )}
@@ -170,7 +170,7 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
           ↻ Sync now
         </Button>
         <Button size="sm" busy={pause.isPending} onClick={() => pause.mutate(paused)}>
-          {paused ? "▶ Resume" : "❚❚ Pause"}
+          {paused ? "Resume" : "Pause"}
         </Button>
       </div>
       <ErrorText error={sync.error ?? pause.error} />

@@ -417,6 +417,11 @@ textarea.input {
   color: var(--text-muted);
 }
 
+.table tbody th {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .tableWrap {
   overflow-x: auto;
 }

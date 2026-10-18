@@ -1,0 +1,43 @@
+.grid {
+  display: grid;
+  gap: var(--sp-4);
+  max-width: 64rem;
+}
+
+.cardTitle {
+  font-size: var(--fs-lg);
+  margin-bottom: var(--sp-2);
+}
+
+.form {
+  display: grid;
+  gap: var(--sp-4);
+  max-width: 28rem;
+}
+
+.keyRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.detail {
+  display: grid;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--sp-3);
+}

@@ -167,7 +167,7 @@
 
 .duration {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7rem;
+  grid-template-columns: minmax(0, 1fr) 8.5rem;
   gap: var(--sp-2);
 }
 
