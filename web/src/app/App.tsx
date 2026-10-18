@@ -19,6 +19,12 @@ const InstanceDetailPage = lazy(() =>
     default: m.InstanceDetailPage,
   })),
 );
+const TargetsPage = lazy(() =>
+  import("../pages/targets/TargetsPage").then((m) => ({ default: m.TargetsPage })),
+);
+const TargetEditorPage = lazy(() =>
+  import("../pages/targets/TargetEditorPage").then((m) => ({ default: m.TargetEditorPage })),
+);
 
 export function makeQueryClient() {
   return new QueryClient({
@@ -79,6 +85,8 @@ function AuthGate() {
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route index element={<DashboardPage />} />
+            <Route path="targets" element={<TargetsPage />} />
+            <Route path="targets/:id" element={<TargetEditorPage />} />
             <Route path="instances" element={<InstancesPage />} />
             <Route path="instances/:id" element={<InstanceDetailPage />} />
             <Route path="*" element={<NotFound />} />

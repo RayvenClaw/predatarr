@@ -1,0 +1,262 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { api, unwrap } from "../../api/client";
+import { keys, useLanguages, type Target } from "../../api/queries";
+import {
+  Button,
+  Card,
+  Checkbox,
+  Confirm,
+  EmptyState,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  PageHeader,
+  Select,
+  ui,
+} from "../../components/ui";
+import { AlternativeEditor } from "./AlternativeEditor";
+import {
+  emptyAlt,
+  fromDef,
+  GERMAN_HOUSEHOLD,
+  hasProblems,
+  MAX_ALTERNATIVES,
+  NAME_MAX,
+  RESOLUTIONS,
+  toDef,
+  validate,
+  type TargetModel,
+  type UndeterminedAudio,
+} from "./model";
+import { PreviewPanel } from "./PreviewPanel";
+import s from "./Targets.module.css";
+
+function Editor({ target }: { target?: Target }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const languages = useLanguages();
+  const [model, setModel] = useState<TargetModel>(() =>
+    fromDef(target?.definition ?? GERMAN_HOUSEHOLD),
+  );
+  const [touched, setTouched] = useState(false);
+  const [saved, setSaved] = useState("");
+  const problems = validate(model);
+  const invalid = hasProblems(problems);
+  const def = toDef(model);
+
+  const update = (fn: (m: TargetModel) => TargetModel) => {
+    setSaved("");
+    setModel(fn);
+  };
+
+  const save = useMutation({
+    mutationFn: () =>
+      target
+        ? unwrap(
+            api.PUT("/api/v1/targets/{id}", { params: { path: { id: target.id } }, body: def }),
+          )
+        : unwrap(api.POST("/api/v1/targets", { body: def })),
+    onSuccess: (out) => {
+      void qc.invalidateQueries({ queryKey: keys.targets });
+      void qc.invalidateQueries({ queryKey: keys.stats });
+      void qc.invalidateQueries({ queryKey: keys.items });
+      setSaved(`Saved "${out.name}".`);
+      if (!target) void navigate(`/targets/${out.id}`, { replace: true });
+    },
+  });
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    setTouched(true);
+    if (!invalid) save.mutate();
+  }
+
+  return (
+    <>
+      <p className={s.crumb}>
+        <Link to="/targets">← Targets</Link>
+      </p>
+      <PageHeader
+        title={target ? target.name : "New target"}
+        description="A file meets the target if any alternative passes."
+        actions={
+          target && (
+            <Confirm
+              trigger={<Button variant="danger">Delete</Button>}
+              title={`Delete ${target.name}?`}
+              description="Findings that use this target are no longer evaluated against it. A target that an instance still uses cannot be deleted."
+              confirmLabel="Delete target"
+              onConfirm={async () => {
+                await unwrap(
+                  api.DELETE("/api/v1/targets/{id}", { params: { path: { id: target.id } } }),
+                );
+                await qc.invalidateQueries({ queryKey: keys.targets });
+                void navigate("/targets");
+              }}
+            />
+          )
+        }
+      />
+      <div className={s.layout}>
+        <form className={s.editor} onSubmit={submit} noValidate aria-label="Target definition">
+          <Card>
+            <Field label="Name" error={touched || model.name ? problems.name : undefined}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  maxLength={NAME_MAX}
+                  value={model.name}
+                  onChange={(e) => update((m) => ({ ...m, name: e.target.value }))}
+                />
+              )}
+            </Field>
+          </Card>
+
+          {languages.isError && (
+            <ErrorState
+              title="Could not load languages"
+              error={languages.error}
+              onRetry={() => void languages.refetch()}
+            />
+          )}
+          <div className={s.alts}>
+            {model.alternatives.map((alt, i) => (
+              <div key={alt.key} className={s.altWrap}>
+                {i > 0 && (
+                  <p className={s.or} aria-hidden="true">
+                    or
+                  </p>
+                )}
+                <AlternativeEditor
+                  index={i}
+                  alt={alt}
+                  error={problems.alts[i]}
+                  languages={languages.data ?? []}
+                  canRemove={model.alternatives.length > 1}
+                  onChange={(a) =>
+                    update((m) => ({
+                      ...m,
+                      alternatives: m.alternatives.map((x) => (x.key === a.key ? a : x)),
+                    }))
+                  }
+                  onRemove={() =>
+                    update((m) => ({
+                      ...m,
+                      alternatives: m.alternatives.filter((x) => x.key !== alt.key),
+                    }))
+                  }
+                />
+              </div>
+            ))}
+            <div>
+              <Button
+                disabled={model.alternatives.length >= MAX_ALTERNATIVES}
+                onClick={() =>
+                  update((m) => ({ ...m, alternatives: [...m.alternatives, emptyAlt()] }))
+                }
+              >
+                + Add alternative
+              </Button>
+              <span className={ui.hint}>
+                {" "}
+                {model.alternatives.length} of {MAX_ALTERNATIVES}
+              </span>
+            </div>
+          </div>
+
+          <Card>
+            <h3 className={s.sectionTitle}>Quality</h3>
+            <div className={s.quality}>
+              <Checkbox
+                label="Use the *arr's cutoff"
+                hint="Violation when the *arr reports the quality cutoff as not met."
+                checked={model.useArrCutoff}
+                onChange={(v) => update((m) => ({ ...m, useArrCutoff: v }))}
+              />
+              <Field label="Minimum resolution">
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={model.minResolution ?? ""}
+                    onChange={(e) =>
+                      update((m) => ({
+                        ...m,
+                        minResolution: e.target.value ? Number(e.target.value) : null,
+                      }))
+                    }
+                  >
+                    <option value="">None</option>
+                    {RESOLUTIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}p
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field
+                label="Undetermined audio"
+                hint="For tracks tagged und/unknown when the release name does not help."
+              >
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={model.undeterminedAudio}
+                    onChange={(e) =>
+                      update((m) => ({
+                        ...m,
+                        undeterminedAudio: e.target.value as UndeterminedAudio,
+                      }))
+                    }
+                  >
+                    <option value="unknown">Report as unknown</option>
+                    <option value="assume_original">Assume the original language</option>
+                    <option value="fail">Count as a violation</option>
+                  </Select>
+                )}
+              </Field>
+            </div>
+          </Card>
+
+          <div className={s.saveBar}>
+            <span className={ui.hint} role="status">
+              {saved ||
+                (invalid
+                  ? (problems.form ?? problems.name ?? "Some alternatives need attention.")
+                  : "")}
+            </span>
+            <Button type="submit" variant="primary" busy={save.isPending}>
+              {target ? "Save target" : "Create target"}
+            </Button>
+          </div>
+          <ErrorText error={save.error} />
+        </form>
+
+        <PreviewPanel def={def} valid={!problems.form && !problems.alts.some(Boolean)} />
+      </div>
+    </>
+  );
+}
+
+export function TargetEditorPage() {
+  const { id } = useParams();
+  const isNew = id === undefined || id === "new";
+  const numeric = Number(id);
+  const target = useQuery({
+    queryKey: keys.target(numeric),
+    queryFn: () => unwrap(api.GET("/api/v1/targets/{id}", { params: { path: { id: numeric } } })),
+    enabled: !isNew && Number.isInteger(numeric) && numeric > 0,
+  });
+
+  if (isNew) return <Editor />;
+  if (!Number.isInteger(numeric) || numeric <= 0)
+    return <EmptyState title="Target not found" action={<Link to="/targets">All targets</Link>} />;
+  if (target.isPending) return <Loading />;
+  if (target.isError)
+    return <ErrorState error={target.error} onRetry={() => void target.refetch()} />;
+  return <Editor key={target.data.id} target={target.data} />;
+}

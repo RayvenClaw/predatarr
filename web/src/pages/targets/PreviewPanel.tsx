@@ -1,0 +1,152 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router";
+import { api, ApiError, unwrap } from "../../api/client";
+import { useInstances } from "../../api/queries";
+import { KindChips, StatusChip } from "../../components/StatusChips";
+import {
+  Card,
+  Chip,
+  Field,
+  Lang,
+  RequestId,
+  Select,
+  Skeleton,
+  Spinner,
+  ui,
+} from "../../components/ui";
+import { useDebounced } from "../../lib/hooks";
+import { formatCount, itemTitle, KIND_LABEL, label } from "../../lib/format";
+import type { TargetDef } from "./model";
+import s from "./Targets.module.css";
+
+/** Dry-run of the current definition, debounced so typing does not flood the server. */
+export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean }) {
+  const instances = useInstances();
+  const [instanceId, setInstanceId] = useState<number | null>(null);
+  // The server validates the name too; the preview should not depend on it.
+  const json = JSON.stringify({ ...def, name: def.name || "Preview" });
+  const debounced = useDebounced(json, 400);
+  const settled = debounced === json;
+
+  const preview = useQuery({
+    queryKey: ["preview", debounced, instanceId],
+    queryFn: () =>
+      unwrap(
+        api.POST("/api/v1/targets/preview", {
+          body: { definition: JSON.parse(debounced) as TargetDef, instance_id: instanceId },
+        }),
+      ),
+    enabled: valid,
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const data = preview.data;
+  const updating = valid && (!settled || preview.isFetching);
+
+  return (
+    <Card className={s.preview} aria-labelledby="preview-title">
+      <div className={ui.cardHeader}>
+        <h2 id="preview-title" className={s.previewTitle}>
+          Live preview
+        </h2>
+        {updating && <Spinner label="Updating preview" />}
+      </div>
+      <Field label="Evaluate against">
+        {(p) => (
+          <Select
+            {...p}
+            value={instanceId ?? ""}
+            onChange={(e) => setInstanceId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">All instances</option>
+            {instances.data?.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+
+      <div aria-live="polite" className={s.previewBody}>
+        {!valid && <p className={ui.muted}>Fix the highlighted problems to see the preview.</p>}
+        {valid && preview.isError && (
+          <p className={ui.errorText}>
+            <span>
+              {preview.error instanceof ApiError ? preview.error.message : "Preview failed."}
+            </span>
+            <RequestId error={preview.error} />
+          </p>
+        )}
+        {valid && preview.isPending && !preview.isError && <Skeleton height="8rem" />}
+        {valid && data && !preview.isError && (
+          <>
+            <p className={s.total}>
+              <strong>{formatCount(data.total)}</strong> items evaluated
+            </p>
+            <ul className={s.countList} aria-label="By status">
+              {data.statuses.map((c) => (
+                <li key={c.key}>
+                  <StatusChip status={c.key} /> <span>{formatCount(c.count)}</span>
+                </li>
+              ))}
+            </ul>
+            {data.kinds.length > 0 && (
+              <ul className={s.countList} aria-label="By violation kind">
+                {data.kinds.map((c) => (
+                  <li key={c.key}>
+                    <Chip tone="neutral">{label(KIND_LABEL, c.key)}</Chip>{" "}
+                    <span>{formatCount(c.count)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data.samples.length > 0 ? (
+              <>
+                <h3 className={s.sampleTitle}>Sample ({data.samples.length}, violations first)</h3>
+                <ul className={s.samples}>
+                  {data.samples.map((x) => (
+                    <li key={x.item_id} className={s.sample}>
+                      <Link to={`/findings?item=${x.item_id}`} className={s.sampleName}>
+                        {itemTitle({
+                          media: x.season != null ? "episode" : "movie",
+                          title: x.title,
+                          season: x.season,
+                          episode: x.episode,
+                        })}
+                      </Link>
+                      <span className={s.sampleMeta}>
+                        <StatusChip status={x.status} />
+                        <KindChips status={x.status} kinds={x.kinds} />
+                        {x.audio.length > 0 && (
+                          <span className={s.langs}>
+                            <span className={ui.hint}>audio</span>
+                            {x.audio.map((l) => (
+                              <Lang key={l} code={l} />
+                            ))}
+                          </span>
+                        )}
+                        {x.subtitles.length > 0 && (
+                          <span className={s.langs}>
+                            <span className={ui.hint}>subs</span>
+                            {x.subtitles.map((l) => (
+                              <Lang key={l} code={l} />
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className={ui.muted}>No items to show. Sync an instance first.</p>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}

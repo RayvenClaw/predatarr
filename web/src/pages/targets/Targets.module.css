@@ -1,0 +1,271 @@
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.rowMain {
+  display: grid;
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: var(--fs-lg);
+}
+
+.rowTitle a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rowTitle a:hover {
+  text-decoration: underline;
+}
+
+.rowMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.crumb {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.crumb a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+  gap: var(--sp-5);
+  align-items: start;
+}
+
+.editor {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.alts {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.altWrap {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.or {
+  justify-self: center;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 0.1rem var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.alt {
+  display: grid;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.altHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.rule {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.ruleBody {
+  display: grid;
+  gap: var(--sp-3);
+  padding-left: var(--sp-5);
+}
+
+.mode {
+  display: inline-flex;
+  gap: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 2px;
+  margin: 0;
+  justify-self: start;
+}
+
+.modeOption {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0.2rem var(--sp-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.modeOption:has(input:checked) {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.modeOption input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.subOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.sectionTitle {
+  margin-bottom: var(--sp-3);
+}
+
+.quality {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.saveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.preview {
+  position: sticky;
+  top: var(--sp-4);
+  display: grid;
+  gap: var(--sp-3);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+.previewTitle {
+  font-size: var(--fs-lg);
+}
+
+.previewBody {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.total {
+  font-size: var(--fs-md);
+}
+
+.countList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sampleTitle {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.samples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.sample {
+  display: grid;
+  gap: 0.2rem;
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.sampleName {
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.sampleName:hover {
+  text-decoration: underline;
+}
+
+.sampleMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: center;
+}
+
+.langs {
+  display: inline-flex;
+  gap: 0.2rem;
+  align-items: center;
+}
+
+@media (max-width: 1023px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preview {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .ruleBody {
+    padding-left: 0;
+  }
+}
