@@ -16,13 +16,15 @@
 
 .meterHead {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--sp-2);
+  gap: 0 var(--sp-2);
   font-size: var(--fs-sm);
 }
 
 .meterValue {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text-muted);
 }
 

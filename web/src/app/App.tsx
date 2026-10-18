@@ -32,6 +32,9 @@ const TargetEditorPage = lazy(() =>
 const ActivityPage = lazy(() =>
   import("../pages/activity/ActivityPage").then((m) => ({ default: m.ActivityPage })),
 );
+const LogsPage = lazy(() =>
+  import("../pages/logs/LogsPage").then((m) => ({ default: m.LogsPage })),
+);
 const SettingsPage = lazy(() =>
   import("../pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
@@ -102,6 +105,7 @@ function AuthGate() {
             <Route path="instances" element={<InstancesPage />} />
             <Route path="instances/:id" element={<InstanceDetailPage />} />
             <Route path="activity" element={<ActivityPage />} />
+            <Route path="logs" element={<LogsPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

@@ -13,6 +13,7 @@ const NAV = [
   { to: "/findings", label: "Findings", icon: "☰", end: false },
   { to: "/targets", label: "Targets", icon: "◎", end: false },
   { to: "/activity", label: "Activity", icon: "↯", end: false },
+  { to: "/logs", label: "Logs", icon: "▤", end: false },
   { to: "/instances", label: "Instances", icon: "⛁", end: false },
   { to: "/settings", label: "Settings", icon: "⚙", end: false },
 ];
@@ -116,7 +117,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   // Findings uses the full viewport height for its virtualized table.
-  const fill = location.pathname.startsWith("/findings");
+  const fill = /^\/(findings|logs)/.test(location.pathname);
 
   return (
     <div className={s.shell}>
