@@ -1,0 +1,548 @@
+# predatarr — specification
+
+Draft 0.1 · 2026-10-18 · status: proposed
+
+predatarr finds Radarr movies and Sonarr episodes whose file is missing or misses a
+**target**: audio language, subtitle language, quality. It triggers throttled searches in the
+*arr and checks that the new file actually fixes the problem. It replaces Huntarr.
+
+- **Why another tool:** Huntarr searched for missing and cutoff-unmet items only and knew nothing
+  about language. predatarr judges language, and it treats the *arr API keys it holds as secrets
+  that no answer, log or export may contain (§8).
+- **Stack:** Rust backend (axum, tokio, SQLite) serving a React + TypeScript web GUI. It ships as
+  one hardened container.
+
+## 1. Scope
+
+| | v1 | Later | Never |
+|---|---|---|---|
+| Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
+| Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
+| Fix | *arr search commands, *arr rescan | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
+| Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
+| Ops | Web GUI, SSE live updates, JSON logs | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | download-queue cleanup (Swaparr) — use a dedicated tool |
+
+### Huntarr parity
+
+| Huntarr concept | predatarr |
+|---|---|
+| Missing items per cycle | `batch_missing` |
+| Upgrade (cutoff unmet) items per cycle | `batch_upgrade`, which covers quality, audio and subtitle findings |
+| Sleep between cycles | `cycle_interval` |
+| Hourly API cap | `hourly_search_cap` plus `daily_search_cap` |
+| Download queue size check | `max_queue` |
+| State reset interval (default 168 h) | per-item `item_cooldown`, `max_attempts`, `exhausted_retry_after` |
+| Skip future releases, monitored only | `skip_unreleased`, `monitored_only` |
+| Random / ordered selection | `order` |
+| Settings import | **No.** |
+
+## 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| Instance | One configured Radarr or Sonarr server. |
+| Item | One movie (Radarr) or one episode (Sonarr). A multi-episode file yields one item per episode, all sharing one file. |
+| Target | A predatarr rule set: acceptable audio/subtitle combinations plus quality rules. Not the *arr's *quality profile*. |
+| Finding | The result of evaluating an item against its target: status, violation kinds, evaluation trace. |
+| Violation kind | `missing`, `quality`, `audio`, `subtitle`. An item can carry several. |
+| Hunt | One search command sent to an *arr for one or more items, tracked until it resolves. |
+| Search unit | Budget unit: 1 movie in `MoviesSearch`, 1 episode in `EpisodeSearch`, 1 `SeasonSearch`. |
+| Fixability | Whether the item's *arr quality profile would accept a release that fixes the finding (§6.2). |
+
+## 3. *arr data sources
+
+All requests send the key in the `X-Api-Key` header, never in `?apikey=`, so URLs are always safe
+to log. Redirects are not followed.
+
+| Purpose | Radarr | Sonarr |
+|---|---|---|
+| Version check | `GET /api/v3/system/status` | same |
+| Library | `GET /api/v3/movie` (one call; embeds `movieFile` incl. `mediaInfo`) | `GET /api/v3/series`, then per series `GET /api/v3/episode?seriesId=` and `GET /api/v3/episodefile?seriesId=` |
+| Single item refresh | `GET /api/v3/movie/{id}` | `GET /api/v3/episodefile?seriesId=` |
+| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/extrafile?seriesId=` |
+| Incremental changes | `GET /api/v3/history/since?date=` | same |
+| Languages (id ↔ name) | `GET /api/v3/language` | same |
+| Quality profiles, custom formats | `GET /api/v3/qualityprofile`, `GET /api/v3/customformat` | same |
+| Tags | `GET /api/v3/tag` | same |
+| Extra-file import setting | `GET /api/v3/config/mediamanagement` (`importExtraFiles`, `extraFileExtensions`) | same |
+| Queue gate | `GET /api/v3/queue/status` (`totalCount`) | same |
+| Search | `POST /api/v3/command` `{"name":"MoviesSearch","movieIds":[…]}` | `{"name":"EpisodeSearch","episodeIds":[…]}`, `{"name":"SeasonSearch","seriesId":…,"seasonNumber":…}` |
+| Rescan (refresh mediaInfo) | `{"name":"RescanMovie","movieId":…}` | `{"name":"RescanSeries","seriesId":…}` |
+| Command status | `GET /api/v3/command/{id}` | same |
+
+### 3.1 Language evidence per file
+
+| Dimension | Source field | Format | Notes |
+|---|---|---|---|
+| Audio (primary) | `mediaInfo.audioLanguages` | `/`-joined stream `language` tags, e.g. `ger/eng`; empty tags dropped | The *arr does not normalize these. They can be 639-1, 639-2/B, 639-2/T, `und`, or garbage. |
+| Audio (fallback) | file `languages[]` (`{id,name}`) | Parsed from the release name (`German.DL` → German, English) | Used only when every audio tag is undetermined. The finding is marked `inferred`. |
+| Subtitles, embedded | `mediaInfo.subtitles` | `/`-joined, same as audio | No forced/SDH/default flag is exposed. Embedded tracks count as full, non-SDH. |
+| Subtitles, external | extrafile `type=subtitle`: `relativePath`, `languageTags[]` | The resource has **no language field**. Language is parsed from the filename (§3.2). `languageTags` carries `forced`, `sdh`, … | Visible only if `importExtraFiles` is on and the extension is listed. Preflight warns otherwise. |
+| Original language | movie / series `originalLanguage` (`{id,name}`) | *arr language name | Resolves `$original` in targets. |
+| Quality | file `quality.quality` (`name`, `resolution`, `source`), `customFormatScore`, `qualityCutoffNotMet` | — | `qualityCutoffNotMet` is the *arr's own verdict. |
+
+### 3.2 Normalization (`src/lang.rs`)
+
+- Canonical form: ISO 639-3 / 639-2/T lowercase three-letter code (`deu`, `eng`, `jpn`).
+- Accepted inputs, case-insensitive: 639-1 (`de`), 639-2/B (`ger`), 639-2/T (`deu`), *arr
+  language names (`German`), and BCP-47 with region (`de-AT`). The region is dropped.
+- A fixed alias table maps the 20 codes where 639-2/B ≠ /T (`ger→deu`, `fre→fra`, `chi→zho`,
+  `cze→ces`, `dut→nld`, `gre→ell`, `per→fas`, `rum→ron`, `slo→slk`, `arm→hye`, `baq→eus`,
+  `bur→mya`, `geo→kat`, `ice→isl`, `mac→mkd`, `mao→mri`, `may→msa`, `alb→sqi`, `tib→bod`,
+  `wel→cym`).
+- **Undetermined:** `und`, `unk`, `mul`, `mis`, empty, *arr `Unknown`, and anything unmapped. The
+  raw value is kept for the UI.
+- `zxx` (no linguistic content) is ignored entirely.
+- External subtitle filename: `<video-stem>.<seg>[.<seg>…].<ext>`, with
+  `ext ∈ {srt, ass, ssa, sub, idx, sup, vtt}`. The first segment that normalizes to a language is
+  the language. The remaining segments merge with `languageTags`.
+- **Known v1 limits:**
+  - Regional variants (pt-BR vs pt-PT, es-419) match as their base language.
+  - Commentary audio tracks count as audio languages (the API exposes no track titles).
+  - Embedded forced subtitles count as full subtitles.
+  - Deep probe (later) lifts all three.
+
+## 4. Targets
+
+### 4.1 Schema
+
+```json
+{
+  "name": "German household",
+  "accept": [
+    { "audio": { "any_of": ["deu"] } },
+    { "audio": { "any_of": ["$original"] },
+      "subtitles": { "any_of": ["deu"], "source": "any", "forced": "exclude", "sdh": "include" } }
+  ],
+  "quality": { "use_arr_cutoff": true, "min_resolution": null },
+  "undetermined_audio": "unknown"
+}
+```
+
+| Field | Values | Default |
+|---|---|---|
+| `accept` | 1–8 alternatives; each has `audio` and/or `subtitles` | required |
+| `audio` / `subtitles` `.any_of` / `.all_of` | 1–16 language codes or `$original`; exactly one of the two keys | — |
+| `subtitles.source` | `embedded`, `external`, `any` | `any` |
+| `subtitles.forced` | `exclude` (forced subs don't count), `include`, `only` | `exclude` |
+| `subtitles.sdh` | `include`, `exclude` | `include` |
+| `quality.use_arr_cutoff` | violation iff `qualityCutoffNotMet` | `true` |
+| `quality.min_resolution` | `null`, 480, 576, 720, 1080, 2160 | `null` |
+| `undetermined_audio` | `unknown`, `assume_original`, `fail` | `unknown` |
+
+Assignment, per instance: one default target plus ordered `*arr tag → target` overrides. The first
+matching tag wins. A tag can also map to `exclude`.
+
+### 4.2 Evaluation (`src/rules.rs`, pure, no I/O)
+
+Three-valued (Kleene) logic, so missing data never masquerades as a violation:
+
+```
+clause      → Pass | Fail | Unknown
+alternative = AND of its clauses   (Fail if any Fail, else Unknown if any Unknown, else Pass)
+accept      = OR of alternatives   (Pass if any Pass, else Unknown if any Unknown, else Fail)
+```
+
+- **Audio clause:**
+  - Pass if a determined track matches.
+  - Otherwise, if undetermined tracks exist (or mediaInfo is absent):
+    1. Try the release-parsed fallback.
+    2. If that fails, apply `undetermined_audio`. `assume_original` treats `und` as the original
+       language, `fail` gives Fail, `unknown` gives Unknown.
+  - Otherwise Fail.
+- **Subtitle clause:** Pass if any allowed source has a matching, allowed (forced/SDH) track.
+  Unknown if nothing matched and embedded data is absent or has `und` tracks. Otherwise Fail.
+- `$original` with an undetermined original language → that clause is Unknown.
+- **Violation kind when `accept` = Fail:** `subtitle` if some alternative's non-subtitle clauses all
+  Pass (the audio is fine and only subs are missing). Otherwise `audio`. This split decides the fix
+  path (§6.1).
+- **Status precedence:** `excluded` (unmonitored when `monitored_only`, unreleased, tag-excluded) >
+  `ignored` > `missing` > `violation` | `unknown` | `ok`.
+- **Unreleased:** Radarr `isAvailable == false`; Sonarr `airDateUtc` null or in the future.
+- The trace stores, for every alternative and clause, the result plus the evidence (matched or raw
+  tracks). The UI shows it as the "why".
+
+### 4.3 Acceptance cases (unit tests, table-driven)
+
+Target: §4.1 example. Original language is English unless stated.
+
+| File | Expected |
+|---|---|
+| audio `eng`, no subs | violation `subtitle` |
+| audio `ger/eng` | ok |
+| audio `und`, release languages `[German]` | ok, `inferred` |
+| audio `und`, release languages `[]` | unknown |
+| audio `und`, release `[]`, `undetermined_audio: assume_original`, no subs | violation `subtitle` |
+| audio `eng`, external `Movie.de.forced.srt` only | violation `subtitle` |
+| audio `eng`, external `Movie.de.srt` | ok |
+| audio `jpn` (original `jpn`), embedded subs `ger` | ok via alternative 2 (`ger→deu`) |
+| audio `fre` | violation `audio` |
+| no file, monitored, available | missing |
+| no file, `isAvailable: false` | excluded |
+
+## 5. Hunt engine
+
+One tokio task per instance runs a non-overlapping loop: **sync → evaluate → select → dispatch →
+track**. Control (pause, sync now, hunt now) arrives over `mpsc`. Events go out over `broadcast`
+to SSE.
+
+### 5.1 Sync
+
+- **Full** (on start, every `full_sync_interval`, on demand): the library endpoints in §3.
+  - Sonarr per-series calls share a per-instance semaphore (`http_concurrency`).
+  - Radarr extrafiles are fetched lazily: only for items whose target has a subtitle clause that
+    embedded tracks don't already satisfy. They're cached for 24 h.
+- **Incremental** (every cycle): `history/since` from the last checkpoint. Items touched by
+  `grabbed`, `downloadFolderImported`, `downloadFailed`, `*FileDeleted`, `*FileRenamed` or
+  `*FolderImported` are refetched.
+- A record that fails validation (§8.2) is skipped and counted in the sync report. It does not
+  abort the sync.
+
+### 5.2 Select
+
+- **Candidates:** status `violation` or `missing`, hunt toggle on for the kind, not in cooldown,
+  not `exhausted`, not `blocked` (§6.2).
+- **Order:** `least_recently_searched` (default), `random`, `newest`, `oldest`. Missing items fill
+  `batch_missing`; all other kinds fill `batch_upgrade`.
+- **Sonarr grouping:** if ≥ `season_pack_threshold` of a season's aired, monitored episodes share
+  the same violation kind, send one `SeasonSearch` instead of per-episode searches.
+
+### 5.3 Dispatch
+
+- Skip the cycle if `queue/status.totalCount ≥ max_queue`.
+- Skip if the hourly or daily search units are exhausted. Windows are sliding and computed from
+  persisted hunt rows, so they survive restarts.
+- At most **one outstanding predatarr command per instance**. The next batch waits until the
+  previous one is `completed`, `failed` or `aborted`.
+- **Crash-safe:**
+  1. Write the hunt row as `dispatching`.
+  2. `POST /command` (**never auto-retried**).
+  3. Store the command id and set `dispatched`.
+  - On restart, a `dispatching` row is matched against `GET /api/v3/command`. If no match is found,
+    it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
+- Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
+  rescan costs no indexer hits but still counts as the outstanding command.
+
+### 5.4 Track (per item)
+
+```
+queued → dispatched → searched ─┬─ no grab within the command  → cooldown
+                                └─ grabbed → imported → re-evaluate ─┬─ ok          → resolved
+                                           │                         └─ violation   → attempt+1 → cooldown
+                                           ├─ downloadFailed           → attempt+1 → cooldown
+                                           └─ no import in import_timeout → stalled → cooldown
+attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime)
+```
+
+A grab or import for the item in history after `dispatched_at` is attributed to the hunt.
+
+### 5.5 Settings per instance
+
+| Setting | Default | Range |
+|---|---|---|
+| `cycle_interval` | 15 min | 5 min – 24 h |
+| `full_sync_interval` | 24 h | 1 h – 7 d |
+| `batch_missing` / `batch_upgrade` | 5 / 5 | 0 – 100 (0 disables) |
+| `hourly_search_cap` / `daily_search_cap` | 20 / 200 | 1 – 1000 / 1 – 10000 |
+| `max_queue` | 10 | 0 – 1000 (0 disables gate) |
+| `item_cooldown` | 7 d | 1 h – 365 d |
+| `max_attempts` | 3 | 1 – 20 |
+| `exhausted_retry_after` | 30 d | 0 (never) – 365 d |
+| `import_timeout` | 48 h | 1 h – 30 d |
+| `season_pack_threshold` | 0.5 | 0.1 – 1.0 |
+| `hunt_missing` / `hunt_quality` / `hunt_audio` | on / on / on | bool |
+| `subtitle_fix` | `report` | `report`, `search` |
+| `monitored_only` / `skip_unreleased` | on / on | bool |
+| `http_concurrency` | 4 | 1 – 16 |
+
+## 6. Fix strategy
+
+### 6.1 Fix path per violation kind
+
+| Kind | v1 action |
+|---|---|
+| `missing` | search |
+| `quality` | search |
+| `audio` | search (also fixes `quality` if both apply) |
+| `subtitle` | `report` by default. `search` re-downloads the whole file, so it is opt-in. A Bazarr integration comes later. |
+
+### 6.2 Fixability preflight
+
+A search only helps if the *arr will grab **and import** the fixing release as an upgrade.
+predatarr checks every quality profile on each sync and marks findings `blocked: <reason>` instead
+of spending indexer hits:
+
+| Reason | Condition |
+|---|---|
+| `upgrades_disabled` | profile `upgradeAllowed == false` |
+| `profile_ignores_language` | audio/subtitle finding, and no custom format in the profile has a Language condition for the required language with score > 0 and a reachable `cutoffFormatScore` |
+| `cutoff_below_target` | `quality.min_resolution` above the profile's cutoff quality |
+| `extras_not_imported` | subtitle clause with `source ≠ embedded` while `importExtraFiles` is off or the extension isn't listed (warning only; doesn't block) |
+
+The Instances page shows the preflight matrix (profile × required language) with the fix for each
+row.
+
+### 6.3 Rejected: predatarr grabbing releases itself
+
+Interactive search (`GET /release`) plus a push-grab would let predatarr pick a German release the
+profile doesn't rate. The *arr then rejects the import as "not an upgrade", and the download sits
+in the queue. Fixing the profile (§6.2) is the only path that holds. Release availability probing
+may come later, as a read-only "is a fix out there?" indicator.
+
+## 7. Backend
+
+### 7.1 Stack
+
+| Concern | Choice |
+|---|---|
+| Language | Rust stable, edition 2024, single binary crate |
+| HTTP server | `axum` + `tower-http` (limits, timeouts, compression, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS via `axum-server` + rustls |
+| Outbound | `reqwest`, `rustls-tls` only, `redirect::Policy::none()`, https-only unless the instance opts in |
+| Storage | SQLite via `sqlx` (WAL, `foreign_keys=ON`, embedded migrations, offline query data committed) |
+| Serialization | `serde`, `serde_json` |
+| OpenAPI | `utoipa`; the frontend's types are generated from it |
+| Crypto | `argon2` (argon2id), `chacha20poly1305` (XChaCha20-Poly1305), `subtle`, `secrecy`, OS RNG |
+| Logs | `tracing` + `tracing-subscriber` (JSON) + in-memory ring buffer (10 000 entries) for the UI |
+
+### 7.2 Layout
+
+```
+Cargo.toml  Cargo.lock  deny.toml
+src/main.rs        CLI: serve | healthcheck | user add <name> | user passwd <name> | gen-key
+src/config.rs      env parsing + validation (§7.4)
+src/secrets.rs     key file, at-rest encryption, redacting newtypes
+src/lang.rs        normalization, subtitle filename parsing
+src/rules.rs       target schema + evaluator
+src/arr/           client (limits, retries), radarr, sonarr, serde models
+src/hunt/          worker loop, select, dispatch, track, preflight
+src/http/          routes, auth middleware, DTOs, OpenAPI, SSE
+src/db/            queries
+migrations/
+tests/             integration (wiremock) + fixtures/ (recorded, scrubbed *arr JSON)
+web/               React app (§9)
+Dockerfile  compose.yaml  compose.test.yaml
+```
+
+### 7.3 Storage (SQLite, `/data/predatarr.db`)
+
+| Table | Key columns |
+|---|---|
+| `user` | `id`, `username` UNIQUE, `password_hash`, `created_at` |
+| `session` | `token_sha256` PK, `user_id`, `created_at`, `last_seen_at`, `expires_at` |
+| `api_key` | `id`, `name`, `key_sha256`, `created_at`, `last_used_at` |
+| `instance` | `id`, `kind`, `name`, `base_url`, `api_key_enc`, `allow_http`, `enabled`, `settings_json`, `paused_reason` |
+| `target` | `id`, `name`, `definition_json`, `updated_at` |
+| `assignment` | `instance_id`, `position`, `arr_tag_id` (NULL = default), `target_id` (NULL = exclude) |
+| `item` | `id`, `instance_id`, `kind`, `arr_id`, `series_arr_id`, `season`, `episode`, `title`, `monitored`, `available`, `quality_profile_id`, `original_lang`, `tags_json`, `file_json`, `synced_at`; UNIQUE(`instance_id`,`kind`,`arr_id`) |
+| `finding` | `item_id` PK, `target_id`, `status`, `kinds` (bitmask: missing 1, quality 2, audio 4, subtitle 8), `inferred`, `blocked_reason`, `trace_json`, `evaluated_at`; INDEX(`status`,`kinds`) |
+| `hunt` | `id`, `instance_id`, `command`, `arr_command_id`, `item_ids_json`, `search_units`, `state`, `created_at`, `dispatched_at`, `finished_at`, `outcome` |
+| `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason` |
+| `audit` | `id`, `at`, `actor`, `action`, `target`, `detail_json` (logins, user/key/instance/target changes) |
+| `checkpoint` | `instance_id`, `history_since`, `last_full_sync_at` |
+
+### 7.4 Configuration (env; everything else is in the UI and stored in SQLite)
+
+| Variable | Default | Rule |
+|---|---|---|
+| `PREDATARR_BIND` | `127.0.0.1:9797` (image sets `0.0.0.0:9797`) | socket address |
+| `PREDATARR_DATA_DIR` | `/data` | must exist and be writable |
+| `PREDATARR_SECRET_KEY_FILE` | **required** | 64 hex chars (32 bytes). Refuse to start otherwise. Warn if world-readable. |
+| `PREDATARR_ADMIN_USER` / `PREDATARR_ADMIN_PASSWORD_FILE` | `admin` / unset | Read only while no user exists. Password 12–256 chars. |
+| `PREDATARR_AUTH_MODE` | `local` | `local` or `proxy` |
+| `PREDATARR_TRUSTED_PROXIES` | empty | CIDR list; required for `proxy` |
+| `PREDATARR_PROXY_USER_HEADER` | `Remote-User` | HTTP token |
+| `PREDATARR_PUBLIC_ORIGIN` | unset (falls back to `Host`) | `https://host[:port]` |
+| `PREDATARR_BASE_PATH` | `/` | `^/[a-z0-9_/-]{0,64}$`; injected as `<base href>` into `index.html` |
+| `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither |
+| `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
+| `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | tracing filter / `json`, `pretty` |
+
+### 7.5 HTTP API (`/api/v1`, JSON)
+
+Every route requires a session cookie or `X-Api-Key` unless marked *public*.
+
+| Method & path | Notes |
+|---|---|
+| `POST /auth/login` *public* | Rate-limited (§8.1). Sets the session cookie. |
+| `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | |
+| `GET /health` *public* | `{"status":"ok"}` only, no version |
+| `GET /system/status` | version, uptime, DB size |
+| `GET, POST /instances` · `GET, PATCH, DELETE /instances/{id}` | `api_key` is write-only. Responses carry `api_key_set: bool`. |
+| `POST /instances/{id}/test` · `/sync` `{full}` · `/pause` · `/resume` | |
+| `GET /instances/{id}/preflight` · `/tags` · `GET, PUT /instances/{id}/assignments` | |
+| `GET, POST /targets` · `GET, PUT, DELETE /targets/{id}` | |
+| `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
+| `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
+| `GET /items/facets` | counts for the same filters |
+| `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history |
+| `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
+| `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. |
+| `GET /hunts` · `GET /stats` · `GET /logs` | |
+| `GET /events` | SSE: `item.updated`, `hunt.updated`, `sync.progress`, `instance.status`, `log` |
+| `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
+| `GET /openapi.json` | |
+
+- **Errors:** `{"error":{"code":"instance_unreachable","message":"Could not reach the instance.","request_id":"…"}}`.
+  The cause is logged under the same `request_id`.
+- **Request bodies:** ≤ 64 KiB, `Content-Type: application/json` required, DTOs use
+  `#[serde(deny_unknown_fields)]`.
+
+### 7.6 *arr client behaviour
+
+| Concern | Rule |
+|---|---|
+| Timeouts | connect 5 s; request 30 s; library lists 300 s |
+| Body caps | 512 MiB for library lists, 4 MiB otherwise. Over the cap → the request fails. |
+| Retries | GET only: 3×, jittered 250 ms → 2 s, on connect error, timeout, 502/503/504. Never POST. |
+| Auth failure | 401/403 → instance paused with `paused_reason=auth_failed`, plus a UI alert |
+| Backoff | 5 consecutive failures → cycles slow to every 5 min until success |
+| Versions | `system/status` must report Radarr ≥ 5 or Sonarr ≥ 4. Otherwise `test` fails with `unsupported_version`. |
+
+### 7.7 Performance budgets (release gate, measured in the bench container)
+
+| Metric | Budget |
+|---|---|
+| Library size handled | 50 000 movies; 500 000 episodes per instance |
+| Evaluate 200 000 items | ≤ 500 ms, one core |
+| `GET /items` p95, 200 000 items, `limit=100` | ≤ 50 ms |
+| Idle RSS with 200 000 items | ≤ 64 MiB |
+| Peak RSS during a 20 000-movie Radarr sync | ≤ 512 MiB |
+| Image size | ≤ 40 MB |
+| Frontend initial JS | ≤ 200 KB gzip |
+| Findings table, 100 000 rows | virtualized, no dropped frames when scrolling |
+
+## 8. Security
+
+### 8.1 Authentication and sessions
+
+- **Deny by default:** the router wraps every `/api` route in the auth layer. Only the routes
+  marked *public* are mounted outside it. A test enumerates every route from the OpenAPI document
+  and asserts 401 without credentials.
+- **First run:** while no user exists, all non-public API routes return 503 `setup_required`. The
+  UI only shows how to create the admin:
+  - `docker compose exec predatarr /predatarr user add admin` (password from stdin, no echo), or
+  - `PREDATARR_ADMIN_PASSWORD_FILE`.
+  - There are no default credentials and no setup token in the logs.
+- **Passwords:** argon2id (m = 19 MiB, t = 2, p = 1), 12–256 chars, username ≤ 64 chars
+  `[A-Za-z0-9._-]`. Unknown usernames are verified against a dummy hash so timing doesn't reveal
+  them.
+- **Login throttle:** 5 failures per (username, IP) in 15 min → 15 min lockout, plus an audit
+  entry.
+- **Sessions:** 32-byte random token. The cookie is
+  `predatarr_session; HttpOnly; Secure; SameSite=Strict; Path=<base>`. Only the SHA-256 of the
+  token is stored. Idle timeout 7 d, absolute 30 d. A password change revokes all other sessions.
+- **CSRF:** state-changing requests require `Content-Type: application/json`, and their `Origin`
+  must equal `PREDATARR_PUBLIC_ORIGIN` (or the request's own origin).
+- **API keys:** `pdt_<id>_<secret>` with 32 random bytes. Only the SHA-256 is stored. Comparison
+  uses `subtle::ConstantTimeEq`.
+- **Proxy mode:** the user header is honoured only from `PREDATARR_TRUSTED_PROXIES`. The same
+  header from any other peer → 401 and an audit entry.
+- **Authorization:** every authenticated principal is admin in v1. Roles come later, still behind
+  the same layer.
+
+### 8.2 Checklist mapping (CONTRIBUTING.md, security checklist)
+
+| Rule | predatarr |
+|---|---|
+| Input | DTO limits (§7.5). Settings ranges (§5.5). Target schema limits (§4.1). Env rules (§7.4). |
+| Input (instance URL) | `http`/`https` only, no userinfo/query/fragment, path ≤ 256, `169.254.0.0/16` and `fe80::/10` rejected. |
+| Input (*arr responses) | Typed serde, ids > 0, strings ≤ 4 KiB, language lists ≤ 64 entries, body caps (§7.6). A bad record is skipped. Filenames from extrafile are parsed as strings, never opened. |
+| Injection | `sqlx` bind parameters only. No subprocesses in v1 (deep probe will use an argv array). No `eval`. Frontend never uses `dangerouslySetInnerHTML`. |
+| Secrets | *arr keys encrypted at rest with XChaCha20-Poly1305 under the key file, never returned by the API. `secrecy` newtypes redact in `Debug`/`Display`. No header logging. URLs never carry keys. |
+| Auth | §8.1 |
+| Transport | Outbound https with verification. `allow_http` per instance is an explicit, UI-flagged opt-in for same-host/docker-network *arrs. Browser access from another machine needs TLS: built-in or a reverse proxy. The `Secure` cookie enforces it. |
+| Errors | Generic message + `request_id` to the client. Details to logs, scrubbed. |
+| Headers | `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. HSTS when TLS is in-process. |
+| Containers | §10 |
+| Supply chain | `Cargo.lock` and `web/package-lock.json` committed. `cargo deny check` (advisories, licenses, sources) and `npm audit --omit=dev` gate releases. Images pinned by tag + digest. |
+
+## 9. Web GUI
+
+### 9.1 Stack
+
+React 19, TypeScript `strict`, Vite. TanStack Query for server state; SSE events invalidate
+queries. TanStack Table + TanStack Virtual for the findings table. React Router. Radix UI
+primitives for dialogs, menus, tabs and tooltips (no full component kit). CSS Modules on
+custom-property design tokens. System font stack: the page makes no third-party requests. API
+types are generated from `/openapi.json` by `openapi-typescript` into `web/src/api/schema.d.ts`
+(committed; a test fails on drift).
+
+### 9.2 Pages
+
+| Page | Content |
+|---|---|
+| Dashboard | Per instance: counts by status and kind (audio / subtitle / quality / missing / unknown / blocked / ignored), search units used this hour/day, queue depth, next cycle, last sync, alerts. Pause/resume. Recent hunt outcomes. |
+| Findings | The core view. Virtualized table with columns: title (`Series S01E02`), instance, status chips per kind, audio languages, subtitles split **embedded \| external**, quality + CF score, hunt state, last searched. Facet filters and text search are stored in the URL. Group by series → season. Multi-select bulk actions: hunt, ignore (reason, until), reset, rescan. |
+| Item drawer | Relative path and release name. Audio tracks (raw tag → normalized). Subtitle tracks with source and forced/SDH. Evaluation trace ("alternative 2: audio `eng` = original ✓, subtitles `deu` ✗"). Fixability and its fix. Hunt timeline. |
+| Targets | Alternatives builder (audio any/all; subtitles any/all + source + forced + SDH), searchable language picker, quality options. **Live preview** via `/targets/preview` before saving. |
+| Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
+| Activity | Hunts with state, items, search units, outcome; filterable |
+| Logs | Live tail over SSE, level filter, search |
+| Settings | Password, sessions (revoke), API keys (create once / revoke), audit log |
+
+### 9.3 Requirements
+
+- WCAG 2.2 AA: full keyboard operation including table row navigation, visible focus, labelled
+  controls. Status is never conveyed by colour alone; chips carry text.
+- Light/dark from `prefers-color-scheme`, plus a manual toggle.
+- Usable at 360 px wide: the table collapses to cards.
+- The API key field never pre-fills and is never echoed.
+
+## 10. Packaging
+
+- **Dockerfile**, multi-stage, every `FROM` pinned by tag + digest:
+  1. `node:24-alpine` builds `web/` with `npm ci && npm run build`.
+  2. `rust:<stable>-alpine` builds the static musl binary with `cargo build --release --locked`.
+  3. `gcr.io/distroless/static` (`nonroot`) holds `/predatarr`, `/web`, `USER 65532:65532`,
+     `EXPOSE 9797`, `HEALTHCHECK CMD ["/predatarr","healthcheck"]`.
+- **Runtime:**
+
+```yaml
+services:
+  predatarr:
+    image: ghcr.io/<owner>/predatarr:<version>@sha256:<digest>
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:9797:9797"]
+    volumes: ["./data:/data"]
+    environment:
+      PREDATARR_SECRET_KEY_FILE: /run/secrets/predatarr_key
+      PREDATARR_ADMIN_PASSWORD_FILE: /run/secrets/predatarr_admin_password
+    secrets: [predatarr_key, predatarr_admin_password]
+secrets:
+  predatarr_key: { file: ./secrets/predatarr_key }          # docker run --rm --network none <image> gen-key
+  predatarr_admin_password: { file: ./secrets/admin_password }
+```
+
+## 11. Testing (all in containers; no CI yet, so these are the gate)
+
+| Layer | What it proves | Command |
+|---|---|---|
+| Unit | §4.3 table, Kleene logic, 639-2/B aliases, subtitle filename parsing, violation-kind split, settings ranges | `docker compose run --rm dev cargo test --lib` |
+| Integration | wiremock *arr serving recorded fixtures: sync + incremental history, caps/queue gate/one-outstanding-command, cooldown/attempts/exhausted, crash recovery of `dispatching`, no redirect follow, body cap, 401 → paused | `docker compose run --rm dev cargo test --test '*'` |
+| HTTP security | Every route 401 without credentials. CSRF origin check. `api_key` absent from every response and log line. Login lockout. Proxy header from an untrusted peer rejected. | same |
+| Frontend | Target builder, URL filter state, table actions; schema drift | `docker compose run --rm web npm test` |
+| E2E | Real Radarr + Sonarr (pinned images, internal network). A fixture container generates 1-second MKVs with ffmpeg (`-metadata:s:a:0 language=ger`, embedded/external subs). Playwright: login → add instances → findings match the expected table → hunt dispatched. | `docker compose -f compose.test.yaml run --rm e2e` |
+| Image | Starts with `--read-only --cap-drop ALL --security-opt no-new-privileges`, healthcheck passes, runs as uid 65532 | `docker compose -f compose.test.yaml run --rm smoke` |
+| Lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check`; `tsc --noEmit`, `eslint`, `prettier --check` | `docker compose run --rm dev …` / `web …` |
+| Bench | §7.7 budgets on a synthetic 200 000-item library | `docker compose run --rm dev cargo bench` |
+
+## 12. Milestones
+
+| # | Delivers | Done when |
+|---|---|---|
+| M0 | Repo layout, Dockerfiles, compose `dev`/`web`, `serve`/`healthcheck`/`user add`/`gen-key`, auth + sessions + API keys, deny-by-default test | Lint and the HTTP security tests pass in containers |
+| M1 | **Identify (read-only):** instances, Radarr + Sonarr sync, `lang`, `rules`, findings API, Findings / Item / Targets / Instances pages, preflight | §4.3 table passes. E2E shows correct findings. No command is ever POSTed. |
+| M2 | **Hunt:** worker loop, caps, dispatch, tracking, rescan, Dashboard, Activity, Logs, SSE | Integration hunt tests pass. E2E hunt is dispatched and tracked. |
+| M3 | Release: image smoke + bench budgets, README quickstart, Huntarr migration notes | All §11 rows green. Image published by digest. |
+
+## 13. Open decisions
+
+| Decision | Recommendation |
+|---|---|
+| Subtitle-only findings | `report` in v1. Bazarr integration is the first post-v1 feature. |
+| Multi-user roles | No. Single admin role until someone needs read-only viewers. |
+| Embed the web build in the binary vs `/web` in the image | `/web` + `ServeDir`, no extra dependency |
+| License | GPL-3.0-only (`LICENSE`), as Radarr and Sonarr |
+| Default port | 9797 |
