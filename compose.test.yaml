@@ -1,0 +1,66 @@
+# Image smoke test (SPEC §11 "Image"): the runtime image starts read-only,
+# with no capabilities and no-new-privileges, creates the admin from a
+# secret file, turns healthy, and enforces auth.
+#
+#   docker compose -f compose.test.yaml run --rm smoke
+#   docker compose -f compose.test.yaml down -v
+name: predatarr-test
+
+x-alpine: &alpine alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+
+services:
+  # Throwaway key and admin password, readable only by uid 65532.
+  secrets-init:
+    image: *alpine
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["smoke-secrets:/out"]
+    command:
+      - sh
+      - -euc
+      - |
+        umask 077
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /out/key
+        od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > /out/admin_password
+        chown 65532:65532 /out/key /out/admin_password
+
+  predatarr:
+    build: .
+    image: predatarr:smoke
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PREDATARR_SECRET_KEY_FILE: /run/secrets/key
+      PREDATARR_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    volumes:
+      - smoke-secrets:/run/secrets:ro
+      - smoke-data:/data
+    healthcheck:
+      test: ["CMD", "/predatarr", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+
+  smoke:
+    image: *alpine
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - smoke-secrets:/run/secrets:ro
+      - ./docker/smoke.sh:/smoke.sh:ro
+    command: ["sh", "/smoke.sh"]
+    depends_on:
+      predatarr:
+        condition: service_healthy
+
+volumes:
+  smoke-secrets:
+  smoke-data:
