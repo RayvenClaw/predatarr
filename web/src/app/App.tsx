@@ -5,6 +5,7 @@ import { ApiError, onUnauthorized } from "../api/client";
 import { Button, EmptyState, Loading } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
+import { LiveEvents } from "../lib/events";
 import { Shell } from "./Shell";
 
 // Route-level code splitting keeps the initial bundle small (SPEC §7.7).
@@ -87,6 +88,7 @@ function AuthGate() {
 
   return (
     <Shell me={me.data}>
+      <LiveEvents />
       <ChunkBoundary>
         <Suspense fallback={<Loading />}>
           <Routes>

@@ -3,6 +3,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Button, cx } from "../components/ui";
+import { useLiveStatus } from "../lib/events";
 import { loadTheme, saveTheme, type ThemePref } from "../lib/theme";
 import { useLogout, type Me } from "./auth";
 import s from "./Shell.module.css";
@@ -75,10 +76,22 @@ function ThemeMenu() {
   );
 }
 
+function LiveBadge() {
+  const live = useLiveStatus();
+  if (live === "off") return null;
+  return (
+    <span className={cx(s.live, live === "open" && s.liveOn)} role="status">
+      <span aria-hidden="true">{live === "open" ? "●" : "○"}</span>
+      {live === "open" ? "Live updates" : "Reconnecting…"}
+    </span>
+  );
+}
+
 function UserBox({ me }: { me: Me }) {
   const logout = useLogout();
   return (
     <div className={s.user}>
+      <LiveBadge />
       <span className={s.userName} title={me.name}>
         <span className={s.avatar} aria-hidden="true">
           {me.name.slice(0, 1).toUpperCase()}

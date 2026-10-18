@@ -1,5 +1,6 @@
 /** Shared query keys and hooks for data several pages read. */
 import { useQuery } from "@tanstack/react-query";
+import { liveConnected } from "../lib/events";
 import { api, unwrap, type Schemas } from "./client";
 
 export type Instance = Schemas["InstanceOut"];
@@ -9,6 +10,9 @@ export type TargetDef = Schemas["TargetDef"];
 export type Language = Schemas["LanguageOut"];
 export type ItemSummary = Schemas["ItemSummary"];
 export type ItemDetail = Schemas["ItemDetail"];
+export type Hunt = Schemas["HuntOut"];
+export type HuntStatus = Schemas["HuntStatus"];
+export type LogEntry = Schemas["LogEntry"];
 
 export const keys = {
   instances: ["instances"] as const,
@@ -20,12 +24,18 @@ export const keys = {
   items: ["items"] as const,
   facets: ["facets"] as const,
   item: (id: number) => ["item", id] as const,
+  hunts: ["hunts"] as const,
+  logs: ["logs"] as const,
 };
 
 const anySyncing = (list: Instance[] | undefined) => !!list?.some((i) => i.run.syncing);
 
-/** Poll every 10 s, and every second while a sync runs. */
-export function syncAwareInterval(list: Instance[] | undefined) {
+/**
+ * Without live events: every 10 s, every second while a sync runs. With the SSE stream
+ * connected the events drive updates, so polling is only a slow safety net.
+ */
+export function syncAwareInterval(list: Instance[] | undefined, live = liveConnected()) {
+  if (live) return anySyncing(list) ? 5_000 : 60_000;
   return anySyncing(list) ? 1_000 : 10_000;
 }
 

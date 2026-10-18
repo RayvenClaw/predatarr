@@ -240,3 +240,17 @@
     display: none;
   }
 }
+
+.live {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2) var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.liveOn > :first-child {
+  color: var(--ok);
+}
