@@ -210,10 +210,17 @@ fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ItemFilter, now: i64, ski
         None => {}
     }
     if let Some(q) = &f.q {
-        let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let pattern = format!("%{escaped}%");
-        qb.push(" AND (i.title LIKE ").push_bind(pattern.clone()).push(" ESCAPE '\\'");
-        qb.push(" OR i.episode_title LIKE ").push_bind(pattern).push(" ESCAPE '\\')");
+        if q.chars().count() >= 3 {
+            // Trigram index (migration 0005); the phrase is quoted, `"` doubled.
+            let phrase = format!("\"{}\"", q.replace('"', "\"\""));
+            qb.push(" AND i.id IN (SELECT rowid FROM item_fts WHERE item_fts MATCH ").push_bind(phrase).push(")");
+        } else {
+            // Too short for trigrams: scan.
+            let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let pattern = format!("%{escaped}%");
+            qb.push(" AND (i.title LIKE ").push_bind(pattern.clone()).push(" ESCAPE '\\'");
+            qb.push(" OR i.episode_title LIKE ").push_bind(pattern).push(" ESCAPE '\\')");
+        }
     }
     if let Some(s) = f.series {
         qb.push(" AND i.series_arr_id = ").push_bind(s);
@@ -224,7 +231,7 @@ fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ItemFilter, now: i64, ski
 fn key_exprs(sort: Sort) -> (&'static str, &'static str, &'static str) {
     match sort {
         Sort::Title | Sort::TitleDesc => ("i.sort_title", "COALESCE(i.season, -1)", "COALESCE(i.episode, -1)"),
-        Sort::Added | Sort::AddedDesc => ("''", "COALESCE(i.added_at, 0)", "0"),
+        Sort::Added | Sort::AddedDesc => ("''", "i.added_at", "0"),
         Sort::LastSearched => ("''", "COALESCE(h.last_searched_at, 0)", "0"),
     }
 }
@@ -258,14 +265,26 @@ pub async fn list(
     qb.push(FROM);
     push_filters(&mut qb, f, now, Skip::None);
     let op = if descending(sort) { " < " } else { " > " };
-    if let Some(c) = cursor {
-        qb.push(" AND (").push(s).push(", ").push(a).push(", ").push(b).push(", i.id)").push(op).push("(");
-        qb.push_bind(c.s.clone()).push(", ").push_bind(c.a).push(", ").push_bind(c.b).push(", ").push_bind(c.id);
-        qb.push(")");
-    }
     let dir = if descending(sort) { " DESC" } else { " ASC" };
+    // Number sorts have constant text and tie-break keys; leaving them out lets
+    // SQLite walk an index (item_added) instead of sorting every match.
+    let numeric = s == "''";
+    if let Some(c) = cursor {
+        if numeric {
+            qb.push(" AND (").push(a).push(", i.id)").push(op).push("(");
+            qb.push_bind(c.a).push(", ").push_bind(c.id).push(")");
+        } else {
+            qb.push(" AND (").push(s).push(", ").push(a).push(", ").push(b).push(", i.id)").push(op).push("(");
+            qb.push_bind(c.s.clone()).push(", ").push_bind(c.a).push(", ").push_bind(c.b).push(", ").push_bind(c.id);
+            qb.push(")");
+        }
+    }
     // Order by the aliases: a literal key like `0` would mean "column 0" here.
-    qb.push(" ORDER BY k_s").push(dir).push(", k_a").push(dir).push(", k_b").push(dir);
+    if numeric {
+        qb.push(" ORDER BY k_a").push(dir);
+    } else {
+        qb.push(" ORDER BY k_s").push(dir).push(", k_a").push(dir).push(", k_b").push(dir);
+    }
     qb.push(", i.id").push(dir);
     qb.push(" LIMIT ").push_bind(i64::from(limit) + 1);
 

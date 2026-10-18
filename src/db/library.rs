@@ -372,7 +372,7 @@ async fn upsert(
         .bind(serde_json::to_string(&it.tags).unwrap_or_else(|_| "[]".into()))
         .bind(&it.file_json)
         .bind(&it.poster_path)
-        .bind(it.added_at)
+        .bind(it.added_at.unwrap_or(0))
         .bind(it.air_date)
         .bind(&it.audio_langs)
         .bind(&it.sub_langs)
