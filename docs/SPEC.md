@@ -18,7 +18,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 |---|---|---|---|
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
-| Fix | *arr search commands, *arr rescan, release check (§6.4) | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
+| Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
@@ -262,7 +262,8 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `import_timeout` | 48 h | 1 h – 30 d |
 | `season_pack_threshold` | 0.5 | 0.1 – 1.0 |
 | `hunt_missing` / `hunt_quality` / `hunt_audio` | on / on / on | bool |
-| `subtitle_fix` | `report` | `report`, `search` |
+| `subtitle_fix` | `report` | `report`, `search`, `bazarr` |
+| `bazarr_batch` / `bazarr_daily_cap` / `bazarr_wait` | 5 / 50 / 10 min | 0 – 50 items per cycle / 1 – 1000 items per day / 1 min – 1 h |
 | `monitored_only` / `skip_unreleased` | on / on | bool |
 | `http_concurrency` | 4 | 1 – 16 |
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
@@ -294,7 +295,7 @@ commands are planned drops them (the next open cycle plans again). Commands a pe
 | `missing` | search |
 | `quality` | search |
 | `audio` | search (also fixes `quality` if both apply) |
-| `subtitle` | `report` by default. `search` re-downloads the whole file, so it is opt-in. A Bazarr integration comes later. |
+| `subtitle` | `report` by default. `search` re-downloads the whole file, so it is opt-in. `bazarr` asks the instance's Bazarr for just the missing subtitle ([feature spec](specs/bazarr.md)). |
 
 ### 6.2 Fixability preflight
 
@@ -395,7 +396,8 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `item` | `id`, `instance_id`, `kind`, `arr_id`, `series_arr_id`, `season`, `episode`, `title`, `monitored`, `available`, `quality_profile_id`, `original_lang`, `tags_json`, `file_json`, `synced_at`; UNIQUE(`instance_id`,`kind`,`arr_id`) |
 | `finding` | `item_id` PK, `target_id`, `status`, `kinds` (bitmask: missing 1, quality 2, audio 4, subtitle 8), `inferred`, `blocked_reason`, `trace_json`, `evaluated_at`; INDEX(`status`,`kinds`) |
 | `hunt` | `id`, `instance_id`, `command`, `arr_command_id`, `item_ids_json`, `search_units`, `state`, `created_at`, `dispatched_at`, `finished_at`, `outcome` |
-| `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason` |
+| `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason`, `note` |
+| `bazarr` | `instance_id` PK, `base_url`, `api_key_enc`, `allow_http`, `version`, `last_error`, `last_ok_at` (one optional connection per instance) |
 | `audit` | `id`, `at`, `actor`, `action`, `target`, `detail_json` (logins, user/key/instance/target changes) |
 | `checkpoint` | `instance_id`, `history_since`, `last_full_sync_at` |
 | `release_check` | `item_id` PK, `checked_at`, `file_id`, `verdict`, counts, `detail_json` (§6.4) |
@@ -444,6 +446,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /events` | SSE: `item.updated`, `hunt.updated`, `sync.progress`, `instance.status`, `log` |
+| `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET /openapi.json` | |
 
@@ -661,7 +664,7 @@ secrets:
 
 | Decision | Recommendation |
 |---|---|
-| Subtitle-only findings | `report` in v1. Bazarr integration is the first post-v1 feature. |
+| Subtitle-only findings | `report` by default; Bazarr (`subtitle_fix = bazarr`) fetches the subtitle alone. |
 | Multi-user roles | No. Single admin role until someone needs read-only viewers. |
 | Embed the web build in the binary vs `/web` in the image | `/web` + `ServeDir`, no extra dependency |
 | License | GPL-3.0-only (`LICENSE`), as Radarr and Sonarr |

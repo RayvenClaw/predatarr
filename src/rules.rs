@@ -262,6 +262,30 @@ impl TargetDef {
     }
 }
 
+/// A subtitle language a target accepts, with how forced and SDH tracks are treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WantedSub {
+    pub lang: Lang,
+    pub forced: Forced,
+    pub sdh: Sdh,
+}
+
+impl TargetDef {
+    /// Subtitle languages any alternative asks for, `$original` resolved, each with the
+    /// forced/SDH policy of the first rule that names it.
+    pub fn subtitle_wants(&self, original: Option<Lang>) -> Vec<WantedSub> {
+        let mut out: Vec<WantedSub> = Vec::new();
+        for rule in self.accept.iter().filter_map(|a| a.subtitles.as_ref()) {
+            for lang in lang_set(&rule.any_of, &rule.all_of).1.iter().filter_map(|r| resolve(*r, original)) {
+                if !out.iter().any(|w| w.lang == lang) {
+                    out.push(WantedSub { lang, forced: rule.forced, sdh: rule.sdh });
+                }
+            }
+        }
+        out
+    }
+}
+
 fn resolve(r: LangRef, original: Option<Lang>) -> Option<Lang> {
     match r {
         LangRef::Code(l) => Some(l),

@@ -274,6 +274,8 @@ pub struct HuntInfo {
     pub cooldown_until: Option<i64>,
     pub ignored_until: Option<i64>,
     pub ignore_reason: Option<String>,
+    /// Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`).
+    pub note: Option<String>,
 }
 
 /// The result of a release check (SPEC §6.4).
@@ -390,6 +392,7 @@ pub async fn get_item(
             cooldown_until: row.cooldown_until,
             ignored_until: row.ignored_until,
             ignore_reason: row.ignore_reason.clone(),
+            note: row.hunt_note.clone(),
         },
         release_check: {
             let now = crate::now();

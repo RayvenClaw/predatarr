@@ -116,6 +116,8 @@ export const HUNT_RECORD_LABEL: Record<string, string> = {
 export const COMMAND_LABEL: Record<string, string> = {
   MoviesSearch: "Movie search",
   EpisodeSearch: "Episode search",
+  BazarrSearch: "Subtitle search (Bazarr)",
+  ReleaseCheck: "Release check",
   SeasonSearch: "Season search",
   RescanMovie: "Rescan movie",
   RescanSeries: "Rescan series",
@@ -281,3 +283,14 @@ export function itemTitle(item: {
 function pad(n: number | null | undefined): string {
   return n === null || n === undefined ? "??" : String(n).padStart(2, "0");
 }
+
+/** Why the last attempt on an item ended without a fix. */
+export const HUNT_NOTE_LABEL: Record<string, string> = {
+  bazarr_unreachable: "Bazarr could not be reached. Ask again once it is back.",
+  bazarr_unknown_item: "Bazarr does not know this item yet.",
+  bazarr_profile_mismatch:
+    "Bazarr's language profile for this item has none of the wanted subtitle languages.",
+  bazarr_no_subtitle: "Bazarr found no subtitle.",
+  bazarr_not_visible:
+    "Bazarr downloaded a subtitle, but the *arr does not list it. For Radarr, turn on Import Extra Files in Media Management.",
+};

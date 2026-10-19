@@ -26,7 +26,7 @@ function Tiles({ o }: { o: Outcomes }) {
     sum.fixed_elsewhere && `${n(sum.fixed_elsewhere)} elsewhere`,
   ].filter(Boolean);
   return (
-    <ul className={s.tiles} aria-label="Outcome summary">
+    <ul className={s.tiles} aria-label="Outcome figures">
       <Tile
         label="Findings fixed"
         value={n(sum.fixed)}

@@ -76,7 +76,7 @@ test("the real server's history renders, filters and shows a table", async ({ pa
   await page.getByLabel("Instance").selectOption({ label: "radarr" });
   await expect(page).toHaveURL(/instance=\d+/);
   await page.getByRole("button", { name: "Show as table" }).click();
-  const rows = page.getByRole("table").getByRole("row");
+  const rows = page.getByRole("table", { name: /Every value in the charts/ }).getByRole("row");
   await expect(rows).toHaveCount(1 + 7);
   expect(problems).toEqual([]);
 });

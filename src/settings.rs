@@ -17,6 +17,8 @@ pub enum SubtitleFix {
     Report,
     /// Search (re-downloads the whole file).
     Search,
+    /// Ask Bazarr for just the missing subtitle. Needs the instance's Bazarr connection.
+    Bazarr,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -126,6 +128,12 @@ pub struct InstanceSettings {
     pub use_release_checks: bool,
     /// Seconds a release check stays valid (3 600 – 2 592 000).
     pub release_check_valid_for: u32,
+    /// Items per cycle asked of Bazarr when `subtitle_fix` is `bazarr` (0 – 50; 0 disables).
+    pub bazarr_batch: u32,
+    /// Items asked of Bazarr per 24 hours (1 – 1 000). Subtitle providers have download limits.
+    pub bazarr_daily_cap: u32,
+    /// Seconds to wait for Bazarr to fetch a subtitle before giving up (60 – 3 600).
+    pub bazarr_wait: u32,
 }
 
 impl Default for InstanceSettings {
@@ -169,6 +177,9 @@ impl Default for InstanceSettings {
             window_utc_offset: 0,
             use_release_checks: true,
             release_check_valid_for: 3 * DAY,
+            bazarr_batch: 5,
+            bazarr_daily_cap: 50,
+            bazarr_wait: 10 * MIN,
         }
     }
 }
@@ -208,6 +219,9 @@ impl InstanceSettings {
             return Err("window_utc_offset must be -720 – 840 minutes.");
         }
         range(self.release_check_valid_for, HOUR, 30 * DAY, "release_check_valid_for must be 1 h – 30 d.")?;
+        range(self.bazarr_batch, 0, 50, "bazarr_batch must be 0 – 50.")?;
+        range(self.bazarr_daily_cap, 1, 1000, "bazarr_daily_cap must be 1 – 1 000.")?;
+        range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         Ok(())
     }
 
@@ -413,6 +427,12 @@ mod tests {
             json!({ "release_check_valid_for": 3599 }),
             json!({ "release_check_valid_for": 30 * 86_400 + 1 }),
             json!({ "use_release_checks": "yes" }),
+            json!({ "bazarr_batch": 51 }),
+            json!({ "bazarr_daily_cap": 0 }),
+            json!({ "bazarr_daily_cap": 1001 }),
+            json!({ "bazarr_wait": 59 }),
+            json!({ "bazarr_wait": 3601 }),
+            json!({ "subtitle_fix": "bazaar" }),
         ] {
             assert!(base.patched(&bad).is_err(), "{bad}");
         }

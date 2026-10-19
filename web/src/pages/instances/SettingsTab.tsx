@@ -148,11 +148,13 @@ function SettingControl({
   value,
   error,
   onChange,
+  bazarrReady,
 }: {
   spec: Spec;
   value: unknown;
   error: string | null;
   onChange: (v: unknown) => void;
+  bazarrReady: boolean;
 }) {
   if (spec.kind === "bool") {
     return (
@@ -223,11 +225,14 @@ function SettingControl({
         if (spec.kind === "enum") {
           return (
             <Select {...p} value={String(value)} onChange={(e) => onChange(e.target.value)}>
-              {spec.options.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
+              {spec.options.map(([v, l]) => {
+                const needsBazarr = spec.key === "subtitle_fix" && v === "bazarr" && !bazarrReady;
+                return (
+                  <option key={v} value={v} disabled={needsBazarr}>
+                    {needsBazarr ? `${l} (connect Bazarr first)` : l}
+                  </option>
+                );
+              })}
             </Select>
           );
         }
@@ -327,6 +332,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                 spec={sp}
                 value={draft[sp.key]}
                 error={errors[sp.key] ?? null}
+                bazarrReady={inst.bazarr.configured}
                 onChange={(v) => {
                   setSaved("");
                   setDraft((d) => ({ ...d, [sp.key]: v }));

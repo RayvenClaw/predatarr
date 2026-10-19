@@ -2,6 +2,9 @@ import type { Instance, ItemSummary } from "../api/queries";
 
 export const SETTINGS: Instance["settings"] = {
   batch_missing: 5,
+  bazarr_batch: 5,
+  bazarr_daily_cap: 50,
+  bazarr_wait: 600,
   batch_upgrade: 5,
   cycle_interval: 900,
   daily_search_cap: 200,
@@ -51,6 +54,11 @@ export function instance(over: Partial<Instance> = {}): Instance {
     enabled: true,
     api_key_set: true,
     settings: SETTINGS,
+    bazarr: {
+      configured: false,
+      allow_http: false,
+      api_key_set: false,
+    },
     items: 120,
     run: {
       running: true,

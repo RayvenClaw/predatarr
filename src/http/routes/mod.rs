@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod backup;
+pub mod bazarr;
 pub mod discover;
 pub mod history;
 pub mod hunts;

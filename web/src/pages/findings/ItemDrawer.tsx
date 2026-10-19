@@ -16,6 +16,7 @@ import {
 } from "../../components/ui";
 import {
   BLOCKED_LABEL,
+  HUNT_NOTE_LABEL,
   formatBytes,
   formatDateTime,
   formatRelative,
@@ -404,6 +405,12 @@ function Body({ detail }: { detail: ItemDetail }) {
           <dd>{hunt.attempts}</dd>
           <dt>Last searched</dt>
           <dd>{formatRelative(hunt.last_searched_at)}</dd>
+          {hunt.note && (
+            <>
+              <dt>Last attempt</dt>
+              <dd>{label(HUNT_NOTE_LABEL, hunt.note)}</dd>
+            </>
+          )}
           {hunt.cooldown_until && (
             <>
               <dt>Cooldown until</dt>

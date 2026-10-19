@@ -205,7 +205,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("queue_daily_actions"), 1000)).toBeNull();
     expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
     expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
-    expect(all).toHaveLength(38);
+    expect(all).toHaveLength(41);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });
@@ -282,5 +282,131 @@ describe("schedule settings", () => {
     expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(
       true,
     );
+  });
+});
+
+describe("Bazarr connection", () => {
+  const withBazarr = (over: object = {}) =>
+    instance({
+      id: 7,
+      name: "Movies",
+      bazarr: {
+        configured: true,
+        base_url: "https://bazarr.example.com/",
+        allow_http: false,
+        api_key_set: true,
+        version: "1.6.2",
+        last_ok_at: Math.floor(Date.now() / 1000) - 60,
+        ...over,
+      },
+    });
+  const page = (path = "/instances/7") =>
+    renderPage(<InstanceDetailPage />, { path, route: "/instances/:id" });
+
+  it("offers to connect Bazarr, tests and saves with a write-only key", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "POST /instances/{id}/bazarr/test": { status: 200, body: { ok: true, version: "1.6.2" } },
+      "PUT /instances/{id}/bazarr": {
+        status: 200,
+        body: { configured: true, allow_http: false, api_key_set: true },
+      },
+    });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Bazarr" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Bazarr" });
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Bazarr API key").type).toBe("password");
+
+    // Nothing is sent while the form is incomplete.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/Enter a URL starting with https/)).toBeTruthy();
+    expect(api.find("PUT", "/instances/7/bazarr")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Bazarr URL"), {
+      target: { value: "http://bazarr:6767" },
+    });
+    expect(await within(dialog).findByText(/Plain HTTP needs/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
+    fireEvent.change(within(dialog).getByLabelText("Bazarr API key"), {
+      target: { value: "0123456789abcdef" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Test connection" }));
+    expect(await within(dialog).findByText(/Connected · Bazarr 1\.6\.2/)).toBeTruthy();
+    expect(api.find("POST", "/instances/7/bazarr/test")[0]?.body).toEqual({
+      base_url: "http://bazarr:6767",
+      allow_http: true,
+      api_key: "0123456789abcdef",
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/instances/7/bazarr")).toHaveLength(1));
+    expect(api.find("PUT", "/instances/7/bazarr")[0]?.body).toEqual({
+      base_url: "http://bazarr:6767",
+      allow_http: true,
+      api_key: "0123456789abcdef",
+    });
+  });
+
+  it("shows a stored connection, never its key, and can test and remove it", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [withBazarr()] },
+      "POST /instances/{id}/bazarr/test": { status: 200, body: { ok: true, version: "1.6.2" } },
+      "DELETE /instances/{id}/bazarr": { status: 204 },
+    });
+    page();
+    expect(await screen.findByText("https://bazarr.example.com/")).toBeTruthy();
+    // The *arr key and Bazarr's: both write-only.
+    expect(screen.getAllByText("stored (write-only)", { selector: "dd" })).toHaveLength(2);
+    expect(screen.getByText("1.6.2")).toBeTruthy();
+    expect(screen.getByText(/Working/)).toBeTruthy();
+
+    // The *arr has a "Test connection" of its own; this is the one in the Bazarr card.
+    const card = screen.getByRole("heading", { name: "Bazarr" }).parentElement as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/bazarr/test")).toHaveLength(1));
+    // The stored key tests the stored URL: no key in the body.
+    expect(api.find("POST", "/instances/7/bazarr/test")[0]?.body).toEqual({
+      base_url: "https://bazarr.example.com/",
+      allow_http: false,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
+    await waitFor(() => expect(api.find("DELETE", "/instances/7/bazarr")).toHaveLength(1));
+  });
+
+  it("asks for the key again when the URL changes and shows the last error", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [withBazarr({ last_error: "bazarr_auth_failed" })] },
+    });
+    page();
+    expect(await screen.findByText("Bazarr rejected the API key.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Bazarr API key").value).toBe("");
+    fireEvent.change(within(dialog).getByLabelText("Bazarr URL"), {
+      target: { value: "https://other.example.com" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByText("Changing the URL needs the API key again."),
+    ).toBeTruthy();
+  });
+
+  it("lets Bazarr be chosen for subtitles only once it is connected", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    page("/instances/7?tab=settings");
+    const choice = await screen.findByLabelText("Subtitle-only findings");
+    const option = within(choice).getByRole("option", { name: /Bazarr/ }) as HTMLOptionElement;
+    expect(option.disabled).toBe(true);
+    expect(option.textContent).toContain("connect Bazarr first");
+  });
+
+  it("enables the choice once connected", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [withBazarr()] } });
+    page("/instances/7?tab=settings");
+    const choice = await screen.findByLabelText("Subtitle-only findings");
+    const option = within(choice).getByRole("option", { name: /Bazarr/ }) as HTMLOptionElement;
+    expect(option.disabled).toBe(false);
   });
 });

@@ -1509,6 +1509,189 @@
         }
       }
     },
+    "/api/v1/instances/{id}/bazarr": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "get_bazarr",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BazarrOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "put_bazarr",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BazarrPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BazarrOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "delete_bazarr",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/bazarr/test": {
+      "post": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Test a Bazarr connection before saving it, or the stored one.",
+        "operationId": "test_bazarr",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BazarrTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BazarrTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/pause": {
       "post": {
         "tags": [
@@ -3475,6 +3658,126 @@
         },
         "additionalProperties": false
       },
+      "BazarrOut": {
+        "type": "object",
+        "required": [
+          "configured",
+          "allow_http",
+          "api_key_set"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "description": "The API key itself is never returned."
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Error code of the last failed request to Bazarr, if it failed."
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a request to Bazarr last succeeded (Unix seconds)."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BazarrPut": {
+        "type": "object",
+        "required": [
+          "base_url"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only. Required for a new connection and whenever the URL changes."
+          },
+          "base_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BazarrTest": {
+        "type": "object",
+        "required": [
+          "base_url"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to test with the stored key (same URL only)."
+          },
+          "base_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BazarrTestResult": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CandidateDetail": {
         "allOf": [
           {
@@ -4726,6 +5029,13 @@
             ],
             "format": "int64"
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`)."
+          },
           "state": {
             "type": "string"
           }
@@ -5115,6 +5425,7 @@
           "run",
           "last_sync",
           "hunt",
+          "bazarr",
           "created_at",
           "updated_at"
         ],
@@ -5128,6 +5439,10 @@
           },
           "base_url": {
             "type": "string"
+          },
+          "bazarr": {
+            "$ref": "#/components/schemas/BazarrOut",
+            "description": "The Bazarr connection used for subtitles, if any."
           },
           "created_at": {
             "type": "integer",
@@ -5238,6 +5553,27 @@
             "format": "int32",
             "description": "Quality/audio/subtitle items searched per cycle (0 – 100; 0 disables).",
             "default": 5,
+            "minimum": 0
+          },
+          "bazarr_batch": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items per cycle asked of Bazarr when `subtitle_fix` is `bazarr` (0 – 50; 0 disables).",
+            "default": 5,
+            "minimum": 0
+          },
+          "bazarr_daily_cap": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items asked of Bazarr per 24 hours (1 – 1 000). Subtitle providers have download limits.",
+            "default": 50,
+            "minimum": 0
+          },
+          "bazarr_wait": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds to wait for Bazarr to fetch a subtitle before giving up (60 – 3 600).",
+            "default": 600,
             "minimum": 0
           },
           "cycle_interval": {
@@ -6906,9 +7242,17 @@
           "instances_restored",
           "instances_skipped",
           "discovery_settings_restored",
+          "bazarr_not_connected",
           "discovery_rules_ignored"
         ],
         "properties": {
+          "bazarr_not_connected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;\nthey were restored with subtitle_fix = report. Connect Bazarr, then set it again."
+          },
           "discovery_rules_ignored": {
             "type": "integer",
             "description": "Rules in the file that were not applied.",
@@ -7442,7 +7786,8 @@
         "type": "string",
         "enum": [
           "report",
-          "search"
+          "search",
+          "bazarr"
         ]
       },
       "SubtitleRule": {

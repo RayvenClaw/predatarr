@@ -18,13 +18,14 @@ use crate::db::hunts;
 use crate::db::items as item_db;
 use crate::db::library::{self as db, AssignmentRow, InstanceRow, NewInstance};
 use crate::http::auth::Principal;
+use crate::http::routes::bazarr::BazarrOut;
 use crate::http::routes::hunts::{HuntOut, hunt_out};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::{Preflight, PreflightReport};
 use crate::hunt::sync::{Meta, SyncReport, check_status};
 use crate::hunt::{Control, Resolver, RunState};
 use crate::lang::Lang;
-use crate::settings::InstanceSettings;
+use crate::settings::{InstanceSettings, SubtitleFix};
 
 const NAME_MAX: usize = 64;
 const KEY_MAX: usize = 128;
@@ -115,6 +116,8 @@ pub struct InstanceOut {
     pub run: RunState,
     pub last_sync: LastSync,
     pub hunt: HuntStatus,
+    /// The Bazarr connection used for subtitles, if any.
+    pub bazarr: BazarrOut,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -174,12 +177,12 @@ fn validate_name(name: &str) -> Result<String, ApiError> {
     Ok(name.to_owned())
 }
 
-fn validate_key(key: &str) -> Result<(), ApiError> {
+pub(crate) fn validate_key(key: &str) -> Result<(), ApiError> {
     let ok = !key.is_empty() && key.len() <= KEY_MAX && key.bytes().all(|b| b.is_ascii_graphic());
     if ok { Ok(()) } else { Err(ApiError::invalid("The API key must be 1–128 printable characters.")) }
 }
 
-fn url_error(msg: &'static str) -> ApiError {
+pub(crate) fn url_error(msg: &'static str) -> ApiError {
     ApiError::invalid(msg)
 }
 
@@ -220,6 +223,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         items,
         run: st.hunt.run_state(row.id),
         hunt,
+        bazarr: BazarrOut::from_row(crate::db::bazarr::get(&st.db, row.id).await?),
         last_sync: LastSync {
             at: cp.last_full_sync_at,
             ok: cp.last_sync_ok,
@@ -231,7 +235,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
     })
 }
 
-async fn load(st: &AppState, id: i64) -> Result<InstanceRow, ApiError> {
+pub(crate) async fn load(st: &AppState, id: i64) -> Result<InstanceRow, ApiError> {
     db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
 }
 
@@ -260,6 +264,7 @@ pub async fn create_instance(
         Some(patch) => InstanceSettings::default().patched(patch).map_err(ApiError::invalid)?,
         None => InstanceSettings::default(),
     };
+    require_bazarr(&st, None, &settings).await?;
     let settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
     let new = NewInstance {
         kind: req.kind.as_str(),
@@ -345,6 +350,7 @@ pub async fn update_instance(
     let settings_changed = req.settings.is_some();
     if let Some(patch) = &req.settings {
         let next = InstanceSettings::from_db(&row.settings_json).patched(patch).map_err(ApiError::invalid)?;
+        require_bazarr(&st, Some(row.id), &next).await?;
         row.settings_json = serde_json::to_string(&next).map_err(ApiError::internal)?;
         changed.push("settings");
     }
@@ -604,7 +610,7 @@ pub async fn put_assignments(
 }
 
 /// Record an instance change in the audit log.
-async fn audit(
+pub(crate) async fn audit(
     st: &AppState,
     principal: &Principal,
     action: &str,
@@ -613,4 +619,24 @@ async fn audit(
 ) -> Result<(), sqlx::Error> {
     let target = format!("instance:{instance_id}");
     crate::db::auth::audit(&st.db, crate::now(), &principal.actor(), action, Some(&target), detail).await
+}
+
+/// Choosing Bazarr for subtitles needs the instance's Bazarr connection.
+async fn require_bazarr(st: &AppState, instance_id: Option<i64>, settings: &InstanceSettings) -> Result<(), ApiError> {
+    if settings.subtitle_fix != SubtitleFix::Bazarr {
+        return Ok(());
+    }
+    let connected = match instance_id {
+        Some(id) => crate::db::bazarr::get(&st.db, id).await?.is_some(),
+        None => false,
+    };
+    if connected {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "bazarr_not_configured",
+            "Connect Bazarr to this instance before choosing it for subtitles.",
+        ))
+    }
 }

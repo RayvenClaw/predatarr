@@ -50,6 +50,26 @@ series or files, but an import replaces the item's current file the way any upgr
 *arr's recycle bin setting applies), and removing a download can also remove it, with its data,
 from the download client.
 
+## Subtitles through Bazarr
+
+A finding that only lacks a subtitle can't be fixed by an *arr search without re-downloading the
+whole file, so it is only reported by default. If you run [Bazarr](https://www.bazarr.media),
+connect it to an instance (Instance → Overview → Bazarr: URL and API key) and choose **Download the
+subtitle with Bazarr** for subtitle-only findings ([spec](docs/specs/bazarr.md)). predatarr then
+asks Bazarr for exactly the language the target wants, follows the request until Bazarr has it,
+lets the *arr see the new file (Radarr is asked to rescan the movie) and re-evaluates the item.
+
+- It costs no *arr searches. Its own limits are `bazarr_batch` per cycle and `bazarr_daily_cap` per
+  day, because subtitle providers cap downloads. The schedule window applies; a hunt you start
+  yourself still goes out.
+- It only works for languages in the item's Bazarr language profile. Otherwise the item shows
+  "Bazarr's language profile … has none of the wanted subtitle languages" and counts a failed attempt.
+- Radarr must list the subtitle: turn on **Import Extra Files** in Media Management and list `srt`.
+  Otherwise the item shows that Bazarr downloaded it but the *arr does not list it.
+- predatarr only reads item state from Bazarr and asks it for single subtitles. It cannot change
+  Bazarr's settings or delete anything there. The API key is stored encrypted, like the *arr's.
+  Use `https`, or enable plain HTTP only for a Bazarr on the same host or Docker network.
+
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they

@@ -848,3 +848,335 @@ async fn items_with_a_grabbable_release_go_first() {
     h.tick(true).await;
     assert_eq!(movie_ids(&h.arr.posts()[0]), [arr_id]);
 }
+
+// --- Bazarr subtitles --------------------------------------------------------------
+
+use common::bazarr::{self, Bazarr};
+
+/// A hunt whose instance fetches subtitles through a mock Bazarr that wants German
+/// for "Eng Only" (movie 1) and "External Forced" (movie 5).
+struct BzHunt {
+    h: Hunt,
+    bz: Bazarr,
+    bz_server: MockServer,
+}
+
+impl BzHunt {
+    async fn new(settings: Value) -> Self {
+        let mut s = json!({ "subtitle_fix": "bazarr", "batch_missing": 0, "batch_upgrade": 0, "hunt_quality": false });
+        s.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+        let h = Hunt::new(json!({})).await;
+        let bz_server = MockServer::start().await;
+        let bz = bazarr::mount(&bz_server).await;
+        bz.set(|s| {
+            s.movies.insert(1, (1, vec!["de"]));
+            s.movies.insert(5, (1, vec!["de"]));
+        });
+        let enc = h.app.state.key.encrypt(bazarr::KEY.as_bytes(), &predatarr::db::bazarr::api_key_aad(h.id));
+        predatarr::db::bazarr::put(
+            &h.app.state.db,
+            h.id,
+            &format!("{}/", bz_server.uri()),
+            &enc,
+            true,
+            predatarr::now(),
+        )
+        .await
+        .unwrap();
+        let inst = lib::get_instance(&h.app.state.db, h.id).await.unwrap().unwrap();
+        let merged = InstanceSettings::from_db(&inst.settings_json).patched(&s).unwrap();
+        sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+            .bind(serde_json::to_string(&merged).unwrap())
+            .bind(h.id)
+            .execute(&h.app.state.db)
+            .await
+            .unwrap();
+        mount_movie(&h, 1).await;
+        mount_movie(&h, 5).await;
+        Self { h, bz, bz_server }
+    }
+
+    /// Pretend Bazarr was asked a while ago.
+    async fn age_hunts(&self, secs: i64) {
+        sqlx::query("UPDATE hunt SET dispatched_at = dispatched_at - ?, created_at = created_at - ? WHERE command = 'BazarrSearch'")
+            .bind(secs)
+            .bind(secs)
+            .execute(&self.h.app.state.db)
+            .await
+            .unwrap();
+    }
+
+    async fn note(&self, title: &str) -> Option<String> {
+        let id = self.h.item(title).await;
+        sqlx::query_scalar("SELECT note FROM item_hunt WHERE item_id = ?")
+            .bind(id)
+            .fetch_optional(&self.h.app.state.db)
+            .await
+            .unwrap()
+            .flatten()
+    }
+
+    async fn bazarr_hunts(&self) -> Vec<hdb::HuntRow> {
+        self.h.hunts().await.into_iter().filter(|x| x.command == "BazarrSearch").collect()
+    }
+}
+
+/// Serve one movie of the fixture library on `GET /api/v3/movie/{id}` (a refetch reads it).
+async fn mount_movie(h: &Hunt, id: i64) {
+    let movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v3/movie/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie))
+        .with_priority(2)
+        .mount(&h.server)
+        .await;
+}
+
+/// Radarr will list a German subtitle next to "Eng Only" once asked to look at the folder.
+async fn radarr_has_german_for_eng_only(h: &Hunt) {
+    Mock::given(method("GET"))
+        .and(path("/api/v3/extrafile"))
+        .and(wiremock::matchers::query_param("movieId", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "movieId": 1, "movieFileId": 101, "relativePath": "Eng Only (2020).de.srt", "extension": ".srt",
+              "languageTags": [], "type": "subtitle", "id": 11 }
+        ])))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 1).unwrap().clone();
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+}
+
+#[tokio::test]
+async fn bazarr_fetches_the_missing_subtitle_and_the_item_resolves() {
+    let mut b = BzHunt::new(json!({})).await;
+    b.h.tick(true).await;
+
+    // Bazarr was asked for German for both subtitle findings; the *arr was sent nothing.
+    let mut patches = b.bz.patches();
+    patches.sort();
+    assert_eq!(
+        patches,
+        [
+            "/api/movies/subtitles?radarrid=1&language=de&forced=False&hi=False",
+            "/api/movies/subtitles?radarrid=5&language=de&forced=False&hi=False",
+        ]
+    );
+    assert!(b.h.arr.posts().is_empty(), "{:?}", b.h.arr.posts());
+    let hunts = b.bazarr_hunts().await;
+    assert_eq!(hunts.len(), 1);
+    assert_eq!((hunts[0].state.as_str(), hunts[0].search_units, hunts[0].trigger.as_str()), ("dispatched", 0, "auto"));
+    assert_eq!(hunts[0].arr_command_id, None);
+    assert_eq!(b.h.hunt_state("Eng Only").await.0, "dispatched");
+    assert_eq!(hdb::units_since(&b.h.app.state.db, b.h.id, 0).await.unwrap(), 0, "Bazarr costs no search units");
+
+    // Too early to judge: nothing changes.
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "dispatched");
+
+    // A while later Bazarr has the subtitles; Radarr sees one of them once it rescans.
+    radarr_has_german_for_eng_only(&b.h).await;
+    b.h.arr.set(|s| s.status = "completed");
+    b.age_hunts(120).await;
+    b.h.tick(false).await;
+
+    let hunt = &b.bazarr_hunts().await[0];
+    assert_eq!(hunt.state, "completed");
+    assert_eq!(hunt.outcome()["items"], 2);
+    assert_eq!(hunt.outcome()["still_violating"], 1, "External Forced is not visible to Radarr");
+    assert_eq!(b.h.hunt_state("Eng Only").await.0, "resolved");
+    let status: String = sqlx::query_scalar("SELECT status FROM finding WHERE item_id = ?")
+        .bind(b.h.item("Eng Only").await)
+        .fetch_one(&b.h.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(status, "ok", "the new subtitle was read and the item re-evaluated");
+    assert!(
+        b.h.arr.posts().iter().any(|p| p["name"] == "RescanMovie" && p["movieId"] == 1),
+        "Radarr was asked to look"
+    );
+
+    // The other one was downloaded by Bazarr but Radarr still doesn't list it: an attempt, with the reason.
+    let (state, attempts, _) = b.h.hunt_state("External Forced").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 1));
+    assert_eq!(b.note("External Forced").await.as_deref(), Some("bazarr_not_visible"));
+
+    // The outcome report credits the subtitle download.
+    let by: Option<String> = sqlx::query_scalar("SELECT fixed_by FROM item_outcome WHERE item_id = ?")
+        .bind(b.h.item("Eng Only").await)
+        .fetch_one(&b.h.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(by.as_deref(), Some("subtitle"));
+    // Resolved items are not asked again.
+    b.h.tick(true).await;
+    assert_eq!(b.bz.patches().len(), 2);
+}
+
+#[tokio::test]
+async fn bazarr_that_finds_nothing_is_an_attempt_with_a_reason() {
+    let mut b = BzHunt::new(json!({ "max_attempts": 2 })).await;
+    b.bz.set(|s| s.fix_on_patch = false);
+    b.h.tick(true).await;
+    assert_eq!(b.bz.patches().len(), 2);
+
+    // Still busy a minute later: keep waiting.
+    b.bz.set(|s| s.idle = Some(false));
+    b.age_hunts(60).await;
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "dispatched");
+
+    // Bazarr's queue empties without the subtitle: that ends it.
+    b.bz.set(|s| s.idle = Some(true));
+    b.h.arr.set(|s| s.status = "completed");
+    b.h.tick(false).await;
+    let hunt = &b.bazarr_hunts().await[0];
+    assert_eq!(hunt.state, "completed");
+    assert_eq!(hunt.outcome()["still_violating"], 2);
+    assert_eq!(hunt.outcome()["bazarr"]["gave_up"], json!(true));
+    let (state, attempts, until) = b.h.hunt_state("Eng Only").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 1));
+    assert!(until.unwrap() > predatarr::now() + 6 * 86_400);
+    assert_eq!(b.note("Eng Only").await.as_deref(), Some("bazarr_no_subtitle"));
+}
+
+#[tokio::test]
+async fn an_older_bazarr_without_a_job_queue_is_waited_out() {
+    let mut b = BzHunt::new(json!({ "bazarr_wait": 120 })).await;
+    b.bz.set(|s| {
+        s.fix_on_patch = false;
+        s.idle = None;
+    });
+    b.h.tick(true).await;
+    b.age_hunts(100).await;
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "dispatched", "no job queue to consult: wait for the time limit");
+    b.age_hunts(30).await;
+    b.h.arr.set(|s| s.status = "completed");
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "completed");
+}
+
+#[tokio::test]
+async fn items_bazarr_cannot_fix_are_counted_without_asking_it() {
+    let mut b = BzHunt::new(json!({})).await;
+    b.bz.set(|s| {
+        // Movie 1: Bazarr's profile has no German at all. Movie 5: Bazarr doesn't know it.
+        s.movies.insert(1, (2, vec![]));
+        s.profiles.insert(2, vec!["en"]);
+        s.movies.remove(&5);
+    });
+    b.h.tick(true).await;
+    assert!(b.bz.patches().is_empty());
+    assert!(b.bazarr_hunts().await.is_empty());
+    let (state, attempts, _) = b.h.hunt_state("Eng Only").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 1), "a profile without the language can never work");
+    assert_eq!(b.note("Eng Only").await.as_deref(), Some("bazarr_profile_mismatch"));
+    let (state, attempts, _) = b.h.hunt_state("External Forced").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 0), "Bazarr may simply not have synced it yet");
+    assert_eq!(b.note("External Forced").await.as_deref(), Some("bazarr_unknown_item"));
+}
+
+#[tokio::test]
+async fn bazarr_already_holding_the_subtitle_only_needs_the_arr_to_look() {
+    let mut b = BzHunt::new(json!({})).await;
+    // Nothing missing for Eng Only: Bazarr has the German subtitle, Radarr hasn't seen it.
+    b.bz.set(|s| {
+        s.movies.insert(1, (1, vec![]));
+        s.movies.remove(&5);
+    });
+    radarr_has_german_for_eng_only(&b.h).await;
+    b.h.arr.set(|s| s.status = "completed");
+    b.h.tick(true).await;
+    assert!(b.bz.patches().is_empty(), "nothing to ask Bazarr");
+    assert_eq!(b.h.hunt_state("Eng Only").await.0, "resolved");
+    assert!(b.h.arr.posts().iter().any(|p| p["name"] == "RescanMovie"));
+}
+
+#[tokio::test]
+async fn bazarr_hunts_obey_the_schedule_the_daily_limit_and_manual_requests() {
+    // A closed window stops the cycle's own picks…
+    let mut b = BzHunt::new(around_now("never_within")).await;
+    b.h.tick(true).await;
+    assert!(b.bz.patches().is_empty());
+    // …but not a person's request.
+    let id = b.h.item("Eng Only").await;
+    hdb::queue_items(&b.h.app.state.db, &[id], predatarr::now()).await.unwrap();
+    b.h.tick(false).await;
+    assert_eq!(b.bz.patches().len(), 1);
+    let hunts = b.bazarr_hunts().await;
+    assert_eq!(hunts[0].trigger, "manual");
+    assert!(b.h.arr.posts().is_empty(), "a subtitle-only manual hunt does not search for a new release");
+
+    // The daily limit counts items asked of Bazarr.
+    let mut limited = BzHunt::new(json!({ "bazarr_daily_cap": 1 })).await;
+    limited.h.tick(true).await;
+    assert_eq!(limited.bz.patches().len(), 1);
+    limited.age_hunts(120).await;
+    limited.h.arr.set(|s| s.status = "completed");
+    limited.h.tick(false).await;
+    limited.h.tick(true).await;
+    assert_eq!(limited.bz.patches().len(), 1, "the limit is spent for the day");
+
+    // A batch of 0 turns the cycle's picks off.
+    let mut off = BzHunt::new(json!({ "bazarr_batch": 0 })).await;
+    off.h.tick(true).await;
+    assert!(off.bz.patches().is_empty());
+}
+
+#[tokio::test]
+async fn bazarr_errors_are_recorded_and_a_request_is_not_retried_every_tick() {
+    let mut b = BzHunt::new(json!({})).await;
+    b.bz.set(|s| s.list_status = 500);
+    let id = b.h.item("Eng Only").await;
+    hdb::queue_items(&b.h.app.state.db, &[id], predatarr::now()).await.unwrap();
+    b.h.tick(true).await;
+    assert!(b.bz.patches().is_empty());
+    let row = predatarr::db::bazarr::get(&b.h.app.state.db, b.h.id).await.unwrap().unwrap();
+    assert_eq!(row.last_error.as_deref(), Some("bazarr_error"));
+    assert_eq!(b.note("Eng Only").await.as_deref(), Some("bazarr_unreachable"));
+    assert_eq!(b.h.hunt_state("Eng Only").await.0, "idle", "the request went back instead of looping");
+    let before = b.bz_server.received_requests().await.unwrap().len();
+    b.h.tick(false).await;
+    assert_eq!(b.bz_server.received_requests().await.unwrap().len(), before, "no new request on the next tick");
+
+    // Recovery: the next cycle asks again and the error clears.
+    b.bz.set(|s| s.list_status = 200);
+    b.h.tick(true).await;
+    assert_eq!(b.bz.patches().len(), 2);
+    let row = predatarr::db::bazarr::get(&b.h.app.state.db, b.h.id).await.unwrap().unwrap();
+    assert_eq!(row.last_error, None);
+}
+
+#[tokio::test]
+async fn a_refused_request_sends_the_items_back() {
+    let mut b = BzHunt::new(json!({})).await;
+    b.bz.set(|s| s.patch_status = 500);
+    b.h.tick(true).await;
+    let hunts = b.bazarr_hunts().await;
+    assert_eq!(hunts[0].state, "dispatch_failed");
+    assert_eq!(b.h.hunt_state("Eng Only").await.0, "idle");
+    assert_eq!(hdb::bazarr_items_since(&b.h.app.state.db, b.h.id, 0).await.unwrap(), 0, "a refused hunt isn't counted");
+}
+
+#[tokio::test]
+async fn a_bazarr_hunt_does_not_hold_back_the_arr_and_bazarr_stays_out_of_other_modes() {
+    // Both at once: German audio missing for French goes to the *arr, subtitles to Bazarr.
+    let mut b = BzHunt::new(json!({ "batch_upgrade": 5, "hunt_audio": true })).await;
+    b.h.tick(true).await;
+    assert_eq!(b.bz.patches().len(), 2);
+    let posts = b.h.arr.posts();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(movie_ids(&posts[0]), [8], "only the audio finding is searched in the *arr: {posts:?}");
+
+    // Without choosing Bazarr, nothing is sent to it.
+    let mut off = BzHunt::new(json!({ "subtitle_fix": "report" })).await;
+    off.h.tick(true).await;
+    assert!(off.bz_server.received_requests().await.unwrap().is_empty());
+}

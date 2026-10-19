@@ -34,7 +34,7 @@ use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::rules::TargetDef;
 use crate::secrets::random_token;
-use crate::settings::InstanceSettings;
+use crate::settings::{InstanceSettings, SubtitleFix};
 
 const FORMAT: &str = "predatarr-config";
 const VERSION: u32 = 1;
@@ -115,6 +115,9 @@ pub struct RestoreReport {
     /// Backed-up instances that don't exist here; add them (with their API key) and restore again.
     pub instances_skipped: Vec<String>,
     pub discovery_settings_restored: bool,
+    /// Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;
+    /// they were restored with subtitle_fix = report. Connect Bazarr, then set it again.
+    pub bazarr_not_connected: Vec<String>,
     /// Rules in the file that were not applied.
     pub discovery_rules_ignored: usize,
 }
@@ -182,6 +185,7 @@ struct Plan {
     targets: Vec<(String, String)>,
     instances: Vec<PlannedInstance>,
     skipped: Vec<String>,
+    bazarr_missing: Vec<String>,
 }
 
 struct PlannedInstance {
@@ -192,7 +196,7 @@ struct PlannedInstance {
     overrides: Vec<(i64, Option<String>)>,
 }
 
-fn plan(backup: ConfigBackup, existing: &[db::InstanceRow]) -> Result<Plan, ApiError> {
+fn plan(backup: ConfigBackup, existing: &[db::InstanceRow], with_bazarr: &HashSet<i64>) -> Result<Plan, ApiError> {
     if backup.format != FORMAT || backup.version != VERSION {
         return Err(ApiError::invalid("This is not a predatarr configuration backup this version can read."));
     }
@@ -214,8 +218,9 @@ fn plan(backup: ConfigBackup, existing: &[db::InstanceRow]) -> Result<Plan, ApiE
 
     let mut instances = Vec::new();
     let mut skipped = Vec::new();
+    let mut bazarr_missing = Vec::new();
     let mut used = HashSet::new();
-    for inst in backup.instances {
+    for mut inst in backup.instances {
         inst.settings.validate().map_err(ApiError::invalid)?;
         if inst.overrides.len() > MAX_OVERRIDES {
             return Err(ApiError::invalid("At most 100 tag overrides are allowed."));
@@ -244,6 +249,11 @@ fn plan(backup: ConfigBackup, existing: &[db::InstanceRow]) -> Result<Plan, ApiE
         if !used.insert(row.id) {
             return Err(ApiError::invalid("An instance is listed twice."));
         }
+        // A restore never creates a connection, and Bazarr needs one.
+        if inst.settings.subtitle_fix == SubtitleFix::Bazarr && !with_bazarr.contains(&row.id) {
+            inst.settings.subtitle_fix = SubtitleFix::Report;
+            bazarr_missing.push(row.name.clone());
+        }
         instances.push(PlannedInstance {
             id: row.id,
             name: row.name.clone(),
@@ -252,7 +262,7 @@ fn plan(backup: ConfigBackup, existing: &[db::InstanceRow]) -> Result<Plan, ApiE
             overrides: inst.overrides.into_iter().map(|o| (o.tag_id, o.target)).collect(),
         });
     }
-    Ok(Plan { targets, instances, skipped })
+    Ok(Plan { targets, instances, skipped, bazarr_missing })
 }
 
 /// Apply a configuration backup to this predatarr. Targets are matched by name and
@@ -274,7 +284,8 @@ pub async fn restore_config(
     };
     let rules_ignored = backup.discovery_rules.len();
     let existing = db::list_instances(&st.db).await?;
-    let plan = plan(backup, &existing)?;
+    let with_bazarr: HashSet<i64> = crate::db::bazarr::instance_ids(&st.db).await?.into_iter().collect();
+    let plan = plan(backup, &existing, &with_bazarr)?;
 
     let current: HashMap<String, i64> =
         db::list_targets(&st.db).await?.into_iter().map(|t| (t.name.to_lowercase(), t.id)).collect();
@@ -285,6 +296,7 @@ pub async fn restore_config(
         instances_restored: plan.instances.iter().map(|i| i.name.clone()).collect(),
         instances_skipped: plan.skipped.clone(),
         discovery_settings_restored: settings.is_some(),
+        bazarr_not_connected: plan.bazarr_missing.clone(),
         discovery_rules_ignored: rules_ignored,
     };
     for (name, _) in &plan.targets {

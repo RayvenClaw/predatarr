@@ -446,6 +446,8 @@ async fn real_radarr_and_sonarr_produce_the_expected_findings() {
     let detail = p.get(&format!("/items/{boot}")).await;
     assert_eq!(detail["trace"]["alternatives"][0]["clauses"][0]["langs"][0]["via"], "release name");
     println!("e2e: {} items checked, {} findings matched", got.len(), expected.len());
+
+    release_checks_answer_as_predatarr_expects(&p, &items).await;
 }
 
 /// Queue automation reads `/queue` and `/manualimport` and removes entries with
@@ -493,4 +495,29 @@ async fn queue_endpoints_answer_as_predatarr_expects(radarr: &Arr, sonarr: &Arr)
             parsed.rejections.iter().map(|r| r.reason.clone()).collect::<Vec<_>>()
         );
     }
+}
+
+/// The interactive search (`GET /release`) answers in the shape predatarr judges. This stack has
+/// no indexer, so the real *arr finds nothing, which is a verdict of its own.
+async fn release_checks_answer_as_predatarr_expects(p: &Predatarr, items: &Value) {
+    let pick = |instance: &str| {
+        items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["instance_name"] == instance && matches!(i["status"].as_str(), Some("violation" | "missing")))
+            .map(|i| i["id"].as_i64().unwrap())
+            .unwrap_or_else(|| panic!("no actionable {instance} item"))
+    };
+    for id in [pick("radarr"), pick("sonarr")] {
+        p.send(reqwest::Method::POST, &format!("/items/{id}/release-check"), json!({})).await;
+        let check = wait_for("the release check", 120, || async {
+            let d = p.get(&format!("/items/{id}")).await;
+            (d["release_check"]["running"] == false).then(|| d["release_check"].clone())
+        })
+        .await;
+        assert_eq!(check["error"], Value::Null, "{check}");
+        assert_eq!(check["last"]["verdict"], "no_releases", "{check}");
+    }
+    println!("e2e: release checks answered by real Radarr and Sonarr");
 }

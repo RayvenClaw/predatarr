@@ -475,6 +475,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/bazarr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_bazarr"];
+        put: operations["put_bazarr"];
+        post?: never;
+        delete: operations["delete_bazarr"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/bazarr/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test a Bazarr connection before saving it, or the stored one. */
+        post: operations["test_bazarr"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/pause": {
         parameters: {
             query?: never;
@@ -1063,6 +1096,39 @@ export interface components {
         BackupTarget: {
             definition: components["schemas"]["TargetDef"];
         };
+        BazarrOut: {
+            allow_http: boolean;
+            /** @description The API key itself is never returned. */
+            api_key_set: boolean;
+            base_url?: string | null;
+            configured: boolean;
+            /** @description Error code of the last failed request to Bazarr, if it failed. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description When a request to Bazarr last succeeded (Unix seconds).
+             */
+            last_ok_at?: number | null;
+            version?: string | null;
+        };
+        BazarrPut: {
+            allow_http?: boolean;
+            /** @description Write-only. Required for a new connection and whenever the URL changes. */
+            api_key?: string | null;
+            base_url: string;
+        };
+        BazarrTest: {
+            allow_http?: boolean;
+            /** @description Omit to test with the stored key (same URL only). */
+            api_key?: string | null;
+            base_url: string;
+        };
+        BazarrTestResult: {
+            code?: string | null;
+            message?: string | null;
+            ok: boolean;
+            version?: string | null;
+        };
         CandidateDetail: components["schemas"]["CandidateOut"] & {
             evidence: components["schemas"]["Evidence"];
             prequels: number[];
@@ -1486,6 +1552,8 @@ export interface components {
             ignored_until?: number | null;
             /** Format: int64 */
             last_searched_at?: number | null;
+            /** @description Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`). */
+            note?: string | null;
             state: string;
         };
         HuntItem: {
@@ -1632,6 +1700,8 @@ export interface components {
             /** @description The API key itself is never returned. */
             api_key_set: boolean;
             base_url: string;
+            /** @description The Bazarr connection used for subtitles, if any. */
+            bazarr: components["schemas"]["BazarrOut"];
             /** Format: int64 */
             created_at: number;
             enabled: boolean;
@@ -1672,6 +1742,24 @@ export interface components {
              * @default 5
              */
             batch_upgrade: number;
+            /**
+             * Format: int32
+             * @description Items per cycle asked of Bazarr when `subtitle_fix` is `bazarr` (0 – 50; 0 disables).
+             * @default 5
+             */
+            bazarr_batch: number;
+            /**
+             * Format: int32
+             * @description Items asked of Bazarr per 24 hours (1 – 1 000). Subtitle providers have download limits.
+             * @default 50
+             */
+            bazarr_daily_cap: number;
+            /**
+             * Format: int32
+             * @description Seconds to wait for Bazarr to fetch a subtitle before giving up (60 – 3 600).
+             * @default 600
+             */
+            bazarr_wait: number;
             /**
              * Format: int32
              * @description Seconds between hunt cycles (300 – 86 400).
@@ -2347,6 +2435,11 @@ export interface components {
             running: boolean;
         };
         RestoreReport: {
+            /**
+             * @description Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;
+             *     they were restored with subtitle_fix = report. Connect Bazarr, then set it again.
+             */
+            bazarr_not_connected: string[];
             /** @description Rules in the file that were not applied. */
             discovery_rules_ignored: number;
             discovery_settings_restored: boolean;
@@ -2509,7 +2602,7 @@ export interface components {
         /** @enum {string} */
         SubSource: "embedded" | "external" | "any";
         /** @enum {string} */
-        SubtitleFix: "report" | "search";
+        SubtitleFix: "report" | "search" | "bazarr";
         SubtitleRule: {
             all_of?: string[] | null;
             any_of?: string[] | null;
@@ -3827,6 +3920,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Assignments"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_bazarr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BazarrOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_bazarr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BazarrPut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BazarrOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_bazarr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_bazarr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BazarrTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BazarrTestResult"];
                 };
             };
             400: {

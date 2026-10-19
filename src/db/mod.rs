@@ -8,6 +8,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub mod auth;
+pub mod bazarr;
 pub mod discover;
 pub mod history;
 pub mod hunts;

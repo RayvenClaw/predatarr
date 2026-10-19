@@ -423,6 +423,8 @@ impl Supervisor {
             Some(Ok(_)) => self.emit(Event::ItemsUpdated { instance_id: inst.id }),
             None => {}
         }
+        // Subtitles Bazarr can fetch (docs/specs/bazarr.md); sends nothing to the *arr.
+        crate::bazarr::engine::dispatch(&self.deps, inst, settings, cycle_due, crate::now(), &self.events).await?;
         Ok(())
     }
 

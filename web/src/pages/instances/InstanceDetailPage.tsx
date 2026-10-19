@@ -26,6 +26,7 @@ import {
 import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
 import { AssignmentsTab } from "./AssignmentsTab";
+import { BazarrCard } from "./BazarrCard";
 import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
 import { PreflightTab } from "./PreflightTab";
@@ -127,6 +128,8 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
           <p className={ui.muted}>No successful sync yet.</p>
         )}
       </Card>
+
+      <BazarrCard inst={inst} />
 
       <Card>
         <h3 className={ui.cardTitle}>Connection</h3>

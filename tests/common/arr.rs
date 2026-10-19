@@ -78,13 +78,49 @@ pub async fn radarr() -> MockServer {
 
 /// Sonarr; with `series2_fails`, every request for series 2 returns 500.
 pub async fn sonarr(series2_fails: bool) -> MockServer {
+    sonarr_with(series2_fails, None).await
+}
+
+/// The folder listing of series 1 that shows the pilot's German subtitle only while the flag is set.
+struct Folder(std::sync::Arc<std::sync::Mutex<bool>>);
+
+impl wiremock::Respond for Folder {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let with = *self.0.lock().unwrap();
+        let mut listing = fixture("sonarr", "filesystem_1");
+        listing["files"].as_array_mut().unwrap().retain(|f| with || f["extension"] != ".srt");
+        ResponseTemplate::new(200).set_body_json(listing)
+    }
+}
+
+/// Like `sonarr`; with `folder`, the pilot's subtitle shows up in the listing once the flag is set.
+pub async fn sonarr_with(series2_fails: bool, folder: Option<std::sync::Arc<std::sync::Mutex<bool>>>) -> MockServer {
     let server = MockServer::start().await;
     meta(&server, "sonarr").await;
     get(&server, "/api/v3/series", fixture("sonarr", "series")).await;
     get_q(&server, "/api/v3/episode", "seriesId", "1", fixture("sonarr", "episode_1")).await;
     get_q(&server, "/api/v3/episodefile", "seriesId", "1", fixture("sonarr", "episodefile_1")).await;
-    get_q(&server, "/api/v3/filesystem", "path", "/media/tv/The Show/Season 01/", fixture("sonarr", "filesystem_1"))
-        .await;
+    match folder {
+        Some(flag) => {
+            Mock::given(method("GET"))
+                .and(path("/api/v3/filesystem"))
+                .and(query_param("path", "/media/tv/The Show/Season 01/"))
+                .respond_with(Folder(flag))
+                .with_priority(1)
+                .mount(&server)
+                .await;
+        }
+        None => {
+            get_q(
+                &server,
+                "/api/v3/filesystem",
+                "path",
+                "/media/tv/The Show/Season 01/",
+                fixture("sonarr", "filesystem_1"),
+            )
+            .await;
+        }
+    }
     if series2_fails {
         Mock::given(query_param("seriesId", "2"))
             .respond_with(ResponseTemplate::new(500))

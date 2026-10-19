@@ -177,6 +177,14 @@ pub async fn track(
 
     // 1. Outstanding hunts.
     for h in hdb::open_hunts(&deps.db, inst.id).await? {
+        if h.command == hdb::BAZARR_COMMAND && h.state == hunt_state::DISPATCHED {
+            // With Bazarr, not the *arr: there is no command to poll.
+            if crate::bazarr::engine::settle(deps, inst, settings, &h, now).await? {
+                report.finished_hunts.push(h.id);
+                report.items_changed = true;
+            }
+            continue;
+        }
         if h.state == hunt_state::DISPATCHING {
             if now - h.created_at < DISPATCH_GRACE {
                 continue;
@@ -313,7 +321,7 @@ pub async fn track(
 
     // Record per-hunt outcomes for the Activity page.
     for h in &report.finished_hunts {
-        if let Some(row) = hdb::get_hunt(&deps.db, *h).await? {
+        if let Some(row) = hdb::get_hunt(&deps.db, *h).await?.filter(|r| r.command != hdb::BAZARR_COMMAND) {
             let items = row.item_ids();
             let st = hdb::statuses(&deps.db, &items).await?;
             let outcome = json!({ "items": items.len(), "still_violating": st.iter().filter(|(_, s)| s == "violation" || s == "missing").count() });
@@ -360,11 +368,43 @@ pub(crate) async fn refetch(
     series: &HashSet<i64>,
     now: i64,
 ) -> Result<usize, SyncError> {
+    refetch_with(deps, inst, client, settings, movies, series, now, false).await
+}
+
+/// Like `refetch`, but a movie's external subtitles are read again even if they were
+/// fetched recently: for when a subtitle was just added next to the file.
+pub(crate) async fn refetch_fresh(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    movies: &HashSet<i64>,
+    series: &HashSet<i64>,
+    now: i64,
+) -> Result<usize, SyncError> {
+    refetch_with(deps, inst, client, settings, movies, series, now, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn refetch_with(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    movies: &HashSet<i64>,
+    series: &HashSet<i64>,
+    now: i64,
+    fresh_extras: bool,
+) -> Result<usize, SyncError> {
     let resolver = Resolver::load(&deps.db, inst.id).await?;
     let mut n = 0;
     let mut skipped = 0;
     if !movies.is_empty() {
-        let prev = sync::previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
+        let prev = if fresh_extras {
+            HashMap::new()
+        } else {
+            sync::previous_files(db::existing_files(&deps.db, inst.id, "movie").await?)
+        };
         let mut records = Vec::new();
         for &id in movies {
             let m: Movie = match client.get(&format!("/api/v3/movie/{id}"), &[]).await {
@@ -586,7 +626,13 @@ pub async fn plan(
     let mut out = Vec::new();
 
     // Manual hunts come first and ignore batch sizes (caps still apply at dispatch).
-    let queued = hdb::queued(&deps.db, inst.id).await?;
+    // Subtitle-only items go to Bazarr instead when the instance uses it.
+    let via_bazarr = settings.subtitle_fix == SubtitleFix::Bazarr;
+    let queued: Vec<Candidate> = hdb::queued(&deps.db, inst.id)
+        .await?
+        .into_iter()
+        .filter(|c| !(via_bazarr && crate::bazarr::engine::subtitle_only(c.kinds)))
+        .collect();
     if !queued.is_empty() {
         out.extend(commands(kind, queued.into_iter().map(Pick::One).collect(), "manual"));
     }
@@ -698,7 +744,8 @@ pub async fn dispatch_next(
 ) -> Result<Option<Result<i64, Gate>>, SyncError> {
     let Some(next) = queue.front() else { return Ok(None) };
     // At most one outstanding predatarr command per instance.
-    if !hdb::open_hunts(&deps.db, inst.id).await?.is_empty() {
+    // (A hunt with Bazarr is not a command to the *arr and does not hold the next one back.)
+    if hdb::open_hunts(&deps.db, inst.id).await?.iter().any(|h| h.command != hdb::BAZARR_COMMAND) {
         return Ok(Some(Err(Gate::Outstanding)));
     }
     // The window may have closed since the cycle planned; manual requests still go.

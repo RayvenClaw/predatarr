@@ -53,6 +53,11 @@ impl HuntRow {
     pub fn is_search(&self) -> bool {
         self.command.ends_with("Search")
     }
+
+    /// The outcome recorded when the hunt ended (or what was noted at dispatch).
+    pub fn outcome(&self) -> serde_json::Value {
+        serde_json::from_str(&self.outcome_json).unwrap_or(serde_json::Value::Null)
+    }
 }
 
 const HUNT_COLS: &str = "id, instance_id, command, trigger, arr_command_id, item_ids_json, series_arr_id, season, \
@@ -99,7 +104,7 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
                  VALUES (?, 'dispatched', ?, ?, ?, NULL, ?)
                  ON CONFLICT (item_id) DO UPDATE SET state = 'dispatched', hunt_id = excluded.hunt_id,
                    dispatched_at = excluded.dispatched_at, last_searched_at = excluded.last_searched_at,
-                   grabbed_at = NULL, updated_at = excluded.updated_at",
+                   grabbed_at = NULL, note = NULL, updated_at = excluded.updated_at",
             )
             .bind(item)
             .bind(id)
@@ -297,9 +302,23 @@ const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.seri
 /// ignored, not in cooldown, not exhausted, not already being hunted.
 /// Kind toggles are applied by the caller.
 pub async fn candidates(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<Candidate>, sqlx::Error> {
+    candidates_with(db, instance_id, now, false).await
+}
+
+/// Like `candidates`; with `include_blocked`, findings the *arr profile blocks too (a subtitle
+/// fetched by Bazarr does not depend on the *arr profile).
+pub async fn candidates_with(
+    db: &SqlitePool,
+    instance_id: i64,
+    now: i64,
+    include_blocked: bool,
+) -> Result<Vec<Candidate>, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
     q.push_bind(instance_id);
-    q.push(" AND f.status IN ('violation', 'missing') AND f.blocked_reason IS NULL");
+    q.push(" AND f.status IN ('violation', 'missing')");
+    if !include_blocked {
+        q.push(" AND f.blocked_reason IS NULL");
+    }
     q.push(" AND (h.ignored_until IS NULL OR h.ignored_until <= ").push_bind(now).push(")");
     q.push(" AND (h.cooldown_until IS NULL OR h.cooldown_until <= ").push_bind(now).push(")");
     q.push(" AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed', 'exhausted', 'queued')");
@@ -387,7 +406,8 @@ pub async fn set_grabbed(db: &SqlitePool, item_id: i64, at: i64, now: i64) -> Re
 
 pub async fn set_resolved(db: &SqlitePool, item_id: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE item_hunt SET state = 'resolved', attempts = 0, cooldown_until = NULL, updated_at = ? WHERE item_id = ?",
+        "UPDATE item_hunt SET state = 'resolved', attempts = 0, cooldown_until = NULL, note = NULL, updated_at = ?
+         WHERE item_id = ?",
     )
     .bind(now)
     .bind(item_id)
@@ -619,4 +639,121 @@ pub async fn titles(
     }
     sep.push_unseparated(")");
     q.build_query_as().fetch_all(db).await
+}
+
+/// Subtitle hunts through Bazarr (docs/specs/bazarr.md): the command name of
+/// their hunt rows. They send nothing to the *arr and cost no search units.
+pub const BAZARR_COMMAND: &str = "BazarrSearch";
+
+/// Items Bazarr was asked about since `since`, for the daily limit.
+pub async fn bazarr_items_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(json_array_length(item_ids_json)), 0) FROM hunt
+         WHERE instance_id = ? AND command = ? AND created_at > ? AND state <> 'dispatch_failed'",
+    )
+    .bind(instance_id)
+    .bind(BAZARR_COMMAND)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
+/// The command is with Bazarr, which has no command id to follow.
+pub async fn mark_dispatched_local(db: &SqlitePool, hunt_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE hunt SET state = 'dispatched', dispatched_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(hunt_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Shrink a hunt to the items that were really sent; the rest go back to idle.
+pub async fn trim_hunt(db: &SqlitePool, hunt_id: i64, keep: &[i64], now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let Some(all) = sqlx::query_scalar::<_, String>("SELECT item_ids_json FROM hunt WHERE id = ?")
+        .bind(hunt_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let all: Vec<i64> = serde_json::from_str(&all).unwrap_or_default();
+    for item in all.iter().filter(|i| !keep.contains(i)) {
+        sqlx::query(
+            "UPDATE item_hunt SET state = 'idle', hunt_id = NULL, updated_at = ? WHERE item_id = ? AND hunt_id = ?",
+        )
+        .bind(now)
+        .bind(item)
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE hunt SET item_ids_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()))
+        .bind(hunt_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Why the last attempt on the item ended without a fix; `None` clears it.
+pub async fn set_note(db: &SqlitePool, item_id: i64, note: Option<&str>, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO item_hunt (item_id, note, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (item_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at",
+    )
+    .bind(item_id)
+    .bind(note)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// What the Bazarr step needs to know about an item.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct BazarrItem {
+    pub id: i64,
+    pub kind: String,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+    pub tags_json: String,
+    pub original_lang: Option<String>,
+}
+
+pub async fn bazarr_items(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<BazarrItem>, sqlx::Error> {
+    if item_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut q: QueryBuilder<Sqlite> =
+        QueryBuilder::new("SELECT id, kind, arr_id, series_arr_id, tags_json, original_lang FROM item WHERE id IN (");
+    let mut sep = q.separated(", ");
+    for id in item_ids {
+        sep.push_bind(*id);
+    }
+    sep.push_unseparated(")");
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Take a person's manual hunt requests back out of the queue (the items go idle).
+pub async fn drop_queued(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<(), sqlx::Error> {
+    if item_ids.is_empty() {
+        return Ok(());
+    }
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE item_hunt SET state = 'idle', updated_at = ");
+    q.push_bind(now).push(" WHERE state = 'queued' AND");
+    in_list(&mut q, item_ids);
+    q.build().execute(db).await?;
+    Ok(())
+}
+
+/// Make sure the item has a hunt row, so state changes have something to update.
+pub async fn ensure_row(db: &SqlitePool, item_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO item_hunt (item_id, updated_at) VALUES (?, ?) ON CONFLICT (item_id) DO NOTHING")
+        .bind(item_id)
+        .bind(now)
+        .execute(db)
+        .await?;
+    Ok(())
 }

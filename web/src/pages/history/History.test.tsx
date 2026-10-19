@@ -201,7 +201,7 @@ describe("history page", () => {
   it("lists every value in the table view", async () => {
     render();
     fireEvent.click(await screen.findByRole("button", { name: "Show as table" }));
-    const table = await screen.findByRole("table");
+    const table = await screen.findByRole("table", { name: /Every value in the charts/ });
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(1 + 5);
     // Newest first.
@@ -247,7 +247,7 @@ describe("history page", () => {
 describe("outcomes", () => {
   it("summarises fixes, time to fix and cost", async () => {
     const api = render("/history?days=90&instance=2");
-    const tiles = await screen.findByRole("list", { name: "Outcome summary" });
+    const tiles = await screen.findByRole("list", { name: "Outcome figures" });
     expect(within(tiles).getByText("9")).toBeTruthy();
     expect(
       within(tiles).getByText("5 by hunts, 1 by the download queue, 3 elsewhere."),

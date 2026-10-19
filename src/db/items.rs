@@ -122,6 +122,7 @@ pub struct ItemRow {
     pub cooldown_until: Option<i64>,
     pub ignored_until: Option<i64>,
     pub ignore_reason: Option<String>,
+    pub hunt_note: Option<String>,
 }
 
 fn push_status(qb: &mut QueryBuilder<'_, Sqlite>, now: i64) {
@@ -259,7 +260,7 @@ pub async fn list(
     qb.push(
         " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
          f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-         h.cooldown_until, h.ignored_until, h.ignore_reason, ",
+         h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, ",
     );
     qb.push(s).push(" AS k_s, ").push(a).push(" AS k_a, ").push(b).push(" AS k_b");
     qb.push(FROM);
@@ -313,7 +314,7 @@ pub async fn get(db: &SqlitePool, id: i64, now: i64) -> Result<Option<ItemRow>, 
     qb.push(
         " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
          f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-         h.cooldown_until, h.ignored_until, h.ignore_reason",
+         h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note",
     );
     qb.push(FROM).push(" AND i.id = ").push_bind(id);
     qb.build_query_as::<ItemRow>().fetch_optional(db).await

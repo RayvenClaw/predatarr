@@ -127,6 +127,39 @@ test("findings: search, open an item by keyboard, and the URL round-trips", asyn
   await expect(page.getByPlaceholder(/Search titles/)).toHaveValue("matrix");
 });
 
+test("instance: the Bazarr form validates before it sends, and Bazarr needs a connection", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/instances");
+  await page.getByRole("link", { name: "radarr" }).click();
+  await page.getByRole("button", { name: "Connect Bazarr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Bazarr" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText(/Enter a URL starting with https/)).toBeVisible();
+  await expect(dialog.getByLabel("Bazarr API key")).toHaveAttribute("type", "password");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect Bazarr" })).toBeVisible();
+
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(
+    page.getByLabel("Subtitle-only findings").getByRole("option", { name: /Bazarr/ }),
+  ).toBeDisabled();
+});
+
+test("findings: a release check runs against the real *arr", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/findings?q=godfather");
+  const grid = page.getByRole("grid", { name: "Findings" });
+  await grid.getByRole("link", { name: /The Godfather/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Check for releases" }).click();
+  // The stack has no indexer, so the real Radarr finds nothing.
+  await expect(dialog.getByText("No releases found.")).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByRole("button", { name: "Check again" })).toBeVisible();
+});
+
 test("sign out ends the session", async ({ page }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Sign out" }).click();

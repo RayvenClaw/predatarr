@@ -148,6 +148,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::instances::resume_instance))
         .routes(routes!(routes::instances::instance_tags))
         .routes(routes!(routes::instances::instance_preflight))
+        .routes(routes!(routes::bazarr::get_bazarr, routes::bazarr::put_bazarr, routes::bazarr::delete_bazarr))
+        .routes(routes!(routes::bazarr::test_bazarr))
         .routes(routes!(routes::instances::get_assignments, routes::instances::put_assignments))
         .routes(routes!(routes::targets::list_targets, routes::targets::create_target))
         .routes(routes!(routes::targets::get_target, routes::targets::update_target, routes::targets::delete_target))
