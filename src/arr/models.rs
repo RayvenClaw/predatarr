@@ -515,11 +515,25 @@ pub struct HistoryRecord {
     pub episode_id: Option<i64>,
     #[serde(default)]
     pub series_id: Option<i64>,
+    /// Event details; for a grab, `indexer` names where the release came from.
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
 }
+
+/// Longest indexer name kept.
+const INDEXER_MAX: usize = 100;
 
 impl HistoryRecord {
     pub fn valid(&self) -> bool {
         self.event_type.len() <= 64 && ok_opt(&self.date)
+    }
+
+    /// The indexer of a grab, cleaned for storage and display.
+    pub fn indexer(&self) -> Option<String> {
+        let raw = self.data.as_ref()?.get("indexer")?.as_str()?;
+        let clean: String = raw.chars().filter(|c| !c.is_control()).take(INDEXER_MAX).collect();
+        let clean = clean.trim();
+        (!clean.is_empty()).then(|| clean.to_owned())
     }
 
     pub fn is_grab(&self) -> bool {

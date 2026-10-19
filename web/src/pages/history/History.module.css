@@ -272,3 +272,15 @@
     transition: none;
   }
 }
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+
+/* Spend without a result so far. */
+.warn {
+  color: var(--warn);
+  font-weight: 600;
+}

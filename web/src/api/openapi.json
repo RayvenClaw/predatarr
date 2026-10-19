@@ -2701,6 +2701,65 @@
         }
       }
     },
+    "/api/v1/stats/outcomes": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "operationId": "outcomes",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days to cover, ending now: 1–365, default 30.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutcomesOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [
@@ -4870,6 +4929,59 @@
         },
         "additionalProperties": false
       },
+      "IndexerOutcome": {
+        "type": "object",
+        "required": [
+          "indexer",
+          "grabs",
+          "fixed",
+          "no_fix",
+          "failed",
+          "stalled",
+          "pending"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fix_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`fixed` over grabs that ended; `null` while none ended."
+          },
+          "fixed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imported, and the item then met its target."
+          },
+          "grabs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer": {
+            "type": "string"
+          },
+          "no_fix": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imported, but the item still violates its target."
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Still downloading or waiting for import."
+          },
+          "stalled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Never imported within the import timeout."
+          }
+        }
+      },
       "InstanceCreate": {
         "type": "object",
         "required": [
@@ -5585,6 +5697,28 @@
           }
         }
       },
+      "KindTime": {
+        "type": "object",
+        "required": [
+          "kind",
+          "count",
+          "median_secs"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`missing`, `quality`, `audio` or `subtitle`."
+          },
+          "median_secs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "LangTrace": {
         "type": "object",
         "required": [
@@ -5946,6 +6080,111 @@
           "newest",
           "oldest"
         ]
+      },
+      "OutcomeSummary": {
+        "type": "object",
+        "required": [
+          "opened",
+          "fixed",
+          "fixed_by_hunt",
+          "fixed_by_queue",
+          "fixed_by_subtitle",
+          "fixed_elsewhere",
+          "open_now",
+          "searches"
+        ],
+        "properties": {
+          "fixed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings fixed in the range."
+          },
+          "fixed_by_hunt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, fixed by a predatarr hunt (search, grab, import)."
+          },
+          "fixed_by_queue": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fixed by importing a download from the *arr queue."
+          },
+          "fixed_by_subtitle": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fixed by a subtitle download through Bazarr."
+          },
+          "fixed_elsewhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fixed some other way (the *arr's own searches, manual imports …)."
+          },
+          "open_now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings still open now, whatever the range."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings that appeared in the range."
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Search units spent in the range."
+          },
+          "searches_per_hunt_fix": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Search units per finding a hunt fixed; `null` while none was."
+          }
+        }
+      },
+      "OutcomesOut": {
+        "type": "object",
+        "required": [
+          "days",
+          "summary",
+          "time_to_fix",
+          "indexers",
+          "targets"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndexerOutcome"
+            }
+          },
+          "recorded_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When recording began (Unix seconds); nothing earlier can be reported. `null` before the first finding."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/OutcomeSummary"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetOutcome"
+            }
+          },
+          "time_to_fix": {
+            "$ref": "#/components/schemas/TimeToFix"
+          }
+        }
       },
       "PartialDate": {
         "type": "object",
@@ -7217,6 +7456,55 @@
           }
         }
       },
+      "TargetOutcome": {
+        "type": "object",
+        "required": [
+          "open",
+          "fixed",
+          "searches",
+          "unresolved_searches",
+          "exhausted"
+        ],
+        "properties": {
+          "exhausted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open findings the hunt has given up on."
+          },
+          "fixed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a target that was deleted."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches over all these findings."
+          },
+          "target_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "unresolved_searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches spent on findings that are still open."
+          }
+        }
+      },
       "TargetRef": {
         "type": "object",
         "required": [
@@ -7259,6 +7547,40 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "TimeToFix": {
+        "type": "object",
+        "required": [
+          "count",
+          "by_kind"
+        ],
+        "properties": {
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindTime"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fixes in the range."
+          },
+          "median_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "p90_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },

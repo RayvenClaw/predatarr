@@ -66,6 +66,14 @@ days or a year, per instance or all together. Finding counts are recorded daily 
 predatarr first syncs, so that chart has no data before then; the other charts use the stored
 hunts and queue actions. Days are UTC. `GET /api/v1/stats/history` serves the same data.
 
+Under the charts, **Outcomes** (`GET /api/v1/stats/outcomes`) reports what the hunts achieved: how
+many findings were fixed and by what (a hunt, the download queue, or something else), the median
+time to fix per kind of finding, searches per fix, which targets spend the most searches on
+findings that are still open, and which indexers' grabs fixed their item. predatarr records this as
+it happens, so it starts when you upgrade: the time to fix of a finding counts from the first
+evaluation that saw it. A search goes to every indexer, so only grabs, not searches, can be
+attributed to one.
+
 ## Backups
 
 Three API endpoints (session cookie or `X-Api-Key`):

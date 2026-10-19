@@ -108,6 +108,7 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            super::outcomes::count_search(&mut tx, *item).await?;
         } else {
             sqlx::query(
                 "INSERT INTO item_hunt (item_id, last_rescan_at, rescan_requested, updated_at) VALUES (?, ?, 0, ?)

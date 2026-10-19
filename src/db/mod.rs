@@ -13,6 +13,7 @@ pub mod history;
 pub mod hunts;
 pub mod items;
 pub mod library;
+pub mod outcomes;
 pub mod queue;
 
 pub const DB_FILE: &str = "predatarr.db";

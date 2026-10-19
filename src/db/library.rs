@@ -449,6 +449,7 @@ pub async fn write_findings(
         .execute(&mut *tx)
         .await?;
     }
+    super::outcomes::sync_outcomes(&mut tx, instance_id, now).await?;
     tx.commit().await
 }
 

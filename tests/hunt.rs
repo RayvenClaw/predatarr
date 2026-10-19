@@ -273,7 +273,7 @@ async fn grab_and_import_of_a_fixed_file_resolves_the_item() {
     h.arr.set(|s| {
         s.status = "completed";
         s.history = vec![
-            json!({ "eventType": "grabbed", "date": now, "movieId": 8 }),
+            json!({ "eventType": "grabbed", "date": now, "movieId": 8, "data": { "indexer": "NZBdemo" } }),
             json!({ "eventType": "downloadFolderImported", "date": now, "movieId": 8 }),
         ];
     });
@@ -285,6 +285,18 @@ async fn grab_and_import_of_a_fixed_file_resolves_the_item() {
         .await
         .unwrap();
     assert_eq!(status, "ok", "the refetched file was re-evaluated");
+    // The grab is on record with its indexer, credited to the hunt, and the finding's outcome closed.
+    let grabs: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT indexer, result FROM grab").fetch_all(&h.app.state.db).await.unwrap();
+    assert_eq!(grabs, [("NZBdemo".to_owned(), Some("fixed".to_owned()))]);
+    let (searches, closed, by): (i64, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT searches, closed_at, fixed_by FROM item_outcome WHERE item_id = ?")
+            .bind(h.item("French").await)
+            .fetch_one(&h.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!((searches, by.as_deref()), (1, Some("hunt")));
+    assert!(closed.is_some());
     // Missing had no events: searched without a grab.
     assert_eq!(h.hunt_state("Missing").await.0, "cooldown");
 }
@@ -304,13 +316,20 @@ async fn failed_downloads_count_until_exhausted() {
     h.arr.set(|s| {
         s.status = "completed";
         s.history = vec![
-            json!({ "eventType": "grabbed", "date": now, "movieId": 9 }),
+            json!({ "eventType": "grabbed", "date": now, "movieId": 9, "data": { "indexer": "Torrentleech\u{7}" } }),
             json!({ "eventType": "downloadFailed", "date": now, "movieId": 9 }),
         ];
     });
     h.tick(false).await;
     let (state, attempts, _) = h.hunt_state("Missing").await;
     assert_eq!((state.as_str(), attempts), ("exhausted", 1));
+    let grabs: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT indexer, result FROM grab").fetch_all(&h.app.state.db).await.unwrap();
+    assert_eq!(
+        grabs,
+        [("Torrentleech".to_owned(), Some("failed".to_owned()))],
+        "control characters are stripped from the indexer name"
+    );
     // Exhausted items are not hunted again automatically.
     h.arr.set(|s| s.history.clear());
     h.tick(true).await;

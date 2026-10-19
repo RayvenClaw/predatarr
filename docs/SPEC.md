@@ -369,6 +369,7 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason` |
 | `audit` | `id`, `at`, `actor`, `action`, `target`, `detail_json` (logins, user/key/instance/target changes) |
 | `checkpoint` | `instance_id`, `history_since`, `last_full_sync_at` |
+| `item_outcome`, `grab` | when findings opened and closed, searches spent, who fixed them, and the indexer of each grab (§7.10) |
 
 ### 7.4 Configuration (env; everything else is in the UI and stored in SQLite)
 
@@ -410,6 +411,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. |
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
+| `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /events` | SSE: `item.updated`, `hunt.updated`, `sync.progress`, `instance.status`, `log` |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET /openapi.json` | |
@@ -465,6 +467,37 @@ tiles and four charts (findings per status, searches per day, hunt results, down
 with a crosshair or per-column tooltip, keyboard stepping through days (arrow keys, Home, End) and
 a table view of every value. Charts are plain SVG with the validated categorical palette; no chart
 library is shipped.
+
+### 7.10 Outcomes
+
+What hunts achieved cannot be read from current state, so it is recorded as it happens
+(migration 0009):
+
+- `item_outcome`: one row per stretch during which an item violated its target. Evaluation opens it
+  at the first sighting of a `violation` or `missing` finding and closes it at the first `ok`
+  evaluation (`unknown`, `ignored` and `excluded` leave it open). It counts the searches that
+  covered the item (a season search counts once per episode) and says who fixed it: `hunt` (search,
+  grab and import tracked by the hunt), `queue` (an imported download), or nothing when the file
+  changed some other way. The credit is given only to a fix that closed in the last 15 minutes, once.
+  Time to fix is measured from the first sighting by predatarr: findings that existed before this
+  was recorded start at the first evaluation after the upgrade.
+- `grab`: a release the *arr grabbed for an item during a hunt, with the indexer from the *arr's
+  history event, closed as `fixed` (imported and the item then met its target), `no_fix`
+  (imported, still violating), `failed` or `stalled`. One pending grab per item.
+
+Closed outcomes and finished grabs older than 730 days are dropped.
+
+`GET /stats/outcomes?days=&instance=` (1–365 days ending now, default 30) returns:
+
+| Field | Meaning |
+|---|---|
+| `summary` | findings opened and fixed in the range, fixed by hunt / queue / elsewhere, open now, search units in the range and per hunt fix |
+| `time_to_fix` | fixes in the range: median and 90th percentile (nearest rank), and the median per kind (an item with several problems counts under each) |
+| `targets` | per target, worst first by searches spent on findings still open: open, fixed, searches, searches on open findings, items the hunt gave up on. Counts the findings that were open at some point in the range; searches are over each finding's whole life |
+| `indexers` | per indexer, grabs in the range by result and the share that fixed the item. A search goes to every indexer, so a per-indexer *search* success rate does not exist; only grabs can be attributed |
+
+The History page shows these under the charts: four tiles, the time per kind, the targets table
+and the indexers table.
 
 ## 8. Security
 

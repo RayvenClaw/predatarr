@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, useInstances, type HistoryDay } from "../../api/queries";
@@ -14,7 +14,9 @@ import {
   Skeleton,
   ui,
 } from "../../components/ui";
+import { ChartCard, Tile } from "./cards";
 import s from "./History.module.css";
+import { OutcomesSection } from "./Outcomes";
 import { dayLabel, parseHistory, RANGES, summarize, writeHistory, type Summary } from "./model";
 import { TimeChart, type Series } from "./TimeChart";
 
@@ -41,16 +43,6 @@ const QUEUE: Series[] = [
 ];
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-
-function Tile({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
-  return (
-    <li className={s.tile}>
-      <span className={s.tileLabel}>{label}</span>
-      <span className={s.tileValue}>{value}</span>
-      {note && <span className={s.tileNote}>{note}</span>}
-    </li>
-  );
-}
 
 function change(now: number | null, then: number | null, span: number) {
   if (now === null || then === null) return "Recorded from the first sync on.";
@@ -83,24 +75,6 @@ function Tiles({ sum, span }: { sum: Summary; span: number }) {
         note={`${sum.imports.toLocaleString()} imports, ${sum.removals.toLocaleString()} removals.`}
       />
     </ul>
-  );
-}
-
-function ChartCard({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card className={s.card}>
-      <h2 className={s.cardTitle}>{title}</h2>
-      <p className={ui.hint}>{description}</p>
-      {children}
-    </Card>
   );
 }
 
@@ -303,6 +277,7 @@ export function HistoryPage() {
               </ChartCard>
             </>
           )}
+          <OutcomesSection days={f.days} instance={f.instance} />
         </div>
       )}
     </>

@@ -808,6 +808,7 @@ async fn import(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repor
     }
     refresh(deps, inst, client, settings, &eval).await?;
     report.items_changed = true;
+    crate::db::outcomes::label_fix(&deps.db, &eval.item_ids(), "queue", crate::now()).await?;
     for f in &plan {
         for it in &f.items {
             let now_file = qdb::item_facts(&deps.db, inst.id, f.kind, it.arr_id)

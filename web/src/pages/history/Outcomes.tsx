@@ -1,0 +1,215 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, unwrap } from "../../api/client";
+import { keys, type Outcomes } from "../../api/queries";
+import { cx, EmptyState, ErrorText, Skeleton, ui } from "../../components/ui";
+import { formatDate, formatDuration } from "../../lib/format";
+import { ChartCard, Tile } from "./cards";
+import s from "./History.module.css";
+
+const KIND_LABEL: Record<string, string> = {
+  missing: "Missing",
+  audio: "Audio language",
+  subtitle: "Subtitles",
+  quality: "Quality",
+};
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const n = (v: number) => v.toLocaleString();
+
+function Tiles({ o }: { o: Outcomes }) {
+  const sum = o.summary;
+  const ttf = o.time_to_fix;
+  const credited = [
+    sum.fixed_by_hunt && `${n(sum.fixed_by_hunt)} by hunts`,
+    sum.fixed_by_queue && `${n(sum.fixed_by_queue)} by the download queue`,
+    sum.fixed_by_subtitle && `${n(sum.fixed_by_subtitle)} by subtitle downloads`,
+    sum.fixed_elsewhere && `${n(sum.fixed_elsewhere)} elsewhere`,
+  ].filter(Boolean);
+  return (
+    <ul className={s.tiles} aria-label="Outcome summary">
+      <Tile
+        label="Findings fixed"
+        value={n(sum.fixed)}
+        note={credited.length ? `${credited.join(", ")}.` : `${n(sum.opened)} new findings.`}
+      />
+      <Tile
+        label="Median time to fix"
+        value={ttf.median_secs == null ? "—" : formatDuration(ttf.median_secs)}
+        note={
+          ttf.p90_secs == null
+            ? "No fixes in this period."
+            : `9 in 10 took ${formatDuration(ttf.p90_secs)} or less.`
+        }
+      />
+      <Tile
+        label="Searches per hunt fix"
+        value={sum.searches_per_hunt_fix == null ? "—" : sum.searches_per_hunt_fix.toFixed(1)}
+        note={`${n(sum.searches)} searches, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
+      />
+      <Tile label="Still open" value={n(sum.open_now)} note="Findings violating right now." />
+    </ul>
+  );
+}
+
+function ByKind({ o }: { o: Outcomes }) {
+  if (o.time_to_fix.by_kind.length === 0) {
+    return <EmptyState title="No fixes in this period" />;
+  }
+  return (
+    <div className={ui.tableWrap}>
+      <table className={ui.table}>
+        <caption className="visually-hidden">Median time to fix by kind of finding</caption>
+        <thead>
+          <tr>
+            <th scope="col">Kind</th>
+            <th scope="col">Fixes</th>
+            <th scope="col">Median time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {o.time_to_fix.by_kind.map((k) => (
+            <tr key={k.kind}>
+              <th scope="row">{KIND_LABEL[k.kind] ?? k.kind}</th>
+              <td>{n(k.count)}</td>
+              <td>{formatDuration(k.median_secs)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Targets({ o }: { o: Outcomes }) {
+  if (o.targets.length === 0) {
+    return <EmptyState title="No findings in this period" />;
+  }
+  return (
+    <div className={ui.tableWrap}>
+      <table className={ui.table}>
+        <caption className="visually-hidden">Searches spent per target</caption>
+        <thead>
+          <tr>
+            <th scope="col">Target</th>
+            <th scope="col">Open</th>
+            <th scope="col">Fixed</th>
+            <th scope="col">Searches</th>
+            <th scope="col">On open findings</th>
+            <th scope="col">Given up</th>
+          </tr>
+        </thead>
+        <tbody>
+          {o.targets.map((t) => (
+            <tr key={t.target_id ?? "none"}>
+              <th scope="row">{t.name ?? "Deleted target"}</th>
+              <td>{n(t.open)}</td>
+              <td>{n(t.fixed)}</td>
+              <td>{n(t.searches)}</td>
+              <td className={cx(t.unresolved_searches > 0 && s.warn)}>
+                {n(t.unresolved_searches)}
+              </td>
+              <td>{n(t.exhausted)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Indexers({ o }: { o: Outcomes }) {
+  if (o.indexers.length === 0) {
+    return (
+      <EmptyState title="No grabs in this period">
+        Grabs are recorded when the *arr reports a release for an item predatarr searched.
+      </EmptyState>
+    );
+  }
+  return (
+    <div className={ui.tableWrap}>
+      <table className={ui.table}>
+        <caption className="visually-hidden">Grabs and their results per indexer</caption>
+        <thead>
+          <tr>
+            <th scope="col">Indexer</th>
+            <th scope="col">Grabs</th>
+            <th scope="col">Fixed</th>
+            <th scope="col">Still violating</th>
+            <th scope="col">Failed</th>
+            <th scope="col">Stalled</th>
+            <th scope="col">Pending</th>
+            <th scope="col">Fix rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {o.indexers.map((i) => (
+            <tr key={i.indexer}>
+              <th scope="row">{i.indexer}</th>
+              <td>{n(i.grabs)}</td>
+              <td>{n(i.fixed)}</td>
+              <td>{n(i.no_fix)}</td>
+              <td>{n(i.failed)}</td>
+              <td>{n(i.stalled)}</td>
+              <td>{n(i.pending)}</td>
+              <td>{i.fix_rate == null ? "—" : pct(i.fix_rate)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** What hunts achieved: time to fix, cost per fix, targets and indexers. */
+export function OutcomesSection({ days, instance }: { days: number; instance: number | null }) {
+  const q = useQuery({
+    queryKey: [...keys.outcomes, { days, instance }],
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stats/outcomes", {
+          params: { query: { days, ...(instance !== null ? { instance } : {}) } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+  });
+  return (
+    <section className={s.stack} aria-labelledby="outcomes-title">
+      <div>
+        <h2 id="outcomes-title" className={s.sectionTitle}>
+          Outcomes
+        </h2>
+        <p className={ui.hint}>
+          What the hunts achieved. Time to fix runs from when predatarr first saw a finding to the
+          first evaluation that found it fine
+          {q.data?.recorded_since ? `; recording began ${formatDate(q.data.recorded_since)}` : ""}.
+        </p>
+      </div>
+      {q.isPending && <Skeleton height="5rem" />}
+      {q.isError && <ErrorText error={q.error} />}
+      {q.data && (
+        <>
+          <Tiles o={q.data} />
+          <ChartCard
+            title="Time to fix"
+            description="Median per kind of finding. An item with several problems counts under each."
+          >
+            <ByKind o={q.data} />
+          </ChartCard>
+          <ChartCard
+            title="Targets"
+            description="Searches spent on findings of each target, worst first. “On open findings” is what was spent without a fix so far."
+          >
+            <Targets o={q.data} />
+          </ChartCard>
+          <ChartCard
+            title="Indexers"
+            description="Where grabbed releases came from and whether they fixed the item. A search goes to every indexer, so only grabs can be told apart."
+          >
+            <Indexers o={q.data} />
+          </ChartCard>
+        </>
+      )}
+    </section>
+  );
+}

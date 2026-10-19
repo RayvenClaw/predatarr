@@ -13,6 +13,7 @@ use crate::arr::models::{Command, HistoryRecord, Movie, QualityProfile, QueueSta
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::hunts::{self as hdb, Candidate, hunt_state};
 use crate::db::library::{self as db, InstanceRow};
+use crate::db::outcomes;
 use crate::rules::{FileEvidence, kinds};
 use crate::settings::{InstanceSettings, Order, SubtitleFix};
 
@@ -248,6 +249,8 @@ pub async fn track(
         }
         if ev.is_grab() && t.state != "grabbed" {
             hdb::set_grabbed(&deps.db, item_id, at, now).await?;
+            let indexer = ev.indexer().unwrap_or_else(|| "unknown".into());
+            outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, at).await?;
             report.grabbed += 1;
         } else if ev.is_import() {
             imported.insert(item_id);
@@ -258,6 +261,7 @@ pub async fn track(
     for item in &failed {
         if !imported.contains(item) {
             hdb::end_attempt(&deps.db, *item, true, false, now + cooldown, max_attempts, now).await?;
+            outcomes::finish_grab(&deps.db, *item, "failed", now).await?;
             report.failed += 1;
         }
     }
@@ -276,9 +280,12 @@ pub async fn track(
     for (item, status) in hdb::statuses(&deps.db, &imported).await? {
         if status == "violation" || status == "missing" {
             hdb::end_attempt(&deps.db, item, true, false, now + cooldown, max_attempts, now).await?;
+            outcomes::finish_grab(&deps.db, item, "no_fix", now).await?;
             report.failed += 1;
         } else {
             hdb::set_resolved(&deps.db, item, now).await?;
+            outcomes::finish_grab(&deps.db, item, "fixed", now).await?;
+            outcomes::label_fix(&deps.db, &[item], "hunt", now).await?;
             report.resolved += 1;
         }
         report.imported += 1;
@@ -295,6 +302,7 @@ pub async fn track(
             hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
         } else if t.state == "grabbed" && t.grabbed_at.is_some_and(|g| now - g > import_timeout) {
             hdb::end_attempt(&deps.db, t.item_id, true, true, now + cooldown, max_attempts, now).await?;
+            outcomes::finish_grab(&deps.db, t.item_id, "stalled", now).await?;
             report.failed += 1;
         }
     }

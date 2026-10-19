@@ -839,6 +839,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["outcomes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -1542,6 +1558,38 @@ export interface components {
             /** @default [] */
             include_any: string[];
         };
+        IndexerOutcome: {
+            /** Format: int64 */
+            failed: number;
+            /**
+             * Format: double
+             * @description `fixed` over grabs that ended; `null` while none ended.
+             */
+            fix_rate?: number | null;
+            /**
+             * Format: int64
+             * @description Imported, and the item then met its target.
+             */
+            fixed: number;
+            /** Format: int64 */
+            grabs: number;
+            indexer: string;
+            /**
+             * Format: int64
+             * @description Imported, but the item still violates its target.
+             */
+            no_fix: number;
+            /**
+             * Format: int64
+             * @description Still downloading or waiting for import.
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description Never imported within the import timeout.
+             */
+            stalled: number;
+        };
         InstanceCreate: {
             allow_http?: boolean;
             /** @description Write-only; never returned. */
@@ -1852,6 +1900,14 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        KindTime: {
+            /** Format: int64 */
+            count: number;
+            /** @description `missing`, `quality`, `audio` or `subtitle`. */
+            kind: string;
+            /** Format: int64 */
+            median_secs: number;
+        };
         LangTrace: {
             result: components["schemas"]["Tri"];
             /** @description Human-readable evidence: `track ger`, `release name`, `external Movie.de.srt`… */
@@ -1995,6 +2051,66 @@ export interface components {
         Monitor: "future" | "all" | "firstSeason" | "latestSeason" | "none";
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
+        OutcomeSummary: {
+            /**
+             * Format: int64
+             * @description Findings fixed in the range.
+             */
+            fixed: number;
+            /**
+             * Format: int64
+             * @description Of those, fixed by a predatarr hunt (search, grab, import).
+             */
+            fixed_by_hunt: number;
+            /**
+             * Format: int64
+             * @description Fixed by importing a download from the *arr queue.
+             */
+            fixed_by_queue: number;
+            /**
+             * Format: int64
+             * @description Fixed by a subtitle download through Bazarr.
+             */
+            fixed_by_subtitle: number;
+            /**
+             * Format: int64
+             * @description Fixed some other way (the *arr's own searches, manual imports …).
+             */
+            fixed_elsewhere: number;
+            /**
+             * Format: int64
+             * @description Findings still open now, whatever the range.
+             */
+            open_now: number;
+            /**
+             * Format: int64
+             * @description Findings that appeared in the range.
+             */
+            opened: number;
+            /**
+             * Format: int64
+             * @description Search units spent in the range.
+             */
+            searches: number;
+            /**
+             * Format: double
+             * @description Search units per finding a hunt fixed; `null` while none was.
+             */
+            searches_per_hunt_fix?: number | null;
+        };
+        OutcomesOut: {
+            /** Format: int64 */
+            days: number;
+            indexers: components["schemas"]["IndexerOutcome"][];
+            /**
+             * Format: int64
+             * @description When recording began (Unix seconds); nothing earlier can be reported. `null` before the first finding.
+             */
+            recorded_since?: number | null;
+            summary: components["schemas"]["OutcomeSummary"];
+            targets: components["schemas"]["TargetOutcome"][];
+            time_to_fix: components["schemas"]["TimeToFix"];
+        };
         /** @description A date where month and day may be unknown ("2027", "Jan 2027"). */
         PartialDate: {
             /** Format: int32 */
@@ -2383,6 +2499,31 @@ export interface components {
             /** @description Instances whose assignments use this target. */
             used_by: number[];
         };
+        TargetOutcome: {
+            /**
+             * Format: int64
+             * @description Open findings the hunt has given up on.
+             */
+            exhausted: number;
+            /** Format: int64 */
+            fixed: number;
+            /** @description `null` for a target that was deleted. */
+            name?: string | null;
+            /** Format: int64 */
+            open: number;
+            /**
+             * Format: int64
+             * @description Searches over all these findings.
+             */
+            searches: number;
+            /** Format: int64 */
+            target_id?: number | null;
+            /**
+             * Format: int64
+             * @description Searches spent on findings that are still open.
+             */
+            unresolved_searches: number;
+        };
         TargetRef: {
             /** Format: int64 */
             id: number;
@@ -2393,6 +2534,18 @@ export interface components {
             message?: string | null;
             ok: boolean;
             version?: string | null;
+        };
+        TimeToFix: {
+            by_kind: components["schemas"]["KindTime"][];
+            /**
+             * Format: int64
+             * @description Fixes in the range.
+             */
+            count: number;
+            /** Format: int64 */
+            median_secs?: number | null;
+            /** Format: int64 */
+            p90_secs?: number | null;
         };
         Titles: {
             english?: string | null;
@@ -4281,6 +4434,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    outcomes: {
+        parameters: {
+            query?: {
+                /** @description Days to cover, ending now: 1–365, default 30. */
+                days?: number;
+                /** @description Only this instance; default all. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutcomesOut"];
                 };
             };
             400: {

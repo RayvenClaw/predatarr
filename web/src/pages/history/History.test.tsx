@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { HistoryDay } from "../../api/queries";
+import type { HistoryDay, Outcomes } from "../../api/queries";
 import { instance } from "../../test/fixtures";
 import { mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -46,6 +46,73 @@ const FULL = days(5, (i) => ({
   failed_hunts: i === 0 ? 1 : 0,
 }));
 
+const OUTCOMES: Outcomes = {
+  days: 30,
+  recorded_since: 1_760_000_000,
+  summary: {
+    opened: 14,
+    fixed: 9,
+    fixed_by_hunt: 5,
+    fixed_by_queue: 1,
+    fixed_by_subtitle: 0,
+    fixed_elsewhere: 3,
+    open_now: 21,
+    searches: 40,
+    searches_per_hunt_fix: 8,
+  },
+  time_to_fix: {
+    count: 9,
+    median_secs: 3 * 86_400,
+    p90_secs: 9 * 86_400,
+    by_kind: [
+      { kind: "audio", count: 6, median_secs: 86_400 },
+      { kind: "subtitle", count: 3, median_secs: 9 * 86_400 },
+    ],
+  },
+  indexers: [
+    {
+      indexer: "NZBdemo",
+      grabs: 4,
+      fixed: 2,
+      no_fix: 1,
+      failed: 1,
+      stalled: 0,
+      pending: 0,
+      fix_rate: 0.5,
+    },
+    {
+      indexer: "Drone",
+      grabs: 1,
+      fixed: 0,
+      no_fix: 0,
+      failed: 0,
+      stalled: 0,
+      pending: 1,
+      fix_rate: null,
+    },
+  ],
+  targets: [
+    {
+      target_id: 1,
+      name: "German household",
+      open: 21,
+      fixed: 9,
+      searches: 57,
+      unresolved_searches: 31,
+      exhausted: 4,
+    },
+    {
+      target_id: 7,
+      name: null,
+      open: 0,
+      fixed: 2,
+      searches: 3,
+      unresolved_searches: 0,
+      exhausted: 0,
+    },
+  ],
+};
+
 /** The first entry, failing the test when there is none. */
 function one<T>(list: readonly T[], i = 0): T {
   const v = list[i];
@@ -57,6 +124,7 @@ const render = (path = "/history", body: HistoryDay[] = FULL) => {
   const api = mockApi({
     "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
     "GET /stats/history": { status: 200, body: { days: body } },
+    "GET /stats/outcomes": { status: 200, body: OUTCOMES },
   });
   renderPage(<HistoryPage />, { path, route: "/history" });
   return api;
@@ -159,6 +227,7 @@ describe("history page", () => {
     let fail = true;
     mockApi({
       "GET /instances": { status: 200, body: [] },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
       "GET /stats/history": () =>
         fail
           ? {
@@ -172,5 +241,76 @@ describe("history page", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: /Retry|Try again/ }));
     expect(await screen.findByRole("list", { name: "Summary" })).toBeTruthy();
+  });
+});
+
+describe("outcomes", () => {
+  it("summarises fixes, time to fix and cost", async () => {
+    const api = render("/history?days=90&instance=2");
+    const tiles = await screen.findByRole("list", { name: "Outcome summary" });
+    expect(within(tiles).getByText("9")).toBeTruthy();
+    expect(
+      within(tiles).getByText("5 by hunts, 1 by the download queue, 3 elsewhere."),
+    ).toBeTruthy();
+    expect(within(tiles).getByText("3 days")).toBeTruthy();
+    expect(within(tiles).getByText("9 in 10 took 9 days or less.")).toBeTruthy();
+    expect(within(tiles).getByText("8.0")).toBeTruthy();
+    expect(within(tiles).getByText("40 searches, 5 fixed by a hunt.")).toBeTruthy();
+    expect(within(tiles).getByText("21")).toBeTruthy();
+    const call = one(api.find("GET", "/stats/outcomes"));
+    expect(call.url.searchParams.get("days")).toBe("90");
+    expect(call.url.searchParams.get("instance")).toBe("2");
+  });
+
+  it("lists time per kind, the costliest targets and the indexers", async () => {
+    render();
+    const kinds = await screen.findByRole("table", {
+      name: "Median time to fix by kind of finding",
+    });
+    expect(within(kinds).getByRole("row", { name: /Audio language 6 1 day/ })).toBeTruthy();
+    expect(within(kinds).getByRole("row", { name: /Subtitles 3 9 days/ })).toBeTruthy();
+
+    const targets = screen.getByRole("table", { name: "Searches spent per target" });
+    const rows = within(targets).getAllByRole("row");
+    expect(one(rows, 1).textContent).toContain("German household");
+    expect(one(rows, 1).textContent).toContain("31");
+    expect(one(rows, 2).textContent).toContain("Deleted target");
+
+    const indexers = screen.getByRole("table", { name: "Grabs and their results per indexer" });
+    const ix = within(indexers).getAllByRole("row");
+    expect(one(ix, 1).textContent).toContain("NZBdemo");
+    expect(one(ix, 1).textContent).toContain("50%");
+    expect(one(ix, 2).textContent).toContain("Drone");
+    expect(one(ix, 2).textContent).toContain("—");
+  });
+
+  it("says so when nothing has been recorded", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats/history": { status: 200, body: { days: FULL } },
+      "GET /stats/outcomes": {
+        status: 200,
+        body: {
+          ...OUTCOMES,
+          recorded_since: null,
+          summary: {
+            ...OUTCOMES.summary,
+            fixed: 0,
+            fixed_by_hunt: 0,
+            fixed_by_queue: 0,
+            fixed_elsewhere: 0,
+            searches_per_hunt_fix: null,
+          },
+          time_to_fix: { count: 0, median_secs: null, p90_secs: null, by_kind: [] },
+          indexers: [],
+          targets: [],
+        },
+      },
+    });
+    renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    expect(await screen.findByText("No fixes in this period")).toBeTruthy();
+    expect(screen.getByText("No findings in this period")).toBeTruthy();
+    expect(screen.getByText("No grabs in this period")).toBeTruthy();
+    expect(screen.getByText("Searches per hunt fix").nextSibling?.textContent).toBe("—");
   });
 });
