@@ -1,0 +1,624 @@
+//! `/indexers`, `/instances/{id}/indexers`, `/instances/{id}/proxy-key`, `/cache`: managing the
+//! indexer proxy (docs/specs/indexer-proxy.md §10). The upstream API key is write-only.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+
+use super::instances::{audit, load, url_error, validate_key};
+use super::valid_id;
+use crate::arr::validate_base_url;
+use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::indexers::service::MAX_CACHE_BYTES;
+use crate::indexers::upstream::{FetchError, Target};
+use crate::indexers::xml::Caps;
+
+const NAME_MAX: usize = 64;
+const MAX_LINK_CATEGORIES: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Usenet,
+    Torrent,
+}
+
+impl Protocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Usenet => "usenet",
+            Self::Torrent => "torrent",
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        if s == "torrent" { Self::Torrent } else { Self::Usenet }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SubCategoryOut {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CategoryOut {
+    pub id: u32,
+    pub name: String,
+    pub subs: Vec<SubCategoryOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CapsOut {
+    /// `search`, `tv-search`, `movie-search`, ...
+    pub modes: Vec<String>,
+    pub categories: Vec<CategoryOut>,
+}
+
+impl CapsOut {
+    fn from(c: &Caps) -> Self {
+        Self {
+            modes: c.modes.iter().map(|m| m.name.clone()).collect(),
+            categories: c
+                .categories
+                .iter()
+                .map(|c| CategoryOut {
+                    id: c.id,
+                    name: c.name.clone(),
+                    subs: c.subs.iter().map(|s| SubCategoryOut { id: s.id, name: s.name.clone() }).collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LinkOut {
+    pub indexer_id: i64,
+    pub instance_id: i64,
+    pub enabled: bool,
+    /// Empty = every category.
+    pub categories: Vec<u32>,
+    /// Path of this link under predatarr's origin: the *arr's base URL (API path `/api`).
+    pub proxy_path: String,
+}
+
+fn link_out(l: db::LinkRow) -> LinkOut {
+    LinkOut {
+        proxy_path: format!("/torznab/{}/{}", l.instance_id, l.indexer_id),
+        categories: serde_json::from_str(&l.categories_json).unwrap_or_default(),
+        indexer_id: l.indexer_id,
+        instance_id: l.instance_id,
+        enabled: l.enabled,
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerOut {
+    pub id: i64,
+    pub name: String,
+    pub protocol: Protocol,
+    pub base_url: String,
+    pub api_path: String,
+    /// The API key itself is never returned.
+    pub api_key_set: bool,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub priority: i64,
+    pub timeout_s: i64,
+    /// `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key).
+    pub state: String,
+    pub failures: i64,
+    pub backoff_until: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_ok_at: Option<i64>,
+    pub caps: Option<CapsOut>,
+    pub caps_fetched_at: Option<i64>,
+    pub links: Vec<LinkOut>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
+    let links = db::links_for_indexer(&st.db, r.id).await?.into_iter().map(link_out).collect();
+    let caps = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()).map(|c| CapsOut::from(&c));
+    Ok(IndexerOut {
+        id: r.id,
+        name: r.name,
+        protocol: Protocol::parse(&r.protocol),
+        base_url: r.base_url,
+        api_path: r.api_path,
+        api_key_set: !r.api_key_enc.is_empty(),
+        allow_http: r.allow_http,
+        enabled: r.enabled,
+        priority: r.priority,
+        timeout_s: r.timeout_s,
+        state: r.state,
+        failures: r.failures,
+        backoff_until: r.backoff_until,
+        last_error: r.last_error,
+        last_ok_at: r.last_ok_at,
+        caps,
+        caps_fetched_at: r.caps_fetched_at,
+        links,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+    })
+}
+
+fn default_api_path() -> String {
+    "/api".to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_priority() -> i64 {
+    25
+}
+
+fn default_timeout() -> i64 {
+    20
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IndexerIn {
+    pub name: String,
+    pub protocol: Protocol,
+    pub base_url: String,
+    #[serde(default = "default_api_path")]
+    pub api_path: String,
+    /// Write-only. Required for a new indexer and whenever the URL or API path changes.
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub allow_http: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 1–50, lower is preferred (the *arr's indexer priority).
+    #[serde(default = "default_priority")]
+    pub priority: i64,
+    /// Seconds to wait for the indexer, 5–25.
+    #[serde(default = "default_timeout")]
+    pub timeout_s: i64,
+}
+
+struct Checked {
+    name: String,
+    base_url: String,
+    api_path: String,
+}
+
+fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
+    let name = req.name.trim().to_owned();
+    if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("The name must be 1–64 characters without control characters."));
+    }
+    let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
+    let p = &req.api_path;
+    if !p.starts_with('/') || p.len() > 64 || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b)) {
+        return Err(ApiError::invalid("The API path must start with / and use letters, digits and / _ . - only."));
+    }
+    if !(1..=50).contains(&req.priority) {
+        return Err(ApiError::invalid("The priority must be 1–50."));
+    }
+    if !(5..=25).contains(&req.timeout_s) {
+        return Err(ApiError::invalid("The timeout must be 5–25 seconds."));
+    }
+    Ok(Checked { name, base_url: url.to_string(), api_path: p.clone() })
+}
+
+fn key_required() -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "api_key_required",
+        "Enter the indexer's API key (it is needed for a new indexer and when the URL changes).",
+    )
+}
+
+fn name_taken() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name_taken", "An indexer with this name exists.")
+}
+
+async fn audit_ix(
+    st: &AppState,
+    p: &Principal,
+    action: &str,
+    id: i64,
+    detail: serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    crate::db::auth::audit(&st.db, crate::now(), &p.actor(), action, Some(&format!("indexer:{id}")), detail).await
+}
+
+async fn load_ix(st: &AppState, id: i64) -> Result<IndexerRow, ApiError> {
+    db::get(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
+}
+
+#[utoipa::path(get, path = "/api/v1/indexers", tag = "indexers", responses((status = 200, body = [IndexerOut])))]
+pub async fn list_indexers(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<IndexerOut>>, ApiError> {
+    let mut out = Vec::new();
+    for r in db::list(&st.db).await? {
+        out.push(to_out(&st, r).await?);
+    }
+    Ok(Json(out))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/indexers/{id}", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = IndexerOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_indexer(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<IndexerOut>, ApiError> {
+    Ok(Json(to_out(&st, load_ix(&st, id).await?).await?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/indexers", tag = "indexers", request_body = IndexerIn,
+    responses((status = 201, body = IndexerOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn create_indexer(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<IndexerIn>,
+) -> Result<(StatusCode, Json<IndexerOut>), ApiError> {
+    let c = check(&req)?;
+    let key = req.api_key.as_deref().ok_or_else(key_required)?;
+    validate_key(key)?;
+    if db::name_taken(&st.db, &c.name, None).await? {
+        return Err(name_taken());
+    }
+    let new = NewIndexer {
+        name: &c.name,
+        protocol: req.protocol.as_str(),
+        base_url: &c.base_url,
+        api_path: &c.api_path,
+        allow_http: req.allow_http,
+        enabled: req.enabled,
+        priority: req.priority,
+        timeout_s: req.timeout_s,
+    };
+    let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
+    audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name })).await?;
+    Ok((StatusCode::CREATED, Json(to_out(&st, load_ix(&st, id).await?).await?)))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/indexers/{id}", tag = "indexers", params(("id" = i64, Path)), request_body = IndexerIn,
+    responses((status = 200, body = IndexerOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn update_indexer(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<IndexerIn>,
+) -> Result<Json<IndexerOut>, ApiError> {
+    let row = load_ix(&st, id).await?;
+    let c = check(&req)?;
+    if db::name_taken(&st.db, &c.name, Some(row.id)).await? {
+        return Err(name_taken());
+    }
+    let moved = row.base_url != c.base_url || row.api_path != c.api_path || row.protocol != req.protocol.as_str();
+    let enc = match req.api_key.as_deref() {
+        Some(k) => {
+            validate_key(k)?;
+            Some(st.key.encrypt(k.as_bytes(), &db::api_key_aad(row.id)))
+        }
+        // A stored key never follows the connection to a different server.
+        None if moved => return Err(key_required()),
+        None => None,
+    };
+    let new = NewIndexer {
+        name: &c.name,
+        protocol: req.protocol.as_str(),
+        base_url: &c.base_url,
+        api_path: &c.api_path,
+        allow_http: req.allow_http,
+        enabled: req.enabled,
+        priority: req.priority,
+        timeout_s: req.timeout_s,
+    };
+    db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some(), crate::now()).await?;
+    audit_ix(&st, &principal, "indexer_updated", row.id, json!({ "key_replaced": enc.is_some(), "moved": moved }))
+        .await?;
+    Ok(Json(to_out(&st, load_ix(&st, row.id).await?).await?))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/indexers/{id}", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_indexer(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load_ix(&st, id).await?;
+    db::delete(&st.db, row.id).await?;
+    audit_ix(&st, &principal, "indexer_deleted", row.id, json!({ "name": row.name })).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- test ----------------------------------------------------------------------------------
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IndexerTest {
+    pub base_url: String,
+    #[serde(default = "default_api_path")]
+    pub api_path: String,
+    /// Omit to test with the stored key of `indexer_id` (same URL and API path only).
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub allow_http: bool,
+    pub indexer_id: Option<i64>,
+    #[serde(default = "default_timeout")]
+    pub timeout_s: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerTestResult {
+    pub ok: bool,
+    pub code: Option<String>,
+    pub message: Option<String>,
+    pub caps: Option<CapsOut>,
+}
+
+fn fetch_message(e: &FetchError) -> &'static str {
+    match e {
+        FetchError::Unreachable | FetchError::Timeout => "predatarr could not reach the indexer.",
+        FetchError::RateLimited(_) => "The indexer says its request limit is reached.",
+        FetchError::Auth => "The indexer refused the API key.",
+        FetchError::Status(_) | FetchError::Api(_) => "The indexer answered with an error.",
+        FetchError::TooLarge => "The indexer's answer is too large.",
+        FetchError::Invalid => "The answer is not a Newznab/Torznab capabilities document.",
+    }
+}
+
+/// Fetch the indexer's capabilities now (not from the cache) to check the URL and key.
+#[utoipa::path(
+    post, path = "/api/v1/indexers/test", tag = "indexers", request_body = IndexerTest,
+    responses((status = 200, body = IndexerTestResult), (status = 400, body = ErrorBody)),
+)]
+pub async fn test_indexer(
+    State(st): State<AppState>,
+    _: Principal,
+    ApiJson(req): ApiJson<IndexerTest>,
+) -> Result<Json<IndexerTestResult>, ApiError> {
+    let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
+    if !req.api_path.starts_with('/') || req.api_path.len() > 64 {
+        return Err(ApiError::invalid("The API path must start with / and be at most 64 characters."));
+    }
+    if !(5..=25).contains(&req.timeout_s) {
+        return Err(ApiError::invalid("The timeout must be 5–25 seconds."));
+    }
+    let existing = match req.indexer_id {
+        Some(id) => Some(load_ix(&st, id).await?),
+        None => None,
+    };
+    let (key, stored): (SecretString, Option<&IndexerRow>) = match (&req.api_key, &existing) {
+        (Some(k), e) => {
+            validate_key(k)?;
+            (k.clone().into(), e.as_ref())
+        }
+        (None, Some(row)) if row.base_url == url.as_str() && row.api_path == req.api_path => {
+            let plain = st.key.decrypt(&row.api_key_enc, &db::api_key_aad(row.id)).map_err(ApiError::internal)?;
+            (String::from_utf8(plain.to_vec()).map(SecretString::from).map_err(ApiError::internal)?, Some(row))
+        }
+        (None, Some(_)) => return Err(key_required()),
+        (None, None) => return Err(key_required()),
+    };
+    let target = Target {
+        base: url.clone(),
+        api_path: req.api_path.clone(),
+        key,
+        timeout: std::time::Duration::from_secs(req.timeout_s as u64),
+    };
+    Ok(Json(match st.indexers.probe_caps(&target).await {
+        Ok(caps) => {
+            // A good answer from the stored connection clears its backoff and a refused key.
+            if let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path) {
+                let now = crate::now();
+                if let Ok(json) = serde_json::to_string(&caps) {
+                    db::put_caps(&st.db, row.id, &json, now).await?;
+                }
+                db::record_ok(&st.db, row.id, now).await?;
+            }
+            IndexerTestResult { ok: true, code: None, message: None, caps: Some(CapsOut::from(&caps)) }
+        }
+        Err(e) => IndexerTestResult {
+            ok: false,
+            code: Some(e.code().to_owned()),
+            message: Some(fetch_message(&e).to_owned()),
+            caps: None,
+        },
+    }))
+}
+
+// ---- links ---------------------------------------------------------------------------------
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkIn {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Newznab category ids the instance may search; empty = all of the indexer's.
+    #[serde(default)]
+    pub categories: Vec<u32>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/indexers", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = [LinkOut]), (status = 404, body = ErrorBody)),
+)]
+pub async fn list_links(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<LinkOut>>, ApiError> {
+    let inst = load(&st, id).await?;
+    Ok(Json(db::links_for_instance(&st.db, inst.id).await?.into_iter().map(link_out).collect()))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/instances/{id}/indexers/{indexer_id}", tag = "indexers",
+    params(("id" = i64, Path), ("indexer_id" = i64, Path)), request_body = LinkIn,
+    responses((status = 200, body = LinkOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn put_link(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path((id, indexer_id)): Path<(i64, i64)>,
+    ApiJson(req): ApiJson<LinkIn>,
+) -> Result<Json<LinkOut>, ApiError> {
+    let inst = load(&st, id).await?;
+    let ix = load_ix(&st, indexer_id).await?;
+    if req.categories.len() > MAX_LINK_CATEGORIES || req.categories.iter().any(|c| *c == 0 || *c > 999_999) {
+        return Err(ApiError::invalid("Give at most 64 category ids between 1 and 999999."));
+    }
+    let mut cats = req.categories.clone();
+    cats.sort_unstable();
+    cats.dedup();
+    let json = serde_json::to_string(&cats).map_err(ApiError::internal)?;
+    db::put_link(&st.db, ix.id, inst.id, req.enabled, &json, crate::now()).await?;
+    audit(&st, &principal, "indexer_linked", inst.id, json!({ "indexer": ix.id, "enabled": req.enabled })).await?;
+    let link = db::get_link(&st.db, ix.id, inst.id).await?.ok_or(ApiError::NOT_FOUND)?;
+    Ok(Json(link_out(link)))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/instances/{id}/indexers/{indexer_id}", tag = "indexers",
+    params(("id" = i64, Path), ("indexer_id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_link(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path((id, indexer_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    let inst = load(&st, id).await?;
+    if !db::delete_link(&st.db, valid_id(indexer_id)?, inst.id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit(&st, &principal, "indexer_unlinked", inst.id, json!({ "indexer": indexer_id })).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- proxy key -----------------------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct ProxyKeyStatus {
+    pub configured: bool,
+    pub rotated_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ProxyKeyOut {
+    /// Shown once. Enter it as the API key of the Torznab/Newznab indexer in the *arr.
+    pub proxy_key: String,
+    pub rotated_at: i64,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/proxy-key", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = ProxyKeyStatus), (status = 404, body = ErrorBody)),
+)]
+pub async fn proxy_key_status(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ProxyKeyStatus>, ApiError> {
+    let inst = load(&st, id).await?;
+    let row = db::get_proxy_key(&st.db, inst.id).await?;
+    Ok(Json(ProxyKeyStatus {
+        configured: row.is_some(),
+        rotated_at: row.as_ref().map(|r| r.rotated_at),
+        last_used_at: row.and_then(|r| r.last_used_at),
+    }))
+}
+
+/// Create or replace the key this instance presents to `/torznab`. The old key stops working at once.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/proxy-key/rotate", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = ProxyKeyOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn rotate_proxy_key(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ProxyKeyOut>, ApiError> {
+    let inst = load(&st, id).await?;
+    let key = crate::secrets::random_token();
+    let now = crate::now();
+    db::put_proxy_key(&st.db, inst.id, &st.key.encrypt(key.as_bytes(), &db::proxy_key_aad(inst.id)), now).await?;
+    audit(&st, &principal, "proxy_key_rotated", inst.id, json!({})).await?;
+    Ok(Json(ProxyKeyOut { proxy_key: key, rotated_at: now }))
+}
+
+// ---- cache ---------------------------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct CacheOut {
+    pub entries: i64,
+    pub bytes: i64,
+    pub max_bytes: i64,
+    /// Times a cached answer was served, over the entries that exist now.
+    pub hits: i64,
+}
+
+#[utoipa::path(get, path = "/api/v1/cache", tag = "indexers", responses((status = 200, body = CacheOut)))]
+pub async fn cache_stats(State(st): State<AppState>, _: Principal) -> Result<Json<CacheOut>, ApiError> {
+    let s = db::cache_stats(&st.db).await?;
+    Ok(Json(CacheOut { entries: s.entries, bytes: s.bytes, max_bytes: MAX_CACHE_BYTES, hits: s.hits }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeIn {
+    pub indexer_id: Option<i64>,
+    /// `caps`, `rss` or `search`.
+    pub kind: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PurgeOut {
+    pub removed: u64,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/cache/purge", tag = "indexers", request_body = PurgeIn,
+    responses((status = 200, body = PurgeOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn purge_cache(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<PurgeIn>,
+) -> Result<Json<PurgeOut>, ApiError> {
+    if let Some(k) = &req.kind
+        && !["caps", "rss", "search"].contains(&k.as_str())
+    {
+        return Err(ApiError::invalid("The kind must be caps, rss or search."));
+    }
+    let removed = db::cache_purge(&st.db, req.indexer_id, req.kind.as_deref()).await?;
+    crate::db::auth::audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "cache_purged",
+        None,
+        json!({ "indexer": req.indexer_id, "kind": req.kind, "removed": removed }),
+    )
+    .await?;
+    Ok(Json(PurgeOut { removed }))
+}

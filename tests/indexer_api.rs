@@ -1,0 +1,354 @@
+//! Managing indexers, links, proxy keys and the cache over the JSON API
+//! (docs/specs/indexer-proxy.md §10): auth, validation, write-only keys, audit.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::indexer::*;
+use common::*;
+use serde_json::{Value, json};
+use wiremock::MockServer;
+
+fn put(path: &str, body: Value) -> Req {
+    req(Method::PUT, path).body(body.to_string())
+}
+
+fn delete(path: &str) -> Req {
+    req(Method::DELETE, path)
+}
+
+fn new_indexer(upstream: &MockServer) -> Value {
+    json!({ "name": "NZBs", "protocol": "usenet", "base_url": upstream.uri(), "allow_http": true, "api_key": UPSTREAM_KEY })
+}
+
+#[tokio::test]
+async fn every_indexer_route_needs_a_session() {
+    let s = setup().await;
+    let i = s.indexer;
+    let n = s.instance;
+    for r in [
+        get("/api/v1/indexers"),
+        post("/api/v1/indexers", json!({})),
+        get(&format!("/api/v1/indexers/{i}")),
+        put(&format!("/api/v1/indexers/{i}"), json!({})),
+        delete(&format!("/api/v1/indexers/{i}")),
+        post("/api/v1/indexers/test", json!({})),
+        get(&format!("/api/v1/instances/{n}/indexers")),
+        put(&format!("/api/v1/instances/{n}/indexers/{i}"), json!({})),
+        delete(&format!("/api/v1/instances/{n}/indexers/{i}")),
+        get(&format!("/api/v1/instances/{n}/proxy-key")),
+        post(&format!("/api/v1/instances/{n}/proxy-key/rotate"), json!({})),
+        get("/api/v1/cache"),
+        post("/api/v1/cache/purge", json!({})),
+    ] {
+        let resp = s.app.send(r).await;
+        assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "{}", resp.raw);
+    }
+}
+
+#[tokio::test]
+async fn the_proxy_key_is_not_a_management_credential() {
+    let s = setup().await;
+    let r = s.app.send(get("/api/v1/indexers").header("x-api-key", &s.proxy_key)).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_indexer_is_created_listed_changed_and_removed_without_leaking_its_key() {
+    let s = setup().await;
+    let up = MockServer::start().await;
+    mount_ok(&up).await;
+    let c = &s.cookie;
+
+    // Invalid input is refused before anything is stored.
+    for (body, code) in [
+        (
+            json!({ "name": "", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k" }),
+            "invalid_request",
+        ),
+        (json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true }), "api_key_required"),
+        (json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "api_key": "k" }), "invalid_request"),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": "https://169.254.169.254/", "api_key": "k" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": "https://u:p@idx/", "api_key": "k" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "ftp", "base_url": up.uri(), "allow_http": true, "api_key": "k" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "has space" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k", "api_path": "api" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k", "api_path": "/a?b=c" }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k", "priority": 0 }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k", "timeout_s": 60 }),
+            "invalid_request",
+        ),
+        (
+            json!({ "name": "x", "protocol": "usenet", "base_url": up.uri(), "allow_http": true, "api_key": "k", "extra": 1 }),
+            "invalid_request",
+        ),
+    ] {
+        let r = s.app.send(post("/api/v1/indexers", body.clone()).cookie(c)).await;
+        assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, code), "{body}: {}", r.raw);
+    }
+
+    let made = s.app.send(post("/api/v1/indexers", new_indexer(&up)).cookie(c)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["api_key_set"], json!(true));
+    assert_eq!((made.body["protocol"].clone(), made.body["state"].clone()), (json!("usenet"), json!("ok")));
+    assert!(!made.raw.contains(UPSTREAM_KEY), "the key is write-only");
+    let id = made.body["id"].as_i64().unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT api_key_enc FROM indexer WHERE id = ?")
+        .bind(id)
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains(UPSTREAM_KEY), "encrypted at rest");
+    assert_eq!(s.app.send(post("/api/v1/indexers", new_indexer(&up)).cookie(c)).await.code(), "name_taken");
+
+    let list = s.app.send(get("/api/v1/indexers").cookie(c)).await;
+    assert_eq!(list.body.as_array().unwrap().len(), 2);
+    assert!(!list.raw.contains(UPSTREAM_KEY));
+
+    // A change keeps the key; a new URL does not take the old key along.
+    let mut edit = new_indexer(&up);
+    edit["api_key"] = Value::Null;
+    edit["name"] = json!("NZBs 2");
+    edit["priority"] = json!(10);
+    let ok = s.app.send(put(&format!("/api/v1/indexers/{id}"), edit.clone()).cookie(c)).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!((ok.body["name"].clone(), ok.body["priority"].clone()), (json!("NZBs 2"), json!(10)));
+    edit["base_url"] = json!("http://127.0.0.1:1/");
+    let moved = s.app.send(put(&format!("/api/v1/indexers/{id}"), edit.clone()).cookie(c)).await;
+    assert_eq!((moved.status, moved.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
+    edit["api_key"] = json!("another-key");
+    assert_eq!(s.app.send(put(&format!("/api/v1/indexers/{id}"), edit).cookie(c)).await.status, StatusCode::OK);
+
+    assert_eq!(s.app.send(delete(&format!("/api/v1/indexers/{id}")).cookie(c)).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.app.send(get(&format!("/api/v1/indexers/{id}")).cookie(c)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(s.app.send(delete(&format!("/api/v1/indexers/{id}")).cookie(c)).await.status, StatusCode::NOT_FOUND);
+    for bad in ["0", "-1", "999"] {
+        assert_eq!(s.app.send(get(&format!("/api/v1/indexers/{bad}")).cookie(c)).await.status, StatusCode::NOT_FOUND);
+    }
+
+    let actions = s.app.audit_actions().await;
+    for a in ["indexer_created", "indexer_updated", "indexer_deleted"] {
+        assert!(actions.contains(&a.to_owned()), "{a} in {actions:?}");
+    }
+    let detail: String =
+        sqlx::query_scalar("SELECT group_concat(detail_json) FROM audit").fetch_one(&s.app.state.db).await.unwrap();
+    assert!(
+        !detail.contains(UPSTREAM_KEY) && !detail.contains("another-key") && !detail.contains(&s.proxy_key),
+        "no secret in the audit log"
+    );
+}
+
+#[tokio::test]
+async fn testing_an_indexer_fetches_its_capabilities() {
+    let s = setup().await;
+    let c = &s.cookie;
+    let url = s.upstream.uri();
+    let ok = s
+        .app
+        .send(
+            post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true, "api_key": UPSTREAM_KEY }))
+                .cookie(c),
+        )
+        .await;
+    assert_eq!(ok.body["ok"], json!(true), "{}", ok.raw);
+    assert_eq!(ok.body["caps"]["modes"], json!(["search", "tv-search", "movie-search"]));
+    assert_eq!(ok.body["caps"]["categories"][1]["subs"][1]["id"], json!(5070));
+
+    // The stored key tests the same URL, and only that.
+    let stored = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers/test",
+                json!({ "base_url": format!("{url}/"), "allow_http": true, "indexer_id": s.indexer }),
+            )
+            .cookie(c),
+        )
+        .await;
+    assert_eq!(stored.body["ok"], json!(true), "{}", stored.raw);
+    let other = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers/test",
+                json!({ "base_url": "http://127.0.0.1:1", "allow_http": true, "indexer_id": s.indexer }),
+            )
+            .cookie(c),
+        )
+        .await;
+    assert_eq!((other.status, other.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
+    let nokey =
+        s.app.send(post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true })).cookie(c)).await;
+    assert_eq!(nokey.code(), "api_key_required");
+
+    // Failures are described in generic terms, with a code.
+    let down = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers/test",
+                json!({ "base_url": "http://127.0.0.1:1", "allow_http": true, "api_key": "k", "timeout_s": 5 }),
+            )
+            .cookie(c),
+        )
+        .await;
+    assert_eq!((down.body["ok"].clone(), down.body["code"].clone()), (json!(false), json!("indexer_unreachable")));
+    assert!(!down.raw.contains("127.0.0.1"), "no URL in the message: {}", down.raw);
+    s.upstream.reset().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(xml(r#"<error code="100" description="Incorrect user credentials"/>"#.to_owned()))
+        .mount(&s.upstream)
+        .await;
+    let refused = s
+        .app
+        .send(post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true, "api_key": "bad" })).cookie(c))
+        .await;
+    assert_eq!(refused.body["code"], json!("indexer_auth_failed"));
+    assert!(!refused.raw.contains("bad\""), "{}", refused.raw);
+}
+
+#[tokio::test]
+async fn a_good_test_clears_a_disabled_indexer() {
+    let s = setup().await;
+    sqlx::query("UPDATE indexer SET state = 'disabled', last_error = 'indexer_auth_failed', failures = 3")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    let url = s.upstream.uri();
+    let r = s
+        .app
+        .send(
+            post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer }))
+                .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(r.body["ok"], json!(true), "{}", r.raw);
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!((ix.body["state"].clone(), ix.body["failures"].clone()), (json!("ok"), json!(0)));
+}
+
+#[tokio::test]
+async fn links_connect_an_indexer_to_an_instance() {
+    let s = setup().await;
+    let (n, i, c) = (s.instance, s.indexer, &s.cookie);
+    let list = s.app.send(get(&format!("/api/v1/instances/{n}/indexers")).cookie(c)).await;
+    assert_eq!(list.body[0]["proxy_path"], json!(format!("/torznab/{n}/{i}")));
+    let set = s
+        .app
+        .send(
+            put(
+                &format!("/api/v1/instances/{n}/indexers/{i}"),
+                json!({ "enabled": true, "categories": [2040, 2000, 2000] }),
+            )
+            .cookie(c),
+        )
+        .await;
+    assert_eq!(set.body["categories"], json!([2000, 2040]));
+    for bad in [
+        json!({ "categories": [0] }),
+        json!({ "categories": [1000000] }),
+        json!({ "categories": (1..70).collect::<Vec<u32>>() }),
+        json!({ "x": 1 }),
+    ] {
+        let r = s.app.send(put(&format!("/api/v1/instances/{n}/indexers/{i}"), bad.clone()).cookie(c)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(
+        s.app.send(put(&format!("/api/v1/instances/{n}/indexers/999"), json!({})).cookie(c)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.app.send(put(&format!("/api/v1/instances/999/indexers/{i}"), json!({})).cookie(c)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{i}")).cookie(c)).await;
+    assert_eq!(ix.body["links"][0]["instance_id"], json!(n));
+    assert_eq!(
+        s.app.send(delete(&format!("/api/v1/instances/{n}/indexers/{i}")).cookie(c)).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        s.app.send(delete(&format!("/api/v1/instances/{n}/indexers/{i}")).cookie(c)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Without the link the instance's key opens nothing.
+    assert_eq!(s.api("t=caps").await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_proxy_key_is_shown_once_and_stored_encrypted() {
+    let s = setup().await;
+    let status = s.app.send(get(&format!("/api/v1/instances/{}/proxy-key", s.instance)).cookie(&s.cookie)).await;
+    assert_eq!(status.body["configured"], json!(true));
+    assert!(!status.raw.contains(&s.proxy_key));
+    assert_eq!(s.proxy_key.len(), 64);
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT key_enc FROM proxy_key").fetch_one(&s.app.state.db).await.unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains(&s.proxy_key));
+    assert_eq!(
+        s.app.send(post("/api/v1/instances/999/proxy-key/rotate", json!({})).cookie(&s.cookie)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(s.app.audit_actions().await.contains(&"proxy_key_rotated".to_owned()));
+    s.api("t=caps").await;
+    let used = s.app.send(get(&format!("/api/v1/instances/{}/proxy-key", s.instance)).cookie(&s.cookie)).await;
+    assert!(used.body["last_used_at"].is_i64());
+}
+
+#[tokio::test]
+async fn the_cache_can_be_inspected_and_purged() {
+    let s = setup().await;
+    s.api("t=caps").await;
+    s.api("t=movie&cat=2000&extended=1&offset=0&limit=100").await;
+    s.api("t=movie&cat=2000&tmdbid=603").await;
+    let stats = s.app.send(get("/api/v1/cache").cookie(&s.cookie)).await;
+    assert_eq!(stats.body["entries"], json!(3));
+    assert!(stats.body["bytes"].as_i64().unwrap() > 0 && stats.body["max_bytes"].as_i64().unwrap() > 0);
+    let bad = s.app.send(post("/api/v1/cache/purge", json!({ "kind": "files" })).cookie(&s.cookie)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let rss = s.app.send(post("/api/v1/cache/purge", json!({ "kind": "rss" })).cookie(&s.cookie)).await;
+    assert_eq!(rss.body["removed"], json!(1));
+    let all = s.app.send(post("/api/v1/cache/purge", json!({})).cookie(&s.cookie)).await;
+    assert_eq!(all.body["removed"], json!(2));
+    // Deleting an indexer takes its entries and links with it.
+    s.api("t=caps").await;
+    s.app.send(delete(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    let n: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM cache_entry) + (SELECT COUNT(*) FROM indexer_link)")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn deleting_an_instance_removes_its_links_and_key() {
+    let s = setup().await;
+    let r = s.app.send(delete(&format!("/api/v1/instances/{}", s.instance)).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    let n: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM proxy_key) + (SELECT COUNT(*) FROM indexer_link)")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}

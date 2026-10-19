@@ -24,6 +24,10 @@ pub(crate) struct ErrorInfo {
     pub message: &'static str,
 }
 
+/// Marker for responses whose body must reach the client as it is (the XML of `/torznab`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawResponse;
+
 #[derive(Serialize, ToSchema)]
 pub struct ErrorBody {
     pub error: ErrorDetail,

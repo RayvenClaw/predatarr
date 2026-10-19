@@ -29,7 +29,7 @@ use crate::hunt::{Deps, Supervisor};
 use crate::secrets::SecretKey;
 
 pub mod auth;
-mod error;
+pub(crate) mod error;
 pub mod routes;
 mod web;
 
@@ -56,6 +56,8 @@ pub struct AppState {
     pub hunt: Arc<Supervisor>,
     /// Upcoming-anime discovery (docs/specs/anime-discovery.md).
     pub discover: Arc<crate::discover::Discovery>,
+    /// The indexer proxy and its cache (docs/specs/indexer-proxy.md).
+    pub indexers: Arc<crate::indexers::Indexers>,
     setup_done: Arc<AtomicBool>,
 }
 
@@ -66,6 +68,7 @@ impl AppState {
         let deps = Deps { db: db.clone(), key: key.clone(), http: http.clone() };
         let hunt = Supervisor::new(deps.clone());
         let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
+        let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -73,6 +76,7 @@ impl AppState {
             http,
             hunt,
             discover,
+            indexers,
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
@@ -151,6 +155,19 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::bazarr::get_bazarr, routes::bazarr::put_bazarr, routes::bazarr::delete_bazarr))
         .routes(routes!(routes::bazarr::test_bazarr))
         .routes(routes!(routes::instances::get_assignments, routes::instances::put_assignments))
+        .routes(routes!(routes::indexers::list_indexers, routes::indexers::create_indexer))
+        .routes(routes!(
+            routes::indexers::get_indexer,
+            routes::indexers::update_indexer,
+            routes::indexers::delete_indexer
+        ))
+        .routes(routes!(routes::indexers::test_indexer))
+        .routes(routes!(routes::indexers::list_links))
+        .routes(routes!(routes::indexers::put_link, routes::indexers::delete_link))
+        .routes(routes!(routes::indexers::proxy_key_status))
+        .routes(routes!(routes::indexers::rotate_proxy_key))
+        .routes(routes!(routes::indexers::cache_stats))
+        .routes(routes!(routes::indexers::purge_cache))
         .routes(routes!(routes::targets::list_targets, routes::targets::create_target))
         .routes(routes!(routes::targets::get_target, routes::targets::update_target, routes::targets::delete_target))
         .routes(routes!(routes::targets::preview_target))
@@ -214,7 +231,9 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .route("/api/{*rest}", any(|| async { ApiError::NOT_FOUND }))
         .layer(from_fn_with_state(state.clone(), auth::require_auth));
 
+    // `/torznab` has its own credentials (a proxy key or a download token), never a session.
     let mut app = public
+        .merge(routes::torznab::router())
         .merge(protected)
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -282,13 +301,15 @@ async fn request_context(mut req: Request, next: Next) -> Response {
     let request_id = hex::encode(crate::secrets::random_bytes::<8>());
     // A client-supplied id would let callers forge log correlation.
     req.headers_mut().remove("x-request-id");
-    let span =
-        tracing::info_span!("request", request_id = %request_id, method = %req.method(), path = %req.uri().path());
+    let span = tracing::info_span!("request", request_id = %request_id, method = %req.method(), path = %loggable_path(req.uri().path()));
     let start = Instant::now();
     let resp = next.run(req).instrument(span.clone()).await;
 
     let status = resp.status();
-    let mut resp = if let Some(info) = resp.extensions().get::<ErrorInfo>().copied() {
+    let raw = resp.extensions().get::<error::RawResponse>().is_some();
+    let mut resp = if raw {
+        resp
+    } else if let Some(info) = resp.extensions().get::<ErrorInfo>().copied() {
         envelope(resp, info, &request_id)
     } else if status.is_client_error() || status.is_server_error() {
         let e = ApiError::for_status(status);
@@ -303,6 +324,14 @@ async fn request_context(mut req: Request, next: Next) -> Response {
         tracing::info!(status = status.as_u16(), latency_ms = start.elapsed().as_millis() as u64, "request");
     });
     resp
+}
+
+/// Download tokens are bearer credentials: they never reach the log.
+fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    match path.find("/torznab/").and_then(|i| path[i..].find("/dl/").map(|j| i + j + 4)) {
+        Some(end) => format!("{}…", &path[..end]).into(),
+        None => path.into(),
+    }
 }
 
 fn envelope(resp: Response, info: ErrorInfo, request_id: &str) -> Response {

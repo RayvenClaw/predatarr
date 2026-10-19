@@ -3,6 +3,7 @@
 pub mod arr;
 pub mod bazarr;
 pub mod discover;
+pub mod indexer;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

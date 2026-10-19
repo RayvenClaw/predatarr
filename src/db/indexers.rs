@@ -1,0 +1,442 @@
+//! Indexer proxy storage (docs/specs/indexer-proxy.md §4): indexers, their links to
+//! instances, proxy keys and the query cache. Every query binds its parameters.
+
+use sqlx::SqlitePool;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct IndexerRow {
+    pub id: i64,
+    pub name: String,
+    pub protocol: String,
+    pub base_url: String,
+    pub api_path: String,
+    pub api_key_enc: Vec<u8>,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub priority: i64,
+    pub timeout_s: i64,
+    pub caps_json: Option<String>,
+    pub caps_fetched_at: Option<i64>,
+    pub state: String,
+    pub failures: i64,
+    pub backoff_until: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_ok_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+pub fn api_key_aad(indexer_id: i64) -> Vec<u8> {
+    format!("indexer:{indexer_id}:api_key").into_bytes()
+}
+
+pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
+    format!("proxykey:{instance_id}").into_bytes()
+}
+
+const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
+    caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, created_at, updated_at";
+
+pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
+}
+
+pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<IndexerRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {COLS} FROM indexer WHERE id = ?")).bind(id).fetch_optional(db).await
+}
+
+pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM indexer WHERE name = ? AND id != ?")
+        .bind(name)
+        .bind(except.unwrap_or(0))
+        .fetch_one(db)
+        .await?;
+    Ok(n > 0)
+}
+
+pub struct NewIndexer<'a> {
+    pub name: &'a str,
+    pub protocol: &'a str,
+    pub base_url: &'a str,
+    pub api_path: &'a str,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub priority: i64,
+    pub timeout_s: i64,
+}
+
+/// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
+pub async fn insert(
+    db: &SqlitePool,
+    n: &NewIndexer<'_>,
+    encrypt_key: impl FnOnce(i64) -> Vec<u8>,
+    now: i64,
+) -> Result<i64, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
+            timeout_s, created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(n.name)
+    .bind(n.protocol)
+    .bind(n.base_url)
+    .bind(n.api_path)
+    .bind(n.allow_http)
+    .bind(n.enabled)
+    .bind(n.priority)
+    .bind(n.timeout_s)
+    .bind(now)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE indexer SET api_key_enc = ? WHERE id = ?")
+        .bind(encrypt_key(id))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Update the editable fields. `api_key_enc` is set only when a new key was given; a changed
+/// connection forgets what was learned about the old one (capabilities, health, cache).
+pub async fn update(
+    db: &SqlitePool,
+    id: i64,
+    n: &NewIndexer<'_>,
+    api_key_enc: Option<&[u8]>,
+    connection_changed: bool,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
+            priority = ?, timeout_s = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(n.name)
+    .bind(n.protocol)
+    .bind(n.base_url)
+    .bind(n.api_path)
+    .bind(n.allow_http)
+    .bind(n.enabled)
+    .bind(n.priority)
+    .bind(n.timeout_s)
+    .bind(now)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if let Some(enc) = api_key_enc {
+        sqlx::query("UPDATE indexer SET api_key_enc = ? WHERE id = ?").bind(enc).bind(id).execute(&mut *tx).await?;
+    }
+    if connection_changed {
+        sqlx::query(
+            "UPDATE indexer SET caps_json = NULL, caps_fetched_at = NULL, state = 'ok', failures = 0,
+                backoff_until = NULL, last_error = NULL, last_ok_at = NULL WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM cache_entry WHERE indexer_id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}
+
+pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM indexer WHERE id = ?").bind(id).execute(db).await?.rows_affected() > 0)
+}
+
+// ---- health --------------------------------------------------------------------------------
+
+pub async fn record_ok(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE indexer SET state = 'ok', failures = 0, backoff_until = NULL, last_error = NULL, last_ok_at = ?
+         WHERE id = ?",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A transient failure: back off until `backoff_until`, or (credentials refused) disable.
+pub async fn record_failure(
+    db: &SqlitePool,
+    id: i64,
+    code: &str,
+    state: &str,
+    backoff_until: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE indexer SET state = ?, failures = failures + 1, backoff_until = ?, last_error = ? WHERE id = ?",
+    )
+    .bind(state)
+    .bind(backoff_until)
+    .bind(code)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn put_caps(db: &SqlitePool, id: i64, caps_json: &str, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE indexer SET caps_json = ?, caps_fetched_at = ? WHERE id = ?")
+        .bind(caps_json)
+        .bind(now)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---- links ---------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct LinkRow {
+    pub indexer_id: i64,
+    pub instance_id: i64,
+    pub enabled: bool,
+    pub categories_json: String,
+}
+
+pub async fn links_for_indexer(db: &SqlitePool, indexer_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link WHERE indexer_id = ?
+         ORDER BY instance_id",
+    )
+    .bind(indexer_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn links_for_instance(db: &SqlitePool, instance_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link WHERE instance_id = ?
+         ORDER BY indexer_id",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn get_link(db: &SqlitePool, indexer_id: i64, instance_id: i64) -> Result<Option<LinkRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link
+         WHERE indexer_id = ? AND instance_id = ?",
+    )
+    .bind(indexer_id)
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn put_link(
+    db: &SqlitePool,
+    indexer_id: i64,
+    instance_id: i64,
+    enabled: bool,
+    categories_json: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (indexer_id, instance_id) DO UPDATE SET enabled = excluded.enabled,
+           categories_json = excluded.categories_json, updated_at = excluded.updated_at",
+    )
+    .bind(indexer_id)
+    .bind(instance_id)
+    .bind(enabled)
+    .bind(categories_json)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_link(db: &SqlitePool, indexer_id: i64, instance_id: i64) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM indexer_link WHERE indexer_id = ? AND instance_id = ?")
+        .bind(indexer_id)
+        .bind(instance_id)
+        .execute(db)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
+// ---- proxy keys ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProxyKeyRow {
+    pub instance_id: i64,
+    pub key_enc: Vec<u8>,
+    pub rotated_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+pub async fn get_proxy_key(db: &SqlitePool, instance_id: i64) -> Result<Option<ProxyKeyRow>, sqlx::Error> {
+    sqlx::query_as("SELECT instance_id, key_enc, rotated_at, last_used_at FROM proxy_key WHERE instance_id = ?")
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn put_proxy_key(db: &SqlitePool, instance_id: i64, key_enc: &[u8], now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO proxy_key (instance_id, key_enc, created_at, rotated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET key_enc = excluded.key_enc, rotated_at = excluded.rotated_at,
+           last_used_at = NULL",
+    )
+    .bind(instance_id)
+    .bind(key_enc)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn touch_proxy_key(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    // At most once a minute: this runs on every proxied request.
+    sqlx::query("UPDATE proxy_key SET last_used_at = ? WHERE instance_id = ? AND COALESCE(last_used_at, 0) < ?")
+        .bind(now)
+        .bind(instance_id)
+        .bind(now - 60)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ---- cache ---------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CacheRow {
+    pub body: Vec<u8>,
+    pub empty: bool,
+    pub created_at: i64,
+    pub fresh_until: i64,
+    pub stale_until: i64,
+}
+
+pub async fn cache_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<CacheRow>, sqlx::Error> {
+    let row: Option<CacheRow> = sqlx::query_as(
+        "SELECT body, empty, created_at, fresh_until, stale_until FROM cache_entry WHERE key = ? AND stale_until > ?",
+    )
+    .bind(key)
+    .bind(now)
+    .fetch_optional(db)
+    .await?;
+    if row.is_some() {
+        sqlx::query("UPDATE cache_entry SET hits = hits + 1, last_hit_at = ? WHERE key = ?")
+            .bind(now)
+            .bind(key)
+            .execute(db)
+            .await?;
+    }
+    Ok(row)
+}
+
+pub struct CachePut<'a> {
+    pub key: &'a [u8],
+    pub indexer_id: i64,
+    pub kind: &'a str,
+    pub body: &'a [u8],
+    pub empty: bool,
+    pub fresh_until: i64,
+    pub stale_until: i64,
+    pub terms: &'a str,
+}
+
+pub async fn cache_put(db: &SqlitePool, p: &CachePut<'_>, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, empty, created_at, fresh_until, stale_until,
+            last_hit_at, hits, terms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+         ON CONFLICT (key) DO UPDATE SET body = excluded.body, bytes = excluded.bytes, empty = excluded.empty,
+           created_at = excluded.created_at, fresh_until = excluded.fresh_until, stale_until = excluded.stale_until,
+           last_hit_at = excluded.last_hit_at, terms = excluded.terms",
+    )
+    .bind(p.key)
+    .bind(p.indexer_id)
+    .bind(p.kind)
+    .bind(p.body)
+    .bind(p.body.len() as i64)
+    .bind(p.empty)
+    .bind(now)
+    .bind(p.fresh_until)
+    .bind(p.stale_until)
+    .bind(now)
+    .bind(p.terms)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct CacheStats {
+    pub entries: i64,
+    pub bytes: i64,
+    pub hits: i64,
+}
+
+pub async fn cache_stats(db: &SqlitePool) -> Result<CacheStats, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT COUNT(*) AS entries, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(hits), 0) AS hits FROM cache_entry",
+    )
+    .fetch_one(db)
+    .await
+}
+
+/// Delete the entries matching the filters (all `None` = everything). Returns how many.
+pub async fn cache_purge(db: &SqlitePool, indexer_id: Option<i64>, kind: Option<&str>) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM cache_entry WHERE (?1 IS NULL OR indexer_id = ?1) AND (?2 IS NULL OR kind = ?2)")
+        .bind(indexer_id)
+        .bind(kind)
+        .execute(db)
+        .await?
+        .rows_affected())
+}
+
+/// Search entries (not RSS, not caps) on `indexer_ids` whose request names one of `terms`.
+pub async fn cache_purge_terms(db: &SqlitePool, indexer_ids: &[i64], terms: &[String]) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for id in indexer_ids {
+        for t in terms {
+            // Terms are space-separated tokens; bind a LIKE pattern with the token fenced by spaces.
+            let pattern = format!("% {} %", t.replace(['%', '_'], ""));
+            n += sqlx::query(
+                "DELETE FROM cache_entry WHERE indexer_id = ? AND kind = 'search' AND (' ' || terms || ' ') LIKE ?",
+            )
+            .bind(id)
+            .bind(pattern)
+            .execute(db)
+            .await?
+            .rows_affected();
+        }
+    }
+    Ok(n)
+}
+
+/// Housekeeping: drop expired entries, then least recently hit ones until under `max_bytes`.
+pub async fn cache_trim(db: &SqlitePool, max_bytes: i64, now: i64) -> Result<u64, sqlx::Error> {
+    let mut removed =
+        sqlx::query("DELETE FROM cache_entry WHERE stale_until <= ?").bind(now).execute(db).await?.rows_affected();
+    let stats = cache_stats(db).await?;
+    if stats.bytes > max_bytes {
+        let target = max_bytes / 10 * 9;
+        let mut excess = stats.bytes - target;
+        let victims: Vec<(Vec<u8>, i64)> =
+            sqlx::query_as("SELECT key, bytes FROM cache_entry ORDER BY last_hit_at").fetch_all(db).await?;
+        for (key, bytes) in victims {
+            if excess <= 0 {
+                break;
+            }
+            sqlx::query("DELETE FROM cache_entry WHERE key = ?").bind(key).execute(db).await?;
+            excess -= bytes;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}

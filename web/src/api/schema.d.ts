@@ -164,6 +164,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["cache_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cache/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["purge_cache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/actions": {
         parameters: {
             query?: never;
@@ -410,6 +442,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_indexers"];
+        put?: never;
+        post: operations["create_indexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/indexers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch the indexer's capabilities now (not from the cache) to check the URL and key. */
+        post: operations["test_indexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/indexers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_indexer"];
+        put: operations["update_indexer"];
+        post?: never;
+        delete: operations["delete_indexer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances": {
         parameters: {
             query?: never;
@@ -508,6 +589,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/indexers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_links"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/indexers/{indexer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_link"];
+        post?: never;
+        delete: operations["delete_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/pause": {
         parameters: {
             query?: never;
@@ -534,6 +647,39 @@ export interface paths {
         get: operations["instance_preflight"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/proxy-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["proxy_key_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/proxy-key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create or replace the key this instance presents to `/torznab`. The old key stops working at once. */
+        post: operations["rotate_proxy_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1129,6 +1275,19 @@ export interface components {
             ok: boolean;
             version?: string | null;
         };
+        CacheOut: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            entries: number;
+            /**
+             * Format: int64
+             * @description Times a cached answer was served, over the entries that exist now.
+             */
+            hits: number;
+            /** Format: int64 */
+            max_bytes: number;
+        };
         CandidateDetail: components["schemas"]["CandidateOut"] & {
             evidence: components["schemas"]["Evidence"];
             prequels: number[];
@@ -1167,6 +1326,17 @@ export interface components {
         CandidatePage: {
             items: components["schemas"]["CandidateOut"][];
             next_cursor?: string | null;
+        };
+        CapsOut: {
+            categories: components["schemas"]["CategoryOut"][];
+            /** @description `search`, `tv-search`, `movie-search`, ... */
+            modes: string[];
+        };
+        CategoryOut: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            subs: components["schemas"]["SubCategoryOut"][];
         };
         CheckStarted: {
             /** Format: int64 */
@@ -1652,6 +1822,59 @@ export interface components {
             /** @default [] */
             include_any: string[];
         };
+        IndexerIn: {
+            allow_http?: boolean;
+            /** @description Write-only. Required for a new indexer and whenever the URL or API path changes. */
+            api_key?: string | null;
+            api_path?: string;
+            base_url: string;
+            enabled?: boolean;
+            name: string;
+            /**
+             * Format: int64
+             * @description 1–50, lower is preferred (the *arr's indexer priority).
+             */
+            priority?: number;
+            protocol: components["schemas"]["Protocol"];
+            /**
+             * Format: int64
+             * @description Seconds to wait for the indexer, 5–25.
+             */
+            timeout_s?: number;
+        };
+        IndexerOut: {
+            allow_http: boolean;
+            /** @description The API key itself is never returned. */
+            api_key_set: boolean;
+            api_path: string;
+            /** Format: int64 */
+            backoff_until?: number | null;
+            base_url: string;
+            caps?: components["schemas"]["CapsOut"] | null;
+            /** Format: int64 */
+            caps_fetched_at?: number | null;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            /** Format: int64 */
+            failures: number;
+            /** Format: int64 */
+            id: number;
+            last_error?: string | null;
+            /** Format: int64 */
+            last_ok_at?: number | null;
+            links: components["schemas"]["LinkOut"][];
+            name: string;
+            /** Format: int64 */
+            priority: number;
+            protocol: components["schemas"]["Protocol"];
+            /** @description `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key). */
+            state: string;
+            /** Format: int64 */
+            timeout_s: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
         IndexerOutcome: {
             /** Format: int64 */
             failed: number;
@@ -1683,6 +1906,23 @@ export interface components {
              * @description Never imported within the import timeout.
              */
             stalled: number;
+        };
+        IndexerTest: {
+            allow_http?: boolean;
+            /** @description Omit to test with the stored key of `indexer_id` (same URL and API path only). */
+            api_key?: string | null;
+            api_path?: string;
+            base_url: string;
+            /** Format: int64 */
+            indexer_id?: number | null;
+            /** Format: int64 */
+            timeout_s?: number;
+        };
+        IndexerTestResult: {
+            caps?: components["schemas"]["CapsOut"] | null;
+            code?: string | null;
+            message?: string | null;
+            ok: boolean;
         };
         InstanceCreate: {
             allow_http?: boolean;
@@ -2068,6 +2308,22 @@ export interface components {
             ok?: boolean | null;
             report?: components["schemas"]["SyncReport"] | null;
         };
+        LinkIn: {
+            /** @description Newznab category ids the instance may search; empty = all of the indexer's. */
+            categories?: number[];
+            enabled?: boolean;
+        };
+        LinkOut: {
+            /** @description Empty = every category. */
+            categories: number[];
+            enabled: boolean;
+            /** Format: int64 */
+            indexer_id: number;
+            /** Format: int64 */
+            instance_id: number;
+            /** @description Path of this link under predatarr's origin: the *arr's base URL (API path `/api`). */
+            proxy_path: string;
+        };
         ListStatus: {
             /** Format: int64 */
             changed_at: number;
@@ -2343,6 +2599,31 @@ export interface components {
         };
         /** @enum {string} */
         PrincipalKind: "user" | "api_key" | "proxy";
+        /** @enum {string} */
+        Protocol: "usenet" | "torrent";
+        ProxyKeyOut: {
+            /** @description Shown once. Enter it as the API key of the Torznab/Newznab indexer in the *arr. */
+            proxy_key: string;
+            /** Format: int64 */
+            rotated_at: number;
+        };
+        ProxyKeyStatus: {
+            configured: boolean;
+            /** Format: int64 */
+            last_used_at?: number | null;
+            /** Format: int64 */
+            rotated_at?: number | null;
+        };
+        PurgeIn: {
+            /** Format: int64 */
+            indexer_id?: number | null;
+            /** @description `caps`, `rss` or `search`. */
+            kind?: string | null;
+        };
+        PurgeOut: {
+            /** Format: int64 */
+            removed: number;
+        };
         QualityInfo: {
             name: string;
             /**
@@ -2599,6 +2880,11 @@ export interface components {
         State: "pending" | "filtered_out" | "unmapped" | "expired" | "skipped" | "proposed" | "approved" | "adding" | "added" | "season_monitored" | "rejected" | "failed";
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
+        SubCategoryOut: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+        };
         /** @enum {string} */
         SubSource: "embedded" | "external" | "any";
         /** @enum {string} */
@@ -3075,6 +3361,56 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    cache_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CacheOut"];
+                };
+            };
+        };
+    };
+    purge_cache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurgeIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -3684,6 +4020,200 @@ export interface operations {
             };
         };
     };
+    list_indexers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerOut"][];
+                };
+            };
+        };
+    };
+    create_indexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_indexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerTestResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_indexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_indexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_indexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_instances: {
         parameters: {
             query?: never;
@@ -4078,6 +4608,105 @@ export interface operations {
             };
         };
     };
+    list_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                indexer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                indexer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     pause_instance: {
         parameters: {
             query?: never;
@@ -4124,6 +4753,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreflightReport"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    proxy_key_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyKeyStatus"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_proxy_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyKeyOut"];
                 };
             };
             404: {

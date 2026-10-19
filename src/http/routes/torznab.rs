@@ -1,0 +1,236 @@
+//! `/torznab/{instance}/{indexer}/…`: the Newznab/Torznab endpoint the *arr talk to
+//! (docs/specs/indexer-proxy.md §5). Not part of the JSON API: its own credential (a per-instance
+//! proxy key, or the unguessable download token), XML errors, never a session or predatarr API key.
+
+use std::net::IpAddr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST, RETRY_AFTER};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use subtle::ConstantTimeEq;
+
+use crate::db::indexers::{self as db, IndexerRow, LinkRow};
+use crate::http::AppState;
+use crate::http::auth::PeerIp;
+use crate::http::error::RawResponse;
+use crate::indexers::params::{Mode, ParamError, Query};
+use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
+use crate::indexers::xml::{self, Page};
+use crate::indexers::{Origin, ProxyError};
+
+const MAX_QUERY: usize = 4096;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/torznab/{instance}/{indexer}/api", get(api))
+        .route("/torznab/{instance}/{indexer}/dl/{token}", get(download))
+}
+
+fn reply(status: StatusCode, body: String, extra: &[(&'static str, String)]) -> Response {
+    let mut resp = (status, body).into_response();
+    let h = resp.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml; charset=utf-8"));
+    h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    for (k, v) in extra {
+        if let Ok(v) = HeaderValue::from_str(v) {
+            h.insert(*k, v);
+        }
+    }
+    resp.extensions_mut().insert(RawResponse);
+    resp
+}
+
+fn xml_error(status: StatusCode, code: u16, description: &str) -> Response {
+    reply(status, xml::error_xml(code, description), &[])
+}
+
+fn retry_error(status: StatusCode, description: &str, retry_after: u64) -> Response {
+    reply(status, xml::error_xml(900, description), &[(RETRY_AFTER.as_str(), retry_after.max(1).to_string())])
+}
+
+/// Unknown instance, unknown or unlinked indexer and a wrong key all look the same.
+fn denied() -> Response {
+    xml_error(StatusCode::UNAUTHORIZED, 100, "Incorrect user credentials")
+}
+
+fn param_error(e: ParamError) -> Response {
+    xml_error(StatusCode::BAD_REQUEST, e.code(), e.text())
+}
+
+fn proxy_error(e: ProxyError) -> Response {
+    match e {
+        ProxyError::Disabled => {
+            retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", 300)
+        }
+        ProxyError::Backoff { retry_after, rate_limited: true } => {
+            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", retry_after)
+        }
+        ProxyError::Backoff { retry_after, rate_limited: false } => {
+            retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", retry_after)
+        }
+        ProxyError::Fetch(FetchError::RateLimited(after)) => {
+            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))
+        }
+        ProxyError::Fetch(_) => retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", 60),
+        ProxyError::NotSupported => xml_error(StatusCode::BAD_REQUEST, 203, "Function not available"),
+        ProxyError::Internal => xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"),
+    }
+}
+
+/// The key must match the instance's proxy key. Constant time; a missing key row compares against
+/// a dummy so the answer does not reveal which instance ids exist.
+async fn key_ok(st: &AppState, instance_id: i64, presented: &str) -> bool {
+    let stored = db::get_proxy_key(&st.db, instance_id).await.ok().flatten();
+    let expected = stored
+        .as_ref()
+        .and_then(|r| st.key.decrypt(&r.key_enc, &db::proxy_key_aad(instance_id)).ok())
+        .map(|p| p.to_vec());
+    let dummy = [0u8; 64];
+    let exp: &[u8] = expected.as_deref().unwrap_or(&dummy);
+    let equal: bool = exp.ct_eq(presented.as_bytes()).into();
+    equal && expected.is_some()
+}
+
+async fn authorize(
+    st: &AppState,
+    instance_id: i64,
+    indexer_id: i64,
+    presented: Option<&str>,
+    ip: IpAddr,
+) -> Result<(IndexerRow, LinkRow), Response> {
+    let user = format!("torznab:{instance_id}");
+    let now = crate::now();
+    if !key_ok(st, instance_id, presented.unwrap_or("")).await {
+        let locked = st.throttle.is_locked(&user, ip, now);
+        st.throttle.record_failure(&user, ip, now);
+        return Err(if locked {
+            retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)
+        } else {
+            denied()
+        });
+    }
+    let (ix, link) = load_pair(st, instance_id, indexer_id).await.ok_or_else(denied)?;
+    let _ = db::touch_proxy_key(&st.db, instance_id, now).await;
+    Ok((ix, link))
+}
+
+async fn load_pair(st: &AppState, instance_id: i64, indexer_id: i64) -> Option<(IndexerRow, LinkRow)> {
+    if instance_id < 1 || indexer_id < 1 {
+        return None;
+    }
+    let ix = db::get(&st.db, indexer_id).await.ok().flatten()?;
+    let link = db::get_link(&st.db, indexer_id, instance_id).await.ok().flatten()?;
+    (ix.enabled && link.enabled).then_some((ix, link))
+}
+
+/// `scheme://host` the *arr used to reach us, for the download links in the answer.
+fn origin(st: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(HOST)?.to_str().ok()?;
+    let scheme = if st.cfg.tls.enabled() { "https" } else { "http" };
+    let url = url::Url::parse(&format!("{scheme}://{host}")).ok()?;
+    (url.path() == "/" && url.query().is_none() && url.username().is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+fn x_cache(origin: Origin) -> (&'static str, String) {
+    ("x-predatarr-cache", origin.as_str().to_owned())
+}
+
+async fn api(
+    State(st): State<AppState>,
+    Path((instance_id, indexer_id)): Path<(i64, i64)>,
+    RawQuery(raw): RawQuery,
+    PeerIp(ip): PeerIp,
+    headers: HeaderMap,
+) -> Response {
+    let raw = raw.unwrap_or_default();
+    if raw.len() > MAX_QUERY {
+        return param_error(ParamError::Invalid);
+    }
+    let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes()).into_owned().collect();
+    let presented = pairs.iter().find(|(k, _)| k == "apikey").map(|(_, v)| v.as_str());
+    let (ix, link) = match authorize(&st, instance_id, indexer_id, presented, ip).await {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let mut query = match Query::parse(&pairs) {
+        Ok(q) => q,
+        Err(e) => return param_error(e),
+    };
+    let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
+
+    if query.mode == Mode::Caps {
+        return match st.indexers.caps(&ix).await {
+            Ok((caps, origin)) => reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]),
+            Err(e) => proxy_error(e),
+        };
+    }
+    let torrent = ix.protocol == "torrent";
+    if query.restrict_categories(&allowed).is_none() {
+        // Only categories this instance was not given: nothing to ask, nothing to cache.
+        return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
+    }
+    let (mut page, origin) = match st.indexers.search(&ix, &query).await {
+        Ok(p) => p,
+        Err(e) => return proxy_error(e),
+    };
+    let Some(base) = origin_base(&st, &headers, instance_id, indexer_id) else {
+        return param_error(ParamError::Invalid);
+    };
+    page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, indexer_id, &r.link) {
+        Some(token) => {
+            r.link = format!("{base}/dl/{token}");
+            true
+        }
+        None => false,
+    });
+    reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
+}
+
+fn origin_base(st: &AppState, headers: &HeaderMap, instance_id: i64, indexer_id: i64) -> Option<String> {
+    let base_path = st.cfg.base_path.trim_end_matches('/');
+    Some(format!("{}{base_path}/torznab/{instance_id}/{indexer_id}", origin(st, headers)?))
+}
+
+async fn download(
+    State(st): State<AppState>,
+    Path((instance_id, indexer_id, token)): Path<(i64, i64, String)>,
+    PeerIp(ip): PeerIp,
+) -> Response {
+    let user = format!("torznab-dl:{instance_id}");
+    let now = crate::now();
+    if st.throttle.is_locked(&user, ip, now) {
+        return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900);
+    }
+    let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
+    let Some(url) = st.indexers.open_link(instance_id, indexer_id, &token) else {
+        st.throttle.record_failure(&user, ip, now);
+        return gone();
+    };
+    let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
+    let (rules, ext) = if ix.protocol == "torrent" { (&TORRENT_RULES, "torrent") } else { (&NZB_RULES, "nzb") };
+    let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
+    match upstream::download(st.indexers.http(), &url, ix.allow_http, timeout, rules).await {
+        Ok(file) => {
+            let mut resp = Response::new(Body::from(file.body));
+            let h = resp.headers_mut();
+            h.insert(CONTENT_TYPE, HeaderValue::from_static(file.content_type));
+            h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"release.{ext}\"")) {
+                h.insert(CONTENT_DISPOSITION, v);
+            }
+            resp.extensions_mut().insert(RawResponse);
+            resp
+        }
+        Err(FetchError::RateLimited(after)) => {
+            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))
+        }
+        Err(e) => {
+            tracing::warn!(indexer = ix.id, code = e.code(), "a release download failed");
+            retry_error(StatusCode::BAD_GATEWAY, "The upstream indexer could not deliver the file", 60)
+        }
+    }
+}

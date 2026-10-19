@@ -18,7 +18,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"
 hex = "0.4"
 ipnet = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -39,6 +39,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"]
 url = "2"
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-axum = "0.3"
+quick-xml = "0.42"
 
 [dev-dependencies]
 http-body-util = "0.1"

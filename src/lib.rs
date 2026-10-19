@@ -7,6 +7,7 @@ pub mod db;
 pub mod discover;
 pub mod http;
 pub mod hunt;
+pub mod indexers;
 pub mod lang;
 pub mod logs;
 pub mod queue;

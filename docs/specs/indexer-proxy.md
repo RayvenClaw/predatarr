@@ -1,7 +1,7 @@
 # Indexer proxy: index sync, proxying and caching (a slim Prowlarr replacement)
 
-Status: proposed (draft 0.2, 2026-10-19). Companion to [SPEC.md](../SPEC.md). Nothing here is built
-yet. §12 holds what real Radarr 6.4.4, Sonarr 4.0.20 and Prowlarr 2.6.5 did when probed, and the
+Status: I1 in progress (draft 0.3, 2026-10-19; implemented parts are marked **[built]**). Companion to
+[SPEC.md](../SPEC.md). §12 holds what real Radarr 6.4.4, Sonarr 4.0.20 and Prowlarr 2.6.5 did when probed, and the
 rest of the document was corrected to match. Open decisions are in §14; D1 decides whether this can
 replace Prowlarr for you, and the numbers in §12.9 make it a hard one for torrent trackers.
 
@@ -70,7 +70,7 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 | `indexer_link` | `indexer_id`, `instance_id` (PK pair), `enabled`, `enable_rss`, `enable_auto`, `enable_interactive`, `categories_json`, `anime_categories_json` (Sonarr), `min_seeders`, `seed_ratio`, `seed_time`, `priority`, `tags`; sync state: `arr_indexer_id`, `desired_hash`, `last_synced_at`, `last_sync_error` |
 | `proxy_key` | `instance_id` PK, `key_enc` (AAD `proxykey:<instance id>`), `created_at`, `rotated_at`, `last_used_at` |
 | `cache_entry` | `key` BLOB PK (SHA-256 of the normalised request), `indexer_id`, `kind` (`caps`/`rss`/`search`/`nzb`/`torrent`), `status`, `body` BLOB, `bytes`, `created_at`, `fresh_until`, `stale_until`, `last_hit_at`, `hits`, `terms` (the external ids and normalised text in the key, for purging §7.5) |
-| `release_link` | `id` (random 128-bit), `indexer_id`, `url_enc`, `expires_at`; what a rewritten download link points at |
+| *(no `release_link` table)* | Download links are stateless: an XChaCha20-Poly1305 token holding the upstream URL and an expiry, with AAD `dl:<instance>:<indexer>`. Nothing to store, nothing to expire, and a token cannot be moved to another pair. The cache keeps each release's URL encrypted the same way (AAD `cachelink:<indexer>`) **[built]** |
 | `indexer_usage` | `(indexer_id, instance_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`, `latency_ms_sum` |
 | `indexer_request` | ring log for the GUI (last 7 days, ≤ 100k rows): `at`, `indexer_id`, `instance_id`, `kind`, `outcome` (`hit`/`miss`/`stale`/`coalesced`/`error`/`limited`), `latency_ms`, `results`. Never stores query text or URLs with keys |
 
@@ -105,8 +105,8 @@ required:
   entries; the old key stops working at once.
 - **Download links carry their own credential.** The *arr fetches a release's `link` exactly as
   given and stores it (`downloadUrl` is visible in its API and database, §12.5), without adding the
-  `apikey`. So `/dl/{link_id}` is authorised by the link id alone: 128 random bits, bound to one
-  (instance, indexer), valid 24 h, and scrubbed from logs like the key. The proxy key is not
+  `apikey`. So `/dl/{token}` is authorised by the token alone: an authenticated-encrypted blob bound to one
+  (instance, indexer), valid 24 h, and scrubbed from logs like the key (the request log cuts the path after `/dl/`). The proxy key is not
   required on `/dl`.
 - Unknown instance, indexer not linked, link disabled, or wrong key all answer the same
   `401` (Newznab error `100`), so ids cannot be probed.
@@ -157,8 +157,8 @@ Unknown attributes are dropped. Items with no title, no link or no size are drop
 - **Response checks.** `Content-Type` must be `application/x-bittorrent`, `application/x-nzb`,
   `application/octet-stream` or `text/xml` (nzb); ≤ 5 MiB torrent, ≤ 50 MiB nzb. An HTML or
   JSON error body (an expired-key page) is refused and **not** cached.
-- **Short file cache.** Downloaded `.torrent`/`.nzb` bytes are kept 10 min so a retried grab does
-  not spend a second grab against the daily limit.
+- **Short file cache** *(I3, with the grab limit it protects)*. Downloaded `.torrent`/`.nzb` bytes are
+  kept 10 min so a retried grab does not spend a second grab against the daily limit.
 
 ### 5.5 Errors toward the *arr
 
@@ -169,7 +169,7 @@ the proxy prefers a stale or empty-but-valid answer to an error wherever the dat
 | Situation | Answer |
 |---|---|
 | Upstream rate limit / our quota used | `429` + `Retry-After`, unless a stale entry exists (§7.3). The *arr honours it but **rounds up** to its own ladder (§12.4), so 60 s costs 1 min and 61 s costs 5 |
-| Upstream auth failure (`100`, `101`, `102`) | `401`-class Newznab error with a generic text; the indexer goes `disabled` (§8.2) |
+| Upstream auth failure (`100`–`199`, HTTP 401/403) | `503` with a generic text, not `401` (a `401` would tell the *arr its own key is wrong); the indexer goes `disabled` (§8.2) |
 | Upstream down / timeout / malformed XML | stale entry if allowed, else `503`. The *arr ignores `Retry-After` on 5xx and backs off 1 min, then escalating (§12.4) |
 | Validation failure | `400` with Newznab error code `200`–`203` |
 
@@ -390,7 +390,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET/PUT /instances/{id}/indexer-sync` | `{level, drift_check_hours, purge_before_hunt}` |
 | `GET /instances/{id}/indexer-sync/preview` | the plan of §6.2: `create`/`update`/`delete`/`unmanaged`, no secrets |
 | `POST /instances/{id}/indexer-sync` | applies; body `{confirm_deletes?: bool}` |
-| `POST /instances/{id}/proxy-key/rotate` | new key; shown nowhere (the sync pushes it) |
+| `POST /instances/{id}/proxy-key/rotate` | new key, **returned once** so it can be entered in the *arr by hand (I1); once sync exists (I2) the sync pushes it and the GUI never shows it **[built]** |
 | `GET /indexers/{id}/usage?days=` | queries, hits, stale, grabs, errors, latency |
 | `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
 | `POST /prowlarr/inventory` | §11, `{url, api_key}` → list only, nothing stored |
@@ -591,7 +591,7 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | | Delivers | Exit criterion |
 |---|---|---|
 | I0 | Probe (§12), answers written into this spec | **Done 2026-10-19** (`probe.sh`; the `limit`/anime/real-provider gaps are listed in §12.10 and covered in I1) |
-| I1 | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
+| I1 **[built: all but the dual-protocol port and the GUI]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
 | I2 | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
 | I3 | Budgets, breaker, usage/health, hunt-aware purge and `indexers_exhausted`, GUI pages | Bench numbers of §13 met |
 | I4 | Prowlarr inventory, outbound proxy, backup/restore, README | A full cutover rehearsed in the e2e stack |

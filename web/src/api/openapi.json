@@ -361,6 +361,63 @@
         }
       }
     },
+    "/api/v1/cache": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "cache_stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cache/purge": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "purge_cache",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/actions": {
       "post": {
         "tags": [
@@ -1184,6 +1241,245 @@
         }
       }
     },
+    "/api/v1/indexers": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "list_indexers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IndexerOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "create_indexer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/indexers/test": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Fetch the indexer's capabilities now (not from the cache) to check the URL and key.",
+        "operationId": "test_indexer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/indexers/{id}": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "get_indexer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "update_indexer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "delete_indexer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances": {
       "get": {
         "tags": [
@@ -1692,6 +1988,153 @@
         }
       }
     },
+    "/api/v1/instances/{id}/indexers": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "list_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/indexers/{indexer_id}": {
+      "put": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "put_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "indexer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "delete_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "indexer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/pause": {
       "post": {
         "tags": [
@@ -1754,6 +2197,85 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreflightReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/proxy-key": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "proxy_key_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyKeyStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/proxy-key/rotate": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Create or replace the key this instance presents to `/torznab`. The old key stops working at once.",
+        "operationId": "rotate_proxy_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyKeyOut"
                 }
               }
             }
@@ -3778,6 +4300,34 @@
           }
         }
       },
+      "CacheOut": {
+        "type": "object",
+        "required": [
+          "entries",
+          "bytes",
+          "max_bytes",
+          "hits"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times a cached answer was served, over the entries that exist now."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CandidateDetail": {
         "allOf": [
           {
@@ -3962,6 +4512,52 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CapsOut": {
+        "type": "object",
+        "required": [
+          "modes",
+          "categories"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategoryOut"
+            }
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`search`, `tv-search`, `movie-search`, ..."
+          }
+        }
+      },
+      "CategoryOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "subs"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "subs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubCategoryOut"
+            }
           }
         }
       },
@@ -5319,6 +5915,167 @@
         },
         "additionalProperties": false
       },
+      "IndexerIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "protocol",
+          "base_url"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only. Required for a new indexer and whenever the URL or API path changes."
+          },
+          "api_path": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1–50, lower is preferred (the *arr's indexer priority)."
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds to wait for the indexer, 5–25."
+          }
+        },
+        "additionalProperties": false
+      },
+      "IndexerOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "base_url",
+          "api_path",
+          "api_key_set",
+          "allow_http",
+          "enabled",
+          "priority",
+          "timeout_s",
+          "state",
+          "failures",
+          "links",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "description": "The API key itself is never returned."
+          },
+          "api_path": {
+            "type": "string"
+          },
+          "backoff_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "caps": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CapsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caps_fetched_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkOut"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          },
+          "state": {
+            "type": "string",
+            "description": "`ok`, `degraded` (backing off) or `disabled` (the indexer refused the key)."
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "IndexerOutcome": {
         "type": "object",
         "required": [
@@ -5369,6 +6126,75 @@
             "type": "integer",
             "format": "int64",
             "description": "Never imported within the import timeout."
+          }
+        }
+      },
+      "IndexerTest": {
+        "type": "object",
+        "required": [
+          "base_url"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to test with the stored key of `indexer_id` (same URL and API path only)."
+          },
+          "api_path": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "indexer_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IndexerTestResult": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "caps": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CapsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
           }
         }
       },
@@ -6283,6 +7109,60 @@
           }
         }
       },
+      "LinkIn": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Newznab category ids the instance may search; empty = all of the indexer's."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkOut": {
+        "type": "object",
+        "required": [
+          "indexer_id",
+          "instance_id",
+          "enabled",
+          "categories",
+          "proxy_path"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Empty = every category."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proxy_path": {
+            "type": "string",
+            "description": "Path of this link under predatarr's origin: the *arr's base URL (API path `/api`)."
+          }
+        }
+      },
       "ListStatus": {
         "type": "object",
         "required": [
@@ -6980,6 +7860,88 @@
           "api_key",
           "proxy"
         ]
+      },
+      "Protocol": {
+        "type": "string",
+        "enum": [
+          "usenet",
+          "torrent"
+        ]
+      },
+      "ProxyKeyOut": {
+        "type": "object",
+        "required": [
+          "proxy_key",
+          "rotated_at"
+        ],
+        "properties": {
+          "proxy_key": {
+            "type": "string",
+            "description": "Shown once. Enter it as the API key of the Torznab/Newznab indexer in the *arr."
+          },
+          "rotated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProxyKeyStatus": {
+        "type": "object",
+        "required": [
+          "configured"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rotated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "PurgeIn": {
+        "type": "object",
+        "properties": {
+          "indexer_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`caps`, `rss` or `search`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PurgeOut": {
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "QualityInfo": {
         "type": "object",
@@ -7773,6 +8735,23 @@
           "unknown",
           "ok"
         ]
+      },
+      "SubCategoryOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "SubSource": {
         "type": "string",

@@ -12,6 +12,7 @@ pub mod bazarr;
 pub mod discover;
 pub mod history;
 pub mod hunts;
+pub mod indexers;
 pub mod items;
 pub mod library;
 pub mod outcomes;

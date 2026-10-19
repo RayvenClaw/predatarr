@@ -168,6 +168,7 @@ async fn serve() -> anyhow::Result<()> {
     tokio::spawn(purge_sessions(state.db.clone()));
     state.hunt.start_all().await.context("starting instance workers")?;
     state.discover.start();
+    state.indexers.start_janitor();
     let web_dir = Path::new(WEB_DIR);
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 

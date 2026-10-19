@@ -1,0 +1,200 @@
+//! Requests to the real indexers (spec §9). Reuses the hardened shared client: rustls with
+//! verification, no redirects, link-local destinations refused. Errors never carry the request
+//! URL, because it holds the indexer's API key.
+
+use std::time::Duration;
+
+use reqwest::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
+use reqwest::{StatusCode, Url};
+use secrecy::{ExposeSecret, SecretString};
+
+use crate::arr::HttpClient;
+
+pub const PAGE_CAP: usize = 5 * 1024 * 1024;
+pub const CAPS_CAP: usize = 1024 * 1024;
+pub const TORRENT_CAP: usize = 5 * 1024 * 1024;
+pub const NZB_CAP: usize = 50 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FetchError {
+    #[error("could not reach the indexer")]
+    Unreachable,
+    #[error("the indexer did not answer in time")]
+    Timeout,
+    /// 429, or a Newznab "limit reached" error; with the seconds the indexer asked us to wait.
+    #[error("the indexer is rate limiting predatarr")]
+    RateLimited(Option<u64>),
+    /// The indexer refused predatarr's credentials.
+    #[error("the indexer refused the API key")]
+    Auth,
+    #[error("the indexer answered HTTP {0}")]
+    Status(u16),
+    #[error("the answer is larger than allowed")]
+    TooLarge,
+    #[error("the answer is not what an indexer sends")]
+    Invalid,
+    #[error("the indexer answered with error {0}")]
+    Api(u16),
+}
+
+impl FetchError {
+    /// Stable code for the API, the GUI and logs.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unreachable | Self::Timeout => "indexer_unreachable",
+            Self::RateLimited(_) => "indexer_rate_limited",
+            Self::Auth => "indexer_auth_failed",
+            Self::Status(_) | Self::Api(_) => "indexer_error",
+            Self::TooLarge => "indexer_response_too_large",
+            Self::Invalid => "indexer_invalid_response",
+        }
+    }
+
+    /// A Newznab error code inside a 200 answer, as a failure.
+    pub fn from_api_code(code: u16) -> Self {
+        match code {
+            100..=199 => Self::Auth,
+            429 | 500 => Self::RateLimited(None),
+            c => Self::Api(c),
+        }
+    }
+}
+
+/// Everything needed to call one indexer.
+pub struct Target {
+    pub base: Url,
+    pub api_path: String,
+    pub key: SecretString,
+    pub timeout: Duration,
+}
+
+impl Target {
+    fn url(&self, pairs: &[(&str, String)]) -> Url {
+        let mut url = self.base.clone();
+        let joined = format!("{}{}", self.base.path().trim_end_matches('/'), self.api_path);
+        url.set_path(&joined);
+        {
+            let mut q = url.query_pairs_mut();
+            for (k, v) in pairs {
+                q.append_pair(k, v);
+            }
+            q.append_pair("apikey", self.key.expose_secret());
+        }
+        url
+    }
+}
+
+fn map_reqwest(e: reqwest::Error) -> FetchError {
+    // `without_url`: the URL carries the key. Nothing else from the error is shown either.
+    let e = e.without_url();
+    if e.is_timeout() { FetchError::Timeout } else { FetchError::Unreachable }
+}
+
+fn retry_after(resp: &reqwest::Response) -> Option<u64> {
+    resp.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, FetchError> {
+    if resp.content_length().is_some_and(|len| len > cap as u64) {
+        return Err(FetchError::TooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest)? {
+        if body.len() + chunk.len() > cap {
+            return Err(FetchError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn check_status(resp: &reqwest::Response) -> Result<(), FetchError> {
+    let s = resp.status();
+    match s {
+        s if s.is_success() => Ok(()),
+        StatusCode::TOO_MANY_REQUESTS => Err(FetchError::RateLimited(retry_after(resp))),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(FetchError::Auth),
+        s => Err(FetchError::Status(s.as_u16())),
+    }
+}
+
+/// `GET <base><api_path>?<pairs>&apikey=…`, body capped.
+pub async fn get_xml(
+    http: &HttpClient,
+    target: &Target,
+    pairs: &[(&str, String)],
+    cap: usize,
+) -> Result<Vec<u8>, FetchError> {
+    let resp = http
+        .reqwest()
+        .get(target.url(pairs))
+        .header(reqwest::header::ACCEPT, "application/rss+xml, application/xml, text/xml")
+        .timeout(target.timeout)
+        .send()
+        .await
+        .map_err(map_reqwest)?;
+    check_status(&resp)?;
+    read_capped(resp, cap).await
+}
+
+/// What a download may be, by the indexer's protocol.
+pub struct DownloadRules {
+    pub cap: usize,
+    pub types: &'static [&'static str],
+}
+
+pub const TORRENT_RULES: DownloadRules =
+    DownloadRules { cap: TORRENT_CAP, types: &["application/x-bittorrent", "application/octet-stream"] };
+pub const NZB_RULES: DownloadRules = DownloadRules {
+    cap: NZB_CAP,
+    types: &["application/x-nzb", "application/octet-stream", "text/xml", "application/xml"],
+};
+
+pub struct Download {
+    pub body: Vec<u8>,
+    pub content_type: &'static str,
+}
+
+/// Fetch a release file. Follows up to three redirects, to the same host only, each re-checked.
+pub async fn download(
+    http: &HttpClient,
+    url: &str,
+    allow_http: bool,
+    timeout: Duration,
+    rules: &DownloadRules,
+) -> Result<Download, FetchError> {
+    let mut url = Url::parse(url).map_err(|_| FetchError::Invalid)?;
+    let origin_host = url.host_str().map(str::to_owned).ok_or(FetchError::Invalid)?;
+    for _ in 0..=MAX_REDIRECTS {
+        let scheme_ok = url.scheme() == "https" || (url.scheme() == "http" && allow_http);
+        if !scheme_ok || !url.username().is_empty() || url.host_str() != Some(origin_host.as_str()) {
+            return Err(FetchError::Invalid);
+        }
+        let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
+        if resp.status().is_redirection() {
+            let next = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| url.join(l).ok())
+                .ok_or(FetchError::Invalid)?;
+            url = next;
+            continue;
+        }
+        check_status(&resp)?;
+        let ctype = resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        // An HTML or JSON body is a login or error page, not a release file.
+        let Some(content_type) = rules.types.iter().find(|t| **t == ctype).copied() else {
+            return Err(FetchError::Invalid);
+        };
+        let body = read_capped(resp, rules.cap).await?;
+        return Ok(Download { body, content_type });
+    }
+    Err(FetchError::Invalid)
+}
