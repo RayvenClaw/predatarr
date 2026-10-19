@@ -27,6 +27,7 @@ import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
+import { IndexersCard } from "./IndexersCard";
 import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
 import { PreflightTab } from "./PreflightTab";
@@ -130,6 +131,8 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       </Card>
 
       <BazarrCard inst={inst} />
+
+      <IndexersCard inst={inst} />
 
       <Card>
         <h3 className={ui.cardTitle}>Connection</h3>

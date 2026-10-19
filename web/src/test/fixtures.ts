@@ -1,3 +1,4 @@
+import type { Schemas } from "../api/client";
 import type { Instance, ItemSummary } from "../api/queries";
 
 export const SETTINGS: Instance["settings"] = {
@@ -115,6 +116,41 @@ export function item(id: number, over: Partial<ItemSummary> = {}): ItemSummary {
     hunt_state: "idle",
     attempts: 0,
     has_poster: false,
+    ...over,
+  };
+}
+
+type Indexer = Schemas["IndexerOut"];
+
+/** An indexer as the API returns it (no key), with the capabilities of the mock indexer. */
+export function indexer(over: Partial<Indexer> = {}): Indexer {
+  return {
+    id: 1,
+    name: "NZBs",
+    protocol: "usenet",
+    base_url: "https://nzbs.example.com",
+    api_path: "/api",
+    api_key_set: true,
+    allow_http: false,
+    enabled: true,
+    priority: 25,
+    timeout_s: 20,
+    state: "ok",
+    failures: 0,
+    backoff_until: null,
+    last_error: null,
+    last_ok_at: null,
+    caps: {
+      modes: ["search", "tv-search", "movie-search"],
+      categories: [
+        { id: 2000, name: "Movies", subs: [{ id: 2040, name: "HD" }] },
+        { id: 5000, name: "TV", subs: [{ id: 5040, name: "HD" }] },
+      ],
+    },
+    caps_fetched_at: null,
+    links: [],
+    created_at: 1,
+    updated_at: 1,
     ...over,
   };
 }

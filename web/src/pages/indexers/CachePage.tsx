@@ -1,0 +1,129 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api, unwrap } from "../../api/client";
+import {
+  Button,
+  Card,
+  Chip,
+  Confirm,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  PageHeader,
+  Select,
+  Stat,
+} from "../../components/ui";
+import { formatBytes } from "../../lib/format";
+import { indexerKeys, STATE_TEXT, useCacheStats, useIndexers } from "./queries";
+import s from "./Indexers.module.css";
+
+const KINDS = [
+  { value: "", label: "Every kind" },
+  { value: "rss", label: "RSS polls" },
+  { value: "search", label: "Searches" },
+  { value: "caps", label: "Capabilities" },
+] as const;
+
+export function CachePage() {
+  const qc = useQueryClient();
+  const stats = useCacheStats();
+  const indexers = useIndexers();
+  const [indexer, setIndexer] = useState("");
+  const [kind, setKind] = useState("");
+  const purge = useMutation({
+    mutationFn: (all: boolean) =>
+      unwrap(
+        api.POST("/api/v1/cache/purge", {
+          body: all
+            ? {}
+            : { ...(indexer ? { indexer_id: Number(indexer) } : {}), ...(kind ? { kind } : {}) },
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.cache }),
+  });
+  const d = stats.data;
+  return (
+    <>
+      <PageHeader
+        title="Cache and health"
+        description="Answers predatarr keeps so repeated searches do not reach your indexers."
+      />
+      {stats.isPending && <Loading />}
+      {stats.isError && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
+      {d && (
+        <Card aria-label="Cache size">
+          <div className={s.stats}>
+            <Stat value={d.entries} label="cached answers" />
+            <Stat
+              value={`${formatBytes(d.bytes)} of ${formatBytes(d.max_bytes)}`}
+              label="space used"
+            />
+            <Stat value={d.hits} label="times one was served" />
+          </div>
+        </Card>
+      )}
+      <Card aria-label="Empty the cache">
+        <div className={s.stack}>
+          <h2>Empty the cache</h2>
+          <div className={s.two}>
+            <Field label="Indexer">
+              {(p) => (
+                <Select {...p} value={indexer} onChange={(e) => setIndexer(e.target.value)}>
+                  <option value="">Every indexer</option>
+                  {indexers.data?.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label="Kind">
+              {(p) => (
+                <Select {...p} value={kind} onChange={(e) => setKind(e.target.value)}>
+                  {KINDS.map((k) => (
+                    <option key={k.value} value={k.value}>
+                      {k.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </div>
+          <div className={s.actions}>
+            <Confirm
+              trigger={<Button variant="danger">Empty selection</Button>}
+              title="Empty these cached answers?"
+              description="The next searches go to the indexers and count against their limits."
+              confirmLabel="Empty"
+              onConfirm={() => purge.mutateAsync(false)}
+            />
+            {purge.data && (
+              <Chip tone="ok" icon="✓">
+                Removed {purge.data.removed}
+              </Chip>
+            )}
+          </div>
+          <ErrorText error={purge.error} />
+        </div>
+      </Card>
+      <Card aria-label="Indexer health">
+        <div className={s.stack}>
+          <h2>Indexer health</h2>
+          {indexers.data?.length === 0 && <p>No indexers yet.</p>}
+          <ul className={s.list}>
+            {indexers.data?.map((i) => (
+              <li key={i.id} className={s.row}>
+                <span className={s.rowTitle}>{i.name}</span>
+                <Chip tone={i.state === "ok" ? "ok" : i.state === "degraded" ? "warn" : "danger"}>
+                  {STATE_TEXT[i.state] ?? i.state}
+                </Chip>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Card>
+    </>
+  );
+}

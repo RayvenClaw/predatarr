@@ -47,6 +47,15 @@ const UpcomingPage = lazy(() =>
 const DiscoveryPage = lazy(() =>
   import("../pages/discovery/DiscoveryPage").then((m) => ({ default: m.DiscoveryPage })),
 );
+const IndexersPage = lazy(() =>
+  import("../pages/indexers/IndexersPage").then((m) => ({ default: m.IndexersPage })),
+);
+const SyncPage = lazy(() =>
+  import("../pages/indexers/SyncPage").then((m) => ({ default: m.SyncPage })),
+);
+const CachePage = lazy(() =>
+  import("../pages/indexers/CachePage").then((m) => ({ default: m.CachePage })),
+);
 const SettingsPage = lazy(() =>
   import("../pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
@@ -122,6 +131,9 @@ function AuthGate() {
             <Route path="logs" element={<LogsPage />} />
             <Route path="upcoming" element={<UpcomingPage />} />
             <Route path="discovery" element={<DiscoveryPage />} />
+            <Route path="indexers" element={<IndexersPage />} />
+            <Route path="indexers/sync" element={<SyncPage />} />
+            <Route path="indexers/cache" element={<CachePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

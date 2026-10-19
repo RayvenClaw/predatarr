@@ -1,0 +1,240 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { api, unwrap } from "../../api/client";
+import { useInstances, type Instance } from "../../api/queries";
+import {
+  Button,
+  Checkbox,
+  Chip,
+  EmptyState,
+  ErrorText,
+  Field,
+  Loading,
+  Modal,
+  ui,
+} from "../../components/ui";
+import { indexerKeys, type Indexer, type IndexerLink } from "./queries";
+import s from "./Indexers.module.css";
+
+/** The settings of one indexer in one instance. Saving creates the link. */
+function LinkForm({
+  indexer,
+  inst,
+  link,
+  onDone,
+}: {
+  indexer: Indexer;
+  inst: Instance;
+  link: IndexerLink | undefined;
+  onDone: () => void;
+}) {
+  const qc = useQueryClient();
+  const [enabled, setEnabled] = useState(link?.enabled ?? true);
+  const [rss, setRss] = useState(link?.enable_rss ?? true);
+  const [auto, setAuto] = useState(link?.enable_auto ?? true);
+  const [interactive, setInteractive] = useState(link?.enable_interactive ?? true);
+  const [seeders, setSeeders] = useState(String(link?.min_seeders ?? 1));
+  const [priority, setPriority] = useState(link?.priority != null ? String(link.priority) : "");
+  const [cats, setCats] = useState<number[]>(link?.categories ?? []);
+
+  const options = (indexer.caps?.categories ?? []).flatMap((c) => [
+    { id: c.id, name: c.name },
+    ...c.subs.map((x) => ({ id: x.id, name: `${c.name} / ${x.name}` })),
+  ]);
+  const seedersN = Number(seeders);
+  const priorityN = priority === "" ? null : Number(priority);
+  const seedersBad = indexer.protocol === "torrent" && !(seedersN >= 0 && seedersN <= 1000);
+  const priorityBad = priorityN !== null && !(priorityN >= 1 && priorityN <= 50);
+
+  const save = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.PUT("/api/v1/instances/{id}/indexers/{indexer_id}", {
+          params: { path: { id: inst.id, indexer_id: indexer.id } },
+          body: {
+            enabled,
+            categories: cats,
+            enable_rss: rss,
+            enable_auto: auto,
+            enable_interactive: interactive,
+            min_seeders: seedersN,
+            ...(priorityN !== null ? { priority: priorityN } : {}),
+          },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: indexerKeys.all });
+      onDone();
+    },
+  });
+  const unlink = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.DELETE("/api/v1/instances/{id}/indexers/{indexer_id}", {
+          params: { path: { id: inst.id, indexer_id: indexer.id } },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: indexerKeys.all });
+      onDone();
+    },
+  });
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!seedersBad && !priorityBad) save.mutate();
+  }
+
+  return (
+    <form className={s.form} onSubmit={submit} noValidate>
+      <Checkbox
+        label={`Use ${indexer.name} in ${inst.name}`}
+        checked={enabled}
+        onChange={setEnabled}
+      />
+      <fieldset className={s.stack}>
+        <legend>Searches</legend>
+        <Checkbox label="RSS sync" checked={rss} onChange={setRss} />
+        <Checkbox label="Automatic search" checked={auto} onChange={setAuto} />
+        <Checkbox label="Interactive search" checked={interactive} onChange={setInteractive} />
+      </fieldset>
+      <div className={s.two}>
+        {indexer.protocol === "torrent" && (
+          <Field label="Minimum seeders" error={seedersBad ? "0–1000." : undefined}>
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                type="number"
+                min={0}
+                max={1000}
+                value={seeders}
+                onChange={(e) => setSeeders(e.target.value)}
+              />
+            )}
+          </Field>
+        )}
+        <Field
+          label="Priority in this instance"
+          hint="Empty: the indexer's own priority."
+          error={priorityBad ? "1–50." : undefined}
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              type="number"
+              min={1}
+              max={50}
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+      <fieldset className={s.stack}>
+        <legend>Categories</legend>
+        {options.length === 0 ? (
+          <p className={ui.hint}>
+            Test the indexer first to learn its categories. Until then all categories are allowed.
+          </p>
+        ) : (
+          <>
+            <p className={ui.hint}>
+              Nothing ticked means every category of the indexer.{" "}
+              {inst.kind === "radarr" ? "Radarr uses the 2000s." : "Sonarr uses the 5000s."}
+            </p>
+            <div className={s.cats}>
+              {options.map((o) => (
+                <Checkbox
+                  key={o.id}
+                  label={`${o.id} ${o.name}`}
+                  checked={cats.includes(o.id)}
+                  onChange={(v) => setCats((c) => (v ? [...c, o.id] : c.filter((x) => x !== o.id)))}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </fieldset>
+      <ErrorText error={save.error ?? unlink.error} />
+      <div className={s.actions}>
+        <Button type="submit" variant="primary" busy={save.isPending}>
+          Save
+        </Button>
+        {link && (
+          <Button variant="danger" busy={unlink.isPending} onClick={() => unlink.mutate()}>
+            Remove from {inst.name}
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Which instances use an indexer, and how. */
+export function LinkDialog({
+  indexer,
+  open,
+  onOpenChange,
+}: {
+  indexer: Indexer;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const instances = useInstances();
+  const [pick, setPick] = useState<number | null>(null);
+  const inst = instances.data?.find((i) => i.id === pick);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Instances using ${indexer.name}`}
+      description="An instance can only use an indexer it is linked to. Use the sync page to put linked indexers into the instance."
+      wide
+    >
+      {instances.isPending && <Loading />}
+      {instances.data?.length === 0 && (
+        <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+      )}
+      {instances.data && !inst && (
+        <ul className={s.list}>
+          {instances.data.map((i) => {
+            const link = indexer.links.find((l) => l.instance_id === i.id);
+            return (
+              <li key={i.id} className={s.row}>
+                <span className={s.rowMain}>
+                  <span className={s.rowTitle}>{i.name}</span>
+                  <span className={s.rowMeta}>
+                    <Chip tone="outline">{i.kind}</Chip>
+                    {link ? (
+                      <Chip tone={link.enabled ? "ok" : "neutral"} icon={link.enabled ? "✓" : "–"}>
+                        {link.enabled ? "Linked" : "Linked, switched off"}
+                      </Chip>
+                    ) : (
+                      <Chip tone="neutral">Not linked</Chip>
+                    )}
+                  </span>
+                </span>
+                <Button
+                  onClick={() => setPick(i.id)}
+                  aria-label={`${link ? "Edit" : "Link"} ${i.name}`}
+                >
+                  {link ? "Edit" : "Link"}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {inst && (
+        <LinkForm
+          indexer={indexer}
+          inst={inst}
+          link={indexer.links.find((l) => l.instance_id === inst.id)}
+          onDone={() => setPick(null)}
+        />
+      )}
+    </Modal>
+  );
+}

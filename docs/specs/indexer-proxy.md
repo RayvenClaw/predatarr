@@ -400,14 +400,14 @@ Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachabl
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
 `sync_confirm_required`.
 
-### 10.1 Web GUI: indexer management is its own area
+### 10.1 Web GUI: indexer management is its own area **[built]**
 
 Hunting (findings, targets, queue, discovery) and indexer management are different jobs with
 different audiences and risks, so the GUI separates them instead of growing the Instances page.
 
-- **Navigation.** Two groups in the shell: **Hunt** (Dashboard, Findings, Targets, Activity, Upcoming,
-  Downloads, History) as today, and **Indexers** (Indexers, Sync, Cache and usage, Prowlarr import).
-  Settings and Logs stay global. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
+- **Navigation.** Three groups in the shell: **Hunting** (Dashboard, Findings, Targets, Activity, History,
+  Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health) and
+  **System** (Instances, Logs, Settings). Prowlarr import is not built yet. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
   with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
 - **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
   "Indexers: 4 synced, sync level add_remove", linking to `/indexers/sync`. The sync level, proxy key
@@ -415,11 +415,12 @@ different audiences and risks, so the GUI separates them instead of growing the 
 - **Indexers** (list + editor): name, protocol, URL, write-only key, limits, outbound proxy; state
   (`ok`/`degraded`/`disabled`, last error, backoff until), 7-day sparkline of queries, cache hits and
   errors; Test; per-indexer link matrix (instances × flags, categories).
-- **Sync** (per instance): level, drift check, preview diff (create / update / delete / not managed),
-  Apply with the delete guard confirmation, per-entry last error, rotate proxy key (the key is never
-  displayed).
-- **Cache and usage:** size against the bound, hit ratio, per-indexer daily queries/grabs against
-  their limits, Purge by indexer or kind.
+- **Sync** (per instance): level, the address the instance reaches predatarr at, drift check, the
+  pre-hunt purge switch, preview diff (add / update / remove / not managed), Sync now with the delete
+  guard confirmation, per-entry last error, rotate proxy key (the new key is shown once, never loaded
+  again).
+- **Cache and health:** size against the bound, times served, per-indexer state, empty by indexer
+  or kind. (Daily queries/grabs against limits come with the budgets, I3.)
 - **Prowlarr import:** the inventory of §11 with portable/blocked and "needs key" states.
 - Accessibility names are unique across the two areas (Playwright matches substrings; see the
   existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a
@@ -592,10 +593,10 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | | Delivers | Exit criterion |
 |---|---|---|
 | I0 | Probe (§12), answers written into this spec | **Done 2026-10-19** (`probe.sh`; the `limit`/anime/real-provider gaps are listed in §12.10 and covered in I1) |
-| I1 **[built: all but the dual-protocol port and the GUI]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
+| I1 **[built]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
 | I2 **[built: sync, preview/apply, debounce and drift loop, hunt purge; e2e with real Radarr 6.4.4 and Sonarr 4.0.20 passes]** | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
-| I3 | Budgets, breaker, usage/health, hunt-aware purge and `indexers_exhausted`, GUI pages | Bench numbers of §13 met |
-| I4 | Prowlarr inventory, outbound proxy, backup/restore, README | A full cutover rehearsed in the e2e stack |
+| I3 **[partly built: breaker and health, hunt-aware purge, GUI pages]** | Budgets (`queries_per_day`, `grabs_per_day`, `min_interval_ms`, concurrency), usage numbers, `indexers_exhausted`, the short file cache | Bench numbers of §13 met |
+| I4 **[README built]** | Prowlarr inventory, outbound proxy, backup/restore | A full cutover rehearsed in the e2e stack |
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
 
 SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.

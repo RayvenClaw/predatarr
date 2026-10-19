@@ -215,6 +215,7 @@ services:
     command: ["sh", "-c", "npm ci --no-audit --no-fund --loglevel=error && node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts"]
     depends_on:
       predatarr: { condition: service_healthy }
+      indexer: { condition: service_started }
 
   # Discovery against the live sources (tests/e2e_discover.rs). Not a release
   # gate: it depends on third-party services and today's anime announcements.

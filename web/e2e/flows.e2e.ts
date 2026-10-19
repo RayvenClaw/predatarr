@@ -160,6 +160,74 @@ test("findings: a release check runs against the real *arr", async ({ page }) =>
   await expect(dialog.getByRole("button", { name: "Check again" })).toBeVisible();
 });
 
+test("indexers: add one, link it, sync it into the real Radarr, and clean up", async ({ page }) => {
+  test.setTimeout(150_000);
+  const arrKey = readFileSync(
+    `${process.env.E2E_SECRETS ?? "/run/secrets"}/arr_key`,
+    "utf8",
+  ).trim();
+  const radarrEntries = async () => {
+    const r = await page.request.get("http://radarr:7878/api/v3/indexer", {
+      headers: { "X-Api-Key": arrKey },
+    });
+    return ((await r.json()) as { name: string }[]).map((e) => e.name);
+  };
+  await signIn(page);
+  await page.getByRole("link", { name: "Indexers", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Indexers" })).toBeVisible();
+  await page.getByRole("button", { name: "Add indexer" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("ui indexer");
+  await dialog.getByLabel("Protocol").selectOption("torrent");
+  await dialog.getByLabel("Indexer URL").fill("http://indexer:8080/ok");
+  await dialog.getByLabel("Allow plain HTTP").check();
+  await dialog.getByLabel("Indexer API key").fill("UPSTREAMKEY-ui");
+  await expect(dialog.getByLabel("Indexer API key")).toHaveAttribute("type", "password");
+  await dialog.getByRole("button", { name: "Test indexer" }).click();
+  await expect(dialog.getByText(/Works · /)).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const list = page.getByRole("list", { name: "Indexer list" });
+  await expect(list).toContainText("ui indexer");
+  await expect(page.locator("body")).not.toContainText("UPSTREAMKEY-ui");
+
+  await page.getByRole("button", { name: "Instances for ui indexer" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Link radarr" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Edit radarr" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("link", { name: "Index sync" }).click();
+  const card = page.getByLabel("Index sync for radarr");
+  await card.getByLabel("Sync level").selectOption("full");
+  await card.getByLabel(/Address of predatarr/).fill("http://predatarr:9797");
+  await card.getByRole("button", { name: "Save settings" }).click();
+  await expect(card.getByText("Saved")).toBeVisible();
+  await card.getByRole("button", { name: "Preview the sync of radarr" }).click();
+  await expect(card.getByRole("table", { name: "Planned changes" })).toContainText(
+    "ui indexer (predatarr)",
+  );
+  await card.getByRole("button", { name: "Sync radarr now" }).click();
+  await expect(card.getByText(/Added \d/)).toBeVisible({ timeout: 60_000 });
+  await expect(card.getByRole("table", { name: "Indexers linked to radarr" })).toContainText(
+    /Entry #\d+/,
+  );
+  await expect.poll(radarrEntries).toContain("ui indexer (predatarr)");
+
+  // The key is shown once, after a confirmation.
+  await card.getByRole("button", { name: "Rotate the key of radarr" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Rotate key" }).click();
+  await expect(card.getByText("New key (shown once)")).toBeVisible();
+
+  // Cleaning up: deleting the indexer and syncing removes only its entry.
+  await page.getByRole("link", { name: "Indexers", exact: true }).click();
+  await page.getByRole("button", { name: "Delete ui indexer" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete indexer" }).click();
+  await expect(page.getByRole("list", { name: "Indexer list" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Index sync" }).click();
+  await page.getByRole("button", { name: "Sync radarr now" }).click();
+  await expect.poll(radarrEntries, { timeout: 60_000 }).not.toContain("ui indexer (predatarr)");
+});
+
 test("sign out ends the session", async ({ page }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Sign out" }).click();
