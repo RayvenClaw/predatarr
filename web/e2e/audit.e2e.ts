@@ -1,0 +1,93 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const password = readFileSync(
+  `${process.env.E2E_SECRETS ?? "/run/secrets"}/admin_password`,
+  "utf8",
+).trim();
+
+const routes = [
+  "/",
+  "/findings",
+  "/findings?status=violation",
+  "/targets",
+  "/instances",
+  "/activity",
+  "/downloads",
+  "/logs",
+  "/upcoming",
+  "/discovery",
+  "/settings",
+  "/no-such-page",
+];
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+}
+
+for (const [name, viewport] of [
+  ["desktop", { width: 1280, height: 800 }],
+  ["phone", { width: 390, height: 780 }],
+] as const) {
+  test(`every page is clean on ${name}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    page.setViewportSize(viewport);
+    const problems: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error" && !/status of 401/.test(m.text()))
+        problems.push(`console: ${m.text()}`);
+    });
+    page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+    page.on("response", (r) => {
+      if (r.status() >= 400 && !/auth\/me/.test(r.url()))
+        problems.push(`http ${r.status()} ${r.url()}`);
+    });
+    await signIn(page);
+    for (const route of routes) {
+      await page.goto(route);
+      await page.waitForLoadState("networkidle");
+      const over = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      if (over > 0) problems.push(`${route}: horizontal overflow ${over}px`);
+      await page.screenshot({
+        path: `/tmp/shots/${name}${route.replace(/[^a-z]+/gi, "_")}.png`,
+        fullPage: true,
+      });
+    }
+    // Instance and target detail pages through real links.
+    const hrefs: string[] = [];
+    for (const list of ["/instances", "/targets"]) {
+      await page.goto(list);
+      await page.waitForLoadState("networkidle");
+      for (const link of await page.locator("main a[href]").all()) {
+        hrefs.push((await link.getAttribute("href")) ?? "");
+      }
+    }
+    {
+      for (const href of hrefs) {
+        if (!/^\/(instances|targets)\/\d+/.test(href)) continue;
+        const tabs = href.startsWith("/instances")
+          ? ["", "?tab=assignments", "?tab=settings", "?tab=preflight"]
+          : [""];
+        for (const q of tabs) {
+          await page.goto(href + q);
+          await page.waitForLoadState("networkidle");
+          const over = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          if (over > 0) problems.push(`${href}: horizontal overflow ${over}px`);
+          await page.screenshot({
+            path: `/tmp/shots/${name}${(href + q).replace(/[^a-z0-9]+/gi, "_")}.png`,
+            fullPage: true,
+          });
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+}

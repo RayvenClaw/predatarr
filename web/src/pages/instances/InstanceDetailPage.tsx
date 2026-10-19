@@ -236,7 +236,7 @@ export function InstanceDetailPage() {
           <AssignmentsTab inst={inst} />
         </Tabs.Content>
         <Tabs.Content value="settings" className={s.tabPanel}>
-          <SettingsTab key={inst.updated_at} inst={inst} />
+          <SettingsTab inst={inst} />
         </Tabs.Content>
         <Tabs.Content value="preflight" className={s.tabPanel}>
           <PreflightTab inst={inst} />

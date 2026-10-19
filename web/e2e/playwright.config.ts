@@ -7,6 +7,7 @@ export default defineConfig({
   testMatch: "*.e2e.ts",
   timeout: 60_000,
   retries: 0,
+  workers: 1,
   // The source is mounted read-only in the ui container.
   outputDir: "/tmp/playwright-results",
   reporter: "list",

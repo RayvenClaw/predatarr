@@ -148,6 +148,34 @@ describe("instances pages", () => {
       settings: { full_sync_interval: 43_200, max_attempts: 5 },
     });
   });
+
+  it("keeps the saved confirmation although the save bumps updated_at", async () => {
+    let current = INST;
+    mockApi({
+      "GET /instances": () => ({ status: 200, body: [current] }),
+      "PATCH /instances/{id}": () => {
+        current = {
+          ...INST,
+          updated_at: INST.updated_at + 1,
+          settings: { ...INST.settings, max_attempts: 5 },
+        };
+        return { status: 200, body: current };
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const field = await screen.findByLabelText("Attempts before giving up");
+    fireEvent.change(field, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByText("Settings saved.")).toBeTruthy();
+    expect((screen.getByLabelText("Attempts before giving up") as HTMLInputElement).value).toBe(
+      "5",
+    );
+  });
 });
 
 describe("settings spec", () => {

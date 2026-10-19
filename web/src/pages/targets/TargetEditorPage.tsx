@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, useLanguages, type Target } from "../../api/queries";
 import {
@@ -42,7 +42,10 @@ function Editor({ target }: { target?: Target }) {
     fromDef(target?.definition ?? GERMAN_HOUSEHOLD),
   );
   const [touched, setTouched] = useState(false);
-  const [saved, setSaved] = useState("");
+  // Creating navigates to /targets/:id, which mounts a fresh editor: the
+  // confirmation travels in the location state.
+  const arrived = useLocation().state as { saved?: unknown } | null;
+  const [saved, setSaved] = useState(typeof arrived?.saved === "string" ? arrived.saved : "");
   const problems = validate(model);
   const invalid = hasProblems(problems);
   const def = toDef(model);
@@ -63,8 +66,12 @@ function Editor({ target }: { target?: Target }) {
       void qc.invalidateQueries({ queryKey: keys.targets });
       void qc.invalidateQueries({ queryKey: keys.stats });
       void qc.invalidateQueries({ queryKey: keys.items });
-      setSaved(`Saved "${out.name}".`);
-      if (!target) void navigate(`/targets/${out.id}`, { replace: true });
+      const message = `Saved "${out.name}".`;
+      setSaved(message);
+      if (!target) {
+        qc.setQueryData(keys.target(out.id), out);
+        void navigate(`/targets/${out.id}`, { replace: true, state: { saved: message } });
+      }
     },
   });
 

@@ -30,6 +30,18 @@ export const api = createClient<paths>({
   fetch: (request: Request) => globalThis.fetch(request),
 });
 
+// Bodiless mutations (every DELETE, some POSTs) carry no Content-Type of their own, and the
+// server's CSRF guard refuses them. Declare JSON on all of them.
+api.use({
+  onRequest({ request }) {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+      if (!request.headers.has("Content-Type"))
+        request.headers.set("Content-Type", "application/json");
+    }
+    return request;
+  },
+});
+
 /**
  * Spread into the options of a bodiless POST: `{}` is serialized as the body, which also makes
  * openapi-fetch send `Content-Type: application/json`.

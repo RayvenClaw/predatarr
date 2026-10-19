@@ -145,9 +145,20 @@ function SettingControl({
 /** Every InstanceSettings field; PATCHes only what changed. */
 export function SettingsTab({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
-  const [saved, setSaved] = useState("");
   const [formKey, setFormKey] = useState(0);
+  const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
+  // Settings changed elsewhere (another tab, a restore) replace the form, unless
+  // the person has unsaved edits. Compared by value: every refetch is a new object.
+  const [base, setBase] = useState(inst.settings);
+  if (JSON.stringify(inst.settings) !== JSON.stringify(base)) {
+    const untouched = JSON.stringify(draft) === JSON.stringify(base);
+    setBase(inst.settings);
+    if (untouched) {
+      setDraft({ ...inst.settings });
+      setFormKey((k) => k + 1);
+    }
+  }
+  const [saved, setSaved] = useState("");
   const specs = SETTING_GROUPS.flatMap((g) => g.specs);
   const errors = Object.fromEntries(specs.map((sp) => [sp.key, rangeError(sp, draft[sp.key])]));
   const invalid = Object.values(errors).some(Boolean);

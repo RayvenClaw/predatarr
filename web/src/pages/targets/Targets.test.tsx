@@ -95,6 +95,17 @@ describe("target builder", () => {
     expect(api.find("POST", "/targets")[0]?.body).toEqual(GERMAN_HOUSEHOLD);
   });
 
+  it("keeps the saved confirmation after creating moves to /targets/:id", async () => {
+    routes();
+    renderNew();
+    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByText('Saved "x".')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save target" })).toBeTruthy();
+  });
+
   it("builds the definition from alternatives, modes, $original and subtitle options", async () => {
     const api = routes();
     renderNew();
