@@ -50,6 +50,14 @@ series or files, but an import replaces the item's current file the way any upgr
 *arr's recycle bin setting applies), and removing a download can also remove it, with its data,
 from the download client.
 
+## History
+
+The **History** page charts how things change over time: findings per status, searches per day,
+hunt results (items checked vs no longer violating) and queue imports and removals, for 7, 30, 90
+days or a year, per instance or all together. Finding counts are recorded daily from the moment
+predatarr first syncs, so that chart has no data before then; the other charts use the stored
+hunts and queue actions. Days are UTC. `GET /api/v1/stats/history` serves the same data.
+
 ## Backups
 
 Three API endpoints (session cookie or `X-Api-Key`):

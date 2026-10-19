@@ -9,6 +9,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub mod auth;
 pub mod discover;
+pub mod history;
 pub mod hunts;
 pub mod items;
 pub mod library;

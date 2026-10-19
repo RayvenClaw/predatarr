@@ -2642,6 +2642,65 @@
         }
       }
     },
+    "/api/v1/stats/history": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days to cover, ending today (UTC): 1–365, default 30.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [
@@ -4306,6 +4365,70 @@
           }
         }
       },
+      "FindingCounts": {
+        "type": "object",
+        "description": "Item counts at the end of a day, as on the dashboard.",
+        "required": [
+          "total",
+          "violation",
+          "missing",
+          "unknown",
+          "ok",
+          "ignored",
+          "excluded",
+          "audio",
+          "subtitle",
+          "quality",
+          "blocked"
+        ],
+        "properties": {
+          "audio": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actionable (violation or missing) items per kind; an item can count in several."
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "excluded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ignored": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ok": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quality": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "subtitle": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "violation": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Forced": {
         "type": "string",
         "enum": [
@@ -4336,6 +4459,93 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "HistoryDay": {
+        "type": "object",
+        "description": "One UTC day.",
+        "required": [
+          "date",
+          "hunts",
+          "failed_hunts",
+          "searches",
+          "upgrades",
+          "checked",
+          "fixed",
+          "imports",
+          "removals"
+        ],
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items covered by hunts that finished."
+          },
+          "date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, UTC."
+          },
+          "failed_hunts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hunts that failed or were aborted."
+          },
+          "findings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FindingCounts",
+                "description": "The counts at the end of the day. Absent before predatarr first recorded any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fixed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, no longer violating when the hunt finished."
+          },
+          "hunts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hunts that started this day."
+          },
+          "imports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queue imports completed this day."
+          },
+          "removals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queue removals completed this day."
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Search units those hunts used (rescans use none)."
+          },
+          "upgrades": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items the cycle picked as upgrades."
+          }
+        }
+      },
+      "HistoryOut": {
+        "type": "object",
+        "required": [
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryDay"
+            },
+            "description": "Oldest first, one entry per day in the range, today last."
           }
         }
       },

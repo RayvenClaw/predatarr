@@ -13,6 +13,8 @@ const routes = [
   "/targets",
   "/instances",
   "/activity",
+  "/history",
+  "/history?days=365",
   "/downloads",
   "/logs",
   "/upcoming",

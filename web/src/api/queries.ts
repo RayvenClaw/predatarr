@@ -15,6 +15,7 @@ export type HuntStatus = Schemas["HuntStatus"];
 export type LogEntry = Schemas["LogEntry"];
 export type QueueAction = Schemas["ActionOut"];
 export type QueueEntry = Schemas["EntryOut"];
+export type HistoryDay = Schemas["HistoryDay"];
 
 export const keys = {
   instances: ["instances"] as const,
@@ -29,6 +30,7 @@ export const keys = {
   hunts: ["hunts"] as const,
   queue: ["queue"] as const,
   logs: ["logs"] as const,
+  history: ["history"] as const,
 };
 
 const anySyncing = (list: Instance[] | undefined) => !!list?.some((i) => i.run.syncing);

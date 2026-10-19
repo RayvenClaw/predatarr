@@ -41,6 +41,13 @@ async fn radarr_library_yields_the_expected_findings() {
     }
     assert_eq!(f.len(), 13);
 
+    // The sync recorded today's counts for the History charts.
+    let today = predatarr::now() / predatarr::db::history::DAY_SECS;
+    let snap = predatarr::db::history::daily_counts(&app.state.db, today, today, Some(id)).await.unwrap();
+    let c = &snap[&today];
+    assert_eq!((c.total, c.violation, c.missing, c.unknown, c.ok, c.excluded), (13, 4, 1, 1, 4, 3));
+    assert_eq!((c.audio, c.subtitle, c.blocked), (2, 2, 1));
+
     // Read-only: M1 never POSTs.
     for req in server.received_requests().await.unwrap() {
         assert_eq!(req.method.as_str(), "GET", "{}", req.url);

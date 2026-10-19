@@ -412,14 +412,26 @@ pub async fn existing_ids(db: &SqlitePool, ids: &[i64]) -> Result<Vec<i64>, sqlx
 
 /// Per-instance status and kind counts for the dashboard.
 pub async fn stats(db: &SqlitePool, now: i64) -> Result<Vec<(i64, String, i64, i64, i64)>, sqlx::Error> {
+    stats_of(db, now, None).await
+}
+
+/// `stats`, optionally for one instance.
+pub async fn stats_of(
+    db: &SqlitePool,
+    now: i64,
+    instance: Option<i64>,
+) -> Result<Vec<(i64, String, i64, i64, i64)>, sqlx::Error> {
     // (instance_id, status, kinds, blocked, count)
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT i.instance_id, ");
     push_status(&mut qb, now);
     qb.push(
         " AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*) FROM item i \
-         LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
-         GROUP BY i.instance_id, s, k, b",
+         LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id WHERE 1 = 1",
     );
+    if let Some(id) = instance {
+        qb.push(" AND i.instance_id = ").push_bind(id);
+    }
+    qb.push(" GROUP BY i.instance_id, s, k, b");
     qb.build_query_as().fetch_all(db).await
 }
 

@@ -346,6 +346,10 @@ impl Supervisor {
         if cycle_due {
             *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
             hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;
+            // Hunts and imports change findings between syncs; keep today's counts current.
+            if let Err(e) = crate::db::history::snapshot(&self.deps.db, inst.id, now).await {
+                tracing::warn!(instance = inst.id, error = %e, "recording the history snapshot failed");
+            }
         }
         match cycle::dispatch_next(&self.deps, inst, &client, settings, plan, now, &self.events).await? {
             Some(Err(gate)) => tracing::debug!(instance = inst.id, ?gate, "dispatch held back"),

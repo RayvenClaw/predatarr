@@ -22,7 +22,11 @@ pub async fn instance(deps: &Deps, instance_id: i64) -> anyhow::Result<usize> {
         tokio::task::spawn_blocking(move || compute(&rows, &resolver, &Preflight::new(&meta).for_kind(&kind), policy))
             .await?;
     let n = findings.len();
-    db::write_findings(&deps.db, instance_id, &findings, crate::now()).await?;
+    let now = crate::now();
+    db::write_findings(&deps.db, instance_id, &findings, now).await?;
+    if let Err(e) = crate::db::history::snapshot(&deps.db, instance_id, now).await {
+        tracing::warn!(instance = instance_id, error = %e, "recording the history snapshot failed");
+    }
     Ok(n)
 }
 

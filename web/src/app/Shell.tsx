@@ -40,6 +40,7 @@ const NAV = [
     end: false,
   },
   { to: "/activity", label: "Activity", icon: "M13 2 4 14h7l-1 8 9-12h-7z", end: false },
+  { to: "/history", label: "History", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", end: false },
   {
     to: "/downloads",
     label: "Downloads",

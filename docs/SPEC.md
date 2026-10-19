@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9) | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 
@@ -390,6 +390,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
 | `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. |
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
+| `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /events` | SSE: `item.updated`, `hunt.updated`, `sync.progress`, `instance.status`, `log` |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET /openapi.json` | |
@@ -422,6 +423,29 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | Image size | ≤ 40 MB |
 | Frontend initial JS | ≤ 200 KB gzip |
 | Findings table, 100 000 rows | virtualized, no dropped frames when scrolling |
+
+### 7.9 History
+
+Findings exist only as their current state, so their trend is recorded as it happens:
+`stats_snapshot` (migration 0008) holds one row per instance per UTC day with the dashboard's
+counts (status, kind, blocked). The last snapshot of a day wins; one is written after every
+evaluation (sync, target or assignment change) and every hunt cycle, and rows older than 730 days
+are dropped. History starts when predatarr first ran: there is no backfill.
+
+Hunts and queue actions are charted from their own tables, so those series reach back as far as
+those rows do.
+
+`GET /stats/history` zero-fills the range and returns per day: the counts (carried forward per
+instance from its last snapshot, summed over instances; absent before an instance's first), hunts
+by the day they started (count, failed, search units, upgrade items, items checked and how many no
+longer violated when the hunt finished; rescans use no search units and are left out of the
+checked/fixed totals), and completed queue imports and removals by the day they finished.
+
+The History page shows the range (7, 30, 90 days, 1 year), the instance filter, four summary
+tiles and four charts (findings per status, searches per day, hunt results, download queue), each
+with a crosshair or per-column tooltip, keyboard stepping through days (arrow keys, Home, End) and
+a table view of every value. Charts are plain SVG with the validated categorical palette; no chart
+library is shipped.
 
 ## 8. Security
 

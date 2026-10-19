@@ -45,6 +45,8 @@ test("sign in and read the real library's findings", async ({ page }) => {
   const hunts = page.getByRole("list", { name: "Hunts" });
   await expect(hunts.getByRole("link", { name: "The Godfather" })).toBeVisible();
   await page.goto("/logs");
+  // Filter on the server: the tail alone holds only the newest lines, and other tests add many.
+  await page.getByPlaceholder("Search messages…").fill("dispatched");
   await expect(page.getByRole("log", { name: "Log lines" })).toContainText("dispatched");
 
   expect(errors).toEqual([]);

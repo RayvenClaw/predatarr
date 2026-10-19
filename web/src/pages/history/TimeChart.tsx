@@ -1,0 +1,317 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { HistoryDay } from "../../api/queries";
+import { cx } from "../../components/ui";
+import { compact, dayLabel, labelIndexes, ticks } from "./model";
+import s from "./History.module.css";
+
+/** Series colors, fixed per entity (never by rank): the validated categorical slots. */
+export type Tone = "s1" | "s2" | "s3" | "context";
+
+export interface Series {
+  key: string;
+  label: string;
+  tone: Tone;
+  /** null leaves a gap in a line. */
+  value: (d: HistoryDay) => number | null;
+}
+
+export type Kind =
+  /** One 2 px line per series. */
+  | "line"
+  /** Columns stacked from the baseline, a 2 px gap between segments. */
+  | "stack"
+  /** The second series drawn inside the first (a part of it), both from the baseline. */
+  | "overlay";
+
+const HEIGHT = 220;
+const M = { l: 40, r: 12, t: 12, b: 26 };
+const MAX_BAR = 24;
+const GAP = 2;
+const FALLBACK_WIDTH = 640;
+
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(FALLBACK_WIDTH);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setWidth(w);
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/** Index of the last non-null entry, or -1. */
+function lastIndex(list: readonly (number | null | undefined)[]) {
+  for (let i = list.length - 1; i >= 0; i--) if (list[i] != null) return i;
+  return -1;
+}
+
+/** A column with a 4 px rounded top and a square baseline end. */
+function columnPath(x: number, y: number, w: number, h: number, round: boolean) {
+  const r = round ? Math.min(4, w / 2, h) : 0;
+  return (
+    `M${x},${y + h}V${y + r}` +
+    (r ? `Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}` : `H${x + w}`) +
+    `V${y + h}Z`
+  );
+}
+
+interface Props {
+  days: readonly HistoryDay[];
+  series: readonly Series[];
+  kind: Kind;
+  /** What the chart shows, for screen readers. */
+  label: string;
+  dimmed?: boolean;
+}
+
+export function TimeChart({ days, series, kind, label, dimmed = false }: Props) {
+  const [wrap, width] = useWidth();
+  const [active, setActive] = useState<number | null>(null);
+  const [byKeyboard, setByKeyboard] = useState(false);
+  const descId = useId();
+  const n = days.length;
+  const plotW = Math.max(1, width - M.l - M.r);
+  const plotH = HEIGHT - M.t - M.b;
+  const band = plotW / Math.max(1, n);
+  const bar = Math.min(MAX_BAR, Math.max(2, band * 0.7));
+  const xAt = (i: number) => M.l + band * (i + 0.5);
+
+  const values = days.map((d) => series.map((sr) => sr.value(d)));
+  const top = Math.max(
+    0,
+    ...values.map((row) =>
+      kind === "stack"
+        ? row.reduce<number>((a, v) => a + (v ?? 0), 0)
+        : Math.max(...row.map((v) => v ?? 0)),
+    ),
+  );
+  const axis = ticks(top);
+  const max = axis.at(-1) ?? 1;
+  const yAt = (v: number) => M.t + plotH - (v / max) * plotH;
+  const labelled = labelIndexes(n, Math.floor(plotW / 72));
+
+  function pick(e: PointerEvent<SVGSVGElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * width;
+    setByKeyboard(false);
+    setActive(Math.min(n - 1, Math.max(0, Math.floor((x - M.l) / band))));
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    const move = (to: number) => {
+      e.preventDefault();
+      setByKeyboard(true);
+      setActive(Math.min(n - 1, Math.max(0, to)));
+    };
+    const at = active ?? n;
+    if (e.key === "ArrowLeft") move(at - 1);
+    else if (e.key === "ArrowRight") move(active === null ? n - 1 : at + 1);
+    else if (e.key === "Home") move(0);
+    else if (e.key === "End") move(n - 1);
+    else if (e.key === "Escape") setActive(null);
+  }
+
+  const tip = active === null ? undefined : days[active];
+  const tipRow = active === null ? [] : (values[active] ?? []);
+  const tipX = active === null ? 0 : xAt(active);
+  const flip = active !== null && active > n / 2;
+  const reading =
+    tip === undefined
+      ? ""
+      : `${dayLabel(tip.date, true)}: ${series
+          .map(
+            (sr, i) => `${sr.label} ${tipRow[i] == null ? "no data" : tipRow[i].toLocaleString()}`,
+          )
+          .join(", ")}`;
+
+  return (
+    <div className={cx(s.chart, dimmed && s.dimmed)} ref={wrap}>
+      {series.length > 1 && (
+        <ul className={s.legend} aria-label="Legend">
+          {series.map((sr) => (
+            <li key={sr.key}>
+              <span
+                className={cx(kind === "line" ? s.keyLine : s.keyBox, s[sr.tone])}
+                aria-hidden
+              />
+              {sr.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div
+        className={s.plot}
+        tabIndex={0}
+        role="group"
+        aria-roledescription="chart"
+        aria-label={`${label}. Arrow keys move between days; the table view lists every value.`}
+        aria-describedby={descId}
+        onKeyDown={onKeyDown}
+        onBlur={() => setActive(null)}
+      >
+        <svg
+          viewBox={`0 0 ${width} ${HEIGHT}`}
+          width={width}
+          height={HEIGHT}
+          aria-hidden
+          onPointerMove={pick}
+          onPointerLeave={() => setActive(null)}
+        >
+          {axis.map((v) => (
+            <g key={v}>
+              <line
+                className={v === 0 ? s.baseline : s.grid}
+                x1={M.l}
+                x2={width - M.r}
+                y1={yAt(v)}
+                y2={yAt(v)}
+              />
+              <text
+                className={s.tick}
+                x={M.l - 6}
+                y={yAt(v)}
+                textAnchor="end"
+                dominantBaseline="middle"
+              >
+                {compact(v)}
+              </text>
+            </g>
+          ))}
+          {labelled.map((i) => (
+            <text
+              key={i}
+              className={s.tick}
+              x={xAt(i)}
+              y={HEIGHT - 8}
+              textAnchor={xAt(i) > width - 24 ? "end" : "middle"}
+            >
+              {dayLabel(days[i]?.date ?? "")}
+            </text>
+          ))}
+
+          {active !== null && kind !== "line" && (
+            <rect
+              className={s.hoverBand}
+              x={M.l + band * active}
+              y={M.t}
+              width={band}
+              height={plotH}
+              rx={4}
+            />
+          )}
+          {active !== null && kind === "line" && (
+            <line
+              className={s.crosshair}
+              x1={xAt(active)}
+              x2={xAt(active)}
+              y1={M.t}
+              y2={M.t + plotH}
+            />
+          )}
+
+          {kind === "line" &&
+            series.map((sr, si) => {
+              const segments: string[] = [];
+              let open = false;
+              values.forEach((row, i) => {
+                const v = row[si];
+                if (v == null) {
+                  open = false;
+                  return;
+                }
+                segments.push(`${open ? "L" : "M"}${xAt(i)},${yAt(v)}`);
+                open = true;
+              });
+              const last = lastIndex(values.map((r) => r[si]));
+              const dots = new Set([last, active ?? -1]);
+              return (
+                <g key={sr.key}>
+                  <path className={cx(s.line, s[sr.tone])} d={segments.join("")} />
+                  {[...dots].map((i) => {
+                    const v = values[i]?.[si];
+                    if (v == null) return null;
+                    return (
+                      <circle
+                        key={i}
+                        className={cx(s.dot, s[sr.tone])}
+                        cx={xAt(i)}
+                        cy={yAt(v)}
+                        r={4}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+
+          {kind !== "line" &&
+            values.map((row, i) => {
+              const date = days[i]?.date;
+              const x = xAt(i) - bar / 2;
+              let acc = 0;
+              const lastSegment = lastIndex(row.map((v) => ((v ?? 0) > 0 ? v : null)));
+              return (
+                <g key={date}>
+                  {row.map((v, si) => {
+                    const value = v ?? 0;
+                    if (value <= 0) return null;
+                    const sr = series[si];
+                    if (!sr) return null;
+                    if (kind === "overlay") {
+                      const h = Math.max(1, (value / max) * plotH);
+                      return (
+                        <path
+                          key={sr.key}
+                          className={cx(s.fill, s[sr.tone])}
+                          d={columnPath(x, M.t + plotH - h, bar, h, true)}
+                        />
+                      );
+                    }
+                    const from = acc;
+                    acc += value;
+                    const h = Math.max(
+                      1,
+                      ((acc - from) / max) * plotH - (si > 0 && from > 0 ? GAP : 0),
+                    );
+                    return (
+                      <path
+                        key={sr.key}
+                        className={cx(s.fill, s[sr.tone])}
+                        d={columnPath(x, yAt(acc), bar, h, si === lastSegment)}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+        </svg>
+        {tip && (
+          <div
+            className={s.tooltip}
+            style={flip ? { right: width - tipX + 12, top: M.t } : { left: tipX + 12, top: M.t }}
+          >
+            <div className={s.tipDate}>{dayLabel(tip.date, true)}</div>
+            {series.map((sr, i) => (
+              <div className={s.tipRow} key={sr.key}>
+                <span className={cx(s.keyLine, s[sr.tone])} aria-hidden />
+                <strong>{tipRow[i] == null ? "—" : tipRow[i].toLocaleString()}</strong>
+                <span>{sr.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <span id={descId} className="visually-hidden" aria-live="polite">
+          {byKeyboard ? reading : ""}
+        </span>
+      </div>
+    </div>
+  );
+}

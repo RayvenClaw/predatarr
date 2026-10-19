@@ -823,6 +823,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -1330,6 +1346,34 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        /** @description Item counts at the end of a day, as on the dashboard. */
+        FindingCounts: {
+            /**
+             * Format: int64
+             * @description Actionable (violation or missing) items per kind; an item can count in several.
+             */
+            audio: number;
+            /** Format: int64 */
+            blocked: number;
+            /** Format: int64 */
+            excluded: number;
+            /** Format: int64 */
+            ignored: number;
+            /** Format: int64 */
+            missing: number;
+            /** Format: int64 */
+            ok: number;
+            /** Format: int64 */
+            quality: number;
+            /** Format: int64 */
+            subtitle: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unknown: number;
+            /** Format: int64 */
+            violation: number;
+        };
         /** @enum {string} */
         Forced: "exclude" | "include" | "only";
         /**
@@ -1339,6 +1383,56 @@ export interface components {
         Format: "TV" | "TV_SHORT" | "ONA" | "OVA" | "SPECIAL" | "MOVIE" | "MUSIC" | "OTHER";
         Health: {
             status: string;
+        };
+        /** @description One UTC day. */
+        HistoryDay: {
+            /**
+             * Format: int64
+             * @description Items covered by hunts that finished.
+             */
+            checked: number;
+            /** @description `YYYY-MM-DD`, UTC. */
+            date: string;
+            /**
+             * Format: int64
+             * @description Hunts that failed or were aborted.
+             */
+            failed_hunts: number;
+            findings?: components["schemas"]["FindingCounts"] | null;
+            /**
+             * Format: int64
+             * @description Of those, no longer violating when the hunt finished.
+             */
+            fixed: number;
+            /**
+             * Format: int64
+             * @description Hunts that started this day.
+             */
+            hunts: number;
+            /**
+             * Format: int64
+             * @description Queue imports completed this day.
+             */
+            imports: number;
+            /**
+             * Format: int64
+             * @description Queue removals completed this day.
+             */
+            removals: number;
+            /**
+             * Format: int64
+             * @description Search units those hunts used (rescans use none).
+             */
+            searches: number;
+            /**
+             * Format: int64
+             * @description Items the cycle picked as upgrades.
+             */
+            upgrades: number;
+        };
+        HistoryOut: {
+            /** @description Oldest first, one entry per day in the range, today last. */
+            days: components["schemas"]["HistoryDay"][];
         };
         HuntInfo: {
             /** Format: int64 */
@@ -4120,6 +4214,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceStats"][];
+                };
+            };
+        };
+    };
+    history: {
+        parameters: {
+            query?: {
+                /** @description Days to cover, ending today (UTC): 1–365, default 30. */
+                days?: number;
+                /** @description Only this instance; default all. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
