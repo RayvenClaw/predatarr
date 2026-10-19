@@ -1195,6 +1195,10 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         enabled: true,
         priority: 25,
         timeout_s: 20,
+        queries_per_day: None,
+        grabs_per_day: None,
+        min_interval_ms: 0,
+        max_concurrent: 2,
     };
     let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
     let link = idx::LinkSettings {
@@ -1205,6 +1209,7 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         enable_interactive: true,
         min_seeders: 1,
         priority: None,
+        tags_json: "[]",
     };
     idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
     let now = predatarr::now();
@@ -1241,4 +1246,52 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
     let left: Vec<String> =
         sqlx::query_scalar("SELECT terms FROM cache_entry ORDER BY key").fetch_all(&db).await.unwrap();
     assert_eq!(left, vec!["tmdb:1234".to_owned(), String::new()], "only the searched items' entries are gone");
+}
+
+#[tokio::test]
+async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
+    use predatarr::db::indexers as idx;
+    let mut h = Hunt::new(json!({})).await;
+    let db = h.app.state.db.clone();
+    let new = idx::NewIndexer {
+        name: "mock",
+        protocol: "usenet",
+        base_url: "http://127.0.0.1:1",
+        api_path: "/api",
+        allow_http: true,
+        enabled: true,
+        priority: 25,
+        timeout_s: 20,
+        queries_per_day: Some(1),
+        grabs_per_day: None,
+        min_interval_ms: 0,
+        max_concurrent: 2,
+    };
+    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+    let link = idx::LinkSettings {
+        enabled: true,
+        categories_json: "[]",
+        enable_rss: true,
+        enable_auto: true,
+        enable_interactive: true,
+        min_seeders: 1,
+        priority: None,
+        tags_json: "[]",
+    };
+    idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
+    assert!(!idx::all_linked_exhausted(&db, h.id, idx::day_of(predatarr::now())).await.unwrap());
+    assert!(idx::take_query(&db, ix, idx::day_of(predatarr::now()), Some(1)).await.unwrap());
+    assert!(
+        !idx::take_query(&db, ix, idx::day_of(predatarr::now()), Some(1)).await.unwrap(),
+        "the budget is a hard limit"
+    );
+    assert!(idx::all_linked_exhausted(&db, h.id, idx::day_of(predatarr::now())).await.unwrap());
+
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "no search is sent while no indexer could answer it");
+
+    // Tomorrow, or a higher limit, and the hunt goes on.
+    sqlx::query("UPDATE indexer SET queries_per_day = 10").execute(&db).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
 }

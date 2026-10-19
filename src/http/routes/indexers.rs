@@ -2,16 +2,16 @@
 //! indexer proxy (docs/specs/indexer-proxy.md §10). The upstream API key is write-only.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use super::instances::{audit, load, url_error, validate_key};
 use super::valid_id;
-use crate::arr::validate_base_url;
+use crate::arr::{validate_base_url, validate_proxy_url};
 use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
@@ -95,6 +95,8 @@ pub struct LinkOut {
     pub min_seeders: i64,
     /// Overrides the indexer's priority in this instance.
     pub priority: Option<i64>,
+    /// Tag labels the synced entry carries (created in the instance when missing).
+    pub tags: Vec<String>,
     /// The *arr's id of the entry sync created, if any.
     pub arr_indexer_id: Option<i64>,
     pub last_synced_at: Option<i64>,
@@ -116,6 +118,7 @@ fn link_out(l: db::LinkRow) -> LinkOut {
         enable_interactive: l.enable_interactive,
         min_seeders: l.min_seeders,
         priority: l.priority,
+        tags: serde_json::from_str(&l.tags_json).unwrap_or_default(),
         arr_indexer_id: l.arr_indexer_id,
         last_synced_at: l.last_synced_at,
         last_sync_error: l.last_sync_error,
@@ -135,6 +138,19 @@ pub struct IndexerOut {
     pub enabled: bool,
     pub priority: i64,
     pub timeout_s: i64,
+    /// Upstream queries allowed per UTC day; `null` = unlimited.
+    pub queries_per_day: Option<i64>,
+    /// Release files (grabs) allowed per UTC day; `null` = unlimited.
+    pub grabs_per_day: Option<i64>,
+    /// Least time between two upstream calls.
+    pub min_interval_ms: i64,
+    /// Most upstream calls at once.
+    pub max_concurrent: i64,
+    /// An outbound proxy is set. Its URL (it may hold credentials) is never returned.
+    pub proxy_url_set: bool,
+    /// Upstream queries and grabs spent today (UTC).
+    pub queries_today: i64,
+    pub grabs_today: i64,
     /// `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key).
     pub state: String,
     pub failures: i64,
@@ -149,8 +165,10 @@ pub struct IndexerOut {
 }
 
 async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
+    st.indexers.flush().await;
     let links = db::links_for_indexer(&st.db, r.id).await?.into_iter().map(link_out).collect();
     let caps = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()).map(|c| CapsOut::from(&c));
+    let today = db::usage_day(&st.db, r.id, db::day_of(crate::now())).await?;
     Ok(IndexerOut {
         id: r.id,
         name: r.name,
@@ -162,6 +180,13 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         enabled: r.enabled,
         priority: r.priority,
         timeout_s: r.timeout_s,
+        queries_per_day: r.queries_per_day,
+        grabs_per_day: r.grabs_per_day,
+        min_interval_ms: r.min_interval_ms,
+        max_concurrent: r.max_concurrent,
+        proxy_url_set: r.proxy_url_enc.is_some(),
+        queries_today: today.queries,
+        grabs_today: today.grabs,
         state: r.state,
         failures: r.failures,
         backoff_until: r.backoff_until,
@@ -211,12 +236,31 @@ pub struct IndexerIn {
     /// Seconds to wait for the indexer, 5–25.
     #[serde(default = "default_timeout")]
     pub timeout_s: i64,
+    /// Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits.
+    pub queries_per_day: Option<i64>,
+    /// Release files per UTC day (1–1000000); omit for no limit.
+    pub grabs_per_day: Option<i64>,
+    /// Least milliseconds between two upstream calls (0–60000).
+    #[serde(default)]
+    pub min_interval_ms: i64,
+    /// Most upstream calls at once (1–10).
+    #[serde(default = "default_concurrent")]
+    pub max_concurrent: i64,
+    /// Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the
+    /// stored one; an empty string removes it.
+    pub proxy_url: Option<String>,
+}
+
+fn default_concurrent() -> i64 {
+    2
 }
 
 struct Checked {
     name: String,
     base_url: String,
     api_path: String,
+    /// `Some(None)`: remove the proxy; `None`: leave it.
+    proxy: Option<Option<String>>,
 }
 
 fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
@@ -235,7 +279,23 @@ fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
     if !(5..=25).contains(&req.timeout_s) {
         return Err(ApiError::invalid("The timeout must be 5–25 seconds."));
     }
-    Ok(Checked { name, base_url: url.to_string(), api_path: p.clone() })
+    for limit in [req.queries_per_day, req.grabs_per_day].into_iter().flatten() {
+        if !(1..=1_000_000).contains(&limit) {
+            return Err(ApiError::invalid("The daily limits are 1–1000000, or empty for no limit."));
+        }
+    }
+    if !(0..=60_000).contains(&req.min_interval_ms) {
+        return Err(ApiError::invalid("The minimum interval is 0–60000 milliseconds."));
+    }
+    if !(1..=10).contains(&req.max_concurrent) {
+        return Err(ApiError::invalid("The concurrency limit is 1–10."));
+    }
+    let proxy = match req.proxy_url.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(u) => Some(Some(validate_proxy_url(u).map_err(url_error)?.to_string())),
+    };
+    Ok(Checked { name, base_url: url.to_string(), api_path: p.clone(), proxy })
 }
 
 fn key_required() -> ApiError {
@@ -309,9 +369,16 @@ pub async fn create_indexer(
         enabled: req.enabled,
         priority: req.priority,
         timeout_s: req.timeout_s,
+        queries_per_day: req.queries_per_day,
+        grabs_per_day: req.grabs_per_day,
+        min_interval_ms: req.min_interval_ms,
+        max_concurrent: req.max_concurrent,
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
-    audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name })).await?;
+    if let Some(Some(url)) = &c.proxy {
+        db::set_outbound_proxy(&st.db, id, Some(&st.key.encrypt(url.as_bytes(), &db::outbound_proxy_aad(id)))).await?;
+    }
+    audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name, "proxy": c.proxy.is_some() })).await?;
     st.indexers.request_sync();
     Ok((StatusCode::CREATED, Json(to_out(&st, load_ix(&st, id).await?).await?)))
 }
@@ -350,8 +417,21 @@ pub async fn update_indexer(
         enabled: req.enabled,
         priority: req.priority,
         timeout_s: req.timeout_s,
+        queries_per_day: req.queries_per_day,
+        grabs_per_day: req.grabs_per_day,
+        min_interval_ms: req.min_interval_ms,
+        max_concurrent: req.max_concurrent,
     };
-    db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some(), crate::now()).await?;
+    let proxy_changed = c.proxy.is_some();
+    db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some() || proxy_changed, crate::now()).await?;
+    match &c.proxy {
+        Some(Some(url)) => {
+            let blob = st.key.encrypt(url.as_bytes(), &db::outbound_proxy_aad(row.id));
+            db::set_outbound_proxy(&st.db, row.id, Some(&blob)).await?;
+        }
+        Some(None) => db::set_outbound_proxy(&st.db, row.id, None).await?,
+        None => {}
+    }
     audit_ix(&st, &principal, "indexer_updated", row.id, json!({ "key_replaced": enc.is_some(), "moved": moved }))
         .await?;
     st.indexers.request_sync();
@@ -389,6 +469,8 @@ pub struct IndexerTest {
     pub indexer_id: Option<i64>,
     #[serde(default = "default_timeout")]
     pub timeout_s: i64,
+    /// Test through this proxy; omit to use the one stored for `indexer_id`.
+    pub proxy_url: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -443,7 +525,18 @@ pub async fn test_indexer(
         (None, Some(_)) => return Err(key_required()),
         (None, None) => return Err(key_required()),
     };
+    let proxy: Option<String> = match req.proxy_url.as_deref().map(str::trim) {
+        Some("") => None,
+        Some(u) => Some(validate_proxy_url(u).map_err(url_error)?.to_string()),
+        None => existing.as_ref().and_then(|r| r.proxy_url_enc.as_ref()).and_then(|enc| {
+            let plain = st.key.decrypt(enc, &db::outbound_proxy_aad(existing.as_ref()?.id)).ok()?;
+            String::from_utf8(plain.to_vec()).ok()
+        }),
+    };
+    let client =
+        st.indexers.client_via(proxy.as_deref()).ok_or_else(|| ApiError::invalid("The proxy URL is not usable."))?;
     let target = Target {
+        client,
         base: url.clone(),
         api_path: req.api_path.clone(),
         key,
@@ -458,6 +551,7 @@ pub async fn test_indexer(
                     db::put_caps(&st.db, row.id, &json, now).await?;
                 }
                 db::record_ok(&st.db, row.id, now).await?;
+                st.indexers.invalidate_auth();
             }
             IndexerTestResult { ok: true, code: None, message: None, caps: Some(CapsOut::from(&caps)) }
         }
@@ -491,6 +585,9 @@ pub struct LinkIn {
     pub min_seeders: i64,
     /// 1–50; omit to use the indexer's priority.
     pub priority: Option<i64>,
+    /// Up to 10 tag labels: lowercase letters, digits and hyphens.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 fn default_min_seeders() -> i64 {
@@ -533,7 +630,21 @@ pub async fn put_link(
     if !(0..=1000).contains(&req.min_seeders) || req.priority.is_some_and(|p| !(1..=50).contains(&p)) {
         return Err(ApiError::invalid("Minimum seeders is 0–1000 and the priority 1–50."));
     }
+    if req.tags.len() > 10
+        || req.tags.iter().any(|t| {
+            t.is_empty()
+                || t.len() > 32
+                || !t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err(ApiError::invalid("Tags are up to 10 labels of lowercase letters, digits and hyphens."));
+    }
+    let mut tags = req.tags.clone();
+    tags.sort();
+    tags.dedup();
+    let tags_json = serde_json::to_string(&tags).map_err(ApiError::internal)?;
     let settings = db::LinkSettings {
+        tags_json: &tags_json,
         enabled: req.enabled,
         categories_json: &json,
         enable_rss: req.enable_rss,
@@ -893,6 +1004,73 @@ pub async fn run_sync(
     }))
 }
 
+// ---- usage ---------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct UsageQuery {
+    /// How many days back, 1–365 (default 30).
+    pub days: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UsageDay {
+    /// Start of the UTC day (Unix seconds).
+    pub day_start: i64,
+    /// Queries that reached the indexer.
+    pub queries: i64,
+    /// Answers served from the cache.
+    pub cache_hits: i64,
+    /// Older answers served because the indexer failed.
+    pub stale_served: i64,
+    /// Release files fetched from the indexer.
+    pub grabs: i64,
+    pub errors: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UsageOut {
+    pub queries_per_day: Option<i64>,
+    pub grabs_per_day: Option<i64>,
+    pub days: Vec<UsageDay>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/indexers/{id}/usage", tag = "indexers", params(("id" = i64, Path), UsageQuery),
+    responses((status = 200, body = UsageOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn indexer_usage(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<UsageQuery>,
+) -> Result<Json<UsageOut>, ApiError> {
+    let row = load_ix(&st, id).await?;
+    st.indexers.flush().await;
+    let days = q.days.unwrap_or(30);
+    if !(1..=365).contains(&days) {
+        return Err(ApiError::invalid("days must be 1–365."));
+    }
+    let from = db::day_of(crate::now()) - days + 1;
+    let rows = db::usage_since(&st.db, row.id, from).await?;
+    Ok(Json(UsageOut {
+        queries_per_day: row.queries_per_day,
+        grabs_per_day: row.grabs_per_day,
+        days: rows
+            .into_iter()
+            .map(|u| UsageDay {
+                day_start: u.day * 86_400,
+                queries: u.queries,
+                cache_hits: u.cache_hits,
+                stale_served: u.stale_served,
+                grabs: u.grabs,
+                errors: u.errors,
+            })
+            .collect(),
+    }))
+}
+
 // ---- cache ---------------------------------------------------------------------------------
 
 #[derive(Serialize, ToSchema)]
@@ -906,6 +1084,7 @@ pub struct CacheOut {
 
 #[utoipa::path(get, path = "/api/v1/cache", tag = "indexers", responses((status = 200, body = CacheOut)))]
 pub async fn cache_stats(State(st): State<AppState>, _: Principal) -> Result<Json<CacheOut>, ApiError> {
+    st.indexers.flush().await;
     let s = db::cache_stats(&st.db).await?;
     Ok(Json(CacheOut { entries: s.entries, bytes: s.bytes, max_bytes: MAX_CACHE_BYTES, hits: s.hits }))
 }

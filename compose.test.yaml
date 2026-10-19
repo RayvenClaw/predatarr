@@ -39,6 +39,7 @@ services:
       - smoke-secrets:/out
       - e2e-radarr-config:/radarr
       - e2e-sonarr-config:/sonarr
+      - e2e-prowlarr-config:/prowlarr
     command:
       - sh
       - -euc
@@ -52,7 +53,7 @@ services:
         umask 022
         od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > /out/admin_password
         od -An -tx1 -N16 /dev/urandom | tr -d ' \n' > /out/arr_key
-        for app in radarr:7878 sonarr:8989; do
+        for app in radarr:7878 sonarr:8989 prowlarr:9696; do
           dir=/$${app%%:*} port=$${app##*:}
           printf '<Config>\n  <ApiKey>%s</ApiKey>\n  <AuthenticationMethod>External</AuthenticationMethod>\n  <AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired>\n  <BindAddress>*</BindAddress>\n  <Port>%s</Port>\n  <AnalyticsEnabled>False</AnalyticsEnabled>\n  <UpdateMechanism>Docker</UpdateMechanism>\n</Config>\n' "$$(cat /out/arr_key)" "$$port" > "$$dir/config.xml"
           chown -R 1000:1000 "$$dir"
@@ -133,6 +134,20 @@ services:
       secrets-init: { condition: service_completed_successfully }
       media: { condition: service_completed_successfully }
 
+  # A real Prowlarr for the indexer proxy E2E: the inventory reads its list, and its Radarr entries
+  # must coexist with predatarr's. Only that E2E needs it.
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest@sha256:4e992f9b9229bc8c97c666b10b042a7360bce1d99b196e8aa29fd9805849cbf1
+    environment: { PUID: "1000", PGID: "1000", TZ: Etc/UTC }
+    volumes: ["e2e-prowlarr-config:/config"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9696/ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      secrets-init: { condition: service_completed_successfully }
+
   # Runs tests/e2e.rs in the dev toolchain image against the services above.
   e2e:
     build:
@@ -178,6 +193,7 @@ services:
       E2E_RADARR: http://radarr:7878
       E2E_SONARR: http://sonarr:8989
       E2E_INDEXER: http://indexer:8080
+      E2E_PROWLARR: http://prowlarr:9696
       E2E_SECRETS: /run/secrets
     volumes:
       - .:/src:ro,Z
@@ -190,6 +206,7 @@ services:
       radarr: { condition: service_healthy }
       sonarr: { condition: service_healthy }
       indexer: { condition: service_started }
+      prowlarr: { condition: service_healthy }
 
   # Browser E2E (web/e2e): run after `e2e`, against the stack it populated.
   ui:
@@ -244,5 +261,6 @@ volumes:
   e2e-media:
   e2e-radarr-config:
   e2e-sonarr-config:
+  e2e-prowlarr-config:
   e2e-cargo-home:
   e2e-target:

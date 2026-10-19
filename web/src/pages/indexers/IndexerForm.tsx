@@ -19,6 +19,14 @@ const NAME_MAX = 64;
 const URL_MAX = 512;
 const KEY_MAX = 128;
 
+/** Values to start a new indexer from (the Prowlarr import fills these in). */
+export interface Prefill {
+  name: string;
+  protocol: "usenet" | "torrent";
+  url: string;
+  apiPath: string;
+}
+
 interface Draft {
   name: string;
   protocol: "usenet" | "torrent";
@@ -29,14 +37,26 @@ interface Draft {
   enabled: boolean;
   priority: string;
   timeout: string;
+  queries: string;
+  grabs: string;
+  interval: string;
+  concurrent: string;
+  proxy: string;
+  clearProxy: boolean;
 }
 
-function initial(ix: Indexer | null): Draft {
+function initial(ix: Indexer | null, pre?: Prefill): Draft {
   return {
-    name: ix?.name ?? "",
-    protocol: ix?.protocol ?? "usenet",
-    url: ix?.base_url ?? "",
-    apiPath: ix?.api_path ?? "/api",
+    name: ix?.name ?? pre?.name ?? "",
+    protocol: ix?.protocol ?? pre?.protocol ?? "usenet",
+    url: ix?.base_url ?? pre?.url ?? "",
+    apiPath: ix?.api_path ?? pre?.apiPath ?? "/api",
+    queries: ix?.queries_per_day != null ? String(ix.queries_per_day) : "",
+    grabs: ix?.grabs_per_day != null ? String(ix.grabs_per_day) : "",
+    interval: String(ix?.min_interval_ms ?? 0),
+    concurrent: String(ix?.max_concurrent ?? 2),
+    proxy: "",
+    clearProxy: false,
     key: "",
     http: ix?.allow_http ?? false,
     enabled: ix?.enabled ?? true,
@@ -48,15 +68,17 @@ function initial(ix: Indexer | null): Draft {
 /** Add or edit an indexer. The API key is write-only: it is never shown again. */
 export function IndexerForm({
   indexer,
+  prefill,
   open,
   onOpenChange,
 }: {
   indexer: Indexer | null;
+  prefill?: Prefill;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState(() => initial(indexer));
+  const [draft, setDraft] = useState(() => initial(indexer, prefill));
   const [touched, setTouched] = useState(false);
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -68,6 +90,14 @@ export function IndexerForm({
   const key = draft.key.trim();
   const priority = Number(draft.priority);
   const timeout = Number(draft.timeout);
+  const interval = Number(draft.interval);
+  const concurrent = Number(draft.concurrent);
+  const limit = (v: string) => (v.trim() === "" ? null : Number(v));
+  const queries = limit(draft.queries);
+  const grabs = limit(draft.grabs);
+  const proxy = draft.proxy.trim();
+  const badLimit = (n: number | null) =>
+    n !== null && !(Number.isInteger(n) && n >= 1 && n <= 1_000_000);
   // A stored key never follows the connection to a different server.
   const moved =
     !!indexer &&
@@ -97,6 +127,20 @@ export function IndexerForm({
           : undefined,
     priority: !(priority >= 1 && priority <= 50) ? "1–50." : undefined,
     timeout: !(timeout >= 5 && timeout <= 25) ? "5–25 seconds." : undefined,
+    queries: badLimit(queries)
+      ? "A whole number from 1 to 1000000, or empty for no limit."
+      : undefined,
+    grabs: badLimit(grabs) ? "A whole number from 1 to 1000000, or empty for no limit." : undefined,
+    interval: !(Number.isInteger(interval) && interval >= 0 && interval <= 60_000)
+      ? "0–60000 milliseconds."
+      : undefined,
+    concurrent: !(Number.isInteger(concurrent) && concurrent >= 1 && concurrent <= 10)
+      ? "1–10."
+      : undefined,
+    proxy:
+      proxy && !/^(https?|socks5h?):\/\/[^\s/?#]+/i.test(proxy)
+        ? "Start with http://, https://, socks5:// or socks5h://."
+        : undefined,
   };
   const invalid = Object.values(errors).some(Boolean);
 
@@ -109,6 +153,12 @@ export function IndexerForm({
     enabled: draft.enabled,
     priority,
     timeout_s: timeout,
+    min_interval_ms: interval,
+    max_concurrent: concurrent,
+    ...(queries !== null ? { queries_per_day: queries } : {}),
+    ...(grabs !== null ? { grabs_per_day: grabs } : {}),
+    // Omitted keeps the stored proxy; an empty string removes it.
+    ...(proxy ? { proxy_url: proxy } : draft.clearProxy ? { proxy_url: "" } : {}),
     ...(key ? { api_key: key } : {}),
   });
 
@@ -122,6 +172,7 @@ export function IndexerForm({
             allow_http: draft.http,
             timeout_s: timeout,
             ...(key ? { api_key: key } : {}),
+            ...(proxy ? { proxy_url: proxy } : draft.clearProxy ? { proxy_url: "" } : {}),
             ...(indexer ? { indexer_id: indexer.id } : {}),
           },
         }),
@@ -282,6 +333,89 @@ export function IndexerForm({
             )}
           </Field>
         </div>
+        <fieldset className={s.stack}>
+          <legend>Limits</legend>
+          <p className={ui.hint}>
+            Usenet indexers cap API hits and downloads per day. predatarr counts them (UTC days) and
+            stops asking when a limit is spent; cached answers keep being served.
+          </p>
+          <div className={s.two}>
+            <Field label="Queries per day" hint="Empty: no limit." error={show(errors.queries)}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={draft.queries}
+                  onChange={(e) => set({ queries: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Downloads per day" hint="Empty: no limit." error={show(errors.grabs)}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={draft.grabs}
+                  onChange={(e) => set({ grabs: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Least time between requests (ms)" error={show(errors.interval)}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={draft.interval}
+                  onChange={(e) => set({ interval: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Requests at once" error={show(errors.concurrent)}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={draft.concurrent}
+                  onChange={(e) => set({ concurrent: e.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+        </fieldset>
+        <Field
+          label="Proxy for this indexer"
+          hint={
+            indexer?.proxy_url_set
+              ? "A proxy is set. Enter a new address to replace it, or tick the box below to remove it."
+              : "Optional: http://, https://, socks5:// or socks5h:// (resolves names at the proxy)."
+          }
+          error={show(errors.proxy)}
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              name="indexer_proxy"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="socks5h://user:pass@proxy:1080"
+              value={draft.proxy}
+              onChange={(e) => set({ proxy: e.target.value, clearProxy: false })}
+            />
+          )}
+        </Field>
+        {indexer?.proxy_url_set && !proxy && (
+          <Checkbox
+            label="Remove the proxy"
+            checked={draft.clearProxy}
+            onChange={(v) => set({ clearProxy: v })}
+          />
+        )}
         <Checkbox
           label="Use this indexer"
           checked={draft.enabled}

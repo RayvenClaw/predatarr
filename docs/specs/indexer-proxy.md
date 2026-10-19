@@ -1,6 +1,6 @@
 # Indexer proxy: index sync, proxying and caching (a slim Prowlarr replacement)
 
-Status: I1 in progress (draft 0.3, 2026-10-19; implemented parts are marked **[built]**). Companion to
+Status: built through I4 (draft 0.4, 2026-10-19; implemented parts are marked **[built]**; what is left is listed in §15). Companion to
 [SPEC.md](../SPEC.md). §12 holds what real Radarr 6.4.4, Sonarr 4.0.20 and Prowlarr 2.6.5 did when probed, and the
 rest of the document was corrected to match. Open decisions are in §14; D1 decides whether this can
 replace Prowlarr for you, and the numbers in §12.9 make it a hard one for torrent trackers.
@@ -71,8 +71,8 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 | `proxy_key` | `instance_id` PK, `key_enc` (AAD `proxykey:<instance id>`), `created_at`, `rotated_at`, `last_used_at` |
 | `cache_entry` | `key` BLOB PK (SHA-256 of the normalised request), `indexer_id`, `kind` (`caps`/`rss`/`search`/`nzb`/`torrent`), `status`, `body` BLOB, `bytes`, `created_at`, `fresh_until`, `stale_until`, `last_hit_at`, `hits`, `terms` (the external ids and normalised text in the key, for purging §7.5) |
 | *(no `release_link` table)* | Download links are stateless: an XChaCha20-Poly1305 token holding the upstream URL and an expiry, with AAD `dl:<instance>:<indexer>`. Nothing to store, nothing to expire, and a token cannot be moved to another pair. The cache keeps each release's URL encrypted the same way (AAD `cachelink:<indexer>`) **[built]** |
-| `indexer_usage` | `(indexer_id, instance_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`, `latency_ms_sum` |
-| `indexer_request` | ring log for the GUI (last 7 days, ≤ 100k rows): `at`, `indexer_id`, `instance_id`, `kind`, `outcome` (`hit`/`miss`/`stale`/`coalesced`/`error`/`limited`), `latency_ms`, `results`. Never stores query text or URLs with keys |
+| `indexer_usage` **[built, per indexer and day: no instance column, no latency]** | `(indexer_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`. Hits and errors are counted in memory and written every two seconds, `queries`/`grabs` at once (they enforce the limits) |
+| `indexer_request` *(not built)* | The per-request ring log. The daily counters carry the numbers the GUI shows; a request log would add latency and per-instance detail |
 
 Cached bodies hold public release titles only and never contain the upstream key (§5.4). The
 configuration backup (SPEC §7.5) gains indexers and links **without** keys, using the same restore
@@ -157,8 +157,7 @@ Unknown attributes are dropped. Items with no title, no link or no size are drop
 - **Response checks.** `Content-Type` must be `application/x-bittorrent`, `application/x-nzb`,
   `application/octet-stream` or `text/xml` (nzb); ≤ 5 MiB torrent, ≤ 50 MiB nzb. An HTML or
   JSON error body (an expired-key page) is refused and **not** cached.
-- **Short file cache** *(I3, with the grab limit it protects)*. Downloaded `.torrent`/`.nzb` bytes are
-  kept 10 min so a retried grab does not spend a second grab against the daily limit.
+- **Short file cache** **[built]**. Downloaded `.torrent`/`.nzb` bytes (up to 8 MiB) are kept 10 min in `file_cache`, so a retried grab is served from it and does not count as a second grab. A file is accepted by what it looks like (an NZB is XML with `<nzb`, a torrent a bencoded dictionary), not by a content-type allowlist; HTML and JSON answers are refused.
 
 ### 5.5 Errors toward the *arr
 
@@ -229,7 +228,7 @@ limited by quiet hours (it sends no searches).
 | `fields.minimumSeeders`, seed criteria | link values (torrent only) |
 | `enableRss`, `enableAutomaticSearch`, `enableInteractiveSearch` | link flags; defaults all on |
 | `priority` | link priority, else the indexer's |
-| `tags` | *(not yet; entries keep the tags they have)* |
+| `tags` **[built]** | link tags: labels (lowercase letters, digits, hyphens), created in the instance when missing. A link with no tags leaves the entry's own tags alone |
 
 The resource is built from `GET /api/v3/indexer/schema`, never hard-coded. Probed field lists (§12.1):
 Radarr 6.4.4 has `categories`, `multiLanguages`, `failDownloads`, `removeYear`, `requiredFlags` and no
@@ -313,7 +312,7 @@ real cost once, and every later repeat inside the TTL is free.
 
 ## 8. Limits and health
 
-### 8.1 Budgets
+### 8.1 Budgets **[built]**
 
 Per indexer: `queries_per_day` (upstream calls, UTC day, default unlimited), `grabs_per_day`
 (default unlimited), `min_interval_ms` between upstream calls (default 0; 500+ recommended for
@@ -353,7 +352,7 @@ credentials/query/fragment in the stored URL, link-local refused, ≤ 512 chars.
 Redirects: not followed for API calls. Downloads may follow ≤ 3 redirects to the same host over
 `https`, each hop re-validated.
 
-### 9.3 Outbound proxy (optional, per indexer)
+### 9.3 Outbound proxy (optional, per indexer) **[built]**
 
 `proxy_url` of `http://`, `https://` or `socks5h://` (DNS through the proxy). Stored encrypted
 (credentials may be embedded), write-only, same URL validation. FlareSolverr is out of scope
@@ -394,7 +393,8 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `POST /instances/{id}/proxy-key/rotate` | new key, **returned once** so it can be entered in the *arr by hand (I1); once sync exists (I2) the sync pushes it and the GUI never shows it **[built]** |
 | `GET /indexers/{id}/usage?days=` | queries, hits, stale, grabs, errors, latency |
 | `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
-| `POST /prowlarr/inventory` | §11, `{url, api_key}` → list only, nothing stored |
+| `POST /prowlarr/inventory` **[built]** | §11, `{url, api_key, allow_http}` → list only, nothing stored |
+| `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
@@ -407,7 +407,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
 
 - **Navigation.** Three groups in the shell: **Hunting** (Dashboard, Findings, Targets, Activity, History,
   Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health) and
-  **System** (Instances, Logs, Settings). Prowlarr import is not built yet. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
+  **System** (Instances, Logs, Settings). Prowlarr import is a fourth page. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
   with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
 - **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
   "Indexers: 4 synced, sync level add_remove", linking to `/indexers/sync`. The sync level, proxy key
@@ -421,7 +421,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
   again).
 - **Cache and health:** size against the bound, times served, per-indexer state, empty by indexer
   or kind. (Daily queries/grabs against limits come with the budgets, I3.)
-- **Prowlarr import:** the inventory of §11 with portable/blocked and "needs key" states.
+- **Prowlarr import** **[built]**: the inventory of §11 with portable/blocked, "already added" and an Add button that opens the indexer form prefilled (name, protocol, URL, API path; never the key).
 - Accessibility names are unique across the two areas (Playwright matches substrings; see the
   existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a
   Playwright flow add indexer → link → preview → apply against the e2e stack.
@@ -554,11 +554,11 @@ holds: sync compares against its own record. Restoring keys from Prowlarr is imp
 
 ### 12.10 Not covered
 
-Real provider pages (needs accounts: §5.4's parser is built against Torznab/Newznab XML as the mock
-and the *arr's own parsing imply, and gets fixtures from real providers during milestone I1 before
-it is trusted), gzip/brotli request behaviour beyond the `Accept-Encoding` header, Sonarr's
-anime-category split on a real anime search, what the *arr does when `limit` in caps is below 100.
-
+Real provider pages: needs accounts, so §5.4's parser is built from what the apps produce and consume.
+Release files are therefore judged by their content (§5.4), which does not depend on a provider's content
+type. Sonarr's anime-category split on a real anime search, and what the *arr does when `limit` in caps is
+below 100, are also untested. Run `docker compose -f compose.test.yaml run --rm e2e-indexers` after
+pointing it at a real indexer to check your own.
 ## 13. Tests (all in containers, SPEC §11)
 
 | Where | What |
@@ -595,8 +595,8 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | I0 | Probe (§12), answers written into this spec | **Done 2026-10-19** (`probe.sh`; the `limit`/anime/real-provider gaps are listed in §12.10 and covered in I1) |
 | I1 **[built]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
 | I2 **[built: sync, preview/apply, debounce and drift loop, hunt purge; e2e with real Radarr 6.4.4 and Sonarr 4.0.20 passes]** | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
-| I3 **[partly built: breaker and health, hunt-aware purge, GUI pages]** | Budgets (`queries_per_day`, `grabs_per_day`, `min_interval_ms`, concurrency), usage numbers, `indexers_exhausted`, the short file cache | Bench numbers of §13 met |
-| I4 **[README built]** | Prowlarr inventory, outbound proxy, backup/restore | A full cutover rehearsed in the e2e stack |
+| I3 **[built, except the per-request ring log]** | Budgets, usage numbers, `indexers_exhausted`, the short file cache, breaker and health, hunt-aware purge, GUI pages | Bench numbers of §13 met: 10–14 ms p99 for 100 clients, 1 ms to parse and re-emit 100 releases |
+| I4 **[built]** | Prowlarr inventory, outbound proxy, backup/restore (indexers, links and sync settings; no keys, no proxy URLs), README | The e2e stack includes a real Prowlarr whose Radarr entry coexists with predatarr's |
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
 
 SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.

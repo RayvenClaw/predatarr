@@ -132,3 +132,82 @@ async fn items_api_meets_the_latency_budget_at_200k_items() {
     println!("bench: p95 {:>9.2?}  /api/v1/items/facets (not budgeted)", p95(times));
     assert!(worst <= Duration::from_millis(50), "GET /items p95 {worst:?} exceeds the 50 ms budget");
 }
+
+fn p99(mut v: Vec<Duration>) -> Duration {
+    v.sort();
+    v[(v.len() * 99 / 100).min(v.len() - 1)]
+}
+
+/// docs/specs/indexer-proxy.md §13: a cache hit, 100 clients at once, 100 000 cached entries.
+#[tokio::test]
+#[ignore = "release-mode benchmark; see the module docs"]
+async fn the_indexer_cache_answers_hits_within_the_budget() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(common::indexer::setup_on_disk(dir.path()).await);
+    let now = predatarr::now();
+    sqlx::query(
+        "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100000)
+         INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, created_at, fresh_until, stale_until, last_hit_at, terms)
+         SELECT randomblob(32), ?, 'search', x'7b7d', 2, ?, ?, ?, ?, '' FROM c",
+    )
+    .bind(s.indexer)
+    .bind(now)
+    .bind(now + 3600)
+    .bind(now + 7200)
+    .bind(now)
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    let url = s.url("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093");
+    assert_eq!(s.app.send(get(&url)).await.status, axum::http::StatusCode::OK, "prime the entry");
+
+    // 100 clients, each asking again as soon as it is answered. The first round is the burst of
+    // 100 requests arriving at once; it is a warm-up, not the steady state the budget is about.
+    let barrier = Arc::new(tokio::sync::Barrier::new(100));
+    let started = Instant::now();
+    let mut tasks = Vec::new();
+    for _ in 0..100 {
+        let (s, url, barrier) = (s.clone(), url.clone(), barrier.clone());
+        tasks.push(tokio::spawn(async move {
+            s.app.send(get(&url)).await;
+            barrier.wait().await;
+            let mut times = Vec::with_capacity(100);
+            for _ in 0..100 {
+                let t = Instant::now();
+                let r = s.app.send(get(&url)).await;
+                times.push(t.elapsed());
+                assert_eq!(r.headers["x-predatarr-cache"], "hit");
+            }
+            times
+        }));
+    }
+    let mut all = Vec::new();
+    for t in tasks {
+        all.extend(t.await.unwrap());
+    }
+    let p = p99(all.clone());
+    println!("bench: {} cache hits from 100 clients in {:?}, p99 {p:?}", all.len(), started.elapsed());
+    assert_eq!(common::indexer::searches(&s.upstream).await, 1, "only the priming request reached the indexer");
+    assert!(p <= Duration::from_millis(20), "cache hit p99 {p:?} exceeds the 20 ms budget");
+}
+
+/// A miss costs the upstream round trip plus parsing and re-emitting a full page.
+#[tokio::test]
+#[ignore = "release-mode benchmark; see the module docs"]
+async fn parsing_and_re_emitting_a_page_stays_within_the_budget() {
+    use predatarr::indexers::xml::{page_xml, parse_page};
+    let page = common::indexer::results("https://idx.example", 100);
+    let mut times = Vec::new();
+    for _ in 0..50 {
+        let t = Instant::now();
+        let parsed = parse_page(page.as_bytes()).unwrap();
+        let out = page_xml(&parsed, true, |r| format!("https://predatarr/dl/{}", r.guid));
+        times.push(t.elapsed());
+        assert_eq!(parsed.releases.len(), 100);
+        assert!(out.len() > page.len() / 2);
+    }
+    let p = p99(times);
+    println!("bench: parse + re-emit of 100 releases p99 {p:?}");
+    assert!(p <= Duration::from_millis(30), "page handling p99 {p:?} exceeds the 30 ms budget");
+}

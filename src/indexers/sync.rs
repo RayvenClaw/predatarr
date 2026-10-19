@@ -59,6 +59,8 @@ pub struct Spec {
     pub enable_interactive: bool,
     pub priority: i64,
     pub min_seeders: i64,
+    /// Tag labels the entry should carry (empty: leave the entry's tags alone).
+    pub tags: Vec<String>,
 }
 
 impl Spec {
@@ -83,6 +85,9 @@ pub struct Existing {
     pub enable_interactive: bool,
     pub priority: i64,
     pub min_seeders: Option<i64>,
+    /// The entry's tag ids, and their labels once `label_tags` has run.
+    pub tag_ids: Vec<i64>,
+    pub tags: Vec<String>,
     pub raw: Value,
 }
 
@@ -122,8 +127,22 @@ impl Existing {
             enable_interactive: raw.get("enableInteractiveSearch").and_then(Value::as_bool).unwrap_or(false),
             priority: raw.get("priority").and_then(Value::as_i64).unwrap_or(25),
             min_seeders: field(&raw, "minimumSeeders").and_then(Value::as_i64),
+            tag_ids: raw
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default(),
+            tags: Vec::new(),
             raw,
         })
+    }
+
+    /// Fill `tags` with the labels of `tag_ids` (`labels`: the instance's id → label).
+    pub fn label_tags(&mut self, labels: &HashMap<i64, String>) {
+        let mut t: Vec<String> = self.tag_ids.iter().filter_map(|i| labels.get(i).cloned()).collect();
+        t.sort();
+        t.dedup();
+        self.tags = t;
     }
 
     /// The indexer id in a base URL of the form `<prefix>/<id>` (prefix = `<proxy>/torznab/<instance>`).
@@ -171,6 +190,7 @@ fn differs(e: &Existing, s: &Spec) -> bool {
         || (!s.categories.is_empty() && e.categories != s.categories)
         || (!s.anime_categories.is_empty() && e.anime_categories != s.anime_categories)
         || (s.torrent && e.min_seeders.is_some_and(|m| m != s.min_seeders))
+        || (!s.tags.is_empty() && e.tags != s.tags)
 }
 
 /// `prefix`: `<proxy origin>/torznab/<instance id>`. `pushed`: indexer id → the hash last pushed.
@@ -269,14 +289,19 @@ pub fn spec_for(kind: ArrKind, ix: &IndexerRow, link: &LinkRow, prefix: &str) ->
         enable_interactive: link.enable_interactive,
         priority: link.priority.unwrap_or(ix.priority),
         min_seeders: link.min_seeders,
+        tags: serde_json::from_str(&link.tags_json).unwrap_or_default(),
     }
 }
 
 /// Build the resource to POST/PUT from a schema entry (create) or the existing entry (update),
 /// setting only the fields predatarr owns. The proxy key goes into `apiKey`.
-pub fn resource(base: &Value, spec: &Spec, proxy_key: &str) -> Value {
+pub fn resource(base: &Value, spec: &Spec, proxy_key: &str, tag_ids: &HashMap<String, i64>) -> Value {
     let mut r = base.clone();
     if let Some(o) = r.as_object_mut() {
+        if !spec.tags.is_empty() {
+            let ids: Vec<i64> = spec.tags.iter().filter_map(|t| tag_ids.get(t).copied()).collect();
+            o.insert("tags".into(), json!(ids));
+        }
         o.insert("name".into(), json!(spec.name));
         o.insert("enableRss".into(), json!(spec.enable_rss));
         o.insert("enableAutomaticSearch".into(), json!(spec.enable_auto));
@@ -343,6 +368,7 @@ mod tests {
             enable_interactive: true,
             priority: 25,
             min_seeders: 1,
+            tags: vec![],
         }
     }
 
@@ -481,16 +507,36 @@ mod tests {
                 {"name": "minimumSeeders", "value": 1}, {"name": "multiLanguages", "value": [7]}
             ]
         });
-        let r = resource(&schema, &spec(3), "PROXYKEY");
+        let r = resource(&schema, &spec(3), "PROXYKEY", &HashMap::new());
         assert_eq!(r["name"], json!("idx3 (predatarr)"));
         assert_eq!(r["enableRss"], json!(true));
-        assert_eq!(r["tags"], json!([3]), "tags are left as they are");
+        assert_eq!(r["tags"], json!([3]), "tags are left as they are when the link names none");
         assert!(r.get("presets").is_none() && r.get("infoLink").is_none());
         assert_eq!(field(&r, "baseUrl"), Some(&json!(format!("{PREFIX}/3"))));
         assert_eq!(field(&r, "apiKey"), Some(&json!("PROXYKEY")));
         assert_eq!(field(&r, "categories"), Some(&json!([2000, 2040])));
         assert_eq!(field(&r, "animeCategories"), Some(&json!([])), "an empty list leaves the *arr default");
         assert_eq!(field(&r, "multiLanguages"), Some(&json!([7])));
+    }
+
+    #[test]
+    fn tags_are_compared_and_pushed_only_when_the_link_names_some() {
+        let mut s = spec(1);
+        let mut e = existing(4, &s.name, &s.base_url, &[2000, 2040]);
+        e.tag_ids = vec![7, 8];
+        let labels: HashMap<i64, String> = [(7, "x".to_owned()), (8, "fast".to_owned())].into();
+        e.label_tags(&labels);
+        assert_eq!(e.tags, vec!["fast", "x"]);
+        assert!(!differs(&e, &s), "no tags wanted: the entry's own tags are not ours to judge");
+        s.tags = vec!["fast".into(), "x".into()];
+        assert!(!differs(&e, &s));
+        s.tags = vec!["usenet".into()];
+        assert!(differs(&e, &s));
+
+        let schema = json!({ "tags": [3], "fields": [] });
+        let ids: HashMap<String, i64> = [("usenet".to_owned(), 11), ("fast".to_owned(), 12)].into();
+        s.tags = vec!["fast".into(), "usenet".into()];
+        assert_eq!(resource(&schema, &s, "k", &ids)["tags"], json!([12, 11]));
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! database snapshot download.
 //!
 //! The configuration export holds targets, per-instance settings and tag
-//! assignments, and the discovery settings and rules. It never holds an API key,
+//! assignments, the indexers and their links and sync settings (no keys, no proxy
+//! URLs), and the discovery settings and rules. It never holds an API key,
 //! password hash or session, so it is safe to keep in a repository. Restore
 //! applies it to instances that already exist (matched by name): predatarr can't
 //! recreate an instance without its API key. The snapshot is the whole SQLite
@@ -28,9 +29,11 @@ use utoipa::{IntoParams, ToSchema};
 use crate::arr::ArrKind;
 use crate::db::auth::audit;
 use crate::db::discover as disc_db;
+use crate::db::indexers as idb;
 use crate::db::library::{self as db, AssignmentRow};
 use crate::discover::rules::RuleDef;
 use crate::http::auth::Principal;
+use crate::http::routes::indexers::{Protocol, SyncLevel};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::rules::TargetDef;
 use crate::secrets::random_token;
@@ -41,6 +44,7 @@ const VERSION: u32 = 1;
 const MAX_TARGETS: usize = 200;
 const MAX_INSTANCES: usize = 50;
 const MAX_OVERRIDES: usize = 100;
+const MAX_INDEXERS: usize = 200;
 const TMP_DIR: &str = ".backup-tmp";
 const CHUNK: usize = 64 * 1024;
 
@@ -70,6 +74,58 @@ pub struct BackupInstance {
     /// Target name for items no override matches; `null` excludes them.
     pub default_target: Option<String>,
     pub overrides: Vec<BackupOverride>,
+    /// Index sync settings. A restore keeps the level at `off` (it never starts writing to an
+    /// instance on its own); the address and the other settings come back.
+    #[serde(default)]
+    pub indexer_sync: Option<BackupSync>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupSync {
+    pub level: SyncLevel,
+    pub proxy_url: Option<String>,
+    pub drift_check_hours: i64,
+    pub purge_before_hunt: bool,
+}
+
+/// One instance's use of an indexer.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupLink {
+    /// Matched by name and kind.
+    pub instance: String,
+    pub instance_kind: ArrKind,
+    pub enabled: bool,
+    pub categories: Vec<u32>,
+    pub enable_rss: bool,
+    pub enable_auto: bool,
+    pub enable_interactive: bool,
+    pub min_seeders: i64,
+    pub priority: Option<i64>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// An indexer without its API key and outbound proxy.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupIndexer {
+    /// Restore matches an existing indexer by this name (case-insensitive).
+    pub name: String,
+    pub protocol: Protocol,
+    /// Informational. Restore never changes the URL or the API key.
+    pub base_url: String,
+    pub api_path: String,
+    pub allow_http: bool,
+    pub enabled: bool,
+    pub priority: i64,
+    pub timeout_s: i64,
+    pub queries_per_day: Option<i64>,
+    pub grabs_per_day: Option<i64>,
+    pub min_interval_ms: i64,
+    pub max_concurrent: i64,
+    pub links: Vec<BackupLink>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -88,6 +144,8 @@ pub struct ConfigBackup {
     pub exported_at: i64,
     pub targets: Vec<BackupTarget>,
     pub instances: Vec<BackupInstance>,
+    #[serde(default)]
+    pub indexers: Vec<BackupIndexer>,
     /// The discovery settings object, if any were saved.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
@@ -120,6 +178,14 @@ pub struct RestoreReport {
     pub bazarr_not_connected: Vec<String>,
     /// Rules in the file that were not applied.
     pub discovery_rules_ignored: usize,
+    /// Indexers whose settings and links were restored.
+    pub indexers_restored: Vec<String>,
+    /// Backed-up indexers that don't exist here; add them (with their API key) and restore again.
+    pub indexers_skipped: Vec<String>,
+    /// Links to instances that don't exist here.
+    pub links_skipped: usize,
+    /// Instances whose backup had index sync switched on; it stays off until you switch it on.
+    pub indexer_sync_left_off: Vec<String>,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -151,8 +217,56 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
                 .iter()
                 .filter_map(|r| r.arr_tag_id.map(|tag_id| BackupOverride { tag_id, target: name_of(r.target_id) }))
                 .collect(),
+            indexer_sync: idb::get_sync(&st.db, row.id).await?.map(|r| BackupSync {
+                level: crate::indexers::sync::Level::parse(&r.level).into(),
+                proxy_url: r.proxy_url,
+                drift_check_hours: r.drift_check_hours,
+                purge_before_hunt: r.purge_before_hunt,
+            }),
             name: row.name,
             base_url: row.base_url,
+        });
+    }
+    let instance_names: HashMap<i64, (String, ArrKind)> = db::list_instances(&st.db)
+        .await?
+        .into_iter()
+        .filter_map(|r| Some((r.id, (r.name, ArrKind::parse(&r.kind)?))))
+        .collect();
+    let mut indexers = Vec::new();
+    for ix in idb::list(&st.db).await? {
+        let links = idb::links_for_indexer(&st.db, ix.id)
+            .await?
+            .into_iter()
+            .filter_map(|l| {
+                let (name, kind) = instance_names.get(&l.instance_id)?.clone();
+                Some(BackupLink {
+                    instance: name,
+                    instance_kind: kind,
+                    enabled: l.enabled,
+                    categories: serde_json::from_str(&l.categories_json).unwrap_or_default(),
+                    enable_rss: l.enable_rss,
+                    enable_auto: l.enable_auto,
+                    enable_interactive: l.enable_interactive,
+                    min_seeders: l.min_seeders,
+                    priority: l.priority,
+                    tags: serde_json::from_str(&l.tags_json).unwrap_or_default(),
+                })
+            })
+            .collect();
+        indexers.push(BackupIndexer {
+            protocol: if ix.protocol == "torrent" { Protocol::Torrent } else { Protocol::Usenet },
+            name: ix.name,
+            base_url: ix.base_url,
+            api_path: ix.api_path,
+            allow_http: ix.allow_http,
+            enabled: ix.enabled,
+            priority: ix.priority,
+            timeout_s: ix.timeout_s,
+            queries_per_day: ix.queries_per_day,
+            grabs_per_day: ix.grabs_per_day,
+            min_interval_ms: ix.min_interval_ms,
+            max_concurrent: ix.max_concurrent,
+            links,
         });
     }
 
@@ -175,6 +289,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         exported_at: crate::now(),
         targets,
         instances,
+        indexers,
         discovery_settings,
         discovery_rules,
     }))
@@ -186,6 +301,18 @@ struct Plan {
     instances: Vec<PlannedInstance>,
     skipped: Vec<String>,
     bazarr_missing: Vec<String>,
+    indexers: Vec<PlannedIndexer>,
+    indexers_skipped: Vec<String>,
+    links_skipped: usize,
+    sync_left_off: Vec<String>,
+}
+
+struct PlannedIndexer {
+    id: i64,
+    name: String,
+    backup: BackupIndexer,
+    /// (instance id, link)
+    links: Vec<(i64, BackupLink)>,
 }
 
 struct PlannedInstance {
@@ -194,13 +321,22 @@ struct PlannedInstance {
     settings_json: String,
     default_target: Option<String>,
     overrides: Vec<(i64, Option<String>)>,
+    sync: Option<BackupSync>,
 }
 
-fn plan(backup: ConfigBackup, existing: &[db::InstanceRow], with_bazarr: &HashSet<i64>) -> Result<Plan, ApiError> {
+fn plan(
+    backup: ConfigBackup,
+    existing: &[db::InstanceRow],
+    with_bazarr: &HashSet<i64>,
+    indexers_here: &[idb::IndexerRow],
+) -> Result<Plan, ApiError> {
     if backup.format != FORMAT || backup.version != VERSION {
         return Err(ApiError::invalid("This is not a predatarr configuration backup this version can read."));
     }
-    if backup.targets.len() > MAX_TARGETS || backup.instances.len() > MAX_INSTANCES {
+    if backup.targets.len() > MAX_TARGETS
+        || backup.instances.len() > MAX_INSTANCES
+        || backup.indexers.len() > MAX_INDEXERS
+    {
         return Err(ApiError::invalid("The backup holds too many targets or instances."));
     }
 
@@ -220,6 +356,7 @@ fn plan(backup: ConfigBackup, existing: &[db::InstanceRow], with_bazarr: &HashSe
     let mut skipped = Vec::new();
     let mut bazarr_missing = Vec::new();
     let mut used = HashSet::new();
+    let mut sync_left_off = Vec::new();
     for mut inst in backup.instances {
         inst.settings.validate().map_err(ApiError::invalid)?;
         if inst.overrides.len() > MAX_OVERRIDES {
@@ -254,15 +391,105 @@ fn plan(backup: ConfigBackup, existing: &[db::InstanceRow], with_bazarr: &HashSe
             inst.settings.subtitle_fix = SubtitleFix::Report;
             bazarr_missing.push(row.name.clone());
         }
+        if let Some(sync) = &inst.indexer_sync {
+            if !(1..=168).contains(&sync.drift_check_hours) {
+                return Err(ApiError::invalid("The index sync drift check interval is 1–168 hours."));
+            }
+            if let Some(u) = &sync.proxy_url
+                && crate::indexers::syncer::valid_proxy_url(u).is_none()
+            {
+                return Err(ApiError::invalid("An index sync address in the backup is not a valid URL."));
+            }
+            if sync.level != SyncLevel::Off {
+                sync_left_off.push(row.name.clone());
+            }
+        }
         instances.push(PlannedInstance {
             id: row.id,
             name: row.name.clone(),
             settings_json: serde_json::to_string(&inst.settings).map_err(ApiError::internal)?,
             default_target: inst.default_target,
             overrides: inst.overrides.into_iter().map(|o| (o.tag_id, o.target)).collect(),
+            sync: inst.indexer_sync,
         });
     }
-    Ok(Plan { targets, instances, skipped, bazarr_missing })
+    let (indexers, indexers_skipped, links_skipped) = plan_indexers(backup.indexers, existing, indexers_here)?;
+    Ok(Plan { targets, instances, skipped, bazarr_missing, indexers, indexers_skipped, links_skipped, sync_left_off })
+}
+
+fn plan_indexers(
+    backed_up: Vec<BackupIndexer>,
+    instances: &[db::InstanceRow],
+    here: &[idb::IndexerRow],
+) -> Result<(Vec<PlannedIndexer>, Vec<String>, usize), ApiError> {
+    let bad = |m: &'static str| Err(ApiError::invalid(m));
+    let (mut planned, mut skipped, mut links_skipped) = (Vec::new(), Vec::new(), 0);
+    let mut seen = HashSet::new();
+    for ix in backed_up {
+        if !name_ok(&ix.name) || !seen.insert(ix.name.to_lowercase()) {
+            return bad("Indexer names must be unique, 1–64 characters, without control characters.");
+        }
+        if !(1..=50).contains(&ix.priority)
+            || !(5..=25).contains(&ix.timeout_s)
+            || !(0..=60_000).contains(&ix.min_interval_ms)
+            || !(1..=10).contains(&ix.max_concurrent)
+            || [ix.queries_per_day, ix.grabs_per_day].into_iter().flatten().any(|n| !(1..=1_000_000).contains(&n))
+        {
+            return bad("An indexer in the backup has a setting out of range.");
+        }
+        if ix.links.len() > MAX_INSTANCES {
+            return bad("An indexer lists too many links.");
+        }
+        let Some(row) = here.iter().find(|r| r.name.to_lowercase() == ix.name.to_lowercase()) else {
+            skipped.push(ix.name);
+            continue;
+        };
+        let mut links = Vec::new();
+        let mut used = HashSet::new();
+        for l in ix.links.iter() {
+            if l.categories.len() > 64
+                || l.categories.iter().any(|c| *c == 0 || *c > 999_999)
+                || !(0..=1000).contains(&l.min_seeders)
+                || l.priority.is_some_and(|p| !(1..=50).contains(&p))
+                || l.tags.len() > 10
+                || l.tags.iter().any(|t| {
+                    t.is_empty()
+                        || t.len() > 32
+                        || !t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+            {
+                return bad("A link in the backup has a setting out of range.");
+            }
+            let wanted = l.instance.trim().to_lowercase();
+            match instances
+                .iter()
+                .find(|r| r.name.to_lowercase() == wanted && ArrKind::parse(&r.kind) == Some(l.instance_kind))
+            {
+                Some(inst) if used.insert(inst.id) => links.push((inst.id, l.clone_link())),
+                Some(_) => return bad("An indexer lists the same instance twice."),
+                None => links_skipped += 1,
+            }
+        }
+        planned.push(PlannedIndexer { id: row.id, name: row.name.clone(), backup: ix, links });
+    }
+    Ok((planned, skipped, links_skipped))
+}
+
+impl BackupLink {
+    fn clone_link(&self) -> Self {
+        Self {
+            instance: self.instance.clone(),
+            instance_kind: self.instance_kind,
+            enabled: self.enabled,
+            categories: self.categories.clone(),
+            enable_rss: self.enable_rss,
+            enable_auto: self.enable_auto,
+            enable_interactive: self.enable_interactive,
+            min_seeders: self.min_seeders,
+            priority: self.priority,
+            tags: self.tags.clone(),
+        }
+    }
 }
 
 /// Apply a configuration backup to this predatarr. Targets are matched by name and
@@ -285,7 +512,8 @@ pub async fn restore_config(
     let rules_ignored = backup.discovery_rules.len();
     let existing = db::list_instances(&st.db).await?;
     let with_bazarr: HashSet<i64> = crate::db::bazarr::instance_ids(&st.db).await?.into_iter().collect();
-    let plan = plan(backup, &existing, &with_bazarr)?;
+    let indexers_here = idb::list(&st.db).await?;
+    let plan = plan(backup, &existing, &with_bazarr, &indexers_here)?;
 
     let current: HashMap<String, i64> =
         db::list_targets(&st.db).await?.into_iter().map(|t| (t.name.to_lowercase(), t.id)).collect();
@@ -298,6 +526,10 @@ pub async fn restore_config(
         discovery_settings_restored: settings.is_some(),
         bazarr_not_connected: plan.bazarr_missing.clone(),
         discovery_rules_ignored: rules_ignored,
+        indexers_restored: plan.indexers.iter().map(|i| i.name.clone()).collect(),
+        indexers_skipped: plan.indexers_skipped.clone(),
+        links_skipped: plan.links_skipped,
+        indexer_sync_left_off: plan.sync_left_off.clone(),
     };
     for (name, _) in &plan.targets {
         if current.contains_key(&name.to_lowercase()) {
@@ -337,12 +569,69 @@ pub async fn restore_config(
             .collect();
         rows.push(AssignmentRow { arr_tag_id: None, target_id: id_of(&inst.default_target) });
         db::set_assignments(&st.db, inst.id, &rows).await?;
+        if let Some(sync) = &inst.sync {
+            // The level stays off: a restore never starts writing to an instance by itself.
+            idb::put_sync(
+                &st.db,
+                inst.id,
+                "off",
+                sync.proxy_url.as_deref(),
+                sync.drift_check_hours,
+                sync.purge_before_hunt,
+                now,
+            )
+            .await?;
+        }
+    }
+    for ix in &plan.indexers {
+        let row = idb::get(&st.db, ix.id).await?.ok_or(ApiError::NOT_FOUND)?;
+        let b = &ix.backup;
+        // Connection details (URL, API path, protocol, key, proxy) are never restored.
+        let new = idb::NewIndexer {
+            name: &row.name,
+            protocol: &row.protocol,
+            base_url: &row.base_url,
+            api_path: &row.api_path,
+            allow_http: row.allow_http,
+            enabled: b.enabled,
+            priority: b.priority,
+            timeout_s: b.timeout_s,
+            queries_per_day: b.queries_per_day,
+            grabs_per_day: b.grabs_per_day,
+            min_interval_ms: b.min_interval_ms,
+            max_concurrent: b.max_concurrent,
+        };
+        idb::update(&st.db, row.id, &new, None, false, now).await?;
+        for (instance_id, l) in &ix.links {
+            let mut cats = l.categories.clone();
+            cats.sort_unstable();
+            cats.dedup();
+            let mut tags = l.tags.clone();
+            tags.sort();
+            tags.dedup();
+            let (categories_json, tags_json) = (
+                serde_json::to_string(&cats).map_err(ApiError::internal)?,
+                serde_json::to_string(&tags).map_err(ApiError::internal)?,
+            );
+            let settings = idb::LinkSettings {
+                enabled: l.enabled,
+                categories_json: &categories_json,
+                enable_rss: l.enable_rss,
+                enable_auto: l.enable_auto,
+                enable_interactive: l.enable_interactive,
+                min_seeders: l.min_seeders,
+                priority: l.priority,
+                tags_json: &tags_json,
+            };
+            idb::put_link(&st.db, row.id, *instance_id, &settings, now).await?;
+        }
     }
     if let Some(next) = &settings {
         disc_db::put_settings(&st.db, &serde_json::to_string(next).map_err(ApiError::internal)?).await?;
         st.discover.emit("settings", None);
         st.discover.trigger(crate::discover::Control::Wake);
     }
+    st.indexers.invalidate_auth();
     audit(
         &st.db,
         now,
@@ -352,6 +641,7 @@ pub async fn restore_config(
         json!({
             "targets": plan.targets.len(),
             "instances": report.instances_restored.len(),
+            "indexers": report.indexers_restored.len(),
             "discovery_settings": report.discovery_settings_restored,
         }),
     )

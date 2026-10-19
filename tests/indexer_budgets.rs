@@ -1,0 +1,342 @@
+//! Indexer budgets, the release-file cache, content checks and the outbound proxy
+//! (docs/specs/indexer-proxy.md §8, §5.4, §9.3).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use axum::http::{Method, StatusCode};
+use common::indexer::*;
+use common::*;
+use serde_json::json;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100";
+
+fn q(n: u32) -> String {
+    format!("{SEARCH}&tmdbid={n}")
+}
+
+async fn edit(s: &Setup, extra: serde_json::Value) -> Resp {
+    let mut body = json!({
+        "name": "mock", "protocol": "torrent", "base_url": s.upstream.uri(), "allow_http": true,
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    s.app
+        .send(req(Method::PUT, &format!("/api/v1/indexers/{}", s.indexer)).body(body.to_string()).cookie(&s.cookie))
+        .await
+}
+
+fn download_path(xml: &str) -> String {
+    let start = xml.find("/torznab/").unwrap();
+    let rest = &xml[start..];
+    rest[..rest.find('<').unwrap()].to_owned()
+}
+
+#[tokio::test]
+async fn the_daily_query_limit_stops_upstream_calls_and_serves_what_is_cached() {
+    let s = setup().await;
+    let r = edit(&s, json!({ "queries_per_day": 2 })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["queries_per_day"], json!(2));
+    assert_eq!(s.api(&q(1)).await.status, StatusCode::OK);
+    assert_eq!(s.api(&q(2)).await.status, StatusCode::OK);
+    // Spent: a new search is turned away until midnight, telling the *arr how long.
+    let third = s.api(&q(3)).await;
+    assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS, "{}", third.raw);
+    let after: u64 = third.headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=86_400).contains(&after));
+    assert_eq!(searches(&s.upstream).await, 2, "nothing more reached the indexer");
+    // What is cached is still served, and an expired answer stands in for a refused one.
+    assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "hit");
+    sqlx::query("UPDATE cache_entry SET fresh_until = fresh_until - 7200 WHERE kind = 'search'")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    let stale = s.api(&q(1)).await;
+    assert_eq!((stale.status, stale.headers["x-predatarr-cache"].to_str().unwrap()), (StatusCode::OK, "stale"));
+    // The numbers are visible, per indexer and per day.
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["queries_today"], json!(2));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let usage = s.app.send(get(&format!("/api/v1/indexers/{}/usage?days=7", s.indexer)).cookie(&s.cookie)).await;
+    let today = &usage.body["days"][0];
+    assert_eq!(
+        (today["queries"].clone(), today["cache_hits"].clone(), today["stale_served"].clone()),
+        (json!(2), json!(1), json!(1))
+    );
+    assert_eq!(usage.body["queries_per_day"], json!(2));
+    // A refused call is not an indexer failure: it does not back the indexer off.
+    let state = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(state.body["state"], json!("ok"));
+}
+
+#[tokio::test]
+async fn the_limits_are_validated() {
+    let s = setup().await;
+    for bad in [
+        json!({ "queries_per_day": 0 }),
+        json!({ "grabs_per_day": 2_000_000 }),
+        json!({ "min_interval_ms": -1 }),
+        json!({ "min_interval_ms": 60_001 }),
+        json!({ "max_concurrent": 0 }),
+        json!({ "max_concurrent": 11 }),
+    ] {
+        assert_eq!(edit(&s, bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    for bad in ["0", "366", "x"] {
+        let r = s.app.send(get(&format!("/api/v1/indexers/{}/usage?days={bad}", s.indexer)).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(s.app.send(get("/api/v1/indexers/999/usage").cookie(&s.cookie)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        s.app.send(get(&format!("/api/v1/indexers/{}/usage", s.indexer))).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn calls_to_one_indexer_are_spaced_and_limited_in_number() {
+    let s = setup().await;
+    assert_eq!(edit(&s, json!({ "min_interval_ms": 400 })).await.status, StatusCode::OK);
+    let started = Instant::now();
+    let (q1, q2) = (q(1), q(2));
+    let (a, b) = tokio::join!(s.api(&q1), s.api(&q2));
+    assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
+    assert!(
+        started.elapsed() >= Duration::from_millis(380),
+        "the second call waited its turn: {:?}",
+        started.elapsed()
+    );
+
+    // A turn too far away is not waited for: the *arr is told to come back.
+    assert_eq!(edit(&s, json!({ "min_interval_ms": 3000 })).await.status, StatusCode::OK);
+    let url = |n| s.url(&q(n));
+    let all = futures_util::future::join_all((10..16).map(|n| s.app.send(get(&url(n))))).await;
+    assert!(all.iter().any(|r| r.status == StatusCode::SERVICE_UNAVAILABLE && r.headers.contains_key("retry-after")));
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["state"], json!("ok"), "waiting for one's turn is not a failure");
+}
+
+#[tokio::test]
+async fn at_most_max_concurrent_calls_run_at_once() {
+    let s = setup().await;
+    assert_eq!(edit(&s, json!({ "max_concurrent": 1 })).await.status, StatusCode::OK);
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(xml(results(&s.upstream.uri(), 1)).set_delay(Duration::from_millis(300)))
+        .mount(&s.upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(xml(CAPS.to_owned()))
+        .mount(&s.upstream)
+        .await;
+    let started = Instant::now();
+    let url = |n| s.url(&q(n));
+    let all = futures_util::future::join_all((1..=3).map(|n| s.app.send(get(&url(n))))).await;
+    assert!(all.iter().all(|r| r.status == StatusCode::OK));
+    assert!(started.elapsed() >= Duration::from_millis(880), "serialised: {:?}", started.elapsed());
+}
+
+#[tokio::test]
+async fn a_retried_grab_is_served_from_the_file_cache_and_counts_once() {
+    let s = setup().await;
+    assert_eq!(edit(&s, json!({ "grabs_per_day": 1 })).await.status, StatusCode::OK);
+    let r = s.api(&q(1)).await;
+    let first = download_path(&r.raw);
+    let file = s.app.send(get(&first)).await;
+    assert_eq!(file.status, StatusCode::OK);
+    let again = s.app.send(get(&first)).await;
+    assert_eq!((again.status, again.bytes.clone()), (StatusCode::OK, b"d8:announce3:fooe".to_vec()));
+    let fetched =
+        s.upstream.received_requests().await.unwrap().iter().filter(|r| r.url.path().starts_with("/files/")).count();
+    assert_eq!(fetched, 1, "the second download came from the cache");
+    // A new token for the same release (a repeated search) is still the same file.
+    let same = s.app.send(get(&download_path(&s.api(&q(1)).await.raw))).await;
+    assert_eq!(same.status, StatusCode::OK);
+    // A different release is a second grab, and the day allows one.
+    let second_release = s.api(&q(1)).await.raw;
+    let second_link = second_release.split("<link>").nth(2).unwrap().split("</link>").next().unwrap().to_owned();
+    let path_only = second_link.split("predatarr.test").nth(1).unwrap().to_owned();
+    let refused = s.app.send(get(&path_only)).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.raw);
+    assert!(refused.headers.contains_key("retry-after"));
+    let usage = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(usage.body["grabs_today"], json!(1));
+}
+
+#[tokio::test]
+async fn release_files_are_judged_by_what_they_are() {
+    let s = setup().await;
+    let r = s.api(&q(1)).await;
+    let dl = download_path(&r.raw);
+    for (ctype, body, ok) in [
+        ("application/octet-stream", b"d8:announce3:fooe".to_vec(), true),
+        ("", b"d4:infod4:name1:xee".to_vec(), true),
+        ("text/html", b"<html>login</html>".to_vec(), false),
+        ("application/json", br#"{"error":"key"}"#.to_vec(), false),
+        ("application/octet-stream", b"<html>please log in</html>".to_vec(), false),
+        ("application/x-bittorrent", b"not a torrent".to_vec(), false),
+    ] {
+        s.upstream.reset().await;
+        let mut t = ResponseTemplate::new(200).set_body_bytes(body.clone());
+        if !ctype.is_empty() {
+            t = t.insert_header("content-type", ctype);
+        }
+        Mock::given(method("GET")).respond_with(t).mount(&s.upstream).await;
+        sqlx::query("DELETE FROM file_cache").execute(&s.app.state.db).await.unwrap();
+        let file = s.app.send(get(&dl)).await;
+        assert_eq!(file.status == StatusCode::OK, ok, "{ctype} {:?}", String::from_utf8_lossy(&body));
+        if !ok {
+            assert_eq!(file.status, StatusCode::BAD_GATEWAY);
+        }
+    }
+}
+
+#[tokio::test]
+async fn nzb_files_must_look_like_nzb() {
+    let app = app_with_user(&[]).await;
+    let arr = arr::radarr().await;
+    let instance = arr::add_instance(&app.state, "radarr", &arr.uri()).await;
+    let upstream = MockServer::start().await;
+    let cookie = app.login().await;
+    let c = app.send(post("/api/v1/indexers", json!({ "name": "u", "protocol": "usenet", "base_url": upstream.uri(), "allow_http": true, "api_key": "k" })).cookie(&cookie)).await;
+    let ix = c.body["id"].as_i64().unwrap();
+    app.send(
+        req(Method::PUT, &format!("/api/v1/instances/{instance}/indexers/{ix}")).body("{}".into()).cookie(&cookie),
+    )
+    .await;
+    let key =
+        app.send(post(&format!("/api/v1/instances/{instance}/proxy-key/rotate"), json!({})).cookie(&cookie)).await.body
+            ["proxy_key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    Mock::given(method("GET")).and(path("/api")).respond_with(xml(results(&upstream.uri(), 1))).mount(&upstream).await;
+    let page = app.send(get(&format!("/torznab/{instance}/{ix}/api?{SEARCH}&tmdbid=1&apikey={key}"))).await;
+    let dl = download_path(&page.raw);
+    for (body, ok) in [
+        (r#"<?xml version="1.0"?><!DOCTYPE nzb><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file/></nzb>"#, true),
+        ("\u{feff}<nzb><file/></nzb>", true),
+        ("<html>error</html>", false),
+        ("<?xml version=\"1.0\"?><error code=\"100\"/>", false),
+    ] {
+        upstream.reset().await;
+        sqlx::query("DELETE FROM file_cache").execute(&app.state.db).await.unwrap();
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).insert_header("content-type", "application/x-nzb").set_body_string(body),
+            )
+            .mount(&upstream)
+            .await;
+        let file = app.send(get(&dl)).await;
+        assert_eq!(file.status == StatusCode::OK, ok, "{body}");
+        if ok {
+            assert_eq!(file.headers[header::CONTENT_TYPE], "application/x-nzb");
+        }
+    }
+}
+
+use axum::http::header;
+
+#[tokio::test]
+async fn an_indexer_can_be_reached_through_an_outbound_proxy() {
+    let s = setup().await;
+    // The "proxy" is a mock server: an http proxy receives absolute-form requests for the real host.
+    let proxy = MockServer::start().await;
+    mount_ok(&proxy).await;
+    let bad = [
+        "ftp://p",
+        "http://p:3128/path",
+        "http://p:3128/?a=1",
+        "socks4://p:1080",
+        "http://169.254.169.254:3128",
+        "not a url",
+    ];
+    for u in bad {
+        let r = edit(&s, json!({ "proxy_url": u })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{u}");
+    }
+    let r = s
+        .app
+        .send(
+            req(Method::PUT, &format!("/api/v1/indexers/{}", s.indexer))
+                .body(json!({ "name": "mock", "protocol": "torrent", "base_url": "http://indexer.invalid:8080", "allow_http": true, "api_key": UPSTREAM_KEY, "proxy_url": format!("{}", proxy.uri()) }).to_string())
+                .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["proxy_url_set"], json!(true));
+    assert!(!r.raw.contains(&proxy.uri()), "the proxy URL (it may hold credentials) is write-only");
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT proxy_url_enc FROM indexer").fetch_one(&s.app.state.db).await.unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains("127.0.0.1"), "encrypted at rest");
+
+    // The host does not exist: only the proxy can have answered.
+    let page = s.api(&q(1)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.raw);
+    assert_eq!(page.raw.matches("<item>").count(), 2);
+    let seen = proxy.received_requests().await.unwrap();
+    assert!(
+        seen.iter().any(|r| r.url.query_pairs().any(|(k, v)| k == "t" && v == "movie")),
+        "the search went through the proxy"
+    );
+    // Testing uses the stored proxy.
+    let t = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers/test",
+                json!({ "base_url": "http://indexer.invalid:8080", "allow_http": true, "indexer_id": s.indexer }),
+            )
+            .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(t.body["ok"], json!(true), "{}", t.raw);
+
+    // Updating without proxy_url keeps it; an empty string removes it.
+    let keep = edit_with(&s, "http://indexer.invalid:8080", json!({})).await;
+    assert_eq!(keep.body["proxy_url_set"], json!(true));
+    let gone = edit_with(&s, "http://indexer.invalid:8080", json!({ "proxy_url": "" })).await;
+    assert_eq!(gone.body["proxy_url_set"], json!(false), "{}", gone.raw);
+}
+
+async fn edit_with(s: &Setup, base: &str, extra: serde_json::Value) -> Resp {
+    let mut body = json!({ "name": "mock", "protocol": "torrent", "base_url": base, "allow_http": true });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    s.app
+        .send(req(Method::PUT, &format!("/api/v1/indexers/{}", s.indexer)).body(body.to_string()).cookie(&s.cookie))
+        .await
+}
+
+#[tokio::test]
+async fn link_tags_are_validated_and_sorted() {
+    let s = setup().await;
+    let put = |body: serde_json::Value| {
+        s.app.send(
+            req(Method::PUT, &format!("/api/v1/instances/{}/indexers/{}", s.instance, s.indexer))
+                .body(body.to_string())
+                .cookie(&s.cookie),
+        )
+    };
+    let ok = put(json!({ "tags": ["usenet", "fast", "fast"] })).await;
+    assert_eq!(ok.body["tags"], json!(["fast", "usenet"]));
+    for bad in [
+        json!(["Upper"]),
+        json!(["with space"]),
+        json!([""]),
+        json!(["a".repeat(33)]),
+        json!((0..11).map(|i| format!("t{i}")).collect::<Vec<_>>()),
+    ] {
+        assert_eq!(put(json!({ "tags": bad.clone() })).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}

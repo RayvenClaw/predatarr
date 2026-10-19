@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -85,7 +87,45 @@ pub struct Indexers {
     /// Instances with a sync running or queued (one at a time per instance).
     pub(crate) syncing: Mutex<std::collections::HashSet<i64>>,
     pub(crate) sync_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// Per-indexer pacing and concurrency (spec §8.1).
+    limiters: Mutex<HashMap<i64, Arc<Limiter>>>,
+    /// Clients that go through an indexer's outbound proxy, rebuilt when the proxy changes.
+    proxied: Mutex<HashMap<i64, (Vec<u8>, HttpClient)>>,
+    /// Hits and usage counted since the last flush: written in batches, never per request.
+    pending: Mutex<Pending>,
+    /// When each instance's proxy key was last marked as used (it is written at most once a minute).
+    key_touched: Mutex<HashMap<i64, i64>>,
+    /// What a `/torznab` request needs to know to be let in, kept a few seconds (spec §13: a hit
+    /// must stay cheap). Any change made through predatarr clears it.
+    auth: Mutex<AuthCache>,
 }
+
+type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
+
+/// The proxy key of an instance and the indexer row and link it asks for.
+pub struct AuthEntry {
+    pub key: secrecy::zeroize::Zeroizing<Vec<u8>>,
+    pub pair: Option<(IndexerRow, db::LinkRow)>,
+}
+
+const AUTH_TTL: Duration = Duration::from_secs(5);
+const AUTH_MAX: usize = 1024;
+
+#[derive(Default)]
+struct Pending {
+    hits: HashMap<[u8; 32], (i64, i64)>,
+    usage: HashMap<(i64, i64, &'static str), i64>,
+}
+
+/// Spaces an indexer's upstream calls and caps how many run at once.
+struct Limiter {
+    next: tokio::sync::Mutex<Option<Instant>>,
+    permits: Arc<Semaphore>,
+    size: i64,
+}
+
+/// The longest a request waits for its turn before the *arr is told to back off instead.
+const MAX_WAIT: Duration = Duration::from_secs(5);
 
 struct Job {
     ix: IndexerRow,
@@ -119,19 +159,35 @@ impl Indexers {
             flights: Mutex::new(HashMap::new()),
             syncing: Mutex::new(Default::default()),
             sync_locks: Mutex::new(HashMap::new()),
+            limiters: Mutex::new(HashMap::new()),
+            proxied: Mutex::new(HashMap::new()),
+            pending: Mutex::new(Pending::default()),
+            key_touched: Mutex::new(HashMap::new()),
+            auth: Mutex::new(HashMap::new()),
         })
     }
 
     /// Trim the cache now and then (expired first, then least recently hit).
     pub fn start_janitor(self: &Arc<Self>) {
+        let flusher = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            loop {
+                tick.tick().await;
+                flusher.flush().await;
+            }
+        });
         let me = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(JANITOR_SECS));
             loop {
                 tick.tick().await;
-                if let Err(e) = db::cache_trim(&me.db, MAX_CACHE_BYTES, crate::now()).await {
+                let now = crate::now();
+                if let Err(e) = db::cache_trim(&me.db, MAX_CACHE_BYTES, now).await {
                     tracing::warn!(error = %e, "trimming the indexer cache failed");
                 }
+                let _ = db::file_trim(&me.db, now).await;
+                let _ = db::usage_trim(&me.db, db::day_of(now) - 365).await;
             }
         });
     }
@@ -143,6 +199,7 @@ impl Indexers {
         let plain = self.key.decrypt(&ix.api_key_enc, &db::api_key_aad(ix.id)).ok()?;
         let key = SecretString::from(String::from_utf8(plain.to_vec()).ok()?);
         Some(Target {
+            client: self.client_for(ix)?,
             base,
             api_path: ix.api_path.clone(),
             key,
@@ -150,9 +207,32 @@ impl Indexers {
         })
     }
 
+    /// The client for an indexer: the shared one, or one through its outbound proxy.
+    pub fn client_for(&self, ix: &IndexerRow) -> Option<HttpClient> {
+        let Some(enc) = &ix.proxy_url_enc else { return Some(self.http.clone()) };
+        let mut clients = self.proxied.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((stored, client)) = clients.get(&ix.id)
+            && stored == enc
+        {
+            return Some(client.clone());
+        }
+        let url = self.key.decrypt(enc, &db::outbound_proxy_aad(ix.id)).ok()?;
+        let client = HttpClient::with_proxy(None, std::str::from_utf8(&url).ok()?).ok()?;
+        clients.insert(ix.id, (enc.clone(), client.clone()));
+        Some(client)
+    }
+
+    /// A client through `proxy_url` (to test a proxy before it is saved), or the shared one.
+    pub fn client_via(&self, proxy_url: Option<&str>) -> Option<HttpClient> {
+        match proxy_url {
+            Some(u) => HttpClient::with_proxy(None, u).ok(),
+            None => Some(self.http.clone()),
+        }
+    }
+
     /// Ask an indexer for its capabilities now, bypassing the cache (the GUI's Test button).
     pub async fn probe_caps(&self, target: &Target) -> Result<Caps, FetchError> {
-        let body = upstream::get_xml(&self.http, target, &[("t", "caps".to_owned())], CAPS_CAP).await?;
+        let body = upstream::get_xml(target, &[("t", "caps".to_owned())], CAPS_CAP).await?;
         xml::parse_caps(&body).map_err(map_parse)
     }
 
@@ -199,6 +279,8 @@ impl Indexers {
         let decoded = hit.as_ref().and_then(|r| serde_json::from_slice::<Stored>(&r.body).ok());
         if let (Some(row), Some(stored)) = (&hit, &decoded) {
             if now < row.fresh_until {
+                self.note_hit(&key, now);
+                self.count(ix.id, "cache_hits");
                 return Ok((Arc::new(stored.clone()), Origin::Hit));
             }
             // RSS is polled on a timer: answer at once and refresh behind the scenes.
@@ -208,6 +290,8 @@ impl Indexers {
                 tokio::spawn(async move {
                     let _ = me.flight(key, &job).await;
                 });
+                self.note_hit(&key, now);
+                self.count(ix.id, "cache_hits");
                 return Ok((Arc::new(stored.clone()), Origin::Hit));
             }
         }
@@ -217,7 +301,10 @@ impl Indexers {
             Ok(stored) => Ok((stored, if coalesced { Origin::Coalesced } else { Origin::Miss })),
             // Each error costs the indexer minutes in the *arr: an older answer is better.
             Err(e) => match decoded {
-                Some(stored) => Ok((Arc::new(stored), Origin::Stale)),
+                Some(stored) => {
+                    self.count(ix.id, "stale_served");
+                    Ok((Arc::new(stored), Origin::Stale))
+                }
                 None => Err(e),
             },
         }
@@ -292,6 +379,11 @@ impl Indexers {
             tracing::error!(indexer = ix.id, "the stored indexer connection cannot be used");
             return Err(ProxyError::Internal);
         };
+        // Wait for this indexer's turn, then spend one of the day's queries (spec §8.1).
+        let _permit = self.admit(ix).await?;
+        if !db::take_query(&self.db, ix.id, db::day_of(now), ix.queries_per_day).await? {
+            return Err(ProxyError::Backoff { retry_after: db::secs_to_midnight(now), rate_limited: true });
+        }
         match self.fetch(&target, job).await {
             Ok(stored) => {
                 if let Stored::Caps(c) = &stored
@@ -300,12 +392,135 @@ impl Indexers {
                     db::put_caps(&self.db, ix.id, &json, now).await?;
                 }
                 db::record_ok(&self.db, ix.id, now).await?;
+                self.invalidate_auth();
                 Ok(stored)
             }
             Err(e) => {
+                self.count(ix.id, "errors");
                 self.record_failure(ix, &e, now).await?;
+                self.invalidate_auth();
                 Err(ProxyError::Fetch(e))
             }
+        }
+    }
+
+    /// Count a cache hit of `key` (and a usage counter) in memory; `flush` writes it out.
+    pub(crate) fn note_hit(&self, key: &[u8; 32], now: i64) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let e = p.hits.entry(*key).or_insert((0, now));
+        e.0 += 1;
+        e.1 = now;
+    }
+
+    /// Add to a usage counter without making the request wait for a write.
+    pub(crate) fn count(&self, indexer_id: i64, column: &'static str) {
+        let day = db::day_of(crate::now());
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()).usage.entry((indexer_id, day, column)).or_insert(0) +=
+            1;
+    }
+
+    /// Write the counted hits and usage. Called every couple of seconds, and before anything reads
+    /// them back.
+    pub async fn flush(&self) {
+        let (hits, usage) = {
+            let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            (std::mem::take(&mut p.hits), std::mem::take(&mut p.usage))
+        };
+        if !hits.is_empty() {
+            let rows: Vec<_> = hits.into_iter().map(|(k, (n, t))| (k, n, t)).collect();
+            if let Err(e) = db::cache_touch_many(&self.db, &rows).await {
+                tracing::warn!(error = %e, "recording cache hits failed");
+            }
+        }
+        if !usage.is_empty() {
+            let rows: Vec<_> = usage.into_iter().map(|((i, d, c), n)| (i, d, c, n)).collect();
+            if let Err(e) = db::bump_many(&self.db, &rows).await {
+                tracing::warn!(error = %e, "recording indexer usage failed");
+            }
+        }
+    }
+
+    /// The key of `instance_id` with the indexer and link it asks for, or `None` if it has no key.
+    pub async fn proxy_auth(&self, instance_id: i64, indexer_id: i64) -> Result<Option<Arc<AuthEntry>>, sqlx::Error> {
+        let slot = (instance_id, indexer_id);
+        if let Some((at, entry)) = self.auth.lock().unwrap_or_else(|e| e.into_inner()).get(&slot)
+            && at.elapsed() < AUTH_TTL
+        {
+            return Ok(Some(entry.clone()));
+        }
+        let Some(row) = db::get_proxy_key(&self.db, instance_id).await? else { return Ok(None) };
+        let Ok(key) = self.key.decrypt(&row.key_enc, &db::proxy_key_aad(instance_id)) else { return Ok(None) };
+        let pair = if instance_id < 1 || indexer_id < 1 {
+            None
+        } else {
+            match (db::get(&self.db, indexer_id).await?, db::get_link(&self.db, indexer_id, instance_id).await?) {
+                (Some(ix), Some(link)) => Some((ix, link)),
+                _ => None,
+            }
+        };
+        let entry = Arc::new(AuthEntry { key, pair });
+        let mut map = self.auth.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= AUTH_MAX {
+            map.clear();
+        }
+        map.insert(slot, (Instant::now(), entry.clone()));
+        Ok(Some(entry))
+    }
+
+    /// Forget what `proxy_auth` remembered: something changed.
+    pub fn invalidate_auth(&self) {
+        self.auth.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// Mark an instance's proxy key as used, at most once a minute.
+    pub(crate) fn touch_proxy_key(self: &Arc<Self>, instance_id: i64, now: i64) {
+        {
+            let mut t = self.key_touched.lock().unwrap_or_else(|e| e.into_inner());
+            if t.get(&instance_id).is_some_and(|last| now - last < 60) {
+                return;
+            }
+            t.insert(instance_id, now);
+        }
+        let db = self.db.clone();
+        tokio::spawn(async move {
+            let _ = db::touch_proxy_key(&db, instance_id, now).await;
+        });
+    }
+
+    /// The indexer's turn: at most `max_concurrent` calls at once, `min_interval_ms` apart.
+    /// A request that would wait longer than a few seconds is turned away instead.
+    pub(crate) async fn admit(&self, ix: &IndexerRow) -> Result<OwnedSemaphorePermit, ProxyError> {
+        let limiter = {
+            let mut limiters = self.limiters.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = limiters.get(&ix.id).is_none_or(|l| l.size != ix.max_concurrent);
+            if fresh {
+                limiters.insert(
+                    ix.id,
+                    Arc::new(Limiter {
+                        next: tokio::sync::Mutex::new(None),
+                        permits: Arc::new(Semaphore::new(ix.max_concurrent.clamp(1, 10) as usize)),
+                        size: ix.max_concurrent,
+                    }),
+                );
+            }
+            limiters[&ix.id].clone()
+        };
+        if ix.min_interval_ms > 0 {
+            let at = {
+                let mut next = limiter.next.lock().await;
+                let now = Instant::now();
+                let at = next.map_or(now, |t| t.max(now));
+                if at - now > MAX_WAIT {
+                    return Err(ProxyError::Backoff { retry_after: (at - now).as_secs() + 1, rate_limited: false });
+                }
+                *next = Some(at + Duration::from_millis(ix.min_interval_ms as u64));
+                at
+            };
+            tokio::time::sleep_until(at).await;
+        }
+        match tokio::time::timeout(MAX_WAIT, limiter.permits.clone().acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            _ => Err(ProxyError::Backoff { retry_after: MAX_WAIT.as_secs(), rate_limited: false }),
         }
     }
 
@@ -326,7 +541,7 @@ impl Indexers {
         if job.kind == Kind::Caps {
             return self.probe_caps(target).await.map(Stored::Caps);
         }
-        let body = upstream::get_xml(&self.http, target, &job.query.upstream_pairs(), PAGE_CAP).await?;
+        let body = upstream::get_xml(target, &job.query.upstream_pairs(), PAGE_CAP).await?;
         let mut page = xml::parse_page(&body).map_err(map_parse)?;
         let aad = cache_link_aad(job.ix.id);
         for r in &mut page.releases {

@@ -164,6 +164,32 @@ pub fn validate_base_url(raw: &str, allow_http: bool) -> Result<Url, &'static st
     Ok(url)
 }
 
+/// Validate an outbound proxy URL: http(s) or socks5(h), a host, no query or fragment. Credentials
+/// are allowed here (and only here); link-local literals are refused like everywhere else.
+pub fn validate_proxy_url(raw: &str) -> Result<Url, &'static str> {
+    if raw.len() > 512 {
+        return Err("The proxy URL is too long.");
+    }
+    let url = Url::parse(raw.trim()).map_err(|_| "The proxy URL is not valid.")?;
+    if !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h") {
+        return Err("The proxy URL must start with http://, https://, socks5:// or socks5h://.");
+    }
+    if url.query().is_some() || url.fragment().is_some() || !matches!(url.path(), "" | "/") {
+        return Err("The proxy URL must be only a scheme, optional credentials, host and port.");
+    }
+    match url.host() {
+        None => return Err("The proxy URL needs a host."),
+        Some(url::Host::Ipv4(ip)) if forbidden_ip(IpAddr::V4(ip)) => {
+            return Err("Link-local, unspecified and multicast addresses are not allowed.");
+        }
+        Some(url::Host::Ipv6(ip)) if forbidden_ip(IpAddr::V6(ip)) => {
+            return Err("Link-local, unspecified and multicast addresses are not allowed.");
+        }
+        _ => {}
+    }
+    Ok(url)
+}
+
 /// Resolves names but drops forbidden addresses, so a hostname can't point
 /// the client at link-local space after validation.
 struct GuardedResolver;
@@ -193,6 +219,16 @@ impl HttpClient {
 
     /// `extra_ca_pem`: PEM bundle added to the built-in roots; verification stays on.
     pub fn new(extra_ca_pem: Option<&[u8]>) -> Result<Self, String> {
+        Self::build(extra_ca_pem, None)
+    }
+
+    /// The same hardened client, reaching the world through an http(s) or socks5 proxy
+    /// (`socks5h` resolves names at the proxy). For indexers behind a proxy.
+    pub fn with_proxy(extra_ca_pem: Option<&[u8]>, proxy_url: &str) -> Result<Self, String> {
+        Self::build(extra_ca_pem, Some(proxy_url))
+    }
+
+    fn build(extra_ca_pem: Option<&[u8]>, proxy_url: Option<&str>) -> Result<Self, String> {
         let mut builder = reqwest::Client::builder()
             .use_rustls_tls()
             .tls_built_in_root_certs(true)
@@ -209,6 +245,9 @@ impl HttpClient {
             for cert in certs {
                 builder = builder.add_root_certificate(cert);
             }
+        }
+        if let Some(url) = proxy_url {
+            builder = builder.proxy(reqwest::Proxy::all(url).map_err(|_| "the proxy URL is not usable")?);
         }
         builder.build().map(Self).map_err(|e| format!("building the HTTP client failed: {e}"))
     }

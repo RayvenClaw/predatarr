@@ -106,6 +106,19 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    Prowlarr's entries, is listed as unmanaged and left alone. A sync that would delete most entries needs
    `confirm_deletes`.
 4. Changes sync by themselves a few seconds later, and a drift check runs every few hours.
+5. **Per indexer** (`POST/PUT /api/v1/indexers`): `queries_per_day`, `grabs_per_day`, `min_interval_ms`,
+   `max_concurrent` and an optional `proxy_url` (http, https, socks5 or socks5h; encrypted, write-only).
+   Usenet indexers cap API hits and downloads per day: predatarr counts them per UTC day, stops asking when
+   a limit is spent (cached answers keep being served, and the *arr is told when to come back), holds a
+   hunt back while every linked indexer has used its day, and keeps a downloaded NZB for 10 minutes so a
+   retried grab is not a second grab. `GET /api/v1/indexers/{id}/usage` has the numbers.
+6. **Tags**: a link can name tags; sync creates them in the instance and puts them on the entry.
+7. **From Prowlarr**: the *Prowlarr import* page (`POST /api/v1/prowlarr/inventory`) reads Prowlarr's list
+   and says which indexers are generic Newznab/Torznab (they can move; you enter their keys) and which are
+   Cardigann or native (they cannot). Prowlarr's own entries in your instances are never touched.
+8. **Backup**: `GET/POST /api/v1/backup/config` also carry the indexers, their links and each instance's
+   sync settings, never a key or a proxy URL. A restore cannot recreate an indexer without its key (it
+   reports it), and it never switches sync on.
 
 What the proxy does: queries from the *arr are validated and rebuilt (never forwarded as they are); results
 are cached in SQLite (RSS 5 min, searches 1 h, capabilities 24 h; an older answer is served when the indexer

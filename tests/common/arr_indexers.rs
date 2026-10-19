@@ -17,6 +17,7 @@ pub struct State {
     /// `(method, path, body)` of every write.
     pub writes: Vec<(String, String, Value)>,
     pub sonarr: bool,
+    pub tags: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -91,6 +92,25 @@ impl Respond for Schema {
     fn respond(&self, _: &Request) -> ResponseTemplate {
         let sonarr = self.0.0.lock().unwrap().sonarr;
         ResponseTemplate::new(200).set_body_json(json!([schema("Newznab", sonarr), schema("Torznab", sonarr)]))
+    }
+}
+
+struct Tags(MockArr);
+impl Respond for Tags {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(Value::Array(self.0.0.lock().unwrap().tags.clone()))
+    }
+}
+
+struct CreateTag(MockArr);
+impl Respond for CreateTag {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let mut s = self.0.0.lock().unwrap();
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let id = s.tags.len() as i64 + 100;
+        let tag = json!({ "id": id, "label": body["label"] });
+        s.tags.push(tag.clone());
+        ResponseTemplate::new(201).set_body_json(tag)
     }
 }
 
@@ -169,6 +189,8 @@ pub async fn start(sonarr: bool) -> (MockServer, MockArr) {
         .respond_with(Schema(arr.clone()))
         .mount(&server)
         .await;
+    Mock::given(method("GET")).and(path("/api/v3/tag")).respond_with(Tags(arr.clone())).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v3/tag")).respond_with(CreateTag(arr.clone())).mount(&server).await;
     Mock::given(method("GET")).and(path("/api/v3/indexer")).respond_with(List(arr.clone())).mount(&server).await;
     Mock::given(method("POST")).and(path("/api/v3/indexer")).respond_with(Create(arr.clone())).mount(&server).await;
     let id = r"^/api/v3/indexer/\d+$";

@@ -87,6 +87,7 @@ async fn disabled_links_and_indexers_look_unknown() {
     assert_eq!(on.status, StatusCode::OK);
     assert_eq!(s.api(RSS).await.status, StatusCode::OK);
     sqlx::query("UPDATE indexer SET enabled = 0").execute(&s.app.state.db).await.unwrap();
+    s.app.state.indexers.invalidate_auth();
     assert_eq!(s.api(RSS).await.status, StatusCode::UNAUTHORIZED);
 }
 
@@ -394,6 +395,7 @@ async fn bad_requests_are_answered_in_newznab_terms_and_never_forwarded() {
         .execute(&s.app.state.db)
         .await
         .unwrap();
+    s.app.state.indexers.invalidate_auth();
     let r = s.api(RADARR_SEARCH).await;
     assert!(r.raw.contains("code=\"203\""), "{}", r.raw);
 }

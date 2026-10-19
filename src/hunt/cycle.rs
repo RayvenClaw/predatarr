@@ -729,6 +729,8 @@ pub enum Gate {
     Window,
     Queue(i64),
     Caps,
+    /// Every indexer linked to the instance has spent its day's query limit.
+    Indexers,
 }
 
 /// Dispatch the next planned command, if the gates allow (SPEC §5.3).
@@ -754,6 +756,13 @@ pub async fn dispatch_next(
         return Ok(Some(Err(Gate::Window)));
     }
     let mut planned = next.clone();
+    if planned.spec.is_search() && planned.trigger == "auto" {
+        // A search would reach no indexer, and the *arr would take it for "nothing found".
+        if crate::db::indexers::all_linked_exhausted(&deps.db, inst.id, crate::db::indexers::day_of(now)).await? {
+            queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
+            return Ok(Some(Err(Gate::Indexers)));
+        }
+    }
     if planned.spec.is_search() {
         if settings.max_queue > 0 {
             let status: QueueStatus = client.get("/api/v3/queue/status", &[]).await?;

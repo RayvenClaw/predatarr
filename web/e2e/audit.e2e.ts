@@ -14,6 +14,7 @@ const routes = [
   "/instances",
   "/indexers",
   "/indexers/sync",
+  "/indexers/import",
   "/indexers/cache",
   "/activity",
   "/history",

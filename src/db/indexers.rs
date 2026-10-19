@@ -22,6 +22,11 @@ pub struct IndexerRow {
     pub backoff_until: Option<i64>,
     pub last_error: Option<String>,
     pub last_ok_at: Option<i64>,
+    pub queries_per_day: Option<i64>,
+    pub grabs_per_day: Option<i64>,
+    pub min_interval_ms: i64,
+    pub max_concurrent: i64,
+    pub proxy_url_enc: Option<Vec<u8>>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -30,12 +35,17 @@ pub fn api_key_aad(indexer_id: i64) -> Vec<u8> {
     format!("indexer:{indexer_id}:api_key").into_bytes()
 }
 
+pub fn outbound_proxy_aad(indexer_id: i64) -> Vec<u8> {
+    format!("indexerproxy:{indexer_id}").into_bytes()
+}
+
 pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
     format!("proxykey:{instance_id}").into_bytes()
 }
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
-    caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, created_at, updated_at";
+    caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
+    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
@@ -63,6 +73,10 @@ pub struct NewIndexer<'a> {
     pub enabled: bool,
     pub priority: i64,
     pub timeout_s: i64,
+    pub queries_per_day: Option<i64>,
+    pub grabs_per_day: Option<i64>,
+    pub min_interval_ms: i64,
+    pub max_concurrent: i64,
 }
 
 /// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
@@ -75,8 +89,8 @@ pub async fn insert(
     let mut tx = db.begin().await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
-            timeout_s, created_at, updated_at)
-         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?) RETURNING id",
+            timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -86,6 +100,10 @@ pub async fn insert(
     .bind(n.enabled)
     .bind(n.priority)
     .bind(n.timeout_s)
+    .bind(n.queries_per_day)
+    .bind(n.grabs_per_day)
+    .bind(n.min_interval_ms)
+    .bind(n.max_concurrent)
     .bind(now)
     .bind(now)
     .fetch_one(&mut *tx)
@@ -112,7 +130,8 @@ pub async fn update(
     let mut tx = db.begin().await?;
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
-            priority = ?, timeout_s = ?, updated_at = ? WHERE id = ?",
+            priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
+            max_concurrent = ?, updated_at = ? WHERE id = ?",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -122,6 +141,10 @@ pub async fn update(
     .bind(n.enabled)
     .bind(n.priority)
     .bind(n.timeout_s)
+    .bind(n.queries_per_day)
+    .bind(n.grabs_per_day)
+    .bind(n.min_interval_ms)
+    .bind(n.max_concurrent)
     .bind(now)
     .bind(id)
     .execute(&mut *tx)
@@ -207,11 +230,12 @@ pub struct LinkRow {
     pub desired_hash: Option<String>,
     pub last_synced_at: Option<i64>,
     pub last_sync_error: Option<String>,
+    pub tags_json: String,
 }
 
 const LINK_COLS: &str =
     "indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto, enable_interactive,
-    min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error";
+    min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error, tags_json";
 
 pub async fn links_for_indexer(db: &SqlitePool, indexer_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? ORDER BY instance_id"))
@@ -244,6 +268,7 @@ pub struct LinkSettings<'a> {
     pub enable_interactive: bool,
     pub min_seeders: i64,
     pub priority: Option<i64>,
+    pub tags_json: &'a str,
 }
 
 pub async fn put_link(
@@ -255,12 +280,13 @@ pub async fn put_link(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto,
-            enable_interactive, min_seeders, priority, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            enable_interactive, min_seeders, priority, tags_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (indexer_id, instance_id) DO UPDATE SET enabled = excluded.enabled,
            categories_json = excluded.categories_json, enable_rss = excluded.enable_rss,
            enable_auto = excluded.enable_auto, enable_interactive = excluded.enable_interactive,
-           min_seeders = excluded.min_seeders, priority = excluded.priority, updated_at = excluded.updated_at",
+           min_seeders = excluded.min_seeders, priority = excluded.priority, tags_json = excluded.tags_json,
+           updated_at = excluded.updated_at",
     )
     .bind(indexer_id)
     .bind(instance_id)
@@ -271,6 +297,7 @@ pub async fn put_link(
     .bind(l.enable_interactive)
     .bind(l.min_seeders)
     .bind(l.priority)
+    .bind(l.tags_json)
     .bind(now)
     .bind(now)
     .execute(db)
@@ -377,14 +404,45 @@ pub async fn cache_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<C
     .bind(now)
     .fetch_optional(db)
     .await?;
-    if row.is_some() {
-        sqlx::query("UPDATE cache_entry SET hits = hits + 1, last_hit_at = ? WHERE key = ?")
-            .bind(now)
-            .bind(key)
-            .execute(db)
+    Ok(row)
+}
+
+/// Record served hits in one transaction: `(key, how many, when last)`. Reads never write; the
+/// service batches these (a write per hit would make the single writer the bottleneck).
+pub async fn cache_touch_many(db: &SqlitePool, hits: &[([u8; 32], i64, i64)]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    for (key, n, last) in hits {
+        sqlx::query("UPDATE cache_entry SET hits = hits + ?, last_hit_at = MAX(last_hit_at, ?) WHERE key = ?")
+            .bind(n)
+            .bind(last)
+            .bind(key.as_slice())
+            .execute(&mut *tx)
             .await?;
     }
-    Ok(row)
+    tx.commit().await
+}
+
+/// Add to the informational counters of several (indexer, day, column) at once.
+pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    for (id, day, column, n) in adds {
+        let col = match *column {
+            "cache_hits" | "stale_served" | "errors" => *column,
+            _ => continue,
+        };
+        sqlx::query("INSERT OR IGNORE INTO indexer_usage (indexer_id, day) VALUES (?, ?)")
+            .bind(id)
+            .bind(day)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(&format!("UPDATE indexer_usage SET {col} = {col} + ? WHERE indexer_id = ? AND day = ?"))
+            .bind(n)
+            .bind(id)
+            .bind(day)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
 }
 
 pub struct CachePut<'a> {
@@ -557,4 +615,168 @@ pub async fn record_sync_run(
         .execute(db)
         .await?;
     Ok(())
+}
+
+// ---- outbound proxy --------------------------------------------------------------------------
+
+pub async fn set_outbound_proxy(db: &SqlitePool, id: i64, enc: Option<&[u8]>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE indexer SET proxy_url_enc = ? WHERE id = ?").bind(enc).bind(id).execute(db).await?;
+    Ok(())
+}
+
+// ---- usage and budgets -----------------------------------------------------------------------
+
+/// UTC day number of a Unix time.
+pub fn day_of(now: i64) -> i64 {
+    now.div_euclid(86_400)
+}
+
+/// Seconds until the next UTC midnight.
+pub fn secs_to_midnight(now: i64) -> u64 {
+    (86_400 - now.rem_euclid(86_400)) as u64
+}
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct UsageRow {
+    pub day: i64,
+    pub queries: i64,
+    pub cache_hits: i64,
+    pub stale_served: i64,
+    pub grabs: i64,
+    pub errors: i64,
+}
+
+async fn ensure_day(db: &SqlitePool, id: i64, day: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT OR IGNORE INTO indexer_usage (indexer_id, day) VALUES (?, ?)")
+        .bind(id)
+        .bind(day)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Count one upstream query, unless the day's limit is spent. `false` = no budget left.
+pub async fn take_query(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
+    ensure_day(db, id, day).await?;
+    let r = sqlx::query(
+        "UPDATE indexer_usage SET queries = queries + 1 WHERE indexer_id = ? AND day = ? AND (? IS NULL OR queries < ?)",
+    )
+    .bind(id)
+    .bind(day)
+    .bind(limit)
+    .bind(limit)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Count one grab (a release file fetched from the indexer), unless the day's limit is spent.
+pub async fn take_grab(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
+    ensure_day(db, id, day).await?;
+    let r = sqlx::query(
+        "UPDATE indexer_usage SET grabs = grabs + 1 WHERE indexer_id = ? AND day = ? AND (? IS NULL OR grabs < ?)",
+    )
+    .bind(id)
+    .bind(day)
+    .bind(limit)
+    .bind(limit)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Add to one of the informational counters (`cache_hits`, `stale_served`, `errors`).
+pub async fn bump(db: &SqlitePool, id: i64, day: i64, column: &str) -> Result<(), sqlx::Error> {
+    let col = match column {
+        "cache_hits" | "stale_served" | "errors" => column,
+        _ => return Ok(()),
+    };
+    ensure_day(db, id, day).await?;
+    sqlx::query(&format!("UPDATE indexer_usage SET {col} = {col} + 1 WHERE indexer_id = ? AND day = ?"))
+        .bind(id)
+        .bind(day)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn usage_since(db: &SqlitePool, id: i64, from_day: i64) -> Result<Vec<UsageRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT day, queries, cache_hits, stale_served, grabs, errors FROM indexer_usage
+         WHERE indexer_id = ? AND day >= ? ORDER BY day",
+    )
+    .bind(id)
+    .bind(from_day)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn usage_day(db: &SqlitePool, id: i64, day: i64) -> Result<UsageRow, sqlx::Error> {
+    Ok(sqlx::query_as(
+        "SELECT day, queries, cache_hits, stale_served, grabs, errors FROM indexer_usage WHERE indexer_id = ? AND day = ?",
+    )
+    .bind(id)
+    .bind(day)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(UsageRow { day, ..UsageRow::default() }))
+}
+
+/// True if the instance has linked, enabled indexers and every one of them has spent its day's
+/// query limit (so a search would reach none of them).
+pub async fn all_linked_exhausted(db: &SqlitePool, instance_id: i64, day: i64) -> Result<bool, sqlx::Error> {
+    let (total, spent): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN i.queries_per_day IS NOT NULL
+                AND COALESCE(u.queries, 0) >= i.queries_per_day THEN 1 ELSE 0 END), 0)
+         FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
+         LEFT JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
+         WHERE l.instance_id = ? AND l.enabled = 1 AND i.enabled = 1",
+    )
+    .bind(day)
+    .bind(instance_id)
+    .fetch_one(db)
+    .await?;
+    Ok(total > 0 && spent == total)
+}
+
+// ---- release files ---------------------------------------------------------------------------
+
+pub async fn file_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<(String, Vec<u8>)>, sqlx::Error> {
+    sqlx::query_as("SELECT content_type, body FROM file_cache WHERE key = ? AND expires_at > ?")
+        .bind(key)
+        .bind(now)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn file_put(
+    db: &SqlitePool,
+    key: &[u8],
+    indexer_id: i64,
+    content_type: &str,
+    body: &[u8],
+    expires_at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO file_cache (key, indexer_id, content_type, body, expires_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET content_type = excluded.content_type, body = excluded.body,
+           expires_at = excluded.expires_at",
+    )
+    .bind(key)
+    .bind(indexer_id)
+    .bind(content_type)
+    .bind(body)
+    .bind(expires_at)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn file_trim(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM file_cache WHERE expires_at <= ?").bind(now).execute(db).await?.rows_affected())
+}
+
+/// Forget usage older than `before_day` (a year is plenty for the charts).
+pub async fn usage_trim(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM indexer_usage WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
 }

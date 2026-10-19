@@ -11,6 +11,7 @@ import {
   Field,
   Loading,
   PageHeader,
+  Progress,
   Select,
   Stat,
 } from "../../components/ui";
@@ -115,7 +116,22 @@ export function CachePage() {
           <ul className={s.list}>
             {indexers.data?.map((i) => (
               <li key={i.id} className={s.row}>
-                <span className={s.rowTitle}>{i.name}</span>
+                <span className={s.rowMain}>
+                  <span className={s.rowTitle}>{i.name}</span>
+                  {i.queries_per_day ? (
+                    <Progress
+                      value={i.queries_today}
+                      max={i.queries_per_day}
+                      label={`${i.name}: queries used today`}
+                    />
+                  ) : null}
+                  <span>
+                    Queries today: {i.queries_today}
+                    {i.queries_per_day ? ` of ${i.queries_per_day}` : " (no limit)"} · downloads:{" "}
+                    {i.grabs_today}
+                    {i.grabs_per_day ? ` of ${i.grabs_per_day}` : " (no limit)"}
+                  </span>
+                </span>
                 <Chip tone={i.state === "ok" ? "ok" : i.state === "degraded" ? "warn" : "danger"}>
                   {STATE_TEXT[i.state] ?? i.state}
                 </Chip>

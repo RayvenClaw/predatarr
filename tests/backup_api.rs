@@ -194,3 +194,150 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
     assert!(c.app.audit_actions().await.contains(&"database_downloaded".to_owned()));
 }
+
+const IX_KEY: &str = "INDEXER-SECRET-KEY";
+const PROXY: &str = "socks5h://user:PROXYPASS@proxy.lan:1080";
+
+async fn seed_indexer(c: &Ctx, instance: i64) -> i64 {
+    let r = c
+        .send(
+            Method::POST,
+            "/api/v1/indexers",
+            json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "api_key": IX_KEY,
+                    "proxy_url": PROXY, "queries_per_day": 100, "grabs_per_day": 20, "min_interval_ms": 500, "max_concurrent": 3, "priority": 7 }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let id = r.body["id"].as_i64().unwrap();
+    let l = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{instance}/indexers/{id}"),
+            json!({ "categories": [2040, 2000], "enable_rss": false, "min_seeders": 4, "priority": 9, "tags": ["fast"] }),
+        )
+        .await;
+    assert_eq!(l.status, StatusCode::OK, "{}", l.raw);
+    let s = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{instance}/indexer-sync"),
+            json!({ "level": "off", "proxy_url": "http://predatarr:9797", "drift_check_hours": 12, "purge_before_hunt": false }),
+        )
+        .await;
+    assert_eq!(s.status, StatusCode::OK, "{}", s.raw);
+    id
+}
+
+#[tokio::test]
+async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_restored() {
+    let c = Ctx::new().await;
+    let arr = arr::radarr().await;
+    let inst = c.seed(&arr.uri()).await;
+    let ix = seed_indexer(&c, inst).await;
+
+    let export = c.get("/api/v1/backup/config").await;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.raw);
+    for secret in [IX_KEY, "PROXYPASS", "proxy.lan"] {
+        assert!(!export.raw.contains(secret), "{secret} must not be exported");
+    }
+    let b = &export.body["indexers"][0];
+    assert_eq!(
+        (b["name"].clone(), b["queries_per_day"].clone(), b["max_concurrent"].clone()),
+        (json!("NZBs"), json!(100), json!(3))
+    );
+    assert_eq!(b["links"][0]["instance"], json!("Radarr"));
+    assert_eq!(b["links"][0]["categories"], json!([2000, 2040]));
+    assert_eq!(b["links"][0]["tags"], json!(["fast"]));
+    assert_eq!(export.body["instances"][0]["indexer_sync"]["proxy_url"], json!("http://predatarr:9797"));
+
+    // Lose the settings and the link, then restore.
+    c.send(Method::PUT, &format!("/api/v1/indexers/{ix}"), json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "priority": 40, "queries_per_day": 5 })).await;
+    c.send(Method::DELETE, &format!("/api/v1/instances/{inst}/indexers/{ix}"), json!({})).await;
+    let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", export.body.clone()).await;
+    assert_eq!(dry.body["indexers_restored"], json!(["NZBs"]), "{}", dry.raw);
+    assert!(
+        c.get(&format!("/api/v1/instances/{inst}/indexers")).await.body.as_array().unwrap().is_empty(),
+        "a dry run changes nothing"
+    );
+
+    let r = c.send(Method::POST, "/api/v1/backup/config", export.body.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        (r.body["indexers_restored"].clone(), r.body["indexers_skipped"].clone(), r.body["links_skipped"].clone()),
+        (json!(["NZBs"]), json!([]), json!(0))
+    );
+    let back = c.get(&format!("/api/v1/indexers/{ix}")).await;
+    assert_eq!(
+        (back.body["priority"].clone(), back.body["queries_per_day"].clone(), back.body["grabs_per_day"].clone()),
+        (json!(7), json!(100), json!(20))
+    );
+    assert_eq!(back.body["api_key_set"], json!(true), "the key was never touched");
+    assert_eq!(back.body["proxy_url_set"], json!(true), "nor the proxy");
+    let link = &back.body["links"][0];
+    assert_eq!(
+        (link["enable_rss"].clone(), link["min_seeders"].clone(), link["priority"].clone(), link["tags"].clone()),
+        (json!(false), json!(4), json!(9), json!(["fast"]))
+    );
+    let sync = c.get(&format!("/api/v1/instances/{inst}/indexer-sync")).await;
+    assert_eq!(
+        (sync.body["drift_check_hours"].clone(), sync.body["purge_before_hunt"].clone()),
+        (json!(12), json!(false))
+    );
+}
+
+#[tokio::test]
+async fn a_restore_never_switches_index_sync_on() {
+    let c = Ctx::new().await;
+    let arr = arr::radarr().await;
+    let inst = c.seed(&arr.uri()).await;
+    let mut export = c.get("/api/v1/backup/config").await.body;
+    export["instances"][0]["indexer_sync"] = json!({ "level": "full", "proxy_url": "http://predatarr:9797", "drift_check_hours": 6, "purge_before_hunt": true });
+    let r = c.send(Method::POST, "/api/v1/backup/config", export).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["indexer_sync_left_off"], json!(["Radarr"]));
+    let sync = c.get(&format!("/api/v1/instances/{inst}/indexer-sync")).await;
+    assert_eq!(
+        (sync.body["level"].clone(), sync.body["proxy_url"].clone()),
+        (json!("off"), json!("http://predatarr:9797"))
+    );
+}
+
+#[tokio::test]
+async fn unknown_indexers_and_instances_are_reported_and_bad_values_change_nothing() {
+    let c = Ctx::new().await;
+    let arr = arr::radarr().await;
+    let inst = c.seed(&arr.uri()).await;
+    seed_indexer(&c, inst).await;
+    let export = c.get("/api/v1/backup/config").await.body;
+
+    let mut other = export.clone();
+    other["indexers"][0]["name"] = json!("Elsewhere");
+    other["indexers"][0]["links"][0]["instance"] = json!("Nope");
+    let mut second = other["indexers"][0].clone();
+    second["name"] = json!("NZBs");
+    other["indexers"].as_array_mut().unwrap().push(second);
+    let r = c.send(Method::POST, "/api/v1/backup/config", other).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["indexers_skipped"], json!(["Elsewhere"]), "an indexer can't be recreated without its key");
+    assert_eq!((r.body["indexers_restored"].clone(), r.body["links_skipped"].clone()), (json!(["NZBs"]), json!(1)));
+
+    for (path, value) in [
+        ("/indexers/0/priority", json!(99)),
+        ("/indexers/0/max_concurrent", json!(0)),
+        ("/indexers/0/queries_per_day", json!(0)),
+        ("/indexers/0/links/0/categories", json!([0])),
+        ("/indexers/0/links/0/tags", json!(["Bad Tag"])),
+        ("/indexers/0/links/0/min_seeders", json!(5000)),
+        ("/instances/0/indexer_sync/drift_check_hours", json!(0)),
+        ("/instances/0/indexer_sync/proxy_url", json!("ftp://x")),
+    ] {
+        let mut bad = export.clone();
+        *bad.pointer_mut(path).unwrap() = value.clone();
+        let r = c.send(Method::POST, "/api/v1/backup/config", bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}={value}: {}", r.raw);
+    }
+    let mut twice = export.clone();
+    let link = twice["indexers"][0]["links"][0].clone();
+    twice["indexers"][0]["links"].as_array_mut().unwrap().push(link);
+    assert_eq!(c.send(Method::POST, "/api/v1/backup/config", twice).await.status, StatusCode::BAD_REQUEST);
+}

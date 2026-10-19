@@ -165,6 +165,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
             routes::indexers::delete_indexer
         ))
         .routes(routes!(routes::indexers::test_indexer))
+        .routes(routes!(routes::prowlarr::inventory))
+        .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::list_links))
         .routes(routes!(routes::indexers::put_link, routes::indexers::delete_link))
         .routes(routes!(

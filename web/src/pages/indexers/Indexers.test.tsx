@@ -5,6 +5,7 @@ import { apiError, mockApi } from "../../test/mockApi";
 import { IndexersCard } from "../instances/IndexersCard";
 import { renderApp, renderPage } from "../../test/render";
 import { CachePage } from "./CachePage";
+import { ImportPage } from "./ImportPage";
 import { IndexerForm } from "./IndexerForm";
 import { IndexersPage } from "./IndexersPage";
 import { SyncPage } from "./SyncPage";
@@ -21,6 +22,7 @@ const link = (over = {}) => ({
   enable_interactive: true,
   min_seeders: 1,
   priority: null,
+  tags: [],
   arr_indexer_id: null,
   last_synced_at: null,
   last_sync_error: null,
@@ -53,7 +55,12 @@ describe("navigation", () => {
       "Upcoming",
       "Discovery",
     ]);
-    expect(names(indexers)).toEqual(["Indexers", "Index sync", "Cache and health"]);
+    expect(names(indexers)).toEqual([
+      "Indexers",
+      "Index sync",
+      "Prowlarr import",
+      "Cache and health",
+    ]);
     expect(names(system)).toEqual(["Instances", "Logs", "Settings"]);
   });
 });
@@ -143,6 +150,8 @@ describe("indexers page", () => {
       enabled: true,
       priority: 25,
       timeout_s: 20,
+      min_interval_ms: 0,
+      max_concurrent: 2,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -254,6 +263,7 @@ describe("indexers page", () => {
       enable_auto: true,
       enable_interactive: true,
       min_seeders: 3,
+      tags: [],
     });
   });
 });
@@ -433,6 +443,7 @@ describe("cache page", () => {
     expect(within(stats).getByText("12")).toBeTruthy();
     expect(within(stats).getByText("40")).toBeTruthy();
     expect(await screen.findByText("Backing off")).toBeTruthy();
+    expect(screen.getAllByText(/Queries today: 0 \(no limit\)/).length).toBe(2);
 
     fireEvent.change(screen.getByLabelText("Indexer"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "search" } });
@@ -465,5 +476,230 @@ describe("instance page card", () => {
       "/indexers/sync",
     );
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("limits, proxy and tags", () => {
+  it("shows what was spent today", async () => {
+    mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [
+          indexer({
+            queries_per_day: 100,
+            queries_today: 12,
+            grabs_per_day: 20,
+            grabs_today: 3,
+            proxy_url_set: true,
+          }),
+        ],
+      },
+    });
+    renderPage(<IndexersPage />);
+    expect(
+      await screen.findByText(/Today: 12 of 100 queries · 3 of 20 downloads · through a proxy/),
+    ).toBeTruthy();
+  });
+
+  it("sends the limits and the proxy, and checks them first", async () => {
+    const api = mockApi({
+      "POST /indexers": { status: 201, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<IndexerForm indexer={null} open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NZBs" } });
+    fireEvent.change(screen.getByLabelText("Indexer URL"), {
+      target: { value: "https://nzbs.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
+    fireEvent.change(screen.getByLabelText("Queries per day"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "11" } });
+    fireEvent.change(screen.getByLabelText("Proxy for this indexer"), {
+      target: { value: "ftp://p" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findAllByText(/A whole number from 1 to 1000000/)).toHaveLength(1);
+    expect(screen.getByText("1–10.")).toBeTruthy();
+    expect(
+      screen.getByText(/Start with http:\/\/, https:\/\/, socks5:\/\/ or socks5h:\/\//),
+    ).toBeTruthy();
+    expect(api.find("POST", "/indexers")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Queries per day"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Downloads per day"), { target: { value: "20" } });
+    fireEvent.change(screen.getByLabelText("Least time between requests (ms)"), {
+      target: { value: "500" },
+    });
+    fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Proxy for this indexer"), {
+      target: { value: "socks5h://u:p@proxy:1080" },
+    });
+    expect((screen.getByLabelText("Proxy for this indexer") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("POST", "/indexers")).toHaveLength(1));
+    expect(api.find("POST", "/indexers")[0]?.body).toMatchObject({
+      queries_per_day: 100,
+      grabs_per_day: 20,
+      min_interval_ms: 500,
+      max_concurrent: 3,
+      proxy_url: "socks5h://u:p@proxy:1080",
+    });
+  });
+
+  it("keeps a stored proxy unless told to remove it, and never shows it", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(
+      <IndexerForm indexer={indexer({ proxy_url_set: true })} open onOpenChange={() => {}} />,
+    );
+    expect((screen.getByLabelText("Proxy for this indexer") as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).not.toHaveProperty("proxy_url");
+    fireEvent.click(screen.getByLabelText("Remove the proxy"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
+    expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_url: "" });
+  });
+
+  it("sends link tags and refuses bad ones", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "PUT /instances/{id}/indexers/{indexer_id}": { status: 200, body: link() },
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Link Movies" }));
+    fireEvent.change(await within(dialog).findByLabelText("Tags"), {
+      target: { value: "Bad Tag" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/Up to 10 tags of lowercase/)).toBeTruthy();
+    expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText("Tags"), { target: { value: "usenet, fast" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/instances/1/indexers/1")[0]?.body).toMatchObject({
+      tags: ["usenet", "fast"],
+    });
+  });
+});
+
+describe("prowlarr import page", () => {
+  const inventory = {
+    portable: 2,
+    blocked: 2,
+    items: [
+      {
+        name: "NZBdemo",
+        implementation: "Newznab",
+        protocol: "usenet",
+        portable: true,
+        reason: null,
+        base_url: "https://api.nzbdemo.test",
+        api_path: "/api",
+        enabled: true,
+        already_added: false,
+      },
+      {
+        name: "NZBs",
+        implementation: "Newznab",
+        protocol: "usenet",
+        portable: true,
+        reason: null,
+        base_url: "https://nzbs.example.com",
+        api_path: "/api",
+        enabled: true,
+        already_added: true,
+      },
+      {
+        name: "BTN",
+        implementation: "BroadcastheNet",
+        protocol: "torrent",
+        portable: false,
+        reason: "native",
+        base_url: null,
+        api_path: null,
+        enabled: false,
+        already_added: false,
+      },
+      {
+        name: "Some Tracker",
+        implementation: "Cardigann",
+        protocol: "torrent",
+        portable: false,
+        reason: "cardigann",
+        base_url: null,
+        api_path: null,
+        enabled: true,
+        already_added: false,
+      },
+    ],
+  };
+
+  it("validates, lists what can move and prefills the form without the key", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "POST /prowlarr/inventory": { status: 200, body: inventory },
+    });
+    renderPage(<ImportPage />);
+    fireEvent.click(screen.getByRole("button", { name: "List Prowlarr's indexers" }));
+    expect(await screen.findByText(/Enter Prowlarr's address/)).toBeTruthy();
+    expect(api.find("POST", "/prowlarr/inventory")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Prowlarr address"), {
+      target: { value: "http://prowlarr:9696" },
+    });
+    fireEvent.change(screen.getByLabelText("Prowlarr API key"), {
+      target: { value: "PROWLARR-KEY" },
+    });
+    fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
+    fireEvent.click(screen.getByRole("button", { name: "List Prowlarr's indexers" }));
+
+    expect(await screen.findByText(/2 of 4 can move to predatarr\. 2 cannot/)).toBeTruthy();
+    expect(api.find("POST", "/prowlarr/inventory")[0]?.body).toEqual({
+      url: "http://prowlarr:9696",
+      api_key: "PROWLARR-KEY",
+      allow_http: true,
+    });
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Prowlarr API key").value,
+      "the key field is cleared",
+    ).toBe("");
+    const table = screen.getByRole("table", { name: "Indexers in Prowlarr" });
+    expect(within(table).getByText(/predatarr cannot reach it/)).toBeTruthy();
+    expect(within(table).getByText(/scrapes this site/)).toBeTruthy();
+    expect(within(table).getByText("Already added")).toBeTruthy();
+    expect(within(table).queryByRole("button", { name: "Add BTN" })).toBeNull();
+
+    fireEvent.click(within(table).getByRole("button", { name: "Add NZBdemo" }));
+    const dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("NZBdemo");
+    expect((within(dialog).getByLabelText("Indexer URL") as HTMLInputElement).value).toBe(
+      "https://api.nzbdemo.test",
+    );
+    expect((within(dialog).getByLabelText("Indexer API key") as HTMLInputElement).value).toBe("");
+  });
+
+  it("explains a refusal", async () => {
+    mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "POST /prowlarr/inventory": {
+        status: 502,
+        body: apiError("prowlarr_auth_failed", "Prowlarr rejected the API key."),
+      },
+    });
+    renderPage(<ImportPage />);
+    fireEvent.change(screen.getByLabelText("Prowlarr address"), {
+      target: { value: "https://prowlarr.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Prowlarr API key"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "List Prowlarr's indexers" }));
+    expect(await screen.findByText("Prowlarr rejected the API key.")).toBeTruthy();
   });
 });

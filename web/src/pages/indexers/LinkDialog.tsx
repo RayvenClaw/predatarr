@@ -36,6 +36,9 @@ function LinkForm({
   const [seeders, setSeeders] = useState(String(link?.min_seeders ?? 1));
   const [priority, setPriority] = useState(link?.priority != null ? String(link.priority) : "");
   const [cats, setCats] = useState<number[]>(link?.categories ?? []);
+  const [tagText, setTagText] = useState((link?.tags ?? []).join(", "));
+  const tags = tagText.split(/[\s,]+/).filter(Boolean);
+  const tagsBad = tags.length > 10 || tags.some((t) => t.length > 32 || !/^[a-z0-9-]+$/.test(t));
 
   const options = (indexer.caps?.categories ?? []).flatMap((c) => [
     { id: c.id, name: c.name },
@@ -58,6 +61,7 @@ function LinkForm({
             enable_auto: auto,
             enable_interactive: interactive,
             min_seeders: seedersN,
+            tags,
             ...(priorityN !== null ? { priority: priorityN } : {}),
           },
         }),
@@ -81,7 +85,7 @@ function LinkForm({
   });
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!seedersBad && !priorityBad) save.mutate();
+    if (!seedersBad && !priorityBad && !tagsBad) save.mutate();
   }
 
   return (
@@ -131,6 +135,22 @@ function LinkForm({
           )}
         </Field>
       </div>
+      <Field
+        label="Tags"
+        hint="Put these tags on the entry in the instance (created there if missing). Lowercase letters, digits and hyphens, separated by commas. Empty leaves the entry's own tags alone."
+        error={tagsBad ? "Up to 10 tags of lowercase letters, digits and hyphens." : undefined}
+      >
+        {(p) => (
+          <input
+            {...p}
+            className={ui.input}
+            autoComplete="off"
+            spellCheck={false}
+            value={tagText}
+            onChange={(e) => setTagText(e.target.value)}
+          />
+        )}
+      </Field>
       <fieldset className={s.stack}>
         <legend>Categories</legend>
         {options.length === 0 ? (

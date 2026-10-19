@@ -73,13 +73,15 @@ fn field(entry: &Value, name: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// What the mock indexer was asked: `(path, query)` of every search.
+/// What the mock indexer was asked by predatarr: `(path, query)` of every search.
 async fn indexer_searches(http: &reqwest::Client) -> Vec<(String, Value)> {
     let log: Value = http.get(format!("{}/_log", env("E2E_INDEXER"))).send().await.unwrap().json().await.unwrap();
     log.as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["query"]["t"] != "caps" && e["path"].as_str().unwrap().ends_with("/api"))
+        // Only predatarr's own calls: Prowlarr, now also in Radarr, reaches the same mock with its key.
+        .filter(|e| e["query"]["t"] != "caps" && e["query"]["apikey"] == "UPSTREAMKEY-e2e")
+        .filter(|e| e["path"].as_str().unwrap().ends_with("/api"))
         .map(|e| (e["path"].as_str().unwrap().to_owned(), e["query"].clone()))
         .collect()
 }
@@ -146,6 +148,59 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
     // All three enable flags off: the *arr saves it without calling the indexer.
     let manual_id = radarr.ok(POST, "/api/v3/indexer", Some(manual)).await["id"].as_i64().unwrap();
 
+    // A real Prowlarr with an indexer, syncing into Radarr the way people have it today.
+    let prowlarr = Api { base: env("E2E_PROWLARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+    let schema = prowlarr.ok(GET, "/api/v1/indexer/schema", None).await;
+    let template = |implementation: &str| {
+        schema.as_array().unwrap().iter().find(|s| s["implementation"] == implementation).unwrap().clone()
+    };
+    let mut generic = template("Torznab");
+    generic["name"] = json!("prowlarr-torznab");
+    generic["enable"] = json!(true);
+    generic["appProfileId"] = json!(1);
+    for f in generic["fields"].as_array_mut().unwrap() {
+        match f["name"].as_str() {
+            Some("baseUrl") => f["value"] = json!("http://indexer:8080/ok"),
+            Some("apiKey") => f["value"] = json!("PROWLARR-HOLDS-THIS-KEY"),
+            _ => {}
+        }
+    }
+    prowlarr.ok(POST, "/api/v1/indexer", Some(generic)).await;
+    let mut scraped = template("Cardigann");
+    scraped["name"] = json!("prowlarr-scraped");
+    scraped["enable"] = json!(false);
+    scraped["appProfileId"] = json!(1);
+    let (status, body) = prowlarr.call(POST, "/api/v1/indexer", Some(&scraped)).await;
+    let scraped_saved = (200..300).contains(&status);
+    if !scraped_saved {
+        println!("note: Prowlarr refused the Cardigann test indexer ({status}): {body}");
+    }
+    let mut app = prowlarr
+        .ok(GET, "/api/v1/applications/schema", None)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["implementation"] == "Radarr")
+        .unwrap()
+        .clone();
+    app["name"] = json!("radarr");
+    app["syncLevel"] = json!("fullSync");
+    for f in app["fields"].as_array_mut().unwrap() {
+        match f["name"].as_str() {
+            Some("prowlarrUrl") => f["value"] = json!("http://prowlarr:9696"),
+            Some("baseUrl") => f["value"] = json!("http://radarr:7878"),
+            Some("apiKey") => f["value"] = json!(arr_key),
+            _ => {}
+        }
+    }
+    prowlarr.ok(POST, "/api/v1/applications", Some(app)).await;
+    wait_for("Prowlarr to put its entry into Radarr", 90, || async {
+        let e = radarr.ok(GET, "/api/v3/indexer", None).await;
+        e.as_array().unwrap().iter().any(|e| e["name"] == "prowlarr-torznab (Prowlarr)").then_some(())
+    })
+    .await;
+
     // predatarr: instances, an indexer on the mock, links, the address the *arr reaches it at.
     let mut instances = Vec::new();
     for (kind, url) in [("radarr", env("E2E_RADARR")), ("sonarr", env("E2E_SONARR"))] {
@@ -178,6 +233,27 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
         )
         .await;
     assert_eq!(test["ok"], json!(true), "{test}");
+    // The inventory reads the real Prowlarr: the generic Torznab entry can move, a Cardigann one cannot,
+    // and Prowlarr's keys stay masked.
+    let inv = p
+        .ok(
+            POST,
+            "/api/v1/prowlarr/inventory",
+            Some(json!({ "url": "http://prowlarr:9696", "api_key": arr_key, "allow_http": true })),
+        )
+        .await;
+    let items = inv["items"].as_array().unwrap();
+    let generic = items.iter().find(|i| i["name"] == "prowlarr-torznab").expect("the Torznab indexer is listed");
+    assert_eq!(
+        (generic["portable"].clone(), generic["base_url"].clone()),
+        (json!(true), json!("http://indexer:8080/ok"))
+    );
+    if scraped_saved {
+        let blocked = items.iter().find(|i| i["name"] == "prowlarr-scraped").expect("the Cardigann indexer is listed");
+        assert_eq!((blocked["portable"].clone(), blocked["reason"].clone()), (json!(false), json!("cardigann")));
+    }
+    assert!(!inv.to_string().contains("PROWLARR-HOLDS-THIS-KEY"), "Prowlarr's masked key is not passed on");
+
     for id in &instances {
         p.ok(PUT, &format!("/api/v1/instances/{id}/indexers/{ix_id}"), Some(json!({}))).await;
         let s = p
@@ -193,6 +269,14 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
     // Sync: the real *arr validates each new entry by calling predatarr (caps, then a search).
     for (name, id) in [("radarr", instances[0]), ("sonarr", instances[1])] {
         let preview = p.ok(GET, &format!("/api/v1/instances/{id}/indexer-sync/preview"), None).await;
+        if name == "radarr" {
+            let names: Vec<&str> =
+                preview["unmanaged"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+            assert!(
+                names.contains(&"prowlarr-torznab (Prowlarr)"),
+                "Prowlarr's entry is listed as not predatarr's: {names:?}"
+            );
+        }
         assert!(preview["actions"].as_array().unwrap().iter().any(|a| a["action"] == "create"), "{name}: {preview}");
         let r = p.ok(POST, &format!("/api/v1/instances/{id}/indexer-sync"), Some(json!({}))).await;
         assert_eq!((r["failed"].clone(), r["created"].clone()), (json!(0), json!(1)), "{name}: {r}");
@@ -209,6 +293,10 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
     assert_eq!(field(&ours, "apiKey"), json!("********"));
     assert_eq!(ours["enableInteractiveSearch"], json!(true));
     assert!(entries.as_array().unwrap().iter().any(|e| e["id"] == manual_id), "the manual entry is untouched");
+    assert!(
+        entries.as_array().unwrap().iter().any(|e| e["name"] == "prowlarr-torznab (Prowlarr)"),
+        "Prowlarr's entry is untouched"
+    );
     let s_entries = sonarr.ok(GET, "/api/v3/indexer", None).await;
     let s_ours = s_entries
         .as_array()
@@ -278,6 +366,11 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
             .unwrap()
             .iter()
             .any(|e| e["name"] == "e2e (predatarr)")
+    );
+    let after = radarr.ok(GET, "/api/v3/indexer", None).await;
+    assert!(
+        after.as_array().unwrap().iter().any(|e| e["name"] == "prowlarr-torznab (Prowlarr)"),
+        "unlinking never touches Prowlarr's entry"
     );
     radarr.ok(DELETE, &format!("/api/v3/indexer/{manual_id}"), None).await;
 }

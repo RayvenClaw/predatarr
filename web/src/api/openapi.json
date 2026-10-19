@@ -1480,6 +1480,64 @@
         }
       }
     },
+    "/api/v1/indexers/{id}/usage": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "indexer_usage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back, 1–365 (default 30).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances": {
       "get": {
         "tags": [
@@ -3352,6 +3410,54 @@
         }
       }
     },
+    "/api/v1/prowlarr/inventory": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "List Prowlarr's indexers and say which ones predatarr can proxy. Nothing is stored or changed,\nin Prowlarr or here.",
+        "operationId": "inventory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/actions": {
       "get": {
         "tags": [
@@ -4317,6 +4423,82 @@
           }
         }
       },
+      "BackupIndexer": {
+        "type": "object",
+        "description": "An indexer without its API key and outbound proxy.",
+        "required": [
+          "name",
+          "protocol",
+          "base_url",
+          "api_path",
+          "allow_http",
+          "enabled",
+          "priority",
+          "timeout_s",
+          "min_interval_ms",
+          "max_concurrent",
+          "links"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_path": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "Informational. Restore never changes the URL or the API key."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupLink"
+            }
+          },
+          "max_concurrent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_interval_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing indexer by this name (case-insensitive)."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupInstance": {
         "type": "object",
         "required": [
@@ -4338,6 +4520,17 @@
             ],
             "description": "Target name for items no override matches; `null` excludes them."
           },
+          "indexer_sync": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupSync",
+                "description": "Index sync settings. A restore keeps the level at `off` (it never starts writing to an\ninstance on its own); the address and the other settings come back."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/ArrKind"
           },
@@ -4353,6 +4546,67 @@
           },
           "settings": {
             "$ref": "#/components/schemas/InstanceSettings"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupLink": {
+        "type": "object",
+        "description": "One instance's use of an indexer.",
+        "required": [
+          "instance",
+          "instance_kind",
+          "enabled",
+          "categories",
+          "enable_rss",
+          "enable_auto",
+          "enable_interactive",
+          "min_seeders"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "enable_auto": {
+            "type": "boolean"
+          },
+          "enable_interactive": {
+            "type": "boolean"
+          },
+          "enable_rss": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Matched by name and kind."
+          },
+          "instance_kind": {
+            "$ref": "#/components/schemas/ArrKind"
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -4390,6 +4644,33 @@
           "position": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupSync": {
+        "type": "object",
+        "required": [
+          "level",
+          "drift_check_hours",
+          "purge_before_hunt"
+        ],
+        "properties": {
+          "drift_check_hours": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/SyncLevel"
+          },
+          "proxy_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purge_before_hunt": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -4877,6 +5158,12 @@
           "format": {
             "type": "string",
             "description": "Always `predatarr-config`."
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupIndexer"
+            }
           },
           "instances": {
             "type": "array",
@@ -6168,6 +6455,24 @@
           "enabled": {
             "type": "boolean"
           },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Release files per UTC day (1–1000000); omit for no limit."
+          },
+          "max_concurrent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Most upstream calls at once (1–10)."
+          },
+          "min_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Least milliseconds between two upstream calls (0–60000)."
+          },
           "name": {
             "type": "string"
           },
@@ -6178,6 +6483,21 @@
           },
           "protocol": {
             "$ref": "#/components/schemas/Protocol"
+          },
+          "proxy_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the\nstored one; an empty string removes it."
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits."
           },
           "timeout_s": {
             "type": "integer",
@@ -6200,6 +6520,11 @@
           "enabled",
           "priority",
           "timeout_s",
+          "min_interval_ms",
+          "max_concurrent",
+          "proxy_url_set",
+          "queries_today",
+          "grabs_today",
           "state",
           "failures",
           "links",
@@ -6255,6 +6580,18 @@
             "type": "integer",
             "format": "int64"
           },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Release files (grabs) allowed per UTC day; `null` = unlimited."
+          },
+          "grabs_today": {
+            "type": "integer",
+            "format": "int64"
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -6278,6 +6615,16 @@
               "$ref": "#/components/schemas/LinkOut"
             }
           },
+          "max_concurrent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Most upstream calls at once."
+          },
+          "min_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Least time between two upstream calls."
+          },
           "name": {
             "type": "string"
           },
@@ -6287,6 +6634,23 @@
           },
           "protocol": {
             "$ref": "#/components/schemas/Protocol"
+          },
+          "proxy_url_set": {
+            "type": "boolean",
+            "description": "An outbound proxy is set. Its URL (it may hold credentials) is never returned."
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Upstream queries allowed per UTC day; `null` = unlimited."
+          },
+          "queries_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Upstream queries and grabs spent today (UTC)."
           },
           "state": {
             "type": "string",
@@ -6383,6 +6747,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "proxy_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Test through this proxy; omit to use the one stored for `indexer_id`."
           },
           "timeout_s": {
             "type": "integer",
@@ -6881,6 +7252,106 @@
           }
         }
       },
+      "Inventory": {
+        "type": "object",
+        "required": [
+          "items",
+          "portable",
+          "blocked"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InventoryItem"
+            }
+          },
+          "portable": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "InventoryIn": {
+        "type": "object",
+        "required": [
+          "url",
+          "api_key"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Prowlarr's API key. Used once, never stored."
+          },
+          "url": {
+            "type": "string",
+            "description": "Prowlarr's address, e.g. `http://prowlarr:9696`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "InventoryItem": {
+        "type": "object",
+        "required": [
+          "name",
+          "implementation",
+          "protocol",
+          "portable",
+          "enabled",
+          "already_added"
+        ],
+        "properties": {
+          "already_added": {
+            "type": "boolean",
+            "description": "predatarr already has an indexer with this name."
+          },
+          "api_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Prowlarr has it switched on."
+          },
+          "implementation": {
+            "type": "string",
+            "description": "Prowlarr's implementation: `Newznab`, `Torznab`, `Cardigann` or a native name."
+          },
+          "name": {
+            "type": "string"
+          },
+          "portable": {
+            "type": "boolean",
+            "description": "A generic Newznab/Torznab indexer predatarr can proxy once you give it the API key."
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`usenet` or `torrent`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't move: `cardigann`, `rss` or `native`."
+          }
+        }
+      },
       "ItemAction": {
         "type": "string",
         "enum": [
@@ -7371,6 +7842,13 @@
             ],
             "format": "int64",
             "description": "1–50; omit to use the indexer's priority."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 10 tag labels: lowercase letters, digits and hyphens."
           }
         },
         "additionalProperties": false
@@ -7386,6 +7864,7 @@
           "enable_auto",
           "enable_interactive",
           "min_seeders",
+          "tags",
           "proxy_path"
         ],
         "properties": {
@@ -7456,6 +7935,13 @@
           "proxy_path": {
             "type": "string",
             "description": "Path of this link under predatarr's origin: the *arr's base URL (API path `/api`)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tag labels the synced entry carries (created in the instance when missing)."
           }
         }
       },
@@ -8530,7 +9016,11 @@
           "instances_skipped",
           "discovery_settings_restored",
           "bazarr_not_connected",
-          "discovery_rules_ignored"
+          "discovery_rules_ignored",
+          "indexers_restored",
+          "indexers_skipped",
+          "links_skipped",
+          "indexer_sync_left_off"
         ],
         "properties": {
           "bazarr_not_connected": {
@@ -8551,6 +9041,27 @@
           "dry_run": {
             "type": "boolean"
           },
+          "indexer_sync_left_off": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Instances whose backup had index sync switched on; it stays off until you switch it on."
+          },
+          "indexers_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Indexers whose settings and links were restored."
+          },
+          "indexers_skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Backed-up indexers that don't exist here; add them (with their API key) and restore again."
+          },
           "instances_restored": {
             "type": "array",
             "items": {
@@ -8563,6 +9074,11 @@
               "type": "string"
             },
             "description": "Backed-up instances that don't exist here; add them (with their API key) and restore again."
+          },
+          "links_skipped": {
+            "type": "integer",
+            "description": "Links to instances that don't exist here.",
+            "minimum": 0
           },
           "targets_created": {
             "type": "array",
@@ -9792,6 +10308,76 @@
           "assume_original",
           "fail"
         ]
+      },
+      "UsageDay": {
+        "type": "object",
+        "required": [
+          "day_start",
+          "queries",
+          "cache_hits",
+          "stale_served",
+          "grabs",
+          "errors"
+        ],
+        "properties": {
+          "cache_hits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Answers served from the cache."
+          },
+          "day_start": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Start of the UTC day (Unix seconds)."
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "grabs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Release files fetched from the indexer."
+          },
+          "queries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queries that reached the indexer."
+          },
+          "stale_served": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Older answers served because the indexer failed."
+          }
+        }
+      },
+      "UsageOut": {
+        "type": "object",
+        "required": [
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            }
+          },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "WindowMode": {
         "type": "string",

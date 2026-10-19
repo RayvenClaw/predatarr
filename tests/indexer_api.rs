@@ -352,3 +352,90 @@ async fn deleting_an_instance_removes_its_links_and_key() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+fn prowlarr_list() -> Value {
+    json!([
+        { "id": 1, "name": "NZBdemo", "implementation": "Newznab", "protocol": "usenet", "enable": true,
+          "fields": [{ "name": "baseUrl", "value": "https://api.nzbdemo.test" }, { "name": "apiPath", "value": "/api" },
+                     { "name": "apiKey", "value": "********" }] },
+        { "id": 2, "name": "Some Tracker", "implementation": "Cardigann", "protocol": "torrent", "enable": true, "fields": [] },
+        { "id": 3, "name": "BTN", "implementation": "BroadcastheNet", "protocol": "torrent", "enable": false, "fields": [] },
+        { "id": 4, "name": "Already Here", "implementation": "Torznab", "protocol": "torrent", "enable": true,
+          "fields": [{ "name": "baseUrl", "value": "http://jackett:9117/api/v2.0/indexers/x/results/torznab" }] }
+    ])
+}
+
+#[tokio::test]
+async fn the_prowlarr_inventory_says_what_can_move_and_stores_nothing() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let s = setup().await;
+    let prowlarr = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/indexer"))
+        .and(header("x-api-key", "PROWLARR-KEY"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(prowlarr_list()))
+        .mount(&prowlarr)
+        .await;
+    // The first indexer here shares a name with one of Prowlarr's.
+    sqlx::query("UPDATE indexer SET name = 'Already Here'").execute(&s.app.state.db).await.unwrap();
+
+    let ok = s
+        .app
+        .send(
+            post(
+                "/api/v1/prowlarr/inventory",
+                json!({ "url": prowlarr.uri(), "api_key": "PROWLARR-KEY", "allow_http": true }),
+            )
+            .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!((ok.body["portable"].clone(), ok.body["blocked"].clone()), (json!(2), json!(2)));
+    let names: Vec<&str> = ok.body["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Already Here", "NZBdemo", "BTN", "Some Tracker"], "portable first, then by name");
+    assert_eq!(ok.body["items"][0]["already_added"], json!(true));
+    assert_eq!(ok.body["items"][1]["base_url"], json!("https://api.nzbdemo.test"));
+    assert_eq!(ok.body["items"][3]["reason"], json!("cardigann"));
+    assert!(!ok.raw.contains("PROWLARR-KEY") && !ok.raw.contains("********"));
+    let audit: String = sqlx::query_scalar("SELECT group_concat(detail_json || action) FROM audit")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    assert!(audit.contains("prowlarr_inventory") && !audit.contains("PROWLARR-KEY"));
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM indexer").fetch_one(&s.app.state.db).await.unwrap();
+    assert_eq!(n, 1, "listing creates nothing");
+}
+
+#[tokio::test]
+async fn the_prowlarr_inventory_reports_failures_generically() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, ResponseTemplate};
+    let s = setup().await;
+    let c = &s.cookie;
+    let call = |body: Value| s.app.send(post("/api/v1/prowlarr/inventory", body).cookie(c));
+    assert_eq!(s.app.send(post("/api/v1/prowlarr/inventory", json!({}))).await.status, StatusCode::UNAUTHORIZED);
+    for bad in [
+        json!({ "url": "http://prowlarr:9696", "api_key": "k" }),
+        json!({ "url": "https://169.254.169.254", "api_key": "k" }),
+        json!({ "url": "https://u:p@prowlarr", "api_key": "k" }),
+        json!({ "url": "https://prowlarr", "api_key": "has space" }),
+        json!({ "url": "https://prowlarr", "api_key": "k", "x": 1 }),
+    ] {
+        assert_eq!(call(bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let down = call(json!({ "url": "http://127.0.0.1:1", "api_key": "k", "allow_http": true })).await;
+    assert_eq!((down.status, down.code()), (StatusCode::BAD_GATEWAY, "prowlarr_unreachable"));
+    assert!(!down.raw.contains("127.0.0.1"));
+    for (status, body, code) in [
+        (401, "", "prowlarr_auth_failed"),
+        (500, "", "prowlarr_error"),
+        (200, "<html>nope</html>", "prowlarr_invalid_response"),
+        (200, r#"{"a":1}"#, "prowlarr_invalid_response"),
+    ] {
+        let p = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(status).set_body_string(body)).mount(&p).await;
+        let r = call(json!({ "url": p.uri(), "api_key": "k", "allow_http": true })).await;
+        assert_eq!((r.status, r.code()), (StatusCode::BAD_GATEWAY, code), "{status} {body}");
+    }
+}

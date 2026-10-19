@@ -80,6 +80,12 @@ const NAV_GROUPS = [
         end: false,
       },
       {
+        to: "/indexers/import",
+        label: "Prowlarr import",
+        icon: "M12 3v12m0 0-4-4m4 4 4-4M4 21h16",
+        end: false,
+      },
+      {
         to: "/indexers/cache",
         label: "Cache and health",
         icon: "M12 3c4.4 0 8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5 7.6 3 12 3zM4 5.5v6C4 12.9 7.6 14 12 14s8-1.1 8-2.5v-6M4 11.5v6C4 18.9 7.6 20 12 20s8-1.1 8-2.5v-6",

@@ -23,6 +23,9 @@ use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 
 const MAX_QUERY: usize = 4096;
+/// Release files are kept this long, up to this size, so a retried grab is not a second grab.
+const FILE_CACHE_SECS: i64 = 600;
+const FILE_CACHE_MAX: usize = 8 * 1024 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -81,18 +84,13 @@ fn proxy_error(e: ProxyError) -> Response {
     }
 }
 
-/// The key must match the instance's proxy key. Constant time; a missing key row compares against
-/// a dummy so the answer does not reveal which instance ids exist.
-async fn key_ok(st: &AppState, instance_id: i64, presented: &str) -> bool {
-    let stored = db::get_proxy_key(&st.db, instance_id).await.ok().flatten();
-    let expected = stored
-        .as_ref()
-        .and_then(|r| st.key.decrypt(&r.key_enc, &db::proxy_key_aad(instance_id)).ok())
-        .map(|p| p.to_vec());
+/// The key must match the instance's proxy key. Constant time; a missing key compares against a
+/// dummy so the answer does not reveal which instance ids exist.
+fn key_matches(entry: Option<&crate::indexers::service::AuthEntry>, presented: &str) -> bool {
     let dummy = [0u8; 64];
-    let exp: &[u8] = expected.as_deref().unwrap_or(&dummy);
+    let exp: &[u8] = entry.map_or(&dummy[..], |e| e.key.as_slice());
     let equal: bool = exp.ct_eq(presented.as_bytes()).into();
-    equal && expected.is_some()
+    equal && entry.is_some()
 }
 
 async fn authorize(
@@ -104,7 +102,11 @@ async fn authorize(
 ) -> Result<(IndexerRow, LinkRow), Response> {
     let user = format!("torznab:{instance_id}");
     let now = crate::now();
-    if !key_ok(st, instance_id, presented.unwrap_or("")).await {
+    let entry = match st.indexers.proxy_auth(instance_id, indexer_id).await {
+        Ok(e) => e,
+        Err(_) => return Err(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error")),
+    };
+    if !key_matches(entry.as_deref(), presented.unwrap_or("")) {
         let locked = st.throttle.is_locked(&user, ip, now);
         st.throttle.record_failure(&user, ip, now);
         return Err(if locked {
@@ -113,8 +115,9 @@ async fn authorize(
             denied()
         });
     }
-    let (ix, link) = load_pair(st, instance_id, indexer_id).await.ok_or_else(denied)?;
-    let _ = db::touch_proxy_key(&st.db, instance_id, now).await;
+    let (ix, link) =
+        entry.and_then(|e| e.pair.clone()).filter(|(ix, link)| ix.enabled && link.enabled).ok_or_else(denied)?;
+    st.indexers.touch_proxy_key(instance_id, now);
     Ok((ix, link))
 }
 
@@ -216,17 +219,46 @@ async fn download(
     let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
     let (rules, ext) = if ix.protocol == "torrent" { (&TORRENT_RULES, "torrent") } else { (&NZB_RULES, "nzb") };
     let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
-    match upstream::download(st.indexers.http(), &url, ix.allow_http, timeout, rules).await {
+    let file_key = {
+        let mut h = <sha2::Sha256 as sha2::Digest>::new();
+        sha2::Digest::update(&mut h, ix.id.to_be_bytes());
+        sha2::Digest::update(&mut h, url.as_bytes());
+        sha2::Digest::finalize(h)
+    };
+    let served = |body: Vec<u8>, content_type: &str| {
+        let mut resp = Response::new(Body::from(body));
+        let h = resp.headers_mut();
+        if let Ok(v) = HeaderValue::from_str(content_type) {
+            h.insert(CONTENT_TYPE, v);
+        }
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"release.{ext}\"")) {
+            h.insert(CONTENT_DISPOSITION, v);
+        }
+        resp.extensions_mut().insert(RawResponse);
+        resp
+    };
+    // A retried grab is served from the last few minutes' copy and costs no second grab.
+    if let Ok(Some((content_type, body))) = db::file_get(&st.db, &file_key, now).await {
+        return served(body, &content_type);
+    }
+    match db::take_grab(&st.db, ix.id, db::day_of(now), ix.grabs_per_day).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", db::secs_to_midnight(now));
+        }
+        Err(_) => return xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"),
+    }
+    let Some(client) = st.indexers.client_for(&ix) else {
+        return xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error");
+    };
+    match upstream::download(&client, &url, ix.allow_http, timeout, rules).await {
         Ok(file) => {
-            let mut resp = Response::new(Body::from(file.body));
-            let h = resp.headers_mut();
-            h.insert(CONTENT_TYPE, HeaderValue::from_static(file.content_type));
-            h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"release.{ext}\"")) {
-                h.insert(CONTENT_DISPOSITION, v);
+            if file.body.len() <= FILE_CACHE_MAX {
+                let _ =
+                    db::file_put(&st.db, &file_key, ix.id, file.content_type, &file.body, now + FILE_CACHE_SECS).await;
             }
-            resp.extensions_mut().insert(RawResponse);
-            resp
+            served(file.body, file.content_type)
         }
         Err(FetchError::RateLimited(after)) => {
             retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))

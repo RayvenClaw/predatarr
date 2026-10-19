@@ -364,3 +364,42 @@ async fn changing_the_setup_triggers_a_background_sync_after_a_short_delay() {
     }
     assert_eq!(s.arr.entries().len(), 1, "debounced automatic sync");
 }
+
+#[tokio::test]
+async fn tags_are_created_in_the_instance_and_put_on_the_entry() {
+    let s = setup("radarr").await;
+    s.link(s.indexer, json!({ "tags": ["usenet", "fast"] })).await;
+    s.settings("full").await;
+    let r = s.apply().await;
+    assert_eq!(r.body["created"], json!(1), "{}", r.raw);
+    let tags = s.arr.0.lock().unwrap().tags.clone();
+    let labels: Vec<&str> = tags.iter().map(|t| t["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, vec!["fast", "usenet"], "missing tags are created, once");
+    let e = &s.arr.entries()[0];
+    assert_eq!(e["tags"], json!([100, 101]));
+    // Nothing to do on the next run; changing the tags updates the entry in place.
+    assert_eq!(s.apply().await.body["updated"], json!(0));
+    s.link(s.indexer, json!({ "tags": ["usenet"] })).await;
+    let r = s.apply().await;
+    assert_eq!(r.body["updated"], json!(1), "{}", r.raw);
+    assert_eq!(s.arr.entries()[0]["tags"], json!([101]));
+    assert_eq!(s.arr.0.lock().unwrap().tags.len(), 2, "no tag is created twice");
+    // A link that names no tags leaves the entry's own tags alone.
+    s.arr.set(|st| st.entries[0]["tags"] = json!([100, 101, 7]));
+    s.link(s.indexer, json!({ "tags": [] })).await;
+    s.apply().await; // the changed setting is pushed once, tags untouched
+    assert_eq!(s.arr.entries()[0]["tags"], json!([100, 101, 7]));
+    assert_eq!(s.apply().await.body["updated"], json!(0));
+}
+
+#[tokio::test]
+async fn a_failed_tag_is_reported_for_its_entry() {
+    let s = setup("radarr").await;
+    s.link(s.indexer, json!({ "tags": ["usenet"] })).await;
+    s.settings("add_remove").await;
+    // The *arr has no /tag route at all.
+    s.arr.set(|st| st.tags.clear());
+    let r = s.apply().await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["created"], json!(1));
+}

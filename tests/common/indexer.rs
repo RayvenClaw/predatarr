@@ -112,7 +112,17 @@ pub async fn setup() -> Setup {
 
 /// An instance, an indexer on a mock upstream (answers via `mount_ok`) linked to it, and a proxy key.
 pub async fn setup_with(link: serde_json::Value) -> Setup {
-    let app = app_with_user(&[]).await;
+    setup_on(app_with_user(&[]).await, link).await
+}
+
+/// `setup`, on a database file (the connection pool is real, unlike `:memory:`).
+pub async fn setup_on_disk(dir: &std::path::Path) -> Setup {
+    let app = app_on_disk(&[], dir).await;
+    app.add_user("admin", PASSWORD).await;
+    setup_on(app, json!({})).await
+}
+
+async fn setup_on(app: TestApp, link: serde_json::Value) -> Setup {
     let arr = arr::radarr().await;
     let instance = arr::add_instance(&app.state, "radarr", &arr.uri()).await;
     let upstream = MockServer::start().await;

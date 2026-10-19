@@ -491,6 +491,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["indexer_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances": {
         parameters: {
             query?: never;
@@ -935,6 +951,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prowlarr/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List Prowlarr's indexers and say which ones predatarr can proxy. Nothing is stored or changed,
+         *     in Prowlarr or here.
+         */
+        post: operations["inventory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/actions": {
         parameters: {
             query?: never;
@@ -1249,16 +1285,57 @@ export interface components {
             id: number;
             target?: string | null;
         };
+        /** @description An indexer without its API key and outbound proxy. */
+        BackupIndexer: {
+            allow_http: boolean;
+            api_path: string;
+            /** @description Informational. Restore never changes the URL or the API key. */
+            base_url: string;
+            enabled: boolean;
+            /** Format: int64 */
+            grabs_per_day?: number | null;
+            links: components["schemas"]["BackupLink"][];
+            /** Format: int64 */
+            max_concurrent: number;
+            /** Format: int64 */
+            min_interval_ms: number;
+            /** @description Restore matches an existing indexer by this name (case-insensitive). */
+            name: string;
+            /** Format: int64 */
+            priority: number;
+            protocol: components["schemas"]["Protocol"];
+            /** Format: int64 */
+            queries_per_day?: number | null;
+            /** Format: int64 */
+            timeout_s: number;
+        };
         BackupInstance: {
             /** @description Informational. Restore never changes the URL or the API key. */
             base_url: string;
             /** @description Target name for items no override matches; `null` excludes them. */
             default_target?: string | null;
+            indexer_sync?: components["schemas"]["BackupSync"] | null;
             kind: components["schemas"]["ArrKind"];
             /** @description Restore matches an existing instance by this name (case-insensitive). */
             name: string;
             overrides: components["schemas"]["BackupOverride"][];
             settings: components["schemas"]["InstanceSettings"];
+        };
+        /** @description One instance's use of an indexer. */
+        BackupLink: {
+            categories: number[];
+            enable_auto: boolean;
+            enable_interactive: boolean;
+            enable_rss: boolean;
+            enabled: boolean;
+            /** @description Matched by name and kind. */
+            instance: string;
+            instance_kind: components["schemas"]["ArrKind"];
+            /** Format: int64 */
+            min_seeders: number;
+            /** Format: int64 */
+            priority?: number | null;
+            tags?: string[];
         };
         BackupOverride: {
             /** Format: int64 */
@@ -1270,6 +1347,13 @@ export interface components {
             definition: components["schemas"]["RuleDef"];
             /** Format: int64 */
             position: number;
+        };
+        BackupSync: {
+            /** Format: int64 */
+            drift_check_hours: number;
+            level: components["schemas"]["SyncLevel"];
+            proxy_url?: string | null;
+            purge_before_hunt: boolean;
         };
         BackupTarget: {
             definition: components["schemas"]["TargetDef"];
@@ -1395,6 +1479,7 @@ export interface components {
             exported_at: number;
             /** @description Always `predatarr-config`. */
             format: string;
+            indexers?: components["schemas"]["BackupIndexer"][];
             instances: components["schemas"]["BackupInstance"][];
             targets: components["schemas"]["BackupTarget"][];
             /** Format: int32 */
@@ -1861,6 +1946,21 @@ export interface components {
             api_path?: string;
             base_url: string;
             enabled?: boolean;
+            /**
+             * Format: int64
+             * @description Release files per UTC day (1–1000000); omit for no limit.
+             */
+            grabs_per_day?: number | null;
+            /**
+             * Format: int64
+             * @description Most upstream calls at once (1–10).
+             */
+            max_concurrent?: number;
+            /**
+             * Format: int64
+             * @description Least milliseconds between two upstream calls (0–60000).
+             */
+            min_interval_ms?: number;
             name: string;
             /**
              * Format: int64
@@ -1868,6 +1968,16 @@ export interface components {
              */
             priority?: number;
             protocol: components["schemas"]["Protocol"];
+            /**
+             * @description Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the
+             *     stored one; an empty string removes it.
+             */
+            proxy_url?: string | null;
+            /**
+             * Format: int64
+             * @description Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits.
+             */
+            queries_per_day?: number | null;
             /**
              * Format: int64
              * @description Seconds to wait for the indexer, 5–25.
@@ -1890,16 +2000,45 @@ export interface components {
             enabled: boolean;
             /** Format: int64 */
             failures: number;
+            /**
+             * Format: int64
+             * @description Release files (grabs) allowed per UTC day; `null` = unlimited.
+             */
+            grabs_per_day?: number | null;
+            /** Format: int64 */
+            grabs_today: number;
             /** Format: int64 */
             id: number;
             last_error?: string | null;
             /** Format: int64 */
             last_ok_at?: number | null;
             links: components["schemas"]["LinkOut"][];
+            /**
+             * Format: int64
+             * @description Most upstream calls at once.
+             */
+            max_concurrent: number;
+            /**
+             * Format: int64
+             * @description Least time between two upstream calls.
+             */
+            min_interval_ms: number;
             name: string;
             /** Format: int64 */
             priority: number;
             protocol: components["schemas"]["Protocol"];
+            /** @description An outbound proxy is set. Its URL (it may hold credentials) is never returned. */
+            proxy_url_set: boolean;
+            /**
+             * Format: int64
+             * @description Upstream queries allowed per UTC day; `null` = unlimited.
+             */
+            queries_per_day?: number | null;
+            /**
+             * Format: int64
+             * @description Upstream queries and grabs spent today (UTC).
+             */
+            queries_today: number;
             /** @description `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key). */
             state: string;
             /** Format: int64 */
@@ -1947,6 +2086,8 @@ export interface components {
             base_url: string;
             /** Format: int64 */
             indexer_id?: number | null;
+            /** @description Test through this proxy; omit to use the one stored for `indexer_id`. */
+            proxy_url?: string | null;
             /** Format: int64 */
             timeout_s?: number;
         };
@@ -2224,6 +2365,35 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        Inventory: {
+            blocked: number;
+            items: components["schemas"]["InventoryItem"][];
+            portable: number;
+        };
+        InventoryIn: {
+            allow_http?: boolean;
+            /** @description Prowlarr's API key. Used once, never stored. */
+            api_key: string;
+            /** @description Prowlarr's address, e.g. `http://prowlarr:9696`. */
+            url: string;
+        };
+        InventoryItem: {
+            /** @description predatarr already has an indexer with this name. */
+            already_added: boolean;
+            api_path?: string | null;
+            base_url?: string | null;
+            /** @description Prowlarr has it switched on. */
+            enabled: boolean;
+            /** @description Prowlarr's implementation: `Newznab`, `Torznab`, `Cardigann` or a native name. */
+            implementation: string;
+            name: string;
+            /** @description A generic Newznab/Torznab indexer predatarr can proxy once you give it the API key. */
+            portable: boolean;
+            /** @description `usenet` or `torrent`. */
+            protocol: string;
+            /** @description Why it can't move: `cardigann`, `rss` or `native`. */
+            reason?: string | null;
+        };
         /** @enum {string} */
         ItemAction: "ignore" | "unignore" | "hunt" | "reset" | "rescan";
         ItemActions: {
@@ -2357,6 +2527,8 @@ export interface components {
              * @description 1–50; omit to use the indexer's priority.
              */
             priority?: number | null;
+            /** @description Up to 10 tag labels: lowercase letters, digits and hyphens. */
+            tags?: string[];
         };
         LinkOut: {
             /**
@@ -2390,6 +2562,8 @@ export interface components {
             priority?: number | null;
             /** @description Path of this link under predatarr's origin: the *arr's base URL (API path `/api`). */
             proxy_path: string;
+            /** @description Tag labels the synced entry carries (created in the instance when missing). */
+            tags: string[];
         };
         ListStatus: {
             /** Format: int64 */
@@ -2804,9 +2978,17 @@ export interface components {
             discovery_rules_ignored: number;
             discovery_settings_restored: boolean;
             dry_run: boolean;
+            /** @description Instances whose backup had index sync switched on; it stays off until you switch it on. */
+            indexer_sync_left_off: string[];
+            /** @description Indexers whose settings and links were restored. */
+            indexers_restored: string[];
+            /** @description Backed-up indexers that don't exist here; add them (with their API key) and restore again. */
+            indexers_skipped: string[];
             instances_restored: string[];
             /** @description Backed-up instances that don't exist here; add them (with their API key) and restore again. */
             instances_skipped: string[];
+            /** @description Links to instances that don't exist here. */
+            links_skipped: number;
             targets_created: string[];
             targets_updated: string[];
         };
@@ -3184,6 +3366,42 @@ export interface components {
         Tri: "pass" | "fail" | "unknown";
         /** @enum {string} */
         UndeterminedAudio: "unknown" | "assume_original" | "fail";
+        UsageDay: {
+            /**
+             * Format: int64
+             * @description Answers served from the cache.
+             */
+            cache_hits: number;
+            /**
+             * Format: int64
+             * @description Start of the UTC day (Unix seconds).
+             */
+            day_start: number;
+            /** Format: int64 */
+            errors: number;
+            /**
+             * Format: int64
+             * @description Release files fetched from the indexer.
+             */
+            grabs: number;
+            /**
+             * Format: int64
+             * @description Queries that reached the indexer.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description Older answers served because the indexer failed.
+             */
+            stale_served: number;
+        };
+        UsageOut: {
+            days: components["schemas"]["UsageDay"][];
+            /** Format: int64 */
+            grabs_per_day?: number | null;
+            /** Format: int64 */
+            queries_per_day?: number | null;
+        };
         /**
          * @description How the hunt schedule window applies (SPEC §5.6).
          * @enum {string}
@@ -4330,6 +4548,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    indexer_usage: {
+        parameters: {
+            query?: {
+                /** @description How many days back, 1–365 (default 30). */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             404: {
                 headers: {
@@ -5571,6 +5829,45 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    inventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

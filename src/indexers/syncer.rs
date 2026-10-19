@@ -91,6 +91,8 @@ struct Gathered {
     desired: Vec<(Spec, String)>,
     pushed: HashMap<i64, String>,
     actual: Vec<Existing>,
+    /// The instance's tags: label → id.
+    tags: HashMap<String, i64>,
     client: ArrClient,
 }
 
@@ -118,8 +120,21 @@ impl Indexers {
         }
         let client = arr_client(self, &inst)?;
         let raw: Vec<Value> = client.get("/api/v3/indexer", &[]).await?;
-        let actual = raw.into_iter().filter_map(Existing::from_raw).collect();
-        Ok(Gathered { inst, level, prefix, desired, pushed, actual, client })
+        let tag_list: Vec<Value> = client.get("/api/v3/tag", &[]).await?;
+        let tags: HashMap<String, i64> = tag_list
+            .iter()
+            .filter_map(|t| Some((t.get("label")?.as_str()?.to_owned(), t.get("id")?.as_i64()?)))
+            .collect();
+        let labels: HashMap<i64, String> = tags.iter().map(|(l, i)| (*i, l.clone())).collect();
+        let actual = raw
+            .into_iter()
+            .filter_map(Existing::from_raw)
+            .map(|mut e| {
+                e.label_tags(&labels);
+                e
+            })
+            .collect();
+        Ok(Gathered { inst, level, prefix, desired, pushed, actual, tags, client })
     }
 
     /// What a sync would do. At level `off` it shows what `full` would do.
@@ -172,8 +187,9 @@ impl Indexers {
         };
         let now = crate::now();
         let mut out = SyncResult::default();
+        let mut tag_ids = g.tags.clone();
         for action in &plan.actions {
-            let entry = self.run_action(&g, action, &schema, &proxy_key, &key_version, now).await;
+            let entry = self.run_action(&g, action, &schema, &proxy_key, &key_version, &mut tag_ids, now).await;
             match (entry.action, entry.ok) {
                 ("create", true) => out.created += 1,
                 ("update", true) => out.updated += 1,
@@ -202,6 +218,7 @@ impl Indexers {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_action(
         &self,
         g: &Gathered,
@@ -209,8 +226,15 @@ impl Indexers {
         schema: &[Value],
         key: &str,
         key_version: &str,
+        tag_ids: &mut HashMap<String, i64>,
         now: i64,
     ) -> EntryResult {
+        if let Action::Create { spec } | Action::Update { spec, .. } = action
+            && let Err(code) = ensure_tags(&g.client, &spec.tags, tag_ids).await
+        {
+            let name = if matches!(action, Action::Create { .. }) { "create" } else { "update" };
+            return self.fail(g, spec, name, code, now).await;
+        }
         match action {
             Action::Create { spec } => {
                 let want = if spec.torrent { "Torznab" } else { "Newznab" };
@@ -218,7 +242,7 @@ impl Indexers {
                 else {
                     return self.fail(g, spec, "create", "arr_schema_missing", now).await;
                 };
-                let body = sync::resource(base, spec, key);
+                let body = sync::resource(base, spec, key, tag_ids);
                 match g.client.write(Method::POST, "/api/v3/indexer", &body).await {
                     Ok((200..=299, bytes)) => {
                         let id = serde_json::from_slice::<Value>(&bytes)
@@ -244,7 +268,7 @@ impl Indexers {
                 let Some(existing) = g.actual.iter().find(|e| e.id == *id) else {
                     return self.fail(g, spec, "update", "arr_entry_missing", now).await;
                 };
-                let body = sync::resource(&existing.raw, spec, key);
+                let body = sync::resource(&existing.raw, spec, key, tag_ids);
                 match g.client.write(Method::PUT, &format!("/api/v3/indexer/{id}"), &body).await {
                     Ok((200..=299, _)) => {
                         let _ = db::record_sync(
@@ -319,6 +343,8 @@ impl Indexers {
 
     /// Sync every instance whose level is not `off`, shortly (changes arrive in bursts).
     pub fn request_sync(self: &Arc<Self>) {
+        // Every change made through the API ends here: what `/torznab` remembered is stale.
+        self.invalidate_auth();
         let me = self.clone();
         tokio::spawn(async move {
             let Ok(rows) = db::list_sync(&me.db).await else { return };
@@ -371,4 +397,25 @@ fn rejection(body: &[u8]) -> String {
         .and_then(|v| v.as_array()?.first()?.get("errorMessage")?.as_str().map(str::to_owned))
         .unwrap_or_else(|| "arr_rejected".to_owned());
     sync::scrub(&msg)
+}
+
+/// Make sure every label exists as a tag in the instance, creating the missing ones.
+async fn ensure_tags(
+    client: &ArrClient,
+    labels: &[String],
+    ids: &mut HashMap<String, i64>,
+) -> Result<(), &'static str> {
+    for label in labels {
+        if ids.contains_key(label) {
+            continue;
+        }
+        match client.write(Method::POST, "/api/v3/tag", &serde_json::json!({ "label": label })).await {
+            Ok((200..=299, bytes)) => {
+                let id = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.get("id").and_then(Value::as_i64));
+                ids.insert(label.clone(), id.ok_or("arr_tag_failed")?);
+            }
+            _ => return Err("arr_tag_failed"),
+        }
+    }
+    Ok(())
 }

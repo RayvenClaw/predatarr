@@ -63,6 +63,8 @@ impl FetchError {
 
 /// Everything needed to call one indexer.
 pub struct Target {
+    /// The client to use: the shared hardened one, or one that goes through the indexer's proxy.
+    pub client: HttpClient,
     pub base: Url,
     pub api_path: String,
     pub key: SecretString,
@@ -120,13 +122,9 @@ fn check_status(resp: &reqwest::Response) -> Result<(), FetchError> {
 }
 
 /// `GET <base><api_path>?<pairs>&apikey=…`, body capped.
-pub async fn get_xml(
-    http: &HttpClient,
-    target: &Target,
-    pairs: &[(&str, String)],
-    cap: usize,
-) -> Result<Vec<u8>, FetchError> {
-    let resp = http
+pub async fn get_xml(target: &Target, pairs: &[(&str, String)], cap: usize) -> Result<Vec<u8>, FetchError> {
+    let resp = target
+        .client
         .reqwest()
         .get(target.url(pairs))
         .header(reqwest::header::ACCEPT, "application/rss+xml, application/xml, text/xml")
@@ -138,18 +136,33 @@ pub async fn get_xml(
     read_capped(resp, cap).await
 }
 
-/// What a download may be, by the indexer's protocol.
+/// What a release file must look like, by the indexer's protocol. The content type only rules out
+/// pages (an expired-key HTML page or a JSON error); the body itself has to look like the file.
 pub struct DownloadRules {
     pub cap: usize,
-    pub types: &'static [&'static str],
+    pub looks_right: fn(&[u8]) -> bool,
+    pub content_type: &'static str,
+}
+
+fn is_torrent(body: &[u8]) -> bool {
+    // A bencoded dictionary with an info or announce key.
+    body.first() == Some(&b'd')
+        && (body.windows(6).any(|w| w == b"4:info") || body.windows(8).any(|w| w == b"announce"))
+}
+
+fn is_nzb(body: &[u8]) -> bool {
+    let head = &body[..body.len().min(2048)];
+    let text = String::from_utf8_lossy(head);
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    (t.starts_with("<?xml") || t.starts_with("<nzb")) && text.contains("<nzb")
 }
 
 pub const TORRENT_RULES: DownloadRules =
-    DownloadRules { cap: TORRENT_CAP, types: &["application/x-bittorrent", "application/octet-stream"] };
-pub const NZB_RULES: DownloadRules = DownloadRules {
-    cap: NZB_CAP,
-    types: &["application/x-nzb", "application/octet-stream", "text/xml", "application/xml"],
-};
+    DownloadRules { cap: TORRENT_CAP, looks_right: is_torrent, content_type: "application/x-bittorrent" };
+pub const NZB_RULES: DownloadRules =
+    DownloadRules { cap: NZB_CAP, looks_right: is_nzb, content_type: "application/x-nzb" };
+
+const PAGE_TYPES: &[&str] = &["text/html", "application/xhtml+xml", "application/json", "text/javascript"];
 
 pub struct Download {
     pub body: Vec<u8>,
@@ -189,12 +202,16 @@ pub async fn download(
             .and_then(|v| v.to_str().ok())
             .map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
             .unwrap_or_default();
-        // An HTML or JSON body is a login or error page, not a release file.
-        let Some(content_type) = rules.types.iter().find(|t| **t == ctype).copied() else {
+        // An HTML or JSON answer is a login or error page, not a release file; anything else must
+        // look like the file when it arrives.
+        if PAGE_TYPES.contains(&ctype.as_str()) {
             return Err(FetchError::Invalid);
-        };
+        }
         let body = read_capped(resp, rules.cap).await?;
-        return Ok(Download { body, content_type });
+        if !(rules.looks_right)(&body) {
+            return Err(FetchError::Invalid);
+        }
+        return Ok(Download { body, content_type: rules.content_type });
     }
     Err(FetchError::Invalid)
 }

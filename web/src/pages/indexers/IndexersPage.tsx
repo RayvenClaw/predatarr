@@ -58,6 +58,12 @@ function IndexerRow({
                 {ix.backoff_until ? ` Retrying ${formatRelative(ix.backoff_until)}.` : ""}
               </span>
             )}
+            <span>
+              Today: {ix.queries_today}
+              {ix.queries_per_day ? ` of ${ix.queries_per_day}` : ""} queries · {ix.grabs_today}
+              {ix.grabs_per_day ? ` of ${ix.grabs_per_day}` : ""} downloads
+              {ix.proxy_url_set ? " · through a proxy" : ""}
+            </span>
             {ix.last_ok_at && <span>Last answered {formatRelative(ix.last_ok_at)}</span>}
           </div>
           <div className={s.actions}>
