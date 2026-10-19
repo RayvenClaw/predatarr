@@ -149,6 +149,7 @@ SSE event `queue.updated`. Instance settings go through the existing `PATCH /ins
 
 **Downloads** page: *Needs your decision* (cards with the evidence, Approve behind a
 confirmation, Dismiss), *In the queue* (non-healthy entries with their class and note), *History*.
+*Scan now* on that page runs a scan of every unpaused instance with automation on (within the instance filter).
 Settings → *Download queue* group on the instance page.
 
 ## 9. Known limits

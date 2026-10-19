@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Alert, buttonClass, Card, Chip, ui } from "../../components/ui";
+import { Alert, buttonClass, Card, Chip, cx, ui } from "../../components/ui";
 import { formatCount, formatRelative } from "../../lib/format";
 import { useDiscoveryStatus, useRules } from "../discovery/queries";
 import s from "./Dashboard.module.css";
@@ -48,7 +48,7 @@ export function DiscoveryCard() {
   const noRules = rules.data.length === 0;
 
   return (
-    <section aria-labelledby="discovery-card" className={s.grid}>
+    <section aria-labelledby="discovery-card" className={cx(s.grid, s.discovery)}>
       <Card className={s.card}>
         <div className={ui.cardHeader}>
           <div className={s.title}>

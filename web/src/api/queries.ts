@@ -13,6 +13,8 @@ export type ItemDetail = Schemas["ItemDetail"];
 export type Hunt = Schemas["HuntOut"];
 export type HuntStatus = Schemas["HuntStatus"];
 export type LogEntry = Schemas["LogEntry"];
+export type QueueAction = Schemas["ActionOut"];
+export type QueueEntry = Schemas["EntryOut"];
 
 export const keys = {
   instances: ["instances"] as const,
@@ -25,6 +27,7 @@ export const keys = {
   facets: ["facets"] as const,
   item: (id: number) => ["item", id] as const,
   hunts: ["hunts"] as const,
+  queue: ["queue"] as const,
   logs: ["logs"] as const,
 };
 

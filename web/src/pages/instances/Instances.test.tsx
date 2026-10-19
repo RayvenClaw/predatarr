@@ -165,7 +165,11 @@ describe("settings spec", () => {
     expect(rangeError(spec("daily_search_cap"), 10_000)).toBeNull();
     expect(rangeError(spec("daily_upgrade_cap"), 0)).not.toBeNull();
     expect(rangeError(spec("daily_upgrade_cap"), 50)).toBeNull();
-    expect(all).toHaveLength(21);
+    expect(rangeError(spec("queue_daily_actions"), 0)).not.toBeNull();
+    expect(rangeError(spec("queue_daily_actions"), 1000)).toBeNull();
+    expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
+    expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
+    expect(all).toHaveLength(31);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

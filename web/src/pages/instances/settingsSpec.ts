@@ -59,7 +59,7 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
   },
   {
     title: "Hunting",
-    description: "Searches are dispatched by the hunt engine (arrives in a later release).",
+    description: "How many searches predatarr asks the *arr for, and in what order.",
     specs: [
       {
         key: "cycle_interval",
@@ -188,6 +188,84 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
         min: 0.1,
         max: 1,
         step: 0.05,
+      },
+    ],
+  },
+  {
+    title: "Download queue",
+    description:
+      "Import finished downloads the *arr would not, when predatarr can verify they are better, and clear out stale downloads. Removing a download takes it out of the *arr and, if enabled, out of the download client. Library files are never deleted by predatarr, but an import replaces the current file the way any upgrade does.",
+    specs: [
+      {
+        key: "queue_mode",
+        kind: "enum",
+        label: "Queue automation",
+        hint: "Propose lists what it would do for you to approve; Automatic acts within the daily limit.",
+        options: [
+          ["off", "Off"],
+          ["propose", "Propose (you approve each action)"],
+          ["auto", "Automatic"],
+        ],
+      },
+      {
+        key: "queue_import",
+        kind: "bool",
+        label: "Import better downloads",
+        hint: "Only files that fix the target and lose nothing, verified by predatarr.",
+      },
+      {
+        key: "queue_remove_failed",
+        kind: "bool",
+        label: "Remove failed downloads",
+        hint: "",
+      },
+      {
+        key: "queue_remove_stalled",
+        kind: "bool",
+        label: "Remove stalled downloads",
+        hint: "",
+      },
+      {
+        key: "queue_remove_unimportable",
+        kind: "bool",
+        label: "Remove downloads that can't be imported",
+        hint: "Finished downloads the *arr won't import and that are provably not better.",
+      },
+      {
+        key: "queue_stalled_after",
+        kind: "duration",
+        label: "Stalled after",
+        hint: "1 hour – 30 days without progress",
+        min: HOUR,
+        max: 30 * DAY,
+      },
+      {
+        key: "queue_blocked_after",
+        kind: "duration",
+        label: "Step in after",
+        hint: "1 hour – 30 days a finished download waits for the *arr's own import",
+        min: HOUR,
+        max: 30 * DAY,
+      },
+      {
+        key: "queue_blocklist",
+        kind: "bool",
+        label: "Blocklist removed releases",
+        hint: "So the same release isn't grabbed again.",
+      },
+      {
+        key: "queue_remove_from_client",
+        kind: "bool",
+        label: "Also remove from the download client",
+        hint: "Deletes the download and its data from the client.",
+      },
+      {
+        key: "queue_daily_actions",
+        kind: "int",
+        label: "Automatic actions per day",
+        hint: "1 – 1000; beyond it actions wait for your approval",
+        min: 1,
+        max: 1000,
       },
     ],
   },

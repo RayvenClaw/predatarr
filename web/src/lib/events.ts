@@ -75,6 +75,7 @@ const INVALIDATES: Record<string, readonly string[]> = {
   "item.updated": ["items", "facets", "stats", "item"],
   "hunt.updated": ["hunts", "instances", "items", "item", "facets", "stats"],
   "instance.status": ["instances", "stats", "preflight"],
+  "queue.updated": ["queue"],
   // Every discovery query key starts with "discovery" (pages/discovery/queries.ts).
   "discovery.updated": ["discovery"],
 };

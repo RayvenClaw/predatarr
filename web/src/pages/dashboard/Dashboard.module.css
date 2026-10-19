@@ -5,6 +5,10 @@
   align-items: start;
 }
 
+.discovery {
+  margin-top: var(--sp-4);
+}
+
 .card {
   display: flex;
   flex-direction: column;

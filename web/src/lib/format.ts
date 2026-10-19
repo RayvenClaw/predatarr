@@ -121,6 +121,86 @@ export const COMMAND_LABEL: Record<string, string> = {
   RescanSeries: "Rescan series",
 };
 
+/** Why predatarr proposed or ran a queue action. */
+export const QUEUE_REASON_LABEL: Record<string, string> = {
+  better_download: "Import a better download",
+  failed: "Remove a failed download",
+  stalled: "Remove a stalled download",
+  unimportable: "Remove a download that can't be imported",
+};
+
+export const QUEUE_STATES = [
+  "proposed",
+  "approved",
+  "executing",
+  "done",
+  "failed",
+  "dismissed",
+  "expired",
+] as const;
+
+export const QUEUE_STATE_LABEL: Record<string, string> = {
+  proposed: "Needs your decision",
+  approved: "Approved",
+  executing: "Running",
+  done: "Done",
+  failed: "Failed",
+  dismissed: "Dismissed",
+  expired: "No longer applies",
+};
+
+export const QUEUE_CLASS_LABEL: Record<string, string> = {
+  healthy: "Downloading",
+  failed: "Failed",
+  stalled: "Stalled",
+  import_wait: "Waiting for import",
+};
+
+/** What predatarr noted about a download it looked at (or a verdict block code). */
+export const QUEUE_NOTE_LABEL: Record<string, string> = {
+  waiting: "Giving the *arr time to import it",
+  no_download_id: "The *arr gave no download id",
+  no_files: "No importable files found",
+  listing_failed: "Could not list the files",
+  rejected_by_arr: "The *arr rejected it for a reason predatarr won't override",
+  outside_download: "File is outside the download folder",
+  other_download: "File belongs to another download",
+  not_matched: "Not matched to what was grabbed",
+  item_unknown: "Not in the synced library yet",
+  item_unreadable: "Stored file data is unreadable",
+  no_target: "The item has no target",
+  current_meets_target: "The current file already meets the target",
+  current_unverified: "The current file has no mediaInfo to compare",
+  loses_language: "Would lose a wanted language",
+  lower_quality: "Would lower the quality",
+  quality_not_allowed: "Quality not allowed by the profile",
+  lower_custom_format_score: "Lower custom format score",
+  known_violation: "Breaks the target",
+  language_unverified: "Languages can't be verified",
+  no_improvement: "Not better than the current file",
+};
+
+/** Why an action ended without doing its job (`ActionOut.error`). */
+export const QUEUE_RESULT_LABEL: Record<string, string> = {
+  no_longer_better: "The download no longer beats the current file",
+  no_longer_applies: "No longer applies",
+  no_longer_unimportable: "It became importable",
+  gone_from_queue: "It left the queue",
+  no_download_id: "The *arr gave no download id",
+  instance_unreachable: "The instance could not be reached",
+  instance_error: "The instance answered with an error",
+  instance_invalid_response: "The import did not change the library",
+  instance_auth_failed: "The instance rejected the API key",
+  internal: "Internal error",
+};
+
+export const QUEUE_IMPROVE_LABEL: Record<string, string> = {
+  fills_missing: "fills a missing file",
+  audio_language: "has the wanted audio language",
+  subtitles: "has the wanted subtitles",
+  quality: "has higher quality",
+};
+
 export const LOG_LEVELS = ["error", "warn", "info", "debug"] as const;
 const LEVEL_RANK: Record<string, number> = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 };
 /** Whether a line at `level` passes a minimum-level filter. */
