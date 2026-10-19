@@ -1511,6 +1511,13 @@ export interface components {
              * @description The *arr download queue size when last checked.
              */
             queue_total?: number | null;
+            /**
+             * Format: int64
+             * @description When `schedule_open` next flips (Unix seconds); `null` without a window.
+             */
+            schedule_changes_at?: number | null;
+            /** @description False while the schedule window keeps the cycle from sending commands. */
+            schedule_open: boolean;
             /** Format: int64 */
             units_last_day: number;
             /**
@@ -1724,6 +1731,37 @@ export interface components {
             skip_unreleased: boolean;
             /** @default report */
             subtitle_fix: components["schemas"]["SubtitleFix"];
+            /**
+             * Format: int32
+             * @description Days the window starts on: bit 0 Monday … bit 6 Sunday (1 – 127).
+             * @default 127
+             */
+            window_days: number;
+            /**
+             * Format: int32
+             * @description Window end, minutes after local midnight (0 – 1 439). Earlier than the
+             *     start means the window runs past midnight; equal to it is invalid.
+             * @default 1380
+             */
+            window_end: number;
+            /**
+             * @description Whether the window below allows hunting, forbids it, or is ignored.
+             * @default always
+             */
+            window_mode: components["schemas"]["WindowMode"];
+            /**
+             * Format: int32
+             * @description Window start, minutes after local midnight (0 – 1 439).
+             * @default 1080
+             */
+            window_start: number;
+            /**
+             * Format: int32
+             * @description Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does
+             *     not follow daylight saving time.
+             * @default 0
+             */
+            window_utc_offset: number;
         };
         InstanceStats: {
             /** Format: int64 */
@@ -2388,6 +2426,11 @@ export interface components {
         Tri: "pass" | "fail" | "unknown";
         /** @enum {string} */
         UndeterminedAudio: "unknown" | "assume_original" | "fail";
+        /**
+         * @description How the hunt schedule window applies (SPEC §5.6).
+         * @enum {string}
+         */
+        WindowMode: "always" | "only_within" | "never_within";
     };
     responses: never;
     parameters: never;

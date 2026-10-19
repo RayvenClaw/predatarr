@@ -6,7 +6,15 @@ import { renderPage } from "../../test/render";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { InstanceForm } from "./InstanceForm";
 import { InstancesPage } from "./InstancesPage";
-import { bestUnit, rangeError, SETTING_GROUPS } from "./settingsSpec";
+import {
+  bestUnit,
+  clockText,
+  offsetText,
+  parseClock,
+  parseOffset,
+  rangeError,
+  SETTING_GROUPS,
+} from "./settingsSpec";
 
 const INST = instance({ id: 7, name: "Movies" });
 
@@ -197,8 +205,82 @@ describe("settings spec", () => {
     expect(rangeError(spec("queue_daily_actions"), 1000)).toBeNull();
     expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
     expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
-    expect(all).toHaveLength(31);
+    expect(all).toHaveLength(36);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
+  });
+});
+
+describe("schedule settings", () => {
+  const spec = (key: string) => {
+    const found = SETTING_GROUPS.flatMap((g) => g.specs).find((s) => s.key === key);
+    if (!found) throw new Error(key);
+    return found;
+  };
+
+  it("reads and writes clock times and UTC offsets", () => {
+    expect(clockText(75)).toBe("01:15");
+    expect(parseClock("18:30")).toBe(1110);
+    expect(parseClock("24:00")).toBeNaN();
+    expect(parseClock("6pm")).toBeNaN();
+    expect(offsetText(120)).toBe("UTC+02:00");
+    expect(offsetText(-330)).toBe("UTC−05:30");
+    expect(parseOffset("+02:00")).toBe(120);
+    expect(parseOffset("-5")).toBe(-300);
+    expect(parseOffset("UTC−05:30")).toBe(-330);
+    expect(parseOffset("noon")).toBeNaN();
+  });
+
+  it("mirrors the server ranges", () => {
+    expect(rangeError(spec("window_start"), 1440)).not.toBeNull();
+    expect(rangeError(spec("window_start"), 0)).toBeNull();
+    expect(rangeError(spec("window_days"), 0)).not.toBeNull();
+    expect(rangeError(spec("window_days"), 127)).toBeNull();
+    expect(rangeError(spec("window_days"), 128)).not.toBeNull();
+    expect(rangeError(spec("window_utc_offset"), 841)).not.toBeNull();
+    expect(rangeError(spec("window_utc_offset"), -720)).toBeNull();
+    expect(rangeError(spec("window_end"), NaN)).toBe("Enter a time like 18:30.");
+  });
+
+  it("saves a quiet-hours window and refuses an empty one", async () => {
+    let body: unknown;
+    let current = INST;
+    mockApi({
+      "GET /instances": () => ({ status: 200, body: [current] }),
+      "PATCH /instances/{id}": (req) => {
+        body = req.body;
+        const patch = (req.body as { settings: Record<string, unknown> }).settings;
+        current = { ...INST, settings: { ...INST.settings, ...patch } as typeof INST.settings };
+        return { status: 200, body: current };
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Hunting window"), {
+      target: { value: "never_within" },
+    });
+    fireEvent.change(screen.getByLabelText("Window starts"), { target: { value: "19:00" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "Days" })).getByLabelText("Sun"));
+    fireEvent.change(screen.getByLabelText("Your time zone"), { target: { value: "+02:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(body).toBeTruthy());
+    expect(body).toEqual({
+      settings: {
+        window_mode: "never_within",
+        window_start: 1140,
+        window_days: 63,
+        window_utc_offset: 120,
+      },
+    });
+
+    fireEvent.change(screen.getByLabelText("Window ends"), { target: { value: "19:00" } });
+    expect(
+      await screen.findByText("The window must start and end at different times."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(
+      true,
+    );
   });
 });

@@ -95,6 +95,10 @@ pub fn get(path: &str) -> Req {
     req(Method::GET, path)
 }
 
+pub fn patch(path: &str, body: Value) -> Req {
+    req(Method::PATCH, path).body(body.to_string())
+}
+
 pub fn post(path: &str, body: Value) -> Req {
     req(Method::POST, path).body(body.to_string())
 }

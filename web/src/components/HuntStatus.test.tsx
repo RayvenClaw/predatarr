@@ -40,6 +40,8 @@ describe("hunt status block", () => {
         last_cycle_at: null,
         consecutive_failures: 3,
         last_cycle_error: "instance_unreachable",
+        schedule_open: true,
+        schedule_changes_at: null,
         outstanding: {
           id: 5,
           instance_id: 1,
@@ -73,5 +75,23 @@ describe("hunt status block", () => {
     expect(await screen.findByText(/Episode search: Show/)).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("limit")).toBe("5");
+  });
+});
+
+describe("hunt status schedule", () => {
+  it("says nothing without a window and explains a closed one", () => {
+    mockApi({ "GET /hunts": { status: 200, body: [] } });
+    const plain = renderPage(<HuntStatusBlock inst={instance()} recent={false} />);
+    expect(screen.queryByText("Schedule")).toBeNull();
+    plain.unmount();
+
+    const base = instance();
+    const quiet = instance({
+      settings: { ...base.settings, window_mode: "never_within" },
+      hunt: { ...base.hunt, schedule_open: false, schedule_changes_at: 4_000_000_000 },
+    });
+    renderPage(<HuntStatusBlock inst={quiet} recent={false} />);
+    expect(screen.getByText("Schedule")).toBeTruthy();
+    expect(screen.getByText(/quiet hours: automatic searches wait · resumes/)).toBeTruthy();
   });
 });

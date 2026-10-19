@@ -14,6 +14,11 @@ import {
 import { formatDuration } from "../../lib/format";
 import {
   bestUnit,
+  clockText,
+  DAY_NAMES,
+  offsetText,
+  parseClock,
+  parseOffset,
   rangeError,
   SETTING_GROUPS,
   UNITS,
@@ -76,6 +81,68 @@ function DurationInput({
   );
 }
 
+/** HH:MM, kept as typed until it parses. */
+function ClockInput({
+  minutes,
+  onChange,
+  ...controlProps
+}: {
+  minutes: number;
+  onChange: (minutes: number) => void;
+} & FieldControlProps) {
+  const [text, setText] = useState(clockText(minutes));
+  return (
+    <input
+      {...controlProps}
+      className={ui.input}
+      type="time"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseClock(e.target.value));
+      }}
+    />
+  );
+}
+
+/** UTC offset as text, with a shortcut for this browser's zone. */
+function OffsetInput({
+  minutes,
+  onChange,
+  ...controlProps
+}: {
+  minutes: number;
+  onChange: (minutes: number) => void;
+} & FieldControlProps) {
+  const [text, setText] = useState(offsetText(minutes));
+  return (
+    <div className={s.duration}>
+      <input
+        {...controlProps}
+        className={ui.input}
+        type="text"
+        inputMode="text"
+        autoComplete="off"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parseOffset(e.target.value));
+        }}
+      />
+      <Button
+        onClick={() => {
+          // getTimezoneOffset is minutes *behind* UTC.
+          const here = -new Date().getTimezoneOffset();
+          setText(offsetText(here));
+          onChange(here);
+        }}
+      >
+        This browser
+      </Button>
+    </div>
+  );
+}
+
 function SettingControl({
   spec,
   value,
@@ -95,6 +162,55 @@ function SettingControl({
         checked={value === true}
         onChange={onChange}
       />
+    );
+  }
+  if (spec.kind === "days") {
+    const mask = typeof value === "number" ? value : 0;
+    return (
+      <Field label={spec.label} hint={spec.hint} error={error}>
+        {() => (
+          <div className={s.days} role="group" aria-label={spec.label}>
+            {DAY_NAMES.map((name, bit) => (
+              <label key={name} className={s.day}>
+                <input
+                  type="checkbox"
+                  checked={(mask & (1 << bit)) !== 0}
+                  onChange={(e) =>
+                    onChange(e.target.checked ? mask | (1 << bit) : mask & ~(1 << bit))
+                  }
+                />
+                {name}
+              </label>
+            ))}
+          </div>
+        )}
+      </Field>
+    );
+  }
+  if (spec.kind === "clock") {
+    return (
+      <Field label={spec.label} hint={spec.hint} error={error}>
+        {(p) => (
+          <ClockInput
+            {...p}
+            minutes={typeof value === "number" ? value : NaN}
+            onChange={onChange}
+          />
+        )}
+      </Field>
+    );
+  }
+  if (spec.kind === "offset") {
+    return (
+      <Field label={spec.label} hint={spec.hint} error={error}>
+        {(p) => (
+          <OffsetInput
+            {...p}
+            minutes={typeof value === "number" ? value : NaN}
+            onChange={onChange}
+          />
+        )}
+      </Field>
     );
   }
   const hint =
@@ -160,7 +276,12 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   }
   const [saved, setSaved] = useState("");
   const specs = SETTING_GROUPS.flatMap((g) => g.specs);
-  const errors = Object.fromEntries(specs.map((sp) => [sp.key, rangeError(sp, draft[sp.key])]));
+  const errors: Record<string, string | null> = Object.fromEntries(
+    specs.map((sp) => [sp.key, rangeError(sp, draft[sp.key])]),
+  );
+  if (!errors.window_end && draft.window_start === draft.window_end) {
+    errors.window_end = "The window must start and end at different times.";
+  }
   const invalid = Object.values(errors).some(Boolean);
   const changed = specs.filter((sp) => draft[sp.key] !== inst.settings[sp.key]);
 

@@ -581,11 +581,17 @@ pub async fn plan(
         out.extend(commands(kind, queued.into_iter().map(Pick::One).collect(), "manual"));
     }
 
+    // Outside the schedule window only what a person asked for goes out (SPEC §5.6).
+    let open = settings.hunting_allowed(now);
+
     // Rescans for items without mediaInfo.
     let mut seen_series = HashSet::new();
     for r in
         hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await?.into_iter().take(RESCANS_PER_CYCLE * 20)
     {
+        if !open && !r.requested {
+            continue;
+        }
         let spec = match (kind, r.series_arr_id) {
             (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
             (ArrKind::Sonarr, Some(s)) if seen_series.insert(s) => Spec::RescanSeries(s),
@@ -596,6 +602,10 @@ pub async fn plan(
         if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
             break;
         }
+    }
+
+    if !open {
+        return Ok(out);
     }
 
     // Automatic candidates.
@@ -645,6 +655,8 @@ pub async fn plan(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
     Outstanding,
+    /// The schedule window forbids automatic commands right now.
+    Window,
     Queue(i64),
     Caps,
 }
@@ -664,6 +676,11 @@ pub async fn dispatch_next(
     // At most one outstanding predatarr command per instance.
     if !hdb::open_hunts(&deps.db, inst.id).await?.is_empty() {
         return Ok(Some(Err(Gate::Outstanding)));
+    }
+    // The window may have closed since the cycle planned; manual requests still go.
+    if next.trigger == "auto" && !settings.hunting_allowed(now) {
+        queue.retain(|p| p.trigger == "manual");
+        return Ok(Some(Err(Gate::Window)));
     }
     let mut planned = next.clone();
     if planned.spec.is_search() {

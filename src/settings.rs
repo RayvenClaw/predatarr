@@ -6,6 +6,8 @@ use utoipa::ToSchema;
 const MIN: u32 = 60;
 const HOUR: u32 = 3600;
 const DAY: u32 = 86_400;
+/// Every weekday bit, Monday … Sunday.
+pub const ALL_DAYS: u32 = 0b111_1111;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +40,19 @@ pub enum QueueMode {
     Propose,
     /// Import and remove by itself, within the daily limit.
     Auto,
+}
+
+/// How the hunt schedule window applies (SPEC §5.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    /// Hunt at any time.
+    #[default]
+    Always,
+    /// Hunt only inside the window.
+    OnlyWithin,
+    /// Quiet hours: never hunt inside the window.
+    NeverWithin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -94,6 +109,18 @@ pub struct InstanceSettings {
     pub queue_remove_from_client: bool,
     /// Imports and removals per 24 hours in `auto` mode (1 – 1 000).
     pub queue_daily_actions: u32,
+    /// Whether the window below allows hunting, forbids it, or is ignored.
+    pub window_mode: WindowMode,
+    /// Window start, minutes after local midnight (0 – 1 439).
+    pub window_start: u32,
+    /// Window end, minutes after local midnight (0 – 1 439). Earlier than the
+    /// start means the window runs past midnight; equal to it is invalid.
+    pub window_end: u32,
+    /// Days the window starts on: bit 0 Monday … bit 6 Sunday (1 – 127).
+    pub window_days: u32,
+    /// Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does
+    /// not follow daylight saving time.
+    pub window_utc_offset: i32,
 }
 
 impl Default for InstanceSettings {
@@ -130,6 +157,11 @@ impl Default for InstanceSettings {
             queue_blocklist: true,
             queue_remove_from_client: true,
             queue_daily_actions: 25,
+            window_mode: WindowMode::Always,
+            window_start: 18 * 60,
+            window_end: 23 * 60,
+            window_days: ALL_DAYS,
+            window_utc_offset: 0,
         }
     }
 }
@@ -159,6 +191,15 @@ impl InstanceSettings {
         range(self.queue_stalled_after, HOUR, 30 * DAY, "queue_stalled_after must be 1 h – 30 d.")?;
         range(self.queue_blocked_after, HOUR, 30 * DAY, "queue_blocked_after must be 1 h – 30 d.")?;
         range(self.queue_daily_actions, 1, 1000, "queue_daily_actions must be 1 – 1 000.")?;
+        range(self.window_start, 0, 1439, "window_start must be 0 – 1 439 minutes after midnight.")?;
+        range(self.window_end, 0, 1439, "window_end must be 0 – 1 439 minutes after midnight.")?;
+        if self.window_start == self.window_end {
+            return Err("window_start and window_end must differ.");
+        }
+        range(self.window_days, 1, ALL_DAYS, "window_days must select at least one day.")?;
+        if !(-720..=840).contains(&self.window_utc_offset) {
+            return Err("window_utc_offset must be -720 – 840 minutes.");
+        }
         Ok(())
     }
 
@@ -176,6 +217,50 @@ impl InstanceSettings {
         let next: Self = serde_json::from_value(merged).map_err(|_| "settings have a value of the wrong type.")?;
         next.validate()?;
         Ok(next)
+    }
+
+    /// Is `now` (Unix seconds) inside the window? The window belongs to the day it
+    /// starts on, so a night window that runs past midnight on Friday ends
+    /// Saturday morning.
+    pub fn in_window(&self, now: i64) -> bool {
+        let local = now + i64::from(self.window_utc_offset) * 60;
+        let minute = (local.rem_euclid(86_400) / 60) as u32;
+        // 1970-01-01 was a Thursday; Monday is 0.
+        let weekday = (local.div_euclid(86_400) + 3).rem_euclid(7) as u32;
+        let on = |day: u32| self.window_days & (1 << day) != 0;
+        if self.window_start < self.window_end {
+            on(weekday) && (self.window_start..self.window_end).contains(&minute)
+        } else {
+            (on(weekday) && minute >= self.window_start) || (on((weekday + 6) % 7) && minute < self.window_end)
+        }
+    }
+
+    /// May the hunt send commands at `now`? Manual hunts ignore this.
+    pub fn hunting_allowed(&self, now: i64) -> bool {
+        match self.window_mode {
+            WindowMode::Always => true,
+            WindowMode::OnlyWithin => self.in_window(now),
+            WindowMode::NeverWithin => !self.in_window(now),
+        }
+    }
+
+    /// When `hunting_allowed` next changes, within the next eight days.
+    pub fn next_window_change(&self, now: i64) -> Option<i64> {
+        if self.window_mode == WindowMode::Always {
+            return None;
+        }
+        let allowed = self.hunting_allowed(now);
+        let offset = i64::from(self.window_utc_offset) * 60;
+        let local_midnight = (now + offset).div_euclid(86_400) * 86_400 - offset;
+        let mut edges: Vec<i64> = (-1..=8)
+            .flat_map(|d| {
+                let day = local_midnight + d * 86_400;
+                [day + i64::from(self.window_start) * 60, day + i64::from(self.window_end) * 60]
+            })
+            .filter(|&t| t > now)
+            .collect();
+        edges.sort_unstable();
+        edges.into_iter().find(|&t| self.hunting_allowed(t) != allowed)
     }
 
     /// Stored settings; falls back to defaults if the row is somehow invalid.
@@ -236,6 +321,92 @@ mod tests {
             .unwrap();
         assert_eq!((good.batch_missing, good.order, good.subtitle_fix), (0, Order::Random, SubtitleFix::Search));
         assert_eq!(good.batch_upgrade, 5, "untouched fields keep their value");
+    }
+
+    /// 2026-10-19 00:00 UTC, a Monday.
+    const MON_0000: i64 = 1_792_368_000;
+
+    fn windowed(mode: WindowMode, start: u32, end: u32, days: u32, offset: i32) -> InstanceSettings {
+        InstanceSettings {
+            window_mode: mode,
+            window_start: start,
+            window_end: end,
+            window_days: days,
+            window_utc_offset: offset,
+            ..InstanceSettings::default()
+        }
+    }
+
+    #[test]
+    fn window_inside_a_day() {
+        let s = windowed(WindowMode::OnlyWithin, 60, 7 * 60, ALL_DAYS, 0);
+        assert!(!s.in_window(MON_0000 + 59 * 60));
+        assert!(s.in_window(MON_0000 + 60 * 60));
+        assert!(s.in_window(MON_0000 + 7 * 3600 - 1));
+        assert!(!s.in_window(MON_0000 + 7 * 3600));
+        assert!(s.hunting_allowed(MON_0000 + 3600) && !s.hunting_allowed(MON_0000 + 8 * 3600));
+        let quiet = InstanceSettings { window_mode: WindowMode::NeverWithin, ..s };
+        assert!(!quiet.hunting_allowed(MON_0000 + 3600) && quiet.hunting_allowed(MON_0000 + 8 * 3600));
+        assert!(InstanceSettings::default().hunting_allowed(MON_0000));
+    }
+
+    #[test]
+    fn window_across_midnight_belongs_to_its_start_day() {
+        // Friday 22:00 – 06:00 only.
+        let s = windowed(WindowMode::OnlyWithin, 22 * 60, 6 * 60, 1 << 4, 0);
+        let fri = MON_0000 + 4 * 86_400;
+        assert!(!s.in_window(fri + 21 * 3600));
+        assert!(s.in_window(fri + 23 * 3600));
+        assert!(s.in_window(fri + 86_400 + 5 * 3600), "Saturday morning is still Friday's window");
+        assert!(!s.in_window(fri + 86_400 + 6 * 3600));
+        assert!(!s.in_window(fri + 86_400 + 23 * 3600), "Saturday night is not");
+        assert!(!s.in_window(MON_0000 + 3 * 3600), "Monday 03:00 follows a Sunday that is off");
+    }
+
+    #[test]
+    fn window_follows_the_utc_offset() {
+        // 18:00 – 23:00 at UTC+2 is 16:00 – 21:00 UTC.
+        let s = windowed(WindowMode::NeverWithin, 18 * 60, 23 * 60, ALL_DAYS, 120);
+        assert!(!s.hunting_allowed(MON_0000 + 16 * 3600));
+        assert!(s.hunting_allowed(MON_0000 + 15 * 3600 + 59 * 60));
+        assert!(s.hunting_allowed(MON_0000 + 21 * 3600));
+        // UTC-5: Monday 02:00 UTC is still Sunday 21:00 locally.
+        let west = windowed(WindowMode::OnlyWithin, 20 * 60, 23 * 60, 1 << 6, -300);
+        assert!(west.in_window(MON_0000 + 2 * 3600));
+        assert!(!west.in_window(MON_0000 + 5 * 3600));
+    }
+
+    #[test]
+    fn next_change_finds_the_edge() {
+        let s = windowed(WindowMode::NeverWithin, 18 * 60, 23 * 60, ALL_DAYS, 0);
+        assert_eq!(s.next_window_change(MON_0000 + 10 * 3600), Some(MON_0000 + 18 * 3600));
+        assert_eq!(s.next_window_change(MON_0000 + 19 * 3600), Some(MON_0000 + 23 * 3600));
+        assert_eq!(InstanceSettings::default().next_window_change(MON_0000), None);
+        // Only Friday: from Monday the next change is Friday's start.
+        let fri = windowed(WindowMode::OnlyWithin, 22 * 60, 23 * 60, 1 << 4, 0);
+        assert_eq!(fri.next_window_change(MON_0000), Some(MON_0000 + 4 * 86_400 + 22 * 3600));
+        // Offsets move the edges with them.
+        let east = windowed(WindowMode::NeverWithin, 18 * 60, 23 * 60, ALL_DAYS, 120);
+        assert_eq!(east.next_window_change(MON_0000), Some(MON_0000 + 16 * 3600));
+    }
+
+    #[test]
+    fn window_ranges() {
+        let base = InstanceSettings::default();
+        for bad in [
+            json!({ "window_start": 1440 }),
+            json!({ "window_end": 1440 }),
+            json!({ "window_start": 60, "window_end": 60 }),
+            json!({ "window_days": 0 }),
+            json!({ "window_days": 128 }),
+            json!({ "window_utc_offset": 841 }),
+            json!({ "window_utc_offset": -721 }),
+            json!({ "window_mode": "sometimes" }),
+        ] {
+            assert!(base.patched(&bad).is_err(), "{bad}");
+        }
+        let ok = base.patched(&json!({ "window_mode": "never_within", "window_days": 31, "window_utc_offset": -300 }));
+        assert_eq!(ok.unwrap().window_mode, WindowMode::NeverWithin);
     }
 
     #[test]

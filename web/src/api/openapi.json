@@ -4743,7 +4743,8 @@
           "daily_cap",
           "upgrades_last_day",
           "daily_upgrade_cap",
-          "consecutive_failures"
+          "consecutive_failures",
+          "schedule_open"
         ],
         "properties": {
           "consecutive_failures": {
@@ -4804,6 +4805,18 @@
             ],
             "format": "int64",
             "description": "The *arr download queue size when last checked."
+          },
+          "schedule_changes_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When `schedule_open` next flips (Unix seconds); `null` without a window."
+          },
+          "schedule_open": {
+            "type": "boolean",
+            "description": "False while the schedule window keeps the cycle from sending commands."
           },
           "units_last_day": {
             "type": "integer",
@@ -5195,6 +5208,38 @@
           "subtitle_fix": {
             "$ref": "#/components/schemas/SubtitleFix",
             "default": "report"
+          },
+          "window_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days the window starts on: bit 0 Monday … bit 6 Sunday (1 – 127).",
+            "default": 127,
+            "minimum": 0
+          },
+          "window_end": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Window end, minutes after local midnight (0 – 1 439). Earlier than the\nstart means the window runs past midnight; equal to it is invalid.",
+            "default": 1380,
+            "minimum": 0
+          },
+          "window_mode": {
+            "$ref": "#/components/schemas/WindowMode",
+            "description": "Whether the window below allows hunting, forbids it, or is ignored.",
+            "default": "always"
+          },
+          "window_start": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Window start, minutes after local midnight (0 – 1 439).",
+            "default": 1080,
+            "minimum": 0
+          },
+          "window_utc_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does\nnot follow daylight saving time.",
+            "default": 0
           }
         },
         "additionalProperties": false
@@ -7337,6 +7382,15 @@
           "unknown",
           "assume_original",
           "fail"
+        ]
+      },
+      "WindowMode": {
+        "type": "string",
+        "description": "How the hunt schedule window applies (SPEC §5.6).",
+        "enum": [
+          "always",
+          "only_within",
+          "never_within"
         ]
       }
     },

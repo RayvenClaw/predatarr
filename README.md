@@ -50,6 +50,14 @@ series or files, but an import replaces the item's current file the way any upgr
 *arr's recycle bin setting applies), and removing a download can also remove it, with its data,
 from the download client.
 
+## Quiet hours
+
+Per instance (Settings → Schedule) the hunt can be limited to a window, or kept out of one: hunt
+only between 01:00 and 07:00, or never between 18:00 and 23:00 on weekdays. Outside the window
+predatarr still syncs, tracks running searches and runs queue automation; it sends no new automatic
+searches or rescans. A hunt you start yourself still goes out, under the usual caps. The time zone
+is a fixed offset from UTC and does not follow daylight saving time.
+
 ## History
 
 The **History** page charts how things change over time: findings per status, searches per day,

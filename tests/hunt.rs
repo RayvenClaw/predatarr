@@ -496,3 +496,73 @@ async fn the_daily_upgrade_cap_limits_automatic_upgrades() {
     assert_eq!(movie_ids(&posts[1]), left);
     assert_eq!(hdb::upgrades_since(&h.app.state.db, h.id, 0).await.unwrap(), 2, "manual hunts don't use the cap");
 }
+
+/// A window (UTC, every day) from 30 minutes before now to 30 minutes after.
+fn around_now(mode: &str) -> Value {
+    let minute = (predatarr::now().rem_euclid(86_400) / 60) as i64;
+    json!({
+        "window_mode": mode,
+        "window_start": (minute - 30).rem_euclid(1440),
+        "window_end": (minute + 30).rem_euclid(1440),
+    })
+}
+
+#[tokio::test]
+async fn quiet_hours_stop_automatic_searches_but_not_manual_ones() {
+    let mut h = Hunt::new(around_now("never_within")).await;
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "inside the quiet window nothing is searched on its own");
+    // Then a person asks for a hunt, which goes out regardless of the window.
+    let frozen = h.item("French Frozen").await;
+    hdb::queue_items(&h.app.state.db, &[frozen], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 1, "a person's hunt goes out regardless: {posts:?}");
+    assert_eq!(h.hunts().await[0].trigger, "manual");
+}
+
+#[tokio::test]
+async fn an_open_window_hunts_and_a_closed_one_does_not() {
+    let mut open = Hunt::new(around_now("only_within")).await;
+    open.tick(true).await;
+    assert_eq!(open.arr.posts().len(), 1, "inside an only-within window the cycle runs");
+
+    // A window that closed after the cycle planned stops the queued commands.
+    let mut h = Hunt::new(json!({ "batch_upgrade": 0 })).await;
+    h.tick(true).await;
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    let inst = lib::get_instance(&h.app.state.db, h.id).await.unwrap().unwrap();
+    let mut closed = InstanceSettings::from_db(&inst.settings_json).patched(&around_now("never_within")).unwrap();
+    closed.item_cooldown = 3600;
+    let mut plan: VecDeque<Planned> = VecDeque::from([Planned {
+        spec: predatarr::hunt::cycle::Spec::MoviesSearch(vec![9]),
+        items: vec![h.item("Missing").await],
+        trigger: "auto",
+        upgrades: vec![],
+    }]);
+    h.app.state.hunt.tick(&inst, &closed, &mut plan, false).await.unwrap();
+    assert!(plan.is_empty(), "automatic commands are dropped when the window closes");
+    assert_eq!(h.arr.posts().len(), 1, "and none was sent");
+}
+
+#[tokio::test]
+async fn the_instance_reports_the_schedule() {
+    let h = Hunt::new(around_now("never_within")).await;
+    let cookie = h.app.login().await;
+    let inst = h.app.send(common::get(&format!("/api/v1/instances/{}", h.id)).cookie(&cookie)).await.body;
+    assert_eq!(inst["hunt"]["schedule_open"], json!(false));
+    let at = inst["hunt"]["schedule_changes_at"].as_i64().unwrap();
+    assert!(at > predatarr::now() && at <= predatarr::now() + 31 * 60, "{at}");
+    let bad = h
+        .app
+        .send(
+            common::patch(
+                &format!("/api/v1/instances/{}", h.id),
+                json!({ "settings": { "window_start": 5, "window_end": 5 } }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}

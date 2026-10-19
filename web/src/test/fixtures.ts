@@ -32,6 +32,11 @@ export const SETTINGS: Instance["settings"] = {
   season_pack_threshold: 0.5,
   skip_unreleased: true,
   subtitle_fix: "report",
+  window_days: 127,
+  window_end: 1380,
+  window_mode: "always",
+  window_start: 1080,
+  window_utc_offset: 0,
 };
 
 export function instance(over: Partial<Instance> = {}): Instance {
@@ -68,6 +73,8 @@ export function instance(over: Partial<Instance> = {}): Instance {
       consecutive_failures: 0,
       last_cycle_error: null,
       outstanding: null,
+      schedule_open: true,
+      schedule_changes_at: null,
     },
     last_sync: { at: 1_700_000_000, ok: true, error: null, report: null },
     paused_reason: null,

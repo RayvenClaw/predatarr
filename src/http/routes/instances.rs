@@ -92,6 +92,10 @@ pub struct HuntStatus {
     pub last_cycle_error: Option<String>,
     /// The command predatarr is waiting on, if any.
     pub outstanding: Option<HuntOut>,
+    /// False while the schedule window keeps the cycle from sending commands.
+    pub schedule_open: bool,
+    /// When `schedule_open` next flips (Unix seconds); `null` without a window.
+    pub schedule_changes_at: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -199,6 +203,8 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         consecutive_failures: hcp.consecutive_failures,
         last_cycle_error: hcp.last_cycle_error,
         outstanding,
+        schedule_open: settings.hunting_allowed(now),
+        schedule_changes_at: settings.next_window_change(now),
     };
     Ok(InstanceOut {
         id: row.id,

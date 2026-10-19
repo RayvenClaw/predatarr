@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9) | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 
@@ -265,6 +265,25 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `subtitle_fix` | `report` | `report`, `search` |
 | `monitored_only` / `skip_unreleased` | on / on | bool |
 | `http_concurrency` | 4 | 1 – 16 |
+| `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
+| `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |
+| `window_days` | all | weekday bitmask, bit 0 Monday, 1 – 127 |
+| `window_utc_offset` | 0 | minutes from UTC, -720 – 840 |
+
+### 5.6 Schedule (quiet hours)
+
+One window per instance decides when the hunt may send commands. `only_within` hunts only inside
+it, `never_within` hunts only outside it (quiet hours, e.g. Plex peak time), `always` ignores it.
+The window starts on the selected days at `window_start` local time and ends at `window_end`; an
+end before the start runs past midnight and belongs to the day it started on (a Friday 22:00 –
+06:00 window ends Saturday morning). Local time is `window_utc_offset` from UTC: a fixed offset,
+because the container has no time zone database, so daylight saving time needs a manual change.
+
+Outside the window the cycle still syncs, follows commands already sent, records hunts and runs
+queue automation; it sends no new automatic search or rescan, and a window that closes while
+commands are planned drops them (the next open cycle plans again). Commands a person asked for
+(hunt, rescan) go out regardless, still under the search caps. `GET /instances/{id}` reports
+`hunt.schedule_open` and `hunt.schedule_changes_at`.
 
 ## 6. Fix strategy
 

@@ -20,7 +20,46 @@ export type Spec =
       step?: number;
     }
   | { key: SettingKey; kind: "bool"; label: string; hint: string }
-  | { key: SettingKey; kind: "enum"; label: string; hint: string; options: [string, string][] };
+  | { key: SettingKey; kind: "enum"; label: string; hint: string; options: [string, string][] }
+  /** Minutes after midnight, edited as HH:MM. */
+  | { key: SettingKey; kind: "clock"; label: string; hint: string }
+  /** Weekday bitmask, bit 0 = Monday. */
+  | { key: SettingKey; kind: "days"; label: string; hint: string }
+  /** Minutes east of UTC. */
+  | { key: SettingKey; kind: "offset"; label: string; hint: string };
+
+export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export const ALL_DAYS = 0b1111111;
+
+/** 75 → "01:15". */
+export function clockText(minutes: number): string {
+  const m = Number.isFinite(minutes) ? Math.min(Math.max(Math.trunc(minutes), 0), 1439) : 0;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/** "01:15" → 75; NaN when it is not a time of day. */
+export function parseClock(text: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!m) return NaN;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h < 24 && min < 60 ? h * 60 + min : NaN;
+}
+
+/** 120 → "UTC+02:00", -330 → "UTC−05:30". */
+export function offsetText(minutes: number): string {
+  const sign = minutes < 0 ? "−" : "+";
+  const abs = Math.abs(minutes);
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+/** "+02:00", "-5", "5:30" → minutes; NaN when unreadable. */
+export function parseOffset(text: string): number {
+  const m = /^\s*(?:UTC)?([+\-−]?)(\d{1,2})(?::?(\d{2}))?\s*$/i.exec(text);
+  if (!m) return NaN;
+  const minutes = Number(m[2]) * 60 + Number(m[3] ?? 0);
+  return m[1] === "-" || m[1] === "−" ? -minutes : minutes;
+}
 
 export const SETTING_GROUPS: { title: string; description: string; specs: Spec[] }[] = [
   {
@@ -141,6 +180,43 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
           ["report", "Report only"],
           ["search", "Search for a new release"],
         ],
+      },
+    ],
+  },
+  {
+    title: "Schedule",
+    description:
+      "Keep hunting out of busy hours, or restrict it to a night window. Outside the window predatarr still syncs and tracks searches that are running, but sends no new automatic searches or rescans; a hunt you start yourself still goes out (the search caps apply). The offset is fixed and does not follow daylight saving time.",
+    specs: [
+      {
+        key: "window_mode",
+        kind: "enum",
+        label: "Hunting window",
+        hint: "",
+        options: [
+          ["always", "Hunt at any time"],
+          ["only_within", "Hunt only inside the window"],
+          ["never_within", "Quiet hours: never hunt inside the window"],
+        ],
+      },
+      { key: "window_start", kind: "clock", label: "Window starts", hint: "Local time" },
+      {
+        key: "window_end",
+        kind: "clock",
+        label: "Window ends",
+        hint: "An earlier time than the start means after midnight",
+      },
+      {
+        key: "window_days",
+        kind: "days",
+        label: "Days",
+        hint: "The day the window starts on",
+      },
+      {
+        key: "window_utc_offset",
+        kind: "offset",
+        label: "Your time zone",
+        hint: "UTC±HH:MM, e.g. +02:00 or -05:00",
       },
     ],
   },
@@ -292,7 +368,16 @@ export function unitSeconds(unit: Unit): number {
 /** An error message, or null when `value` is inside the spec's range. */
 export function rangeError(spec: Spec, value: unknown): string | null {
   if (spec.kind === "bool" || spec.kind === "enum") return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) return "Enter a number.";
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    if (spec.kind === "clock") return "Enter a time like 18:30.";
+    if (spec.kind === "offset") return "Enter an offset like +02:00.";
+    return "Enter a number.";
+  }
+  if (spec.kind === "days")
+    return value >= 1 && value <= ALL_DAYS ? null : "Pick at least one day.";
+  if (spec.kind === "clock") return value >= 0 && value <= 1439 ? null : "Enter a time like 18:30.";
+  if (spec.kind === "offset")
+    return value >= -720 && value <= 840 ? null : "Use UTC−12:00 to UTC+14:00.";
   if (spec.kind !== "float" && !Number.isInteger(value)) return "Enter a whole number.";
   if (value < spec.min || value > spec.max) return `Must be ${spec.hint.split(":")[0]}.`;
   return null;

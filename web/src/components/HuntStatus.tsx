@@ -105,6 +105,20 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {inst.run.planned > 0 && ` · ${inst.run.planned} planned`}
           </dd>
         </div>
+        {inst.settings.window_mode !== "always" && (
+          <div>
+            <dt>Schedule</dt>
+            <dd>
+              {h.schedule_open
+                ? "hunting is allowed now"
+                : inst.settings.window_mode === "never_within"
+                  ? "quiet hours: automatic searches wait"
+                  : "outside the hunting window: automatic searches wait"}
+              {h.schedule_changes_at &&
+                ` · ${h.schedule_open ? "closes" : "resumes"} ${formatRelative(h.schedule_changes_at)}`}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Last cycle</dt>
           <dd>{formatRelative(h.last_cycle_at)}</dd>
