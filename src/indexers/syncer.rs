@@ -1,0 +1,374 @@
+//! Applying index sync to an *arr instance (docs/specs/indexer-proxy.md §6.2): read what the
+//! *arr has, plan, write, remember. Also the debounced and periodic triggers.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::Method;
+use serde::Serialize;
+use serde_json::Value;
+use sha2::Digest;
+
+use super::service::Indexers;
+use super::sync::{self, Action, Existing, Level, Plan, Spec};
+use crate::arr::{ArrClient, ArrError, ArrKind, validate_base_url};
+use crate::db::indexers as db;
+use crate::db::library::{self as lib, InstanceRow};
+
+const DEBOUNCE: Duration = Duration::from_secs(5);
+const LOOP_TICK: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncError {
+    NotFound,
+    /// The `proxy_url` setting is missing or invalid.
+    ProxyUrl,
+    /// Sync level `off`.
+    Off,
+    /// More entries would be deleted than the guard allows without a confirmation.
+    ConfirmRequired {
+        deletes: usize,
+    },
+    Arr(&'static str),
+    Internal,
+}
+
+impl From<sqlx::Error> for SyncError {
+    fn from(e: sqlx::Error) -> Self {
+        tracing::error!(error = %e, "index sync storage failed");
+        Self::Internal
+    }
+}
+
+impl From<ArrError> for SyncError {
+    fn from(e: ArrError) -> Self {
+        tracing::warn!(error = %e, "index sync could not talk to the *arr");
+        Self::Arr(e.code())
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryResult {
+    pub name: String,
+    pub action: &'static str,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncResult {
+    pub created: usize,
+    pub updated: usize,
+    pub deleted: usize,
+    pub failed: usize,
+    pub entries: Vec<EntryResult>,
+}
+
+pub struct Preview {
+    pub level: Level,
+    pub plan: Plan,
+}
+
+fn arr_client(ix: &Indexers, inst: &InstanceRow) -> Result<ArrClient, SyncError> {
+    let kind = ArrKind::parse(&inst.kind).ok_or(SyncError::Internal)?;
+    let base = validate_base_url(&inst.base_url, inst.allow_http).map_err(|_| SyncError::Internal)?;
+    let plain = ix.key.decrypt(&inst.api_key_enc, &lib::api_key_aad(inst.id)).map_err(|_| SyncError::Internal)?;
+    let key = String::from_utf8(plain.to_vec()).map_err(|_| SyncError::Internal)?;
+    Ok(ArrClient::new(&ix.http, kind, base, key.into()))
+}
+
+/// `proxy_url`: http(s), no credentials or query; the base path stays.
+pub fn valid_proxy_url(raw: &str) -> Option<String> {
+    let url = validate_base_url(raw, true).ok()?;
+    Some(url.as_str().trim_end_matches('/').to_owned())
+}
+
+struct Gathered {
+    inst: InstanceRow,
+    level: Level,
+    prefix: String,
+    desired: Vec<(Spec, String)>,
+    pushed: HashMap<i64, String>,
+    actual: Vec<Existing>,
+    client: ArrClient,
+}
+
+impl Indexers {
+    async fn gather(&self, instance_id: i64) -> Result<Gathered, SyncError> {
+        let inst = lib::get_instance(&self.db, instance_id).await?.ok_or(SyncError::NotFound)?;
+        let kind = ArrKind::parse(&inst.kind).ok_or(SyncError::Internal)?;
+        let settings = db::get_sync(&self.db, instance_id).await?;
+        let level = settings.as_ref().map(|s| Level::parse(&s.level)).unwrap_or(Level::Off);
+        let proxy_url =
+            settings.and_then(|s| s.proxy_url).and_then(|u| valid_proxy_url(&u)).ok_or(SyncError::ProxyUrl)?;
+        let prefix = format!("{proxy_url}/torznab/{instance_id}");
+        let key_version = self.proxy_key_version(instance_id).await?;
+        let mut desired = Vec::new();
+        let mut pushed = HashMap::new();
+        for link in db::links_for_instance(&self.db, instance_id).await? {
+            if let Some(h) = &link.desired_hash {
+                pushed.insert(link.indexer_id, h.clone());
+            }
+            if !link.enabled {
+                continue;
+            }
+            let Some(ix) = db::get(&self.db, link.indexer_id).await?.filter(|i| i.enabled) else { continue };
+            desired.push((sync::spec_for(kind, &ix, &link, &prefix), key_version.clone()));
+        }
+        let client = arr_client(self, &inst)?;
+        let raw: Vec<Value> = client.get("/api/v3/indexer", &[]).await?;
+        let actual = raw.into_iter().filter_map(Existing::from_raw).collect();
+        Ok(Gathered { inst, level, prefix, desired, pushed, actual, client })
+    }
+
+    /// What a sync would do. At level `off` it shows what `full` would do.
+    pub async fn sync_preview(&self, instance_id: i64) -> Result<Preview, SyncError> {
+        let g = self.gather(instance_id).await?;
+        let level = if g.level == Level::Off { Level::Full } else { g.level };
+        Ok(Preview { level: g.level, plan: sync::plan(level, &g.desired, &g.actual, &g.prefix, &g.pushed) })
+    }
+
+    pub async fn sync_apply(
+        self: &Arc<Self>,
+        instance_id: i64,
+        confirm_deletes: bool,
+    ) -> Result<SyncResult, SyncError> {
+        let lock = {
+            let mut locks = self.sync_locks.lock().unwrap_or_else(|e| e.into_inner());
+            locks.entry(instance_id).or_default().clone()
+        };
+        let _guard = lock.lock().await;
+        let result = self.sync_apply_locked(instance_id, confirm_deletes).await;
+        let summary = match &result {
+            Ok(r) => {
+                serde_json::json!({ "created": r.created, "updated": r.updated, "deleted": r.deleted, "failed": r.failed })
+            }
+            Err(e) => serde_json::json!({ "error": format!("{e:?}") }),
+        };
+        let _ = db::record_sync_run(&self.db, instance_id, &summary.to_string(), crate::now()).await;
+        result
+    }
+
+    async fn sync_apply_locked(&self, instance_id: i64, confirm_deletes: bool) -> Result<SyncResult, SyncError> {
+        if db::get_sync(&self.db, instance_id).await?.is_none_or(|s| Level::parse(&s.level) == Level::Off) {
+            return Err(SyncError::Off);
+        }
+        // The key the *arr will present: made now if there is none yet.
+        let proxy_key = self.ensure_proxy_key(instance_id).await?;
+        let g = self.gather(instance_id).await?;
+        let key_version = self.proxy_key_version(instance_id).await?;
+        let desired: Vec<(Spec, String)> = g.desired.iter().map(|(s, _)| (s.clone(), key_version.clone())).collect();
+        let plan = sync::plan(g.level, &desired, &g.actual, &g.prefix, &g.pushed);
+
+        let managed = g.actual.len() - plan.unmanaged.len();
+        if plan.deletes() > 3.max(managed / 2) && !confirm_deletes {
+            return Err(SyncError::ConfirmRequired { deletes: plan.deletes() });
+        }
+        let schema: Vec<Value> = if plan.actions.iter().any(|a| matches!(a, Action::Create { .. })) {
+            g.client.get("/api/v3/indexer/schema", &[]).await?
+        } else {
+            Vec::new()
+        };
+        let now = crate::now();
+        let mut out = SyncResult::default();
+        for action in &plan.actions {
+            let entry = self.run_action(&g, action, &schema, &proxy_key, &key_version, now).await;
+            match (entry.action, entry.ok) {
+                ("create", true) => out.created += 1,
+                ("update", true) => out.updated += 1,
+                ("delete", true) => out.deleted += 1,
+                _ => out.failed += 1,
+            }
+            out.entries.push(entry);
+        }
+        // Entries that were already as wanted: remember the *arr's id for them.
+        for (spec, _) in &desired {
+            if !plan.actions.iter().any(|a| matches!(a, Action::Create { spec: s } | Action::Update { spec: s, .. } if s.indexer_id == spec.indexer_id))
+                && let Some(e) = g.actual.iter().find(|e| e.base_url.trim_end_matches('/') == spec.base_url && e.name == spec.name)
+            {
+                let hash = g.pushed.get(&spec.indexer_id).map(String::as_str);
+                db::record_sync(&self.db, spec.indexer_id, instance_id, Some(e.id), hash, None, now).await?;
+            }
+        }
+        tracing::info!(
+            instance = instance_id,
+            created = out.created,
+            updated = out.updated,
+            deleted = out.deleted,
+            failed = out.failed,
+            "index sync finished"
+        );
+        Ok(out)
+    }
+
+    async fn run_action(
+        &self,
+        g: &Gathered,
+        action: &Action,
+        schema: &[Value],
+        key: &str,
+        key_version: &str,
+        now: i64,
+    ) -> EntryResult {
+        match action {
+            Action::Create { spec } => {
+                let want = if spec.torrent { "Torznab" } else { "Newznab" };
+                let Some(base) = schema.iter().find(|s| s.get("implementation").and_then(Value::as_str) == Some(want))
+                else {
+                    return self.fail(g, spec, "create", "arr_schema_missing", now).await;
+                };
+                let body = sync::resource(base, spec, key);
+                match g.client.write(Method::POST, "/api/v3/indexer", &body).await {
+                    Ok((200..=299, bytes)) => {
+                        let id = serde_json::from_slice::<Value>(&bytes)
+                            .ok()
+                            .and_then(|v| v.get("id").and_then(Value::as_i64));
+                        let _ = db::record_sync(
+                            &self.db,
+                            spec.indexer_id,
+                            g.inst.id,
+                            id,
+                            Some(&spec.hash(key_version)),
+                            None,
+                            now,
+                        )
+                        .await;
+                        EntryResult { name: spec.name.clone(), action: "create", ok: true, error: None }
+                    }
+                    Ok((_, bytes)) => self.fail(g, spec, "create", &rejection(&bytes), now).await,
+                    Err(e) => self.fail(g, spec, "create", e.code(), now).await,
+                }
+            }
+            Action::Update { id, spec } => {
+                let Some(existing) = g.actual.iter().find(|e| e.id == *id) else {
+                    return self.fail(g, spec, "update", "arr_entry_missing", now).await;
+                };
+                let body = sync::resource(&existing.raw, spec, key);
+                match g.client.write(Method::PUT, &format!("/api/v3/indexer/{id}"), &body).await {
+                    Ok((200..=299, _)) => {
+                        let _ = db::record_sync(
+                            &self.db,
+                            spec.indexer_id,
+                            g.inst.id,
+                            Some(*id),
+                            Some(&spec.hash(key_version)),
+                            None,
+                            now,
+                        )
+                        .await;
+                        EntryResult { name: spec.name.clone(), action: "update", ok: true, error: None }
+                    }
+                    Ok((_, bytes)) => self.fail(g, spec, "update", &rejection(&bytes), now).await,
+                    Err(e) => self.fail(g, spec, "update", e.code(), now).await,
+                }
+            }
+            Action::Delete { id, name, indexer_id } => match g.client.delete_indexer(*id).await {
+                Ok(_) => {
+                    let _ = db::record_sync(&self.db, *indexer_id, g.inst.id, None, None, None, now).await;
+                    EntryResult { name: name.clone(), action: "delete", ok: true, error: None }
+                }
+                Err(e) => {
+                    EntryResult { name: name.clone(), action: "delete", ok: false, error: Some(e.code().to_owned()) }
+                }
+            },
+        }
+    }
+
+    async fn fail(&self, g: &Gathered, spec: &Spec, action: &'static str, error: &str, now: i64) -> EntryResult {
+        let keep = db::get_link(&self.db, spec.indexer_id, g.inst.id).await.ok().flatten();
+        let _ = db::record_sync(
+            &self.db,
+            spec.indexer_id,
+            g.inst.id,
+            keep.as_ref().and_then(|l| l.arr_indexer_id),
+            keep.as_ref().and_then(|l| l.desired_hash.as_deref()),
+            Some(error),
+            now,
+        )
+        .await;
+        EntryResult { name: spec.name.clone(), action, ok: false, error: Some(error.to_owned()) }
+    }
+
+    /// Identifies the stored proxy key without revealing it: changes whenever the key does.
+    async fn proxy_key_version(&self, instance_id: i64) -> Result<String, SyncError> {
+        let row = db::get_proxy_key(&self.db, instance_id).await?;
+        Ok(row.map(|k| hex::encode(&sha2::Sha256::digest(&k.key_enc)[..12])).unwrap_or_default())
+    }
+
+    /// The instance's proxy key, created if it has none.
+    pub async fn ensure_proxy_key(&self, instance_id: i64) -> Result<String, SyncError> {
+        if let Some(row) = db::get_proxy_key(&self.db, instance_id).await?
+            && let Ok(plain) = self.key.decrypt(&row.key_enc, &db::proxy_key_aad(instance_id))
+            && let Ok(key) = String::from_utf8(plain.to_vec())
+        {
+            return Ok(key);
+        }
+        let key = crate::secrets::random_token();
+        db::put_proxy_key(
+            &self.db,
+            instance_id,
+            &self.key.encrypt(key.as_bytes(), &db::proxy_key_aad(instance_id)),
+            crate::now(),
+        )
+        .await?;
+        Ok(key)
+    }
+
+    // ---- triggers --------------------------------------------------------------------------------
+
+    /// Sync every instance whose level is not `off`, shortly (changes arrive in bursts).
+    pub fn request_sync(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let Ok(rows) = db::list_sync(&me.db).await else { return };
+            for row in rows.into_iter().filter(|r| Level::parse(&r.level) != Level::Off) {
+                {
+                    let mut pending = me.syncing.lock().unwrap_or_else(|e| e.into_inner());
+                    if !pending.insert(row.instance_id) {
+                        continue;
+                    }
+                }
+                let me2 = me.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(DEBOUNCE).await;
+                    me2.syncing.lock().unwrap_or_else(|e| e.into_inner()).remove(&row.instance_id);
+                    if let Err(e) = me2.sync_apply(row.instance_id, false).await {
+                        tracing::warn!(instance = row.instance_id, error = ?e, "automatic index sync did not run");
+                    }
+                });
+            }
+        });
+    }
+
+    /// The drift check: every `drift_check_hours`, sync instances whose level is not `off`.
+    pub fn start_sync_loop(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(LOOP_TICK);
+            loop {
+                tick.tick().await;
+                let Ok(rows) = db::list_sync(&me.db).await else { continue };
+                let now = crate::now();
+                for row in rows {
+                    let due = row.last_run_at.is_none_or(|t| t + row.drift_check_hours * 3600 <= now);
+                    if Level::parse(&row.level) != Level::Off
+                        && due
+                        && let Err(e) = me.sync_apply(row.instance_id, false).await
+                    {
+                        tracing::warn!(instance = row.instance_id, error = ?e, "scheduled index sync did not run");
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The first validation message of a rejected save, without the key the *arr echoes.
+fn rejection(body: &[u8]) -> String {
+    let msg = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.as_array()?.first()?.get("errorMessage")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "arr_rejected".to_owned());
+    sync::scrub(&msg)
+}

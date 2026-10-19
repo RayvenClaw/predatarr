@@ -518,3 +518,68 @@ async fn the_proxy_works_behind_a_base_path_and_names_it_in_download_links() {
         "usenet answers use the newznab namespace"
     );
 }
+
+async fn arr_with_movie(movie: serde_json::Value) -> (MockServer, predatarr::arr::ArrClient) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie))
+        .mount(&server)
+        .await;
+    let url = predatarr::arr::validate_base_url(&server.uri(), true).unwrap();
+    let client = predatarr::arr::ArrClient::new(
+        &predatarr::arr::HttpClient::new(None).unwrap(),
+        predatarr::arr::ArrKind::Radarr,
+        url,
+        "k".to_owned().into(),
+    );
+    (server, client)
+}
+
+#[tokio::test]
+async fn a_hunt_purges_the_cached_searches_for_its_item_only() {
+    let s = setup().await;
+    let other = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=604&imdbid=0000604";
+    s.api(RADARR_SEARCH).await;
+    s.api(other).await;
+    s.api(RSS).await;
+    s.api("t=caps").await;
+    assert_eq!(searches(&s.upstream).await, 3);
+
+    let (_arr, client) = arr_with_movie(json!({ "id": 5, "tmdbId": 603, "imdbId": "tt0133093" })).await;
+    let removed = predatarr::indexers::purge::purge_for_search(&s.app.state.db, &client, s.instance, &[5], &[]).await;
+    assert_eq!(removed, 1);
+    // The item's search goes to the indexer again; everything else is still cached.
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "miss");
+    assert_eq!(cache_header(&s.api(other).await), "hit");
+    assert_eq!(cache_header(&s.api(RSS).await), "hit");
+    assert_eq!(cache_header(&s.api("t=caps").await), "hit");
+}
+
+#[tokio::test]
+async fn the_purge_can_be_switched_off_per_instance() {
+    let s = setup().await;
+    s.api(RADARR_SEARCH).await;
+    let off = s
+        .app
+        .send(
+            req(Method::PUT, &format!("/api/v1/instances/{}/indexer-sync", s.instance))
+                .body(json!({ "level": "off", "purge_before_hunt": false }).to_string())
+                .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.raw);
+    let (_arr, client) = arr_with_movie(json!({ "id": 5, "tmdbId": 603, "imdbId": "tt0133093" })).await;
+    assert_eq!(predatarr::indexers::purge::purge_for_search(&s.app.state.db, &client, s.instance, &[5], &[]).await, 0);
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+}
+
+#[tokio::test]
+async fn a_purge_that_cannot_look_the_item_up_changes_nothing() {
+    let s = setup().await;
+    s.api(RADARR_SEARCH).await;
+    let (_arr, client) = arr_with_movie(json!({ "id": 5, "tmdbId": 603 })).await;
+    // Movie 6 does not exist in the mock *arr.
+    assert_eq!(predatarr::indexers::purge::purge_for_search(&s.app.state.db, &client, s.instance, &[6], &[]).await, 0);
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+}

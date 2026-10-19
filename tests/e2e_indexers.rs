@@ -1,0 +1,283 @@
+//! End-to-end for the indexer proxy against real Radarr and Sonarr and a mock Torznab indexer
+//! (docs/specs/indexer-proxy.md): predatarr adds itself to the *arr as an indexer, the *arr's own
+//! save test and searches go through the proxy, repeated searches hit the cache, and sync removes
+//! only what it created.
+//!
+//! Ignored by default; `docker compose -f compose.test.yaml run --rm e2e-indexers`.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set; run through compose.test.yaml"))
+}
+
+fn secret(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/{name}", env("E2E_SECRETS"))).unwrap().trim().to_owned()
+}
+
+async fn wait_for<T, F, Fut>(what: &str, secs: u64, mut check: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        if let Some(v) = check().await {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+struct Api {
+    base: String,
+    http: reqwest::Client,
+    headers: Vec<(&'static str, String)>,
+}
+
+impl Api {
+    async fn call(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> (u16, Value) {
+        let mut req = self.http.request(method.clone(), format!("{}{path}", self.base));
+        for (k, v) in &self.headers {
+            req = req.header(*k, v);
+        }
+        if let Some(b) = body {
+            req = req.header("Origin", &self.base).json(b);
+        } else if method != reqwest::Method::GET && self.headers.iter().any(|(k, _)| *k == "Cookie") {
+            // predatarr wants a same-origin JSON content type on every write, bodies or not.
+            req = req.header("Origin", &self.base).header("Content-Type", "application/json");
+        }
+        let resp = req.send().await.unwrap_or_else(|e| panic!("{method} {path}: {e}"));
+        let status = resp.status().as_u16();
+        let text = resp.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    async fn ok(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
+        let (status, v) = self.call(method.clone(), path, body.as_ref()).await;
+        assert!((200..300).contains(&status), "{method} {path} -> {status}: {v}");
+        v
+    }
+}
+
+fn field(entry: &Value, name: &str) -> Value {
+    entry["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+        .map(|f| f["value"].clone())
+        .unwrap_or(Value::Null)
+}
+
+/// What the mock indexer was asked: `(path, query)` of every search.
+async fn indexer_searches(http: &reqwest::Client) -> Vec<(String, Value)> {
+    let log: Value = http.get(format!("{}/_log", env("E2E_INDEXER"))).send().await.unwrap().json().await.unwrap();
+    log.as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["query"]["t"] != "caps" && e["path"].as_str().unwrap().ends_with("/api"))
+        .map(|e| (e["path"].as_str().unwrap().to_owned(), e["query"].clone()))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs the compose.test.yaml stack"]
+async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
+    let arr_key = secret("arr_key");
+    let radarr = Api { base: env("E2E_RADARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+    let sonarr = Api { base: env("E2E_SONARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+
+    let base = env("E2E_PREDATARR");
+    let login = http
+        .post(format!("{base}/api/v1/auth/login"))
+        .header("Origin", &base)
+        .json(&json!({ "username": "admin", "password": secret("admin_password") }))
+        .send()
+        .await
+        .unwrap();
+    assert!(login.status().is_success());
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let p = Api { base: base.clone(), http: http.clone(), headers: vec![("Cookie", cookie)] };
+    const DELETE: reqwest::Method = reqwest::Method::DELETE;
+    const GET: reqwest::Method = reqwest::Method::GET;
+    const POST: reqwest::Method = reqwest::Method::POST;
+    const PUT: reqwest::Method = reqwest::Method::PUT;
+
+    // A library entry for the interactive search, and an unrelated entry predatarr must leave alone.
+    let roots = radarr.ok(GET, "/api/v3/rootfolder", None).await;
+    if !roots.as_array().unwrap().iter().any(|r| r["path"] == "/media/movies") {
+        radarr.ok(POST, "/api/v3/rootfolder", Some(json!({ "path": "/media/movies" }))).await;
+    }
+    let profile = radarr.ok(GET, "/api/v3/qualityprofile", None).await[0]["id"].as_i64().unwrap();
+    let have: Vec<Value> = radarr.ok(GET, "/api/v3/movie", None).await.as_array().unwrap().clone();
+    let movie_id = match have.iter().find(|m| m["tmdbId"] == 603) {
+        Some(m) => m["id"].as_i64().unwrap(),
+        None => {
+            let mut m = radarr.ok(GET, "/api/v3/movie/lookup/tmdb?tmdbId=603", None).await;
+            m["qualityProfileId"] = json!(profile);
+            m["path"] = json!("/media/movies/The Matrix (1999)");
+            m["monitored"] = json!(true);
+            m["addOptions"] = json!({ "searchForMovie": false });
+            radarr.ok(POST, "/api/v3/movie", Some(m)).await["id"].as_i64().unwrap()
+        }
+    };
+    let mut manual = radarr
+        .ok(GET, "/api/v3/indexer/schema", None)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["implementation"] == "Torznab")
+        .unwrap()
+        .clone();
+    manual["name"] = json!("manual-entry");
+    for f in manual["fields"].as_array_mut().unwrap() {
+        match f["name"].as_str() {
+            Some("baseUrl") => f["value"] = json!("http://indexer:8080/ok"),
+            Some("apiKey") => f["value"] = json!("whatever"),
+            _ => {}
+        }
+    }
+    // All three enable flags off: the *arr saves it without calling the indexer.
+    let manual_id = radarr.ok(POST, "/api/v3/indexer", Some(manual)).await["id"].as_i64().unwrap();
+
+    // predatarr: instances, an indexer on the mock, links, the address the *arr reaches it at.
+    let mut instances = Vec::new();
+    for (kind, url) in [("radarr", env("E2E_RADARR")), ("sonarr", env("E2E_SONARR"))] {
+        let existing = p.ok(GET, "/api/v1/instances", None).await;
+        let id = match existing.as_array().unwrap().iter().find(|i| i["kind"] == kind) {
+            Some(i) => i["id"].as_i64().unwrap(),
+            None => p
+                .ok(
+                    POST,
+                    "/api/v1/instances",
+                    Some(
+                        json!({ "kind": kind, "name": kind, "base_url": url, "api_key": arr_key, "allow_http": true }),
+                    ),
+                )
+                .await["id"]
+                .as_i64()
+                .unwrap(),
+        };
+        instances.push(id);
+    }
+    let ix = p
+        .ok(POST, "/api/v1/indexers", Some(json!({ "name": "e2e", "protocol": "torrent", "base_url": "http://indexer:8080/ok", "allow_http": true, "api_key": "UPSTREAMKEY-e2e" })))
+        .await;
+    let ix_id = ix["id"].as_i64().unwrap();
+    let test = p
+        .ok(
+            POST,
+            "/api/v1/indexers/test",
+            Some(json!({ "base_url": "http://indexer:8080/ok", "allow_http": true, "indexer_id": ix_id })),
+        )
+        .await;
+    assert_eq!(test["ok"], json!(true), "{test}");
+    for id in &instances {
+        p.ok(PUT, &format!("/api/v1/instances/{id}/indexers/{ix_id}"), Some(json!({}))).await;
+        let s = p
+            .ok(
+                PUT,
+                &format!("/api/v1/instances/{id}/indexer-sync"),
+                Some(json!({ "level": "full", "proxy_url": "http://predatarr:9797" })),
+            )
+            .await;
+        assert_eq!(s["level"], json!("full"));
+    }
+
+    // Sync: the real *arr validates each new entry by calling predatarr (caps, then a search).
+    for (name, id) in [("radarr", instances[0]), ("sonarr", instances[1])] {
+        let preview = p.ok(GET, &format!("/api/v1/instances/{id}/indexer-sync/preview"), None).await;
+        assert!(preview["actions"].as_array().unwrap().iter().any(|a| a["action"] == "create"), "{name}: {preview}");
+        let r = p.ok(POST, &format!("/api/v1/instances/{id}/indexer-sync"), Some(json!({}))).await;
+        assert_eq!((r["failed"].clone(), r["created"].clone()), (json!(0), json!(1)), "{name}: {r}");
+    }
+    let entries = radarr.ok(GET, "/api/v3/indexer", None).await;
+    let ours = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "e2e (predatarr)")
+        .expect("the entry exists in Radarr")
+        .clone();
+    assert_eq!(field(&ours, "baseUrl"), json!(format!("http://predatarr:9797/torznab/{}/{ix_id}", instances[0])));
+    assert_eq!(field(&ours, "apiKey"), json!("********"));
+    assert_eq!(ours["enableInteractiveSearch"], json!(true));
+    assert!(entries.as_array().unwrap().iter().any(|e| e["id"] == manual_id), "the manual entry is untouched");
+    let s_entries = sonarr.ok(GET, "/api/v3/indexer", None).await;
+    let s_ours = s_entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "e2e (predatarr)")
+        .expect("the entry exists in Sonarr");
+    assert_eq!(s_ours["implementation"], json!("Torznab"));
+
+    // A second sync has nothing to do.
+    let again = p.ok(POST, &format!("/api/v1/instances/{}/indexer-sync", instances[0]), Some(json!({}))).await;
+    assert_eq!(
+        (again["created"].clone(), again["updated"].clone(), again["deleted"].clone()),
+        (json!(0), json!(0), json!(0)),
+        "{again}"
+    );
+
+    // Radarr's own interactive search goes through predatarr, and carries no upstream key.
+    let before = indexer_searches(&http).await.len();
+    let found = radarr.ok(GET, &format!("/api/v3/release?movieId={movie_id}"), None).await;
+    let releases = found.as_array().unwrap();
+    assert!(releases.iter().any(|r| r["indexer"] == "e2e (predatarr)"), "{found}");
+    let text = found.to_string();
+    assert!(!text.contains("UPSTREAMSECRET") && !text.contains("UPSTREAMKEY"), "an upstream key reached Radarr");
+    let download = releases.iter().find(|r| r["indexer"] == "e2e (predatarr)").unwrap()["downloadUrl"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(download.starts_with(&format!("http://predatarr:9797/torznab/{}/{ix_id}/dl/", instances[0])), "{download}");
+    let after_first = indexer_searches(&http).await.len();
+    assert_eq!(after_first, before + 1, "one search reached the indexer");
+
+    // The same search again is answered from the cache.
+    radarr.ok(GET, &format!("/api/v3/release?movieId={movie_id}"), None).await;
+    assert_eq!(indexer_searches(&http).await.len(), after_first, "the second search never left predatarr");
+    let searches = indexer_searches(&http).await;
+    let last = &searches.last().unwrap().1;
+    assert_eq!(last["tmdbid"], json!("603"), "{last}");
+    assert_eq!(last["apikey"], json!("UPSTREAMKEY-e2e"), "the indexer sees its own key, not the proxy key");
+    assert!(searches.iter().all(|(_, q)| q["apikey"] == "UPSTREAMKEY-e2e" || q.get("apikey").is_none()));
+
+    // The release file comes through predatarr too.
+    let file = http.get(download.replace("http://predatarr:9797", &base)).send().await.unwrap();
+    assert_eq!(file.status(), 200);
+    assert_eq!(file.bytes().await.unwrap().as_ref(), b"d8:announce3:fooe");
+
+    // The cache is visible in the API.
+    let cache = p.ok(GET, "/api/v1/cache", None).await;
+    assert!(cache["entries"].as_i64().unwrap() >= 2 && cache["hits"].as_i64().unwrap() >= 1, "{cache}");
+
+    // Unlinking removes the entry predatarr made, and only that one.
+    p.ok(DELETE, &format!("/api/v1/instances/{}/indexers/{ix_id}", instances[0]), None).await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{}/indexer-sync", instances[0]), Some(json!({}))).await;
+    assert_eq!(r["deleted"], json!(1), "{r}");
+    wait_for("Radarr to drop the entry", 20, || async {
+        let e = radarr.ok(GET, "/api/v3/indexer", None).await;
+        let names: Vec<String> = e.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_owned()).collect();
+        (!names.contains(&"e2e (predatarr)".to_owned()) && names.contains(&"manual-entry".to_owned())).then_some(())
+    })
+    .await;
+    // Sonarr keeps its own until its link goes.
+    assert!(
+        sonarr
+            .ok(GET, "/api/v3/indexer", None)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "e2e (predatarr)")
+    );
+    radarr.ok(DELETE, &format!("/api/v3/indexer/{manual_id}"), None).await;
+}

@@ -589,6 +589,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/indexer-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_sync_settings"];
+        put: operations["put_sync_settings"];
+        post: operations["run_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/indexer-sync/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sync_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/indexers": {
         parameters: {
             query?: never;
@@ -2311,16 +2343,51 @@ export interface components {
         LinkIn: {
             /** @description Newznab category ids the instance may search; empty = all of the indexer's. */
             categories?: number[];
+            enable_auto?: boolean;
+            enable_interactive?: boolean;
+            enable_rss?: boolean;
             enabled?: boolean;
+            /**
+             * Format: int64
+             * @description 0–1000, torrent indexers only.
+             */
+            min_seeders?: number;
+            /**
+             * Format: int64
+             * @description 1–50; omit to use the indexer's priority.
+             */
+            priority?: number | null;
         };
         LinkOut: {
+            /**
+             * Format: int64
+             * @description The *arr's id of the entry sync created, if any.
+             */
+            arr_indexer_id?: number | null;
             /** @description Empty = every category. */
             categories: number[];
+            enable_auto: boolean;
+            enable_interactive: boolean;
+            enable_rss: boolean;
             enabled: boolean;
             /** Format: int64 */
             indexer_id: number;
             /** Format: int64 */
             instance_id: number;
+            /** @description Why the last sync of this link failed (the *arr's reason, without keys). */
+            last_sync_error?: string | null;
+            /** Format: int64 */
+            last_synced_at?: number | null;
+            /**
+             * Format: int64
+             * @description Torrent indexers only.
+             */
+            min_seeders: number;
+            /**
+             * Format: int64
+             * @description Overrides the indexer's priority in this instance.
+             */
+            priority?: number | null;
             /** @description Path of this link under predatarr's origin: the *arr's base URL (API path `/api`). */
             proxy_path: string;
         };
@@ -2529,6 +2596,18 @@ export interface components {
             series_id: number;
             /** Format: int64 */
             tvdb_id: number;
+        };
+        PlannedAction: {
+            /** @description `create`, `update` or `delete`. */
+            action: string;
+            /**
+             * Format: int64
+             * @description The *arr's id of the entry (update, delete).
+             */
+            arr_id?: number | null;
+            /** Format: int64 */
+            indexer_id: number;
+            name: string;
         };
         PreflightReport: {
             /** @description False until the first successful sync. */
@@ -2906,6 +2985,23 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        SyncEntryOut: {
+            action: string;
+            error?: string | null;
+            name: string;
+            ok: boolean;
+        };
+        /** @enum {string} */
+        SyncLevel: "off" | "add_remove" | "full";
+        SyncPreview: {
+            actions: components["schemas"]["PlannedAction"][];
+            /** @description Entries predatarr manages that already are as wanted. */
+            in_sync: number;
+            /** @description The instance's level; at `off` the actions show what `full` would do. */
+            level: components["schemas"]["SyncLevel"];
+            /** @description Names of the *arr's entries predatarr did not create. It never touches them. */
+            unmanaged: string[];
+        };
         SyncReport: {
             /** Format: int64 */
             duration_ms: number;
@@ -2917,6 +3013,37 @@ export interface components {
             /** @description Records that failed validation and were skipped. */
             skipped: number;
             version: string;
+        };
+        SyncResultOut: {
+            created: number;
+            deleted: number;
+            entries: components["schemas"]["SyncEntryOut"][];
+            failed: number;
+            updated: number;
+        };
+        SyncRun: {
+            /** @description Needed when the sync would delete more than half of the managed entries. */
+            confirm_deletes?: boolean;
+        };
+        SyncSettingsIn: {
+            /** Format: int64 */
+            drift_check_hours?: number;
+            level: components["schemas"]["SyncLevel"];
+            /** @description Required unless the level is `off`. */
+            proxy_url?: string | null;
+            purge_before_hunt?: boolean;
+        };
+        SyncSettingsOut: {
+            /** Format: int64 */
+            drift_check_hours: number;
+            last_result?: unknown;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            level: components["schemas"]["SyncLevel"];
+            /** @description The origin the *arr reaches predatarr at, e.g. `https://predatarr:9797`. */
+            proxy_url?: string | null;
+            /** @description Clear cached searches for an item right before a hunt searches for it. */
+            purge_before_hunt: boolean;
         };
         SystemStatus: {
             /** Format: int64 */
@@ -4599,6 +4726,178 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_sync_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncSettingsOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_sync_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncSettingsIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncSettingsOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncRun"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResultOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncPreview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

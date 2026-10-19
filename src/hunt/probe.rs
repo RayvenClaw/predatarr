@@ -267,6 +267,12 @@ pub async fn check_item(
         ArrKind::Radarr => "movieId",
         ArrKind::Sonarr => "episodeId",
     };
+    // A check must ask the indexers, not the proxy's cache of an earlier search.
+    let (movies, series) = match client.kind {
+        ArrKind::Radarr => (vec![item.arr_id], Vec::new()),
+        ArrKind::Sonarr => (Vec::new(), item.series_arr_id.into_iter().collect()),
+    };
+    crate::indexers::purge::purge_for_search(&deps.db, &client, inst.id, &movies, &series).await;
     let sent =
         client.get_once::<Vec<Value>>("/api/v3/release", &[(key, item.arr_id.to_string())], RELEASE_BODY_CAP).await;
     // The *arr queried its indexers unless it was never reached.

@@ -38,9 +38,35 @@ pub struct Config {
     /// `/` or a path without trailing slash, e.g. `/predatarr`.
     pub base_path: String,
     pub tls: TlsMode,
+    pub plain_http: PlainHttp,
     pub extra_ca_file: Option<PathBuf>,
     pub log_filter: String,
     pub log_format: LogFormat,
+}
+
+/// Plain http on the https port, for the indexer proxy only (docs/specs/indexer-proxy.md §9.4).
+#[derive(Debug, Clone)]
+pub struct PlainHttp {
+    pub enabled: bool,
+    /// Peers allowed to use it: private networks by default.
+    pub nets: Vec<IpNet>,
+}
+
+impl PlainHttp {
+    pub const DEFAULT_NETS: &'static str = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7";
+
+    fn from_env(mode: Option<&str>, nets: Option<&str>) -> Result<Self, ConfigError> {
+        let enabled = match mode {
+            None | Some("proxy") => true,
+            Some("off") => false,
+            Some(_) => return Err(err("PREDATARR_PLAIN_HTTP", "must be `proxy` or `off`")),
+        };
+        let list = nets.unwrap_or(Self::DEFAULT_NETS);
+        let nets = parse_cidrs(list).map_err(|_| {
+            err("PREDATARR_PLAIN_HTTP_NETS", "must be a comma-separated list of at most 64 IPs or CIDRs")
+        })?;
+        Ok(Self { enabled, nets })
+    }
 }
 
 /// A secret given either inline in the environment or as the path of a file holding it.
@@ -221,6 +247,8 @@ impl Config {
         if log_filter.len() > 256 {
             return Err(err("PREDATARR_LOG", "must be at most 256 characters"));
         }
+        let plain_http =
+            PlainHttp::from_env(get("PREDATARR_PLAIN_HTTP").as_deref(), get("PREDATARR_PLAIN_HTTP_NETS").as_deref())?;
         let log_format = match get("PREDATARR_LOG_FORMAT").as_deref() {
             None | Some("json") => LogFormat::Json,
             Some("pretty") => LogFormat::Pretty,
@@ -239,6 +267,7 @@ impl Config {
             public_origin,
             base_path,
             tls,
+            plain_http,
             extra_ca_file,
             log_filter,
             log_format,

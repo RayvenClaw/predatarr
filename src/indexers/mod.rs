@@ -2,7 +2,10 @@
 //! validated, answered from a cache or fetched from the real indexer, and re-emitted.
 
 pub mod params;
+pub mod purge;
 pub mod service;
+pub mod sync;
+pub mod syncer;
 pub mod upstream;
 pub mod xml;
 

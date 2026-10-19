@@ -399,6 +399,21 @@ impl ArrClient {
         }
     }
 
+    /// Remove one indexer entry (`DELETE /api/v3/indexer/{id}`). Never retried.
+    /// `Ok(false)` means it was already gone.
+    pub async fn delete_indexer(&self, id: i64) -> Result<bool, ArrError> {
+        if id <= 0 {
+            return Err(ArrError::Forbidden("endpoint"));
+        }
+        let url = self.url(&format!("/api/v3/indexer/{id}"), &[]);
+        let (status, _) = self.exchange(Method::DELETE, &url, None, Size::Normal, BODY_CAP, true).await?;
+        match status.as_u16() {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            other => Err(ArrError::Status(other)),
+        }
+    }
+
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, ArrError> {
         serde_json::from_slice(bytes).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))
     }
@@ -451,6 +466,7 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
     let path = url.path().to_ascii_lowercase();
     match *method {
         Method::GET => return Ok(()),
+        Method::DELETE if path.contains("/api/v3/indexer/") => return guard_indexer_deletion(&path, url),
         Method::DELETE => return guard_queue_removal(&path, url),
         Method::POST | Method::PUT => {}
         _ => return Err(ArrError::Forbidden("method")),
@@ -472,6 +488,14 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
         return Err(ArrError::Forbidden("body"));
     }
     Ok(())
+}
+
+/// `DELETE /api/v3/indexer/{id}`: one indexer entry by id, no query. predatarr only sends it for
+/// entries it created (docs/specs/indexer-proxy.md §6.4).
+fn guard_indexer_deletion(path: &str, url: &Url) -> Result<(), ArrError> {
+    let id = path.rsplit_once("/api/v3/indexer/").map(|(_, id)| id);
+    let numeric = id.is_some_and(|id| (1..=18).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()));
+    if numeric && url.query().is_none() { Ok(()) } else { Err(ArrError::Forbidden("method")) }
 }
 
 /// `DELETE /api/v3/queue/{id}` with only the known switches: it removes a

@@ -1988,6 +1988,232 @@
         }
       }
     },
+    "/api/v1/instances/{id}/indexer-sync": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "get_sync_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncSettingsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "put_sync_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncSettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "run_sync",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResultOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/indexer-sync/preview": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "sync_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/indexers": {
       "get": {
         "tags": [
@@ -7121,8 +7347,30 @@
             },
             "description": "Newznab category ids the instance may search; empty = all of the indexer's."
           },
+          "enable_auto": {
+            "type": "boolean"
+          },
+          "enable_interactive": {
+            "type": "boolean"
+          },
+          "enable_rss": {
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0–1000, torrent indexers only."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1–50; omit to use the indexer's priority."
           }
         },
         "additionalProperties": false
@@ -7134,9 +7382,21 @@
           "instance_id",
           "enabled",
           "categories",
+          "enable_rss",
+          "enable_auto",
+          "enable_interactive",
+          "min_seeders",
           "proxy_path"
         ],
         "properties": {
+          "arr_indexer_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr's id of the entry sync created, if any."
+          },
           "categories": {
             "type": "array",
             "items": {
@@ -7145,6 +7405,15 @@
               "minimum": 0
             },
             "description": "Empty = every category."
+          },
+          "enable_auto": {
+            "type": "boolean"
+          },
+          "enable_interactive": {
+            "type": "boolean"
+          },
+          "enable_rss": {
+            "type": "boolean"
           },
           "enabled": {
             "type": "boolean"
@@ -7156,6 +7425,33 @@
           "instance_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "last_sync_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last sync of this link failed (the *arr's reason, without keys)."
+          },
+          "last_synced_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Torrent indexers only."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Overrides the indexer's priority in this instance."
           },
           "proxy_path": {
             "type": "string",
@@ -7622,6 +7918,35 @@
             }
           }
         ]
+      },
+      "PlannedAction": {
+        "type": "object",
+        "required": [
+          "action",
+          "name",
+          "indexer_id"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`create`, `update` or `delete`."
+          },
+          "arr_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr's id of the entry (update, delete)."
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "PreflightReport": {
         "type": "object",
@@ -8835,6 +9160,72 @@
           }
         }
       },
+      "SyncEntryOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "action",
+          "ok"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SyncLevel": {
+        "type": "string",
+        "enum": [
+          "off",
+          "add_remove",
+          "full"
+        ]
+      },
+      "SyncPreview": {
+        "type": "object",
+        "required": [
+          "level",
+          "actions",
+          "in_sync",
+          "unmanaged"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedAction"
+            }
+          },
+          "in_sync": {
+            "type": "integer",
+            "description": "Entries predatarr manages that already are as wanted.",
+            "minimum": 0
+          },
+          "level": {
+            "$ref": "#/components/schemas/SyncLevel",
+            "description": "The instance's level; at `off` the actions show what `full` would do."
+          },
+          "unmanaged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the *arr's entries predatarr did not create. It never touches them."
+          }
+        }
+      },
       "SyncReport": {
         "type": "object",
         "required": [
@@ -8876,6 +9267,112 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "SyncResultOut": {
+        "type": "object",
+        "required": [
+          "created",
+          "updated",
+          "deleted",
+          "failed",
+          "entries"
+        ],
+        "properties": {
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncEntryOut"
+            }
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SyncRun": {
+        "type": "object",
+        "properties": {
+          "confirm_deletes": {
+            "type": "boolean",
+            "description": "Needed when the sync would delete more than half of the managed entries."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncSettingsIn": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "drift_check_hours": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/SyncLevel"
+          },
+          "proxy_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required unless the level is `off`."
+          },
+          "purge_before_hunt": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncSettingsOut": {
+        "type": "object",
+        "required": [
+          "level",
+          "drift_check_hours",
+          "purge_before_hunt"
+        ],
+        "properties": {
+          "drift_check_hours": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_result": {},
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/SyncLevel"
+          },
+          "proxy_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The origin the *arr reaches predatarr at, e.g. `https://predatarr:9797`."
+          },
+          "purge_before_hunt": {
+            "type": "boolean",
+            "description": "Clear cached searches for an item right before a hunt searches for it."
           }
         }
       },

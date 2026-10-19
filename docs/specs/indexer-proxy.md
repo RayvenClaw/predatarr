@@ -190,10 +190,13 @@ the proxy prefers a stale or empty-but-valid answer to an error wherever the dat
 2. Actual state: `GET /api/v3/indexer` (one call) and `GET /api/v3/indexer/schema` once per run
    (the field list differs between Radarr and Sonarr versions, so the resource is built from the
    schema, not hard-coded).
-3. Match managed entries: stored `arr_indexer_id` **and** `baseUrl` equal to our proxy URL for that
-   instance (compared after trimming a trailing `/`; Prowlarr's own entries end in `/`, §12.9)
-   **and** name `<indexer name> (predatarr)`. All three. An entry that fails any is
-   unmanaged: never changed or deleted, and listed in the preview ("not managed by predatarr").
+3. Match managed entries **[built]**: an *arr entry is predatarr's if its name ends in ` (predatarr)`
+   **and** its `baseUrl` is exactly `<proxy_url>/torznab/<this instance id>/<indexer id>` (a trailing `/`
+   is ignored; Prowlarr's own entries end in `/`, §12.9). The indexer id is read from the URL, so an entry
+   whose link is gone (no stored id left) is still recognised and removed. An entry that fails either
+   test is unmanaged: never changed or deleted, and listed in the preview ("not managed by predatarr").
+   The `proxy_url` is a per-instance setting: the origin (plus base path) the *arr uses to reach
+   predatarr, which is not necessarily `PREDATARR_PUBLIC_ORIGIN` (Docker network names).
 4. Plan: `create` (no managed match), `update` (`full` only; managed entry differs, compared on
    the fields we own), `delete` (managed entry without a link, or link disabled). A plan with more
    than `max(3, half of managed entries)` deletes is refused unless confirmed (guard against an
@@ -226,7 +229,7 @@ limited by quiet hours (it sends no searches).
 | `fields.minimumSeeders`, seed criteria | link values (torrent only) |
 | `enableRss`, `enableAutomaticSearch`, `enableInteractiveSearch` | link flags; defaults all on |
 | `priority` | link priority, else the indexer's |
-| `tags` | link tags (ids resolved by name; missing tags are created) |
+| `tags` | *(not yet; entries keep the tags they have)* |
 
 The resource is built from `GET /api/v3/indexer/schema`, never hard-coded. Probed field lists (§12.1):
 Radarr 6.4.4 has `categories`, `multiLanguages`, `failDownloads`, `removeYear`, `requiredFlags` and no
@@ -356,7 +359,7 @@ Redirects: not followed for API calls. Downloads may follow ≤ 3 redirects to t
 (credentials may be embedded), write-only, same URL validation. FlareSolverr is out of scope
 (§14 D5).
 
-### 9.4 One port, https and plain http (inbound; decision D2)
+### 9.4 One port, https and plain http (inbound; decision D2) **[built]**
 
 The *arr reach predatarr on its normal port (`PREDATARR_BIND`, default `127.0.0.1:9797`). Radarr and
 Sonarr reject predatarr's self-signed certificate by default (§12.6), and an operator should not have to
@@ -366,17 +369,15 @@ hands the connection to the TLS acceptor or straight to the HTTP service.
 
 | | |
 |---|---|
-| Setting | `PREDATARR_PLAIN_HTTP` = `proxy` (default) \| `off`. `PREDATARR_TLS=off` already means plain only; the setting then has no effect |
+| Setting | `PREDATARR_PLAIN_HTTP` = `proxy` (default) \| `off`, and `PREDATARR_PLAIN_HTTP_NETS` (default `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`). `PREDATARR_TLS=off` already means plain only; the settings then have no effect |
 | What plain http serves | **Only** `/torznab/**` (and `/healthz`). Everything else (`/`, `/api/v1`, the GUI, the OpenAPI document) answers `421` with a JSON "use https" error, without reading the body. No session or API key is ever accepted or issued over plain http |
 | Who may use it | Only peers inside `PREDATARR_PLAIN_HTTP_NETS` (default: loopback, RFC 1918, `fc00::/7`, i.e. Docker bridges and a LAN). Any other peer address is closed before a byte is read. The check is on the socket peer, never on a header; behind a proxy it sees the proxy |
 | What is exposed | The proxy key and the search traffic cross the Docker network unencrypted. The key opens `/torznab` only (§5.1) and is already visible in the *arr's logs (§12.3). This is a deliberate exception to "TLS for anything leaving the host" for private-network *arr traffic only; operators who object set `off` and use the CA route below |
-| The sync's `baseUrl` | `http://<host>:<port>/torznab/…` when the instance's *arr is inside the plain-http networks, otherwise `https://…`. Chosen per instance (a link setting `proxy_scheme` = `auto`/`https`/`http`, default `auto`) |
+| The sync's `baseUrl` | The per-instance `proxy_url` setting (the origin the *arr reaches predatarr at, `http://predatarr:9797` or `https://…`), so nothing is guessed from headers |
 | Cookies | unchanged: `Secure`, so nothing session-related can ride on plain http |
 | Healthcheck | `predatarr healthcheck` keeps using https where TLS is on |
 
-Implementation notes: `axum-server` takes a custom acceptor; the sniffing acceptor peeks one byte with
-a 5 s timeout (a client that sends nothing is dropped) and must not consume it. Fallback if that proves
-fragile on the pinned `axum-server`: a second listener on `PREDATARR_PLAIN_HTTP_BIND`, same restrictions.
+Implementation (`src/listener.rs`): a custom `axum-server` acceptor peeks one byte with a 5 s timeout (a client that sends nothing is dropped) without consuming it. Plain connections register their peer address in a set for as long as they live; the `plain_guard` middleware asks that set whether a request arrived in clear, so the service types stay untouched. No second listener was needed.
 The CA route stays supported and documented: put predatarr's `<data dir>/tls/ca.pem` where the *arr's OS
 trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Disable for Local Addresses*.
 
@@ -387,7 +388,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET/POST /indexers`, `GET/PUT/DELETE /indexers/{id}` | CRUD. `api_key` write-only, required on create and when the URL changes. Delete also unlinks and (per sync level) removes managed *arr entries |
 | `POST /indexers/test` | `{…, api_key?}` → `{ok, caps summary, code, message}` (the stored key is used when the URL is unchanged) |
 | `GET/PUT/DELETE /instances/{id}/indexers/{indexer_id}` | the link |
-| `GET/PUT /instances/{id}/indexer-sync` | `{level, drift_check_hours, purge_before_hunt}` |
+| `GET/PUT /instances/{id}/indexer-sync` | `{level, proxy_url, drift_check_hours, purge_before_hunt}` **[built]** |
 | `GET /instances/{id}/indexer-sync/preview` | the plan of §6.2: `create`/`update`/`delete`/`unmanaged`, no secrets |
 | `POST /instances/{id}/indexer-sync` | applies; body `{confirm_deletes?: bool}` |
 | `POST /instances/{id}/proxy-key/rotate` | new key, **returned once** so it can be entered in the *arr by hand (I1); once sync exists (I2) the sync pushes it and the GUI never shows it **[built]** |
@@ -567,7 +568,7 @@ anime-category split on a real anime search, what the *arr does when `limit` in 
 | `tests/proxy_listener.rs` | one port serves both: TLS handshake and plain request on the same socket; plain http reaches `/torznab/**` and `/healthz` only; `/api/v1`, `/` and cookies get `421`; a peer outside the nets is closed; a silent client is dropped after 5 s; `PREDATARR_TLS=off` and `PREDATARR_PLAIN_HTTP=off` behave; the https side is unchanged (existing `http_security` tests still pass) |
 | `tests/indexer_sync.rs` (mock *arr) | create, update (`full`) and no-op (`add_remove`), delete only managed, unmanaged same-name entry untouched, delete guard, per-entry failure isolation, `off` writes nothing, key rotation re-pushes |
 | `tests/hunt.rs` additions | purge before dispatch; `indexers_exhausted` skip |
-| `tests/e2e.rs` (real Radarr + Sonarr, `compose.test.yaml`, mock indexer container) | sync adds the indexer, the *arr's own test passes, an interactive search through the *arr returns results via the proxy, the second search is a cache hit (upstream counter 1), unlink deletes the entry, an unmanaged entry survives |
+| `tests/e2e_indexers.rs` (real Radarr + Sonarr and a mock indexer in `compose.test.yaml`: `docker compose -f compose.test.yaml run --rm e2e-indexers`) **[built]** | sync adds the indexer, the *arr's own test passes, an interactive search through the *arr returns results via the proxy, the second search is a cache hit (upstream counter 1), unlink deletes the entry, an unmanaged entry survives |
 | `tests/bench.rs` | cache hit p99 < 20 ms with 100 concurrent clients and 100k entries; miss overhead (parse + re-emit of 100 items) < 30 ms; cache stays under its bound |
 | web tests / Playwright | Indexers page, link dialog, sync preview and apply, cache and usage views, keys never shown |
 
@@ -592,7 +593,7 @@ New dependencies, each tried in a disposable `--network none` container first, t
 |---|---|---|
 | I0 | Probe (§12), answers written into this spec | **Done 2026-10-19** (`probe.sh`; the `limit`/anime/real-provider gaps are listed in §12.10 and covered in I1) |
 | I1 **[built: all but the dual-protocol port and the GUI]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
-| I2 | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
+| I2 **[built: sync, preview/apply, debounce and drift loop, hunt purge; e2e with real Radarr 6.4.4 and Sonarr 4.0.20 passes]** | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
 | I3 | Budgets, breaker, usage/health, hunt-aware purge and `indexers_exhausted`, GUI pages | Bench numbers of §13 met |
 | I4 | Prowlarr inventory, outbound proxy, backup/restore, README | A full cutover rehearsed in the e2e stack |
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |

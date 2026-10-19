@@ -135,8 +135,9 @@ fn gen_cert_writes_a_private_key_and_never_overwrites() {
     assert!(!run(&["gen-cert", "--out", dir.path().to_str().unwrap()], &[], "").status.success());
 }
 
-#[test]
-fn serve_over_tls_passes_the_healthcheck_and_speaks_only_tls() {
+/// Run `predatarr serve` with a certificate, wait for the healthcheck, send one plain-HTTP
+/// request for `path` and return what came back (empty if nothing) with the server's logs.
+fn plain_request_to_tls_server(extra: &[(&str, &str)], path: &str) -> Vec<u8> {
     use std::io::Read;
     let data = tempfile::tempdir().unwrap();
     let secrets = tempfile::tempdir().unwrap();
@@ -158,13 +159,15 @@ fn serve_over_tls_passes_the_healthcheck_and_speaks_only_tls() {
         .arg("serve")
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v.as_os_str())))
+        .envs(extra.iter().copied())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let healthcheck_env: Vec<(&str, &Path)> = env.to_vec();
     let deadline = Instant::now() + Duration::from_secs(20);
     let healthy = loop {
-        if run(&["healthcheck"], &env, "").status.success() {
+        if run(&["healthcheck"], &healthcheck_env, "").status.success() {
             break true;
         }
         if Instant::now() > deadline || server.try_wait().unwrap().is_some() {
@@ -172,17 +175,57 @@ fn serve_over_tls_passes_the_healthcheck_and_speaks_only_tls() {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    // A plain-HTTP request must not get an HTTP answer from the TLS listener.
     let mut plain = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     plain.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    plain.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    plain.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut reply = Vec::new();
     let _ = plain.read_to_end(&mut reply);
     server.kill().unwrap();
     let out = server.wait_with_output().unwrap();
-    let logs = String::from_utf8_lossy(&out.stderr);
-    assert!(healthy, "server never became healthy over TLS: {logs}");
+    assert!(healthy, "server never became healthy over TLS: {}", String::from_utf8_lossy(&out.stderr));
+    reply
+}
+
+#[test]
+fn serve_over_tls_passes_the_healthcheck_and_plain_http_reaches_only_the_proxy() {
+    // The shared port answers plain http too (docs/specs/indexer-proxy.md §9.4), but never with the
+    // API or the GUI.
+    for path in ["/api/v1/instances", "/"] {
+        let reply = plain_request_to_tls_server(&[], path);
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.starts_with("HTTP/1.1 421"), "{path}: {text}");
+        assert!(text.contains("https_required"));
+    }
+    let health = plain_request_to_tls_server(&[], "/api/v1/health");
+    assert!(String::from_utf8_lossy(&health).starts_with("HTTP/1.1 200"));
+}
+
+#[test]
+fn serve_over_tls_speaks_only_tls_when_plain_http_is_off() {
+    let reply = plain_request_to_tls_server(&[("PREDATARR_PLAIN_HTTP", "off")], "/api/v1/health");
     assert!(!reply.starts_with(b"HTTP/"), "plain HTTP was answered on the TLS port");
+    let outside = plain_request_to_tls_server(&[("PREDATARR_PLAIN_HTTP_NETS", "10.0.0.0/8")], "/api/v1/health");
+    assert!(!outside.starts_with(b"HTTP/"), "a peer outside the networks was answered");
+}
+
+#[test]
+fn serve_rejects_bad_plain_http_settings() {
+    let data = tempfile::tempdir().unwrap();
+    let secrets = tempfile::tempdir().unwrap();
+    let key = secrets.path().join("key");
+    std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
+    for (name, value) in [("PREDATARR_PLAIN_HTTP", "yes"), ("PREDATARR_PLAIN_HTTP_NETS", "not-a-net")] {
+        let out = Command::new(BIN)
+            .arg("serve")
+            .env_clear()
+            .env("PREDATARR_DATA_DIR", data.path())
+            .env("PREDATARR_SECRET_KEY_FILE", &key)
+            .env(name, value)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name), "{}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 #[test]

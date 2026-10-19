@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod arr;
+pub mod arr_indexers;
 pub mod bazarr;
 pub mod discover;
 pub mod indexer;

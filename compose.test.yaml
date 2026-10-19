@@ -14,6 +14,10 @@
 #   and Sonarr against the live AniList/ARM/id-list sources.
 #     docker compose -f compose.test.yaml run --rm e2e-discover
 #
+#   Indexer proxy E2E: real Radarr and Sonarr add predatarr as an indexer, search through it
+#   and hit its cache (a mock Torznab indexer stands behind it).
+#     docker compose -f compose.test.yaml run --rm e2e-indexers
+#
 #   Clean up after any of them:
 #     docker compose -f compose.test.yaml down -v
 name: predatarr-test
@@ -153,6 +157,39 @@ services:
       predatarr: { condition: service_healthy }
       radarr: { condition: service_healthy }
       sonarr: { condition: service_healthy }
+
+  # A mock Torznab indexer (docs/specs/indexer-proxy-probe/mock.py) for the indexer proxy E2E.
+  indexer:
+    build:
+      context: docs/specs/indexer-proxy-probe
+      dockerfile: mock.Dockerfile
+    image: predatarr-probe-mock:local
+    read_only: true
+    <<: *hardened
+    tmpfs: ["/tmp:uid=65532,gid=65532"]
+
+  e2e-indexers:
+    image: predatarr-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    <<: *hardened
+    working_dir: /src
+    environment:
+      E2E_PREDATARR: http://predatarr:9797
+      E2E_RADARR: http://radarr:7878
+      E2E_SONARR: http://sonarr:8989
+      E2E_INDEXER: http://indexer:8080
+      E2E_SECRETS: /run/secrets
+    volumes:
+      - .:/src:ro,Z
+      - e2e-cargo-home:/cargo
+      - e2e-target:/target
+      - smoke-secrets:/run/secrets:ro
+    command: ["cargo", "test", "--locked", "--test", "e2e_indexers", "--", "--ignored", "--nocapture", "--test-threads=1"]
+    depends_on:
+      predatarr: { condition: service_healthy }
+      radarr: { condition: service_healthy }
+      sonarr: { condition: service_healthy }
+      indexer: { condition: service_started }
 
   # Browser E2E (web/e2e): run after `e2e`, against the stack it populated.
   ui:

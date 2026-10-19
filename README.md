@@ -84,6 +84,43 @@ caps and runs only when you ask. Hunts use a recent result (default 3 days, per 
 where nothing usable was found are skipped, items with a grabbable fix are searched first
 (`use_release_checks`).
 
+## Indexers: replacing Prowlarr
+
+predatarr can stand between Radarr/Sonarr and your **Newznab/Torznab** indexers
+([spec](docs/specs/indexer-proxy.md)): it keeps the indexer list and keys once, adds itself to each *arr
+as an indexer, answers the *arr's searches from a cache, and fetches from the real indexer only when it
+must. It does not scrape trackers: indexers that exist only as Prowlarr definitions (Cardigann or native)
+are not supported, so check your list before dropping Prowlarr (the spec's §11 and §12.9).
+
+1. **Add the indexer**: `POST /api/v1/indexers` with name, protocol (`usenet` or `torrent`), URL, API path
+   (default `/api`) and API key. The key is write-only and stored encrypted. `POST /api/v1/indexers/test`
+   fetches its capabilities.
+2. **Link it to an instance** (`PUT /api/v1/instances/{id}/indexers/{indexer_id}`, optionally with category
+   ids, RSS/automatic/interactive switches, minimum seeders and priority).
+3. **Let predatarr put it into the *arr**: `PUT /api/v1/instances/{id}/indexer-sync` with
+   `{"level": "add_remove" | "full", "proxy_url": "http://predatarr:9797"}`, where `proxy_url` is the
+   address the *arr reaches predatarr at. `GET …/indexer-sync/preview` shows the plan, `POST …/indexer-sync`
+   applies it. Levels: `off` writes nothing; `add_remove` creates and deletes; `full` also repairs entries
+   that drifted. Entries are named `<indexer> (predatarr)`. predatarr changes or deletes an *arr entry
+   **only** if it has that name and points at its own proxy URL for this instance; everything else, such as
+   Prowlarr's entries, is listed as unmanaged and left alone. A sync that would delete most entries needs
+   `confirm_deletes`.
+4. Changes sync by themselves a few seconds later, and a drift check runs every few hours.
+
+What the proxy does: queries from the *arr are validated and rebuilt (never forwarded as they are); results
+are cached in SQLite (RSS 5 min, searches 1 h, capabilities 24 h; an older answer is served when the indexer
+fails, RSS is refreshed in the background, identical requests in flight share one call); download links are
+rewritten so an indexer's key never reaches the *arr; a failing indexer backs off and one that refuses the
+key is disabled until you fix it. A hunt (and a release check) first clears the cached searches for its item
+so it asks the indexers. `GET /api/v1/cache` and `POST /api/v1/cache/purge` show and empty the cache.
+
+**One port, https and plain http.** Radarr and Sonarr reject predatarr's self-signed certificate by default,
+so the normal port also answers plain http, but only to private-network peers and only for `/torznab/…`
+(and the liveness probe): `PREDATARR_PLAIN_HTTP=off` turns it off, `PREDATARR_PLAIN_HTTP_NETS` changes the
+networks (default loopback, RFC 1918, `fc00::/7`). The GUI, the API and logins always require https. The
+alternatives are mounting predatarr's CA into the *arr's container or setting its *Certificate Validation*
+to *Disabled for Local Addresses*.
+
 ## Quiet hours
 
 Per instance (Settings → Schedule) the hunt can be limited to a window, or kept out of one: hunt

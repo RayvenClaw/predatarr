@@ -78,10 +78,13 @@ impl From<sqlx::Error> for ProxyError {
 type Flight = Arc<OnceCell<Result<Arc<Stored>, ProxyError>>>;
 
 pub struct Indexers {
-    db: SqlitePool,
-    key: Arc<SecretKey>,
-    http: HttpClient,
+    pub(crate) db: SqlitePool,
+    pub(crate) key: Arc<SecretKey>,
+    pub(crate) http: HttpClient,
     flights: Mutex<HashMap<[u8; 32], Flight>>,
+    /// Instances with a sync running or queued (one at a time per instance).
+    pub(crate) syncing: Mutex<std::collections::HashSet<i64>>,
+    pub(crate) sync_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 struct Job {
@@ -109,7 +112,14 @@ fn map_parse(e: ParseError) -> FetchError {
 
 impl Indexers {
     pub fn new(db: SqlitePool, key: Arc<SecretKey>, http: HttpClient) -> Arc<Self> {
-        Arc::new(Self { db, key, http, flights: Mutex::new(HashMap::new()) })
+        Arc::new(Self {
+            db,
+            key,
+            http,
+            flights: Mutex::new(HashMap::new()),
+            syncing: Mutex::new(Default::default()),
+            sync_locks: Mutex::new(HashMap::new()),
+        })
     }
 
     /// Trim the cache now and then (expired first, then least recently hit).

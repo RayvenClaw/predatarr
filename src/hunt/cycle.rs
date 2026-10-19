@@ -786,6 +786,15 @@ pub async fn dispatch_next(
         upgrade_items: planned.upgrades.len() as i64,
     };
     let hunt = hdb::begin_hunt(&deps.db, &new, now).await?;
+    if planned.spec.is_search() {
+        // The indexer cache must not answer the *arr's search with yesterday's results.
+        let (movies, series) = match &planned.spec {
+            Spec::MoviesSearch(ids) => (ids.clone(), Vec::new()),
+            Spec::SeasonSearch { series, .. } => (Vec::new(), vec![*series]),
+            _ => (Vec::new(), series_of_items(&deps.db, &planned.items).await),
+        };
+        crate::indexers::purge::purge_for_search(&deps.db, client, inst.id, &movies, &series).await;
+    }
     // Step 2: POST /command, never retried.
     match client.post::<Command, _>("/api/v3/command", &planned.spec.body()).await {
         Ok(cmd) => {
@@ -811,6 +820,24 @@ pub async fn dispatch_next(
     }
     let _ = events.send(Event::HuntUpdated { instance_id: inst.id, hunt_id: hunt });
     Ok(Some(Ok(hunt)))
+}
+
+/// The *arr series ids of episode items.
+async fn series_of_items(db: &sqlx::SqlitePool, item_ids: &[i64]) -> Vec<i64> {
+    let mut series = Vec::new();
+    for id in item_ids.iter().take(50) {
+        if let Ok(Some(s)) = sqlx::query_scalar::<_, Option<i64>>("SELECT series_arr_id FROM item WHERE id = ?")
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map(Option::flatten)
+        {
+            series.push(s);
+        }
+    }
+    series.sort_unstable();
+    series.dedup();
+    series
 }
 
 /// Shrink a multi-item search to `left` units. False if it can't be split.

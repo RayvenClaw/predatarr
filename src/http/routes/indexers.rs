@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::instances::{audit, load, url_error, validate_key};
@@ -16,6 +16,8 @@ use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::service::MAX_CACHE_BYTES;
+use crate::indexers::sync::{Action, Level};
+use crate::indexers::syncer::{SyncError, valid_proxy_url};
 use crate::indexers::upstream::{FetchError, Target};
 use crate::indexers::xml::Caps;
 
@@ -86,6 +88,18 @@ pub struct LinkOut {
     pub enabled: bool,
     /// Empty = every category.
     pub categories: Vec<u32>,
+    pub enable_rss: bool,
+    pub enable_auto: bool,
+    pub enable_interactive: bool,
+    /// Torrent indexers only.
+    pub min_seeders: i64,
+    /// Overrides the indexer's priority in this instance.
+    pub priority: Option<i64>,
+    /// The *arr's id of the entry sync created, if any.
+    pub arr_indexer_id: Option<i64>,
+    pub last_synced_at: Option<i64>,
+    /// Why the last sync of this link failed (the *arr's reason, without keys).
+    pub last_sync_error: Option<String>,
     /// Path of this link under predatarr's origin: the *arr's base URL (API path `/api`).
     pub proxy_path: String,
 }
@@ -97,6 +111,14 @@ fn link_out(l: db::LinkRow) -> LinkOut {
         indexer_id: l.indexer_id,
         instance_id: l.instance_id,
         enabled: l.enabled,
+        enable_rss: l.enable_rss,
+        enable_auto: l.enable_auto,
+        enable_interactive: l.enable_interactive,
+        min_seeders: l.min_seeders,
+        priority: l.priority,
+        arr_indexer_id: l.arr_indexer_id,
+        last_synced_at: l.last_synced_at,
+        last_sync_error: l.last_sync_error,
     }
 }
 
@@ -290,6 +312,7 @@ pub async fn create_indexer(
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
     audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name })).await?;
+    st.indexers.request_sync();
     Ok((StatusCode::CREATED, Json(to_out(&st, load_ix(&st, id).await?).await?)))
 }
 
@@ -331,6 +354,7 @@ pub async fn update_indexer(
     db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some(), crate::now()).await?;
     audit_ix(&st, &principal, "indexer_updated", row.id, json!({ "key_replaced": enc.is_some(), "moved": moved }))
         .await?;
+    st.indexers.request_sync();
     Ok(Json(to_out(&st, load_ix(&st, row.id).await?).await?))
 }
 
@@ -346,6 +370,7 @@ pub async fn delete_indexer(
     let row = load_ix(&st, id).await?;
     db::delete(&st.db, row.id).await?;
     audit_ix(&st, &principal, "indexer_deleted", row.id, json!({ "name": row.name })).await?;
+    st.indexers.request_sync();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -455,6 +480,21 @@ pub struct LinkIn {
     /// Newznab category ids the instance may search; empty = all of the indexer's.
     #[serde(default)]
     pub categories: Vec<u32>,
+    #[serde(default = "default_true")]
+    pub enable_rss: bool,
+    #[serde(default = "default_true")]
+    pub enable_auto: bool,
+    #[serde(default = "default_true")]
+    pub enable_interactive: bool,
+    /// 0–1000, torrent indexers only.
+    #[serde(default = "default_min_seeders")]
+    pub min_seeders: i64,
+    /// 1–50; omit to use the indexer's priority.
+    pub priority: Option<i64>,
+}
+
+fn default_min_seeders() -> i64 {
+    1
 }
 
 #[utoipa::path(
@@ -490,8 +530,21 @@ pub async fn put_link(
     cats.sort_unstable();
     cats.dedup();
     let json = serde_json::to_string(&cats).map_err(ApiError::internal)?;
-    db::put_link(&st.db, ix.id, inst.id, req.enabled, &json, crate::now()).await?;
+    if !(0..=1000).contains(&req.min_seeders) || req.priority.is_some_and(|p| !(1..=50).contains(&p)) {
+        return Err(ApiError::invalid("Minimum seeders is 0–1000 and the priority 1–50."));
+    }
+    let settings = db::LinkSettings {
+        enabled: req.enabled,
+        categories_json: &json,
+        enable_rss: req.enable_rss,
+        enable_auto: req.enable_auto,
+        enable_interactive: req.enable_interactive,
+        min_seeders: req.min_seeders,
+        priority: req.priority,
+    };
+    db::put_link(&st.db, ix.id, inst.id, &settings, crate::now()).await?;
     audit(&st, &principal, "indexer_linked", inst.id, json!({ "indexer": ix.id, "enabled": req.enabled })).await?;
+    st.indexers.request_sync();
     let link = db::get_link(&st.db, ix.id, inst.id).await?.ok_or(ApiError::NOT_FOUND)?;
     Ok(Json(link_out(link)))
 }
@@ -511,6 +564,7 @@ pub async fn delete_link(
         return Err(ApiError::NOT_FOUND);
     }
     audit(&st, &principal, "indexer_unlinked", inst.id, json!({ "indexer": indexer_id })).await?;
+    st.indexers.request_sync();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -563,7 +617,280 @@ pub async fn rotate_proxy_key(
     let now = crate::now();
     db::put_proxy_key(&st.db, inst.id, &st.key.encrypt(key.as_bytes(), &db::proxy_key_aad(inst.id)), now).await?;
     audit(&st, &principal, "proxy_key_rotated", inst.id, json!({})).await?;
+    st.indexers.request_sync();
     Ok(Json(ProxyKeyOut { proxy_key: key, rotated_at: now }))
+}
+
+// ---- index sync ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncLevel {
+    Off,
+    AddRemove,
+    Full,
+}
+
+impl From<SyncLevel> for Level {
+    fn from(l: SyncLevel) -> Self {
+        match l {
+            SyncLevel::Off => Level::Off,
+            SyncLevel::AddRemove => Level::AddRemove,
+            SyncLevel::Full => Level::Full,
+        }
+    }
+}
+
+impl From<Level> for SyncLevel {
+    fn from(l: Level) -> Self {
+        match l {
+            Level::Off => SyncLevel::Off,
+            Level::AddRemove => SyncLevel::AddRemove,
+            Level::Full => SyncLevel::Full,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SyncSettingsOut {
+    pub level: SyncLevel,
+    /// The origin the *arr reaches predatarr at, e.g. `https://predatarr:9797`.
+    pub proxy_url: Option<String>,
+    pub drift_check_hours: i64,
+    /// Clear cached searches for an item right before a hunt searches for it.
+    pub purge_before_hunt: bool,
+    pub last_run_at: Option<i64>,
+    pub last_result: Option<Value>,
+}
+
+impl SyncSettingsOut {
+    fn from_row(r: Option<db::SyncRow>) -> Self {
+        match r {
+            Some(r) => Self {
+                level: Level::parse(&r.level).into(),
+                proxy_url: r.proxy_url,
+                drift_check_hours: r.drift_check_hours,
+                purge_before_hunt: r.purge_before_hunt,
+                last_run_at: r.last_run_at,
+                last_result: r.last_result_json.and_then(|j| serde_json::from_str(&j).ok()),
+            },
+            None => Self {
+                level: SyncLevel::Off,
+                proxy_url: None,
+                drift_check_hours: 6,
+                purge_before_hunt: true,
+                last_run_at: None,
+                last_result: None,
+            },
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncSettingsIn {
+    pub level: SyncLevel,
+    /// Required unless the level is `off`.
+    pub proxy_url: Option<String>,
+    #[serde(default = "default_drift")]
+    pub drift_check_hours: i64,
+    #[serde(default = "default_true")]
+    pub purge_before_hunt: bool,
+}
+
+fn default_drift() -> i64 {
+    6
+}
+
+fn sync_error(e: SyncError) -> ApiError {
+    match e {
+        SyncError::NotFound => ApiError::NOT_FOUND,
+        SyncError::ProxyUrl => ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "proxy_url_required",
+            "Set the address the *arr reaches predatarr at (for example https://predatarr:9797).",
+        ),
+        SyncError::Off => ApiError::new(StatusCode::CONFLICT, "sync_off", "Index sync is off for this instance."),
+        SyncError::ConfirmRequired { .. } => ApiError::new(
+            StatusCode::CONFLICT,
+            "sync_confirm_required",
+            "This sync would delete many entries. Review the preview and confirm.",
+        ),
+        SyncError::Arr(code) => {
+            ApiError::new(StatusCode::BAD_GATEWAY, code, "The instance could not be read or written.")
+        }
+        SyncError::Internal => ApiError::INTERNAL,
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/indexer-sync", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = SyncSettingsOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_sync_settings(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<SyncSettingsOut>, ApiError> {
+    let inst = load(&st, id).await?;
+    Ok(Json(SyncSettingsOut::from_row(db::get_sync(&st.db, inst.id).await?)))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/instances/{id}/indexer-sync", tag = "indexers", params(("id" = i64, Path)),
+    request_body = SyncSettingsIn,
+    responses((status = 200, body = SyncSettingsOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn put_sync_settings(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<SyncSettingsIn>,
+) -> Result<Json<SyncSettingsOut>, ApiError> {
+    let inst = load(&st, id).await?;
+    if !(1..=168).contains(&req.drift_check_hours) {
+        return Err(ApiError::invalid("The drift check interval is 1–168 hours."));
+    }
+    let level: Level = req.level.into();
+    let proxy_url = match req.proxy_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => Some(valid_proxy_url(u).ok_or_else(|| {
+            ApiError::invalid("The address is not a valid http(s) URL without credentials or query.")
+        })?),
+        None if level != Level::Off => return Err(sync_error(SyncError::ProxyUrl)),
+        None => None,
+    };
+    db::put_sync(
+        &st.db,
+        inst.id,
+        level.as_str(),
+        proxy_url.as_deref(),
+        req.drift_check_hours,
+        req.purge_before_hunt,
+        crate::now(),
+    )
+    .await?;
+    audit(&st, &principal, "indexer_sync_configured", inst.id, json!({ "level": level.as_str() })).await?;
+    st.indexers.request_sync();
+    Ok(Json(SyncSettingsOut::from_row(db::get_sync(&st.db, inst.id).await?)))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PlannedAction {
+    /// `create`, `update` or `delete`.
+    pub action: String,
+    pub name: String,
+    pub indexer_id: i64,
+    /// The *arr's id of the entry (update, delete).
+    pub arr_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SyncPreview {
+    /// The instance's level; at `off` the actions show what `full` would do.
+    pub level: SyncLevel,
+    pub actions: Vec<PlannedAction>,
+    /// Entries predatarr manages that already are as wanted.
+    pub in_sync: usize,
+    /// Names of the *arr's entries predatarr did not create. It never touches them.
+    pub unmanaged: Vec<String>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/indexer-sync/preview", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = SyncPreview), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn sync_preview(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<SyncPreview>, ApiError> {
+    let inst = load(&st, id).await?;
+    let p = st.indexers.sync_preview(inst.id).await.map_err(sync_error)?;
+    let actions = p
+        .plan
+        .actions
+        .iter()
+        .map(|a| match a {
+            Action::Create { spec } => PlannedAction {
+                action: "create".into(),
+                name: spec.name.clone(),
+                indexer_id: spec.indexer_id,
+                arr_id: None,
+            },
+            Action::Update { id, spec } => PlannedAction {
+                action: "update".into(),
+                name: spec.name.clone(),
+                indexer_id: spec.indexer_id,
+                arr_id: Some(*id),
+            },
+            Action::Delete { id, name, indexer_id } => PlannedAction {
+                action: "delete".into(),
+                name: name.clone(),
+                indexer_id: *indexer_id,
+                arr_id: Some(*id),
+            },
+        })
+        .collect();
+    Ok(Json(SyncPreview { level: p.level.into(), actions, in_sync: p.plan.in_sync, unmanaged: p.plan.unmanaged }))
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SyncRun {
+    /// Needed when the sync would delete more than half of the managed entries.
+    #[serde(default)]
+    pub confirm_deletes: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SyncEntryOut {
+    pub name: String,
+    pub action: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SyncResultOut {
+    pub created: usize,
+    pub updated: usize,
+    pub deleted: usize,
+    pub failed: usize,
+    pub entries: Vec<SyncEntryOut>,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/indexer-sync", tag = "indexers", params(("id" = i64, Path)),
+    request_body = SyncRun,
+    responses((status = 200, body = SyncResultOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn run_sync(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<SyncRun>,
+) -> Result<Json<SyncResultOut>, ApiError> {
+    let inst = load(&st, id).await?;
+    let r = st.indexers.sync_apply(inst.id, req.confirm_deletes).await.map_err(sync_error)?;
+    audit(
+        &st,
+        &principal,
+        "indexer_sync_run",
+        inst.id,
+        json!({ "created": r.created, "updated": r.updated, "deleted": r.deleted, "failed": r.failed }),
+    )
+    .await?;
+    Ok(Json(SyncResultOut {
+        created: r.created,
+        updated: r.updated,
+        deleted: r.deleted,
+        failed: r.failed,
+        entries: r
+            .entries
+            .into_iter()
+            .map(|e| SyncEntryOut { name: e.name, action: e.action.to_owned(), ok: e.ok, error: e.error })
+            .collect(),
+    }))
 }
 
 // ---- cache ---------------------------------------------------------------------------------

@@ -198,59 +198,108 @@ pub struct LinkRow {
     pub instance_id: i64,
     pub enabled: bool,
     pub categories_json: String,
+    pub enable_rss: bool,
+    pub enable_auto: bool,
+    pub enable_interactive: bool,
+    pub min_seeders: i64,
+    pub priority: Option<i64>,
+    pub arr_indexer_id: Option<i64>,
+    pub desired_hash: Option<String>,
+    pub last_synced_at: Option<i64>,
+    pub last_sync_error: Option<String>,
 }
 
+const LINK_COLS: &str =
+    "indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto, enable_interactive,
+    min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error";
+
 pub async fn links_for_indexer(db: &SqlitePool, indexer_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link WHERE indexer_id = ?
-         ORDER BY instance_id",
-    )
-    .bind(indexer_id)
-    .fetch_all(db)
-    .await
+    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? ORDER BY instance_id"))
+        .bind(indexer_id)
+        .fetch_all(db)
+        .await
 }
 
 pub async fn links_for_instance(db: &SqlitePool, instance_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link WHERE instance_id = ?
-         ORDER BY indexer_id",
-    )
-    .bind(instance_id)
-    .fetch_all(db)
-    .await
+    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE instance_id = ? ORDER BY indexer_id"))
+        .bind(instance_id)
+        .fetch_all(db)
+        .await
 }
 
 pub async fn get_link(db: &SqlitePool, indexer_id: i64, instance_id: i64) -> Result<Option<LinkRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT indexer_id, instance_id, enabled, categories_json FROM indexer_link
-         WHERE indexer_id = ? AND instance_id = ?",
-    )
-    .bind(indexer_id)
-    .bind(instance_id)
-    .fetch_optional(db)
-    .await
+    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? AND instance_id = ?"))
+        .bind(indexer_id)
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// What a user can set on a link; sync state is written by `record_sync`.
+pub struct LinkSettings<'a> {
+    pub enabled: bool,
+    pub categories_json: &'a str,
+    pub enable_rss: bool,
+    pub enable_auto: bool,
+    pub enable_interactive: bool,
+    pub min_seeders: i64,
+    pub priority: Option<i64>,
 }
 
 pub async fn put_link(
     db: &SqlitePool,
     indexer_id: i64,
     instance_id: i64,
-    enabled: bool,
-    categories_json: &str,
+    l: &LinkSettings<'_>,
     now: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto,
+            enable_interactive, min_seeders, priority, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (indexer_id, instance_id) DO UPDATE SET enabled = excluded.enabled,
-           categories_json = excluded.categories_json, updated_at = excluded.updated_at",
+           categories_json = excluded.categories_json, enable_rss = excluded.enable_rss,
+           enable_auto = excluded.enable_auto, enable_interactive = excluded.enable_interactive,
+           min_seeders = excluded.min_seeders, priority = excluded.priority, updated_at = excluded.updated_at",
     )
     .bind(indexer_id)
     .bind(instance_id)
-    .bind(enabled)
-    .bind(categories_json)
+    .bind(l.enabled)
+    .bind(l.categories_json)
+    .bind(l.enable_rss)
+    .bind(l.enable_auto)
+    .bind(l.enable_interactive)
+    .bind(l.min_seeders)
+    .bind(l.priority)
     .bind(now)
     .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// What sync learned about a link: the *arr's id, the hash it pushed, when, and any error.
+pub async fn record_sync(
+    db: &SqlitePool,
+    indexer_id: i64,
+    instance_id: i64,
+    arr_indexer_id: Option<i64>,
+    desired_hash: Option<&str>,
+    error: Option<&str>,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE indexer_link SET arr_indexer_id = ?, desired_hash = ?, last_sync_error = ?,
+            last_synced_at = CASE WHEN ? IS NULL THEN ? ELSE last_synced_at END
+         WHERE indexer_id = ? AND instance_id = ?",
+    )
+    .bind(arr_indexer_id)
+    .bind(desired_hash)
+    .bind(error)
+    .bind(error)
+    .bind(now)
+    .bind(indexer_id)
+    .bind(instance_id)
     .execute(db)
     .await?;
     Ok(())
@@ -439,4 +488,73 @@ pub async fn cache_trim(db: &SqlitePool, max_bytes: i64, now: i64) -> Result<u64
         }
     }
     Ok(removed)
+}
+
+// ---- sync settings ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SyncRow {
+    pub instance_id: i64,
+    pub level: String,
+    pub proxy_url: Option<String>,
+    pub drift_check_hours: i64,
+    pub purge_before_hunt: bool,
+    pub last_run_at: Option<i64>,
+    pub last_result_json: Option<String>,
+}
+
+const SYNC_COLS: &str =
+    "instance_id, level, proxy_url, drift_check_hours, purge_before_hunt, last_run_at, last_result_json";
+
+pub async fn get_sync(db: &SqlitePool, instance_id: i64) -> Result<Option<SyncRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {SYNC_COLS} FROM indexer_sync WHERE instance_id = ?"))
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn list_sync(db: &SqlitePool) -> Result<Vec<SyncRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {SYNC_COLS} FROM indexer_sync ORDER BY instance_id")).fetch_all(db).await
+}
+
+pub async fn put_sync(
+    db: &SqlitePool,
+    instance_id: i64,
+    level: &str,
+    proxy_url: Option<&str>,
+    drift_check_hours: i64,
+    purge_before_hunt: bool,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO indexer_sync (instance_id, level, proxy_url, drift_check_hours, purge_before_hunt, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET level = excluded.level, proxy_url = excluded.proxy_url,
+           drift_check_hours = excluded.drift_check_hours, purge_before_hunt = excluded.purge_before_hunt,
+           updated_at = excluded.updated_at",
+    )
+    .bind(instance_id)
+    .bind(level)
+    .bind(proxy_url)
+    .bind(drift_check_hours)
+    .bind(purge_before_hunt)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn record_sync_run(
+    db: &SqlitePool,
+    instance_id: i64,
+    result_json: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE indexer_sync SET last_run_at = ?, last_result_json = ? WHERE instance_id = ?")
+        .bind(now)
+        .bind(result_json)
+        .bind(instance_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }

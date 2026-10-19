@@ -1180,3 +1180,65 @@ async fn a_bazarr_hunt_does_not_hold_back_the_arr_and_bazarr_stays_out_of_other_
     off.h.tick(true).await;
     assert!(off.bz_server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
+    use predatarr::db::indexers as idx;
+    let mut h = Hunt::new(json!({})).await;
+    let db = h.app.state.db.clone();
+    let new = idx::NewIndexer {
+        name: "mock",
+        protocol: "torrent",
+        base_url: "http://127.0.0.1:1",
+        api_path: "/api",
+        allow_http: true,
+        enabled: true,
+        priority: 25,
+        timeout_s: 20,
+    };
+    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+    let link = idx::LinkSettings {
+        enabled: true,
+        categories_json: "[]",
+        enable_rss: true,
+        enable_auto: true,
+        enable_interactive: true,
+        min_seeders: 1,
+        priority: None,
+    };
+    idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
+    let now = predatarr::now();
+    for (i, (kind, terms)) in
+        [("search", "imdb:0000008 tmdb:8888"), ("search", "tmdb:9999"), ("search", "tmdb:1234"), ("rss", "")]
+            .into_iter()
+            .enumerate()
+    {
+        let key = [i as u8; 32];
+        let put = idx::CachePut {
+            key: &key,
+            indexer_id: ix,
+            kind,
+            body: b"{}",
+            empty: false,
+            fresh_until: now + 3600,
+            stale_until: now + 7200,
+            terms,
+        };
+        idx::cache_put(&db, &put, now).await.unwrap();
+    }
+    for (id, tmdb) in [(8, 8888), (9, 9999)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v3/movie/{id}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "id": id, "tmdbId": tmdb, "imdbId": format!("tt000000{id}") })),
+            )
+            .mount(&h.server)
+            .await;
+    }
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1, "the search itself went out");
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT terms FROM cache_entry ORDER BY key").fetch_all(&db).await.unwrap();
+    assert_eq!(left, vec!["tmdb:1234".to_owned(), String::new()], "only the searched items' entries are gone");
+}

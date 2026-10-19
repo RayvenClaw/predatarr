@@ -127,10 +127,11 @@ async fn load_pair(st: &AppState, instance_id: i64, indexer_id: i64) -> Option<(
     (ix.enabled && link.enabled).then_some((ix, link))
 }
 
-/// `scheme://host` the *arr used to reach us, for the download links in the answer.
-fn origin(st: &AppState, headers: &HeaderMap) -> Option<String> {
+/// `scheme://host` the *arr used to reach us, for the download links in the answer: the scheme
+/// is the one of the connection (plain http on the shared port, otherwise what the server speaks).
+fn origin(st: &AppState, headers: &HeaderMap, clear: bool) -> Option<String> {
     let host = headers.get(HOST)?.to_str().ok()?;
-    let scheme = if st.cfg.tls.enabled() { "https" } else { "http" };
+    let scheme = if st.cfg.tls.enabled() && !clear { "https" } else { "http" };
     let url = url::Url::parse(&format!("{scheme}://{host}")).ok()?;
     (url.path() == "/" && url.query().is_none() && url.username().is_empty()).then(|| format!("{scheme}://{host}"))
 }
@@ -144,8 +145,10 @@ async fn api(
     Path((instance_id, indexer_id)): Path<(i64, i64)>,
     RawQuery(raw): RawQuery,
     PeerIp(ip): PeerIp,
-    headers: HeaderMap,
+    parts: axum::http::request::Parts,
 ) -> Response {
+    let headers = &parts.headers;
+    let clear = crate::http::arrived_in_clear(&st, &parts.extensions);
     let raw = raw.unwrap_or_default();
     if raw.len() > MAX_QUERY {
         return param_error(ParamError::Invalid);
@@ -177,7 +180,7 @@ async fn api(
         Ok(p) => p,
         Err(e) => return proxy_error(e),
     };
-    let Some(base) = origin_base(&st, &headers, instance_id, indexer_id) else {
+    let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
         return param_error(ParamError::Invalid);
     };
     page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, indexer_id, &r.link) {
@@ -190,9 +193,9 @@ async fn api(
     reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
 }
 
-fn origin_base(st: &AppState, headers: &HeaderMap, instance_id: i64, indexer_id: i64) -> Option<String> {
+fn origin_base(st: &AppState, headers: &HeaderMap, clear: bool, instance_id: i64, indexer_id: i64) -> Option<String> {
     let base_path = st.cfg.base_path.trim_end_matches('/');
-    Some(format!("{}{base_path}/torznab/{instance_id}/{indexer_id}", origin(st, headers)?))
+    Some(format!("{}{base_path}/torznab/{instance_id}/{indexer_id}", origin(st, headers, clear)?))
 }
 
 async fn download(

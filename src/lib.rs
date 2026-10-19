@@ -9,6 +9,7 @@ pub mod http;
 pub mod hunt;
 pub mod indexers;
 pub mod lang;
+pub mod listener;
 pub mod logs;
 pub mod queue;
 pub mod rules;

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -58,6 +58,8 @@ pub struct AppState {
     pub discover: Arc<crate::discover::Discovery>,
     /// The indexer proxy and its cache (docs/specs/indexer-proxy.md).
     pub indexers: Arc<crate::indexers::Indexers>,
+    /// Live plain-http connections on the shared port (see `listener`).
+    pub plain_conns: Arc<crate::listener::PlainConns>,
     setup_done: Arc<AtomicBool>,
 }
 
@@ -77,6 +79,7 @@ impl AppState {
             hunt,
             discover,
             indexers,
+            plain_conns: Arc::default(),
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
@@ -164,6 +167,12 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::test_indexer))
         .routes(routes!(routes::indexers::list_links))
         .routes(routes!(routes::indexers::put_link, routes::indexers::delete_link))
+        .routes(routes!(
+            routes::indexers::get_sync_settings,
+            routes::indexers::put_sync_settings,
+            routes::indexers::run_sync
+        ))
+        .routes(routes!(routes::indexers::sync_preview))
         .routes(routes!(routes::indexers::proxy_key_status))
         .routes(routes!(routes::indexers::rotate_proxy_key))
         .routes(routes!(routes::indexers::cache_stats))
@@ -280,7 +289,30 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     ))
     .layer(from_fn(timeout_except_streams))
     .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
+    .layer(from_fn_with_state(state.clone(), plain_guard))
     .layer(from_fn(request_context))
+}
+
+/// Whether a request arrived over plain http on the shared port.
+pub fn arrived_in_clear(st: &AppState, ext: &axum::http::Extensions) -> bool {
+    ext.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().is_some_and(|c| st.plain_conns.contains(&c.0))
+}
+
+/// Plain http on the shared port serves the indexer proxy and the liveness probe, nothing else:
+/// no session, no API, no GUI ever travels in clear (docs/specs/indexer-proxy.md §9.4).
+async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    if arrived_in_clear(&st, req.extensions()) {
+        let base = st.cfg.base_path.trim_end_matches('/');
+        let path = req.uri().path();
+        let proxy = path.strip_prefix(base).is_some_and(|p| p.starts_with("/torznab/")) && !path.contains("..");
+        let health = path.strip_prefix(base) == Some("/api/v1/health");
+        let safe = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+        if !(safe && (proxy || health)) {
+            return ApiError::new(StatusCode::MISDIRECTED_REQUEST, "https_required", "Use https for this.")
+                .into_response();
+        }
+    }
+    next.run(req).await
 }
 
 /// A 30 s limit on producing the response head, except for the SSE stream,

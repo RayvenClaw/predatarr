@@ -169,6 +169,10 @@ async fn serve() -> anyhow::Result<()> {
     state.hunt.start_all().await.context("starting instance workers")?;
     state.discover.start();
     state.indexers.start_janitor();
+    state.indexers.start_sync_loop();
+    let plain = state.cfg.plain_http.enabled;
+    let plain_nets = state.cfg.plain_http.nets.clone();
+    let plain_conns = state.plain_conns.clone();
     let web_dir = Path::new(WEB_DIR);
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
@@ -184,8 +188,10 @@ async fn serve() -> anyhow::Result<()> {
             shutdown_signal().await;
             stop.graceful_shutdown(Some(Duration::from_secs(10)));
         });
-        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, "listening");
-        axum_server::bind_rustls(bind, config)
+        let plain = plain.then_some((plain_nets, plain_conns));
+        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, plain_http = plain.is_some(), "listening");
+        axum_server::bind(bind)
+            .acceptor(predatarr::listener::SniffAcceptor::new(config, plain))
             .handle(handle)
             .serve(service)
             .await
