@@ -17,9 +17,11 @@ use crate::arr::client::{POSTER_CAP, Size};
 use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
+use crate::db::probes::{self, CheckRow};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::fix_text;
+use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
 use crate::hunt::{Resolved, Resolver};
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Policy, Trace, kinds};
@@ -274,6 +276,51 @@ pub struct HuntInfo {
     pub ignore_reason: Option<String>,
 }
 
+/// The result of a release check (SPEC §6.4).
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseCheckOut {
+    pub checked_at: i64,
+    pub verdict: CheckVerdict,
+    /// Whether the hunt still goes by it: recent enough, and the file has not changed since.
+    pub current: bool,
+    /// Releases the *arr found.
+    pub total: i64,
+    /// Of those, how many would fix the item.
+    pub better: i64,
+    /// Of those, how many the *arr would grab.
+    pub grabbable: i64,
+    /// Releases whose names do not say whether they fix it.
+    pub unverifiable: i64,
+    /// The best release that would fix the item.
+    pub best: Option<ReleaseBrief>,
+    /// Why the *arr rejects the releases that would fix it, most common first.
+    pub rejections: Vec<RejectionCount>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseCheckState {
+    /// A check of this item is running; it can take a minute.
+    pub running: bool,
+    /// Error code of the last check, if it failed.
+    pub error: Option<String>,
+    pub last: Option<ReleaseCheckOut>,
+}
+
+fn check_out(row: &CheckRow, valid_for: i64, file_id: i64, now: i64) -> Option<ReleaseCheckOut> {
+    let detail: Detail = serde_json::from_str(&row.detail_json).unwrap_or_default();
+    Some(ReleaseCheckOut {
+        checked_at: row.checked_at,
+        verdict: CheckVerdict::parse(&row.verdict)?,
+        current: now - row.checked_at < valid_for && row.file_id == file_id,
+        total: row.total,
+        better: row.better,
+        grabbable: row.grabbable,
+        unverifiable: row.unverifiable,
+        best: detail.best,
+        rejections: detail.rejections,
+    })
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ItemDetail {
     pub item: ItemSummary,
@@ -286,6 +333,8 @@ pub struct ItemDetail {
     /// How to make a blocked finding fixable.
     pub fix: Option<String>,
     pub hunt: HuntInfo,
+    /// "Is a fix out there?": the last release check and whether one is running.
+    pub release_check: ReleaseCheckState,
     pub tags: Vec<String>,
     pub air_date: Option<i64>,
     pub added_at: Option<i64>,
@@ -342,11 +391,72 @@ pub async fn get_item(
             ignored_until: row.ignored_until,
             ignore_reason: row.ignore_reason.clone(),
         },
+        release_check: {
+            let now = crate::now();
+            let file_id = file.as_ref().map_or(0, |f| f.file_id);
+            let valid_for = i64::from(settings.release_check_valid_for);
+            ReleaseCheckState {
+                running: st.hunt.is_checking(row.instance_id, row.id),
+                error: st.hunt.check_error(row.id).map(str::to_owned),
+                last: probes::get(&st.db, row.id).await?.and_then(|r| check_out(&r, valid_for, file_id, now)),
+            }
+        },
         tags,
         air_date: row.air_date,
         added_at: row.added_at,
         file,
     }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CheckStarted {
+    pub item_id: i64,
+}
+
+/// Ask the *arr which releases it finds for the item and judge them against the
+/// target; nothing is grabbed. Runs in the background: poll the item for the result.
+#[utoipa::path(
+    post, path = "/api/v1/items/{id}/release-check", tag = "items", params(("id" = i64, Path)),
+    responses(
+        (status = 202, body = CheckStarted), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody),
+        (status = 429, body = ErrorBody),
+    ),
+)]
+pub async fn release_check(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<(StatusCode, Json<CheckStarted>), ApiError> {
+    let now = crate::now();
+    let row = item_db::get(&st.db, valid_id(id)?, now).await?.ok_or(ApiError::NOT_FOUND)?;
+    let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
+    if !inst.enabled || inst.paused_reason.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "The instance is paused."));
+    }
+    probe::precheck(st.hunt.deps(), &inst, &row, now).await.map_err(|e| match e {
+        CheckError::NothingToFix => {
+            ApiError::new(StatusCode::CONFLICT, "nothing_to_fix", "This item has nothing to fix.")
+        }
+        CheckError::NoTarget => ApiError::new(StatusCode::CONFLICT, "no_target", "This item has no target."),
+        CheckError::CapReached => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "search_cap_reached",
+            "The hourly or daily search cap is spent. A release check counts as a search.",
+        ),
+        other => ApiError::internal(other),
+    })?;
+    let Some(slot) = st.hunt.begin_check(inst.id, row.id) else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "check_running",
+            "A release check is already running for this instance.",
+        ));
+    };
+    crate::db::auth::audit(&st.db, now, &principal.actor(), "release_check_started", None, json!({ "item": row.id }))
+        .await?;
+    let item_id = row.id;
+    st.hunt.spawn_check(inst, row, slot);
+    Ok((StatusCode::ACCEPTED, Json(CheckStarted { item_id })))
 }
 
 /// Recognize JPEG, PNG and WebP by their magic bytes; nothing else is served.

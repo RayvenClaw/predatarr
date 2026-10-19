@@ -190,6 +190,16 @@ impl Hunt {
             .unwrap()
     }
 
+    /// Like `hunt_state`, `None` when the item has no hunt row at all.
+    async fn hunt_state_opt(&self, title: &str) -> Option<(String, i64, Option<i64>)> {
+        let id = self.item(title).await;
+        sqlx::query_as("SELECT state, attempts, cooldown_until FROM item_hunt WHERE item_id = ?")
+            .bind(id)
+            .fetch_optional(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
     async fn hunts(&self) -> Vec<hdb::HuntRow> {
         hdb::list_hunts(&self.app.state.db, Some(self.id), None, &[], None, 100).await.unwrap()
     }
@@ -584,4 +594,257 @@ async fn the_instance_reports_the_schedule() {
         )
         .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+// --- release checks ("is a fix out there?") ---------------------------------------
+
+fn release(title: &str, languages: &[&str], rejected: bool, reasons: &[&str]) -> Value {
+    json!({
+        "title": title, "indexer": "NZBdemo", "size": 4_000_000_000i64,
+        "quality": { "quality": { "id": 3, "name": "WEBDL-1080p", "source": "web", "resolution": 1080 } },
+        "languages": languages.iter().map(|l| json!({ "id": 4, "name": l })).collect::<Vec<_>>(),
+        "customFormatScore": 0, "rejected": rejected, "rejections": reasons,
+    })
+}
+
+async fn mount_releases(h: &Hunt, movie: i64, status: u16, body: Value) {
+    Mock::given(method("GET"))
+        .and(path("/api/v3/release"))
+        .and(wiremock::matchers::query_param("movieId", movie.to_string()))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+}
+
+/// Start a check over the API and wait for it to finish.
+async fn run_check(h: &Hunt, cookie: &str, item: i64) -> Value {
+    let r = h.app.send(common::post(&format!("/api/v1/items/{item}/release-check"), json!({})).cookie(cookie)).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+    for _ in 0..200 {
+        let d = h.app.send(common::get(&format!("/api/v1/items/{item}")).cookie(cookie)).await.body;
+        if d["release_check"]["running"] == json!(false) {
+            return d["release_check"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the check did not finish");
+}
+
+#[tokio::test]
+async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    mount_releases(
+        &h,
+        8,
+        200,
+        json!([
+            release("French.2020.GERMAN.DL.1080p", &["German", "French"], false, &[]),
+            release("French.2020.1080p", &["French"], false, &[]),
+            release("French.2020.GERMAN.720p", &["German"], true, &["Not an upgrade for existing movie file"]),
+        ]),
+    )
+    .await;
+    let before = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(before["release_check"], json!({ "running": false, "error": null, "last": null }));
+
+    let c = run_check(&h, &cookie, french).await;
+    let last = &c["last"];
+    assert_eq!(c["error"], json!(null));
+    assert_eq!(last["verdict"], "fixable");
+    assert_eq!(last["current"], json!(true));
+    assert_eq!(
+        (last["total"].clone(), last["better"].clone(), last["grabbable"].clone()),
+        (json!(3), json!(2), json!(1))
+    );
+    assert_eq!(last["best"]["title"], "French.2020.GERMAN.DL.1080p");
+    assert_eq!(last["best"]["improves"], json!(["audio_language"]));
+
+    // It cost one search unit, listed as a hunt of its own kind, and sent no command.
+    assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 1);
+    assert_eq!(h.hunts().await[0].command, "ReleaseCheck");
+    assert!(h.arr.posts().is_empty());
+    // Nothing was touched on the item's hunt state.
+    assert_eq!(h.hunt_state_opt("French").await, None);
+}
+
+#[tokio::test]
+async fn rejected_releases_are_explained() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    mount_releases(
+        &h,
+        8,
+        200,
+        json!([
+            release("A.GERMAN", &["German"], true, &["Not an upgrade for existing movie file"]),
+            release("B.GERMAN", &["German"], true, &["Not an upgrade for existing movie file", "Blocklisted"]),
+        ]),
+    )
+    .await;
+    let last = run_check(&h, &cookie, french).await["last"].clone();
+    assert_eq!(last["verdict"], "rejected");
+    assert_eq!(last["rejections"][0], json!({ "reason": "Not an upgrade for existing movie file", "count": 2 }));
+    assert_eq!(last["best"]["rejected"], json!(true));
+}
+
+#[tokio::test]
+async fn a_failing_check_is_never_retried_and_reports_the_error() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    mount_releases(&h, 8, 503, json!([])).await;
+    let c = run_check(&h, &cookie, french).await;
+    assert_eq!(c["error"], "instance_error");
+    assert_eq!(c["last"], json!(null));
+    let asked =
+        h.server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/v3/release").count();
+    assert_eq!(asked, 1, "a retry would repeat the search at the indexers");
+}
+
+#[tokio::test]
+async fn a_check_is_refused_when_it_cannot_help_or_the_caps_are_spent() {
+    let h = Hunt::new(json!({ "hourly_search_cap": 1 })).await;
+    let cookie = h.app.login().await;
+    let post = |item: i64| common::post(&format!("/api/v1/items/{item}/release-check"), json!({}));
+    let ok_item: i64 = sqlx::query_scalar("SELECT item_id FROM finding WHERE status = 'ok' LIMIT 1")
+        .fetch_one(&h.app.state.db)
+        .await
+        .unwrap();
+    let r = h.app.send(post(ok_item).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "nothing_to_fix"));
+    assert_eq!(h.app.send(post(999_999).cookie(&cookie)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(h.app.send(post(1)).await.status, StatusCode::UNAUTHORIZED);
+
+    let french = h.item("French").await;
+    mount_releases(&h, 8, 200, json!([])).await;
+    let c = run_check(&h, &cookie, french).await;
+    assert_eq!(c["last"]["verdict"], "no_releases");
+    let r = h.app.send(post(french).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::TOO_MANY_REQUESTS, "search_cap_reached"));
+
+    h.app.state.hunt.stop(h.id);
+    sqlx::query("UPDATE instance SET paused_reason = 'user' WHERE id = ?")
+        .bind(h.id)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    let r = h.app.send(post(french).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "instance_paused"));
+}
+
+#[tokio::test]
+async fn only_one_check_runs_per_instance() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let (french, missing) = (h.item("French").await, h.item("Missing").await);
+    Mock::given(method("GET"))
+        .and(path("/api/v3/release"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])).set_delay(Duration::from_millis(400)))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let post = |item: i64| common::post(&format!("/api/v1/items/{item}/release-check"), json!({}));
+    assert_eq!(h.app.send(post(french).cookie(&cookie)).await.status, StatusCode::ACCEPTED);
+    let busy = h.app.send(post(missing).cookie(&cookie)).await;
+    assert_eq!((busy.status, busy.code()), (StatusCode::CONFLICT, "check_running"));
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["release_check"]["running"], json!(true));
+    let d = h.app.send(common::get(&format!("/api/v1/items/{missing}")).cookie(&cookie)).await.body;
+    assert_eq!(d["release_check"]["running"], json!(false), "only the checked item shows as running");
+    // Once it ends the slot is free again.
+    for _ in 0..200 {
+        if h.app.send(post(missing).cookie(&cookie)).await.status == StatusCode::ACCEPTED {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the instance stayed busy");
+}
+
+/// Store a check as if it ran `age` seconds ago on the item's current file.
+async fn stored_check(h: &Hunt, title: &str, verdict: &str, age: i64, file_id: Option<i64>) {
+    let item = h.item(title).await;
+    let current: i64 =
+        sqlx::query_scalar("SELECT COALESCE(json_extract(file_json, '$.file_id'), 0) FROM item WHERE id = ?")
+            .bind(item)
+            .fetch_one(&h.app.state.db)
+            .await
+            .unwrap();
+    predatarr::db::probes::put(
+        &h.app.state.db,
+        &predatarr::db::probes::CheckRow {
+            item_id: item,
+            checked_at: predatarr::now() - age,
+            file_id: file_id.unwrap_or(current),
+            verdict: verdict.into(),
+            total: 3,
+            better: 0,
+            grabbable: 0,
+            unverifiable: 0,
+            detail_json: "{}".into(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn fresh_checks_steer_the_cycle() {
+    // Without checks the cycle searches French (audio) and Missing together.
+    let mut h = Hunt::new(json!({})).await;
+    stored_check(&h, "French", "nothing_better", 60, None).await;
+    h.tick(true).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(movie_ids(&posts[0]), [9], "French is skipped: a search would find nothing it can use");
+    assert!(h.hunt_state_opt("French").await.is_none());
+
+    // Switched off, or stale, or about another file: the check is ignored.
+    for (setting, age, file) in [(false, 60, None), (true, 4 * 86_400, None), (true, 60, Some(999))] {
+        let mut h = Hunt::new(json!({ "use_release_checks": setting })).await;
+        stored_check(&h, "French", "rejected", age, file).await;
+        h.tick(true).await;
+        assert_eq!(movie_ids(&h.arr.posts()[0]), [8, 9], "setting={setting} age={age} file={file:?}");
+    }
+
+    // An unverifiable check does not skip anything.
+    let mut h = Hunt::new(json!({})).await;
+    stored_check(&h, "French", "unverifiable", 60, None).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [8, 9]);
+}
+
+#[tokio::test]
+async fn items_with_a_grabbable_release_go_first() {
+    // Subtitle searches are on, so several upgrades compete for one slot per cycle.
+    let mut h = Hunt::new(json!({ "subtitle_fix": "search", "batch_upgrade": 1, "batch_missing": 0 })).await;
+    let first = {
+        let mut probe = Hunt::new(json!({ "subtitle_fix": "search", "batch_upgrade": 1, "batch_missing": 0 })).await;
+        probe.tick(true).await;
+        movie_ids(&probe.arr.posts()[0])
+    };
+    assert_eq!(first.len(), 1);
+    // Mark an upgrade the cycle would not pick first as fixable: it jumps the queue.
+    let others = ["Eng Only", "External Forced", "French"];
+    let mut chosen = None;
+    for t in others {
+        let id: i64 = h.item(t).await;
+        let arr_id: i64 = sqlx::query_scalar("SELECT arr_id FROM item WHERE id = ?")
+            .bind(id)
+            .fetch_one(&h.app.state.db)
+            .await
+            .unwrap();
+        if arr_id != first[0] {
+            chosen = Some((t, arr_id));
+            break;
+        }
+    }
+    let (title, arr_id) = chosen.unwrap();
+    stored_check(&h, title, "fixable", 60, None).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [arr_id]);
 }

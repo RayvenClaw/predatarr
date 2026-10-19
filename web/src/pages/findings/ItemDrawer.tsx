@@ -27,6 +27,7 @@ import { useItemAction, type ItemActionName } from "./actions";
 import { HuntTimeline } from "./HuntTimeline";
 import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
+import { ReleaseCheck } from "./ReleaseCheck";
 import s from "./Findings.module.css";
 
 type Tri = Schemas["Tri"];
@@ -288,6 +289,16 @@ function Body({ detail }: { detail: ItemDetail }) {
         </Section>
       )}
 
+      {item.kinds.length > 0 && (
+        <Section title="Is a fix out there?">
+          <ReleaseCheck
+            itemId={item.id}
+            check={detail.release_check}
+            arr={item.media === "movie" ? "Radarr" : "Sonarr"}
+          />
+        </Section>
+      )}
+
       <Section title="Why: evaluation">
         <Trace detail={detail} />
       </Section>
@@ -459,6 +470,8 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
     queryKey: keys.item(id ?? 0),
     queryFn: () => unwrap(api.GET("/api/v1/items/{id}", { params: { path: { id: id ?? 0 } } })),
     enabled: id !== null,
+    // A release check runs in the background; follow it until it ends.
+    refetchInterval: (q) => (q.state.data?.release_check.running ? 2_000 : false),
   });
   const title = detail.data ? itemTitle(detail.data.item) : "Item";
 

@@ -134,6 +134,7 @@ describe("item drawer", () => {
           warnings: [],
           tags: ["4k"],
           hunt: { state: "idle", attempts: 0 },
+          release_check: { running: false, error: null, last: null },
           file: {
             file_id: 1,
             relative_path: "Movie 1 (2020)/Movie.1.mkv",

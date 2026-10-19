@@ -157,6 +157,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::items::item_facets))
         .routes(routes!(routes::items::get_item))
         .routes(routes!(routes::items::item_poster))
+        .routes(routes!(routes::items::release_check))
         .routes(routes!(routes::items::item_actions))
         .routes(routes!(routes::items::stats))
         .routes(routes!(routes::history::history))

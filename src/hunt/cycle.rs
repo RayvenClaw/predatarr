@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
+use super::probe::CheckVerdict;
 use super::sync::{
     self, Meta, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records,
 };
@@ -14,6 +15,7 @@ use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::hunts::{self as hdb, Candidate, hunt_state};
 use crate::db::library::{self as db, InstanceRow};
 use crate::db::outcomes;
+use crate::db::probes;
 use crate::rules::{FileEvidence, kinds};
 use crate::settings::{InstanceSettings, Order, SubtitleFix};
 
@@ -622,13 +624,27 @@ pub async fn plan(
         .into_iter()
         .filter(|c| kind_enabled(c.kinds, settings))
         .collect();
+    // A fresh release check (SPEC §6.4) steers the cycle: skip items where the *arr would find
+    // nothing it could use, and put items with a release it would grab first.
+    let checks: HashMap<i64, CheckVerdict> = if settings.use_release_checks {
+        probes::fresh(&deps.db, inst.id, now - i64::from(settings.release_check_valid_for))
+            .await?
+            .into_iter()
+            .filter_map(|(id, v)| Some((id, CheckVerdict::parse(&v)?)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    cands.retain(|c| !checks.get(&c.item_id).is_some_and(|v| v.futile()));
     order(&mut cands, settings.order);
+    let fixable = |c: &Candidate| checks.get(&c.item_id) == Some(&CheckVerdict::Fixable);
+    cands.sort_by_key(|c| !fixable(c));
     let (missing, mut upgrade): (Vec<Candidate>, Vec<Candidate>) =
         cands.into_iter().partition(|c| c.kinds as u8 & kinds::MISSING != 0);
     // Upgrades with the biggest improvement first; `order` breaks ties (the sort is stable).
     let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
     let profiles: HashMap<i64, QualityProfile> = meta.profiles.into_iter().map(|p| (p.id, p)).collect();
-    upgrade.sort_by_cached_key(|c| std::cmp::Reverse(gain(c, &profiles)));
+    upgrade.sort_by_cached_key(|c| (!fixable(c), std::cmp::Reverse(gain(c, &profiles))));
     let upgrades_today = hdb::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
     let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today).max(0);
     let sizes: HashMap<(i64, i64), i64> =

@@ -121,6 +121,11 @@ pub struct InstanceSettings {
     /// Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does
     /// not follow daylight saving time.
     pub window_utc_offset: i32,
+    /// Let a fresh release check (SPEC §6.4) steer the cycle: items where no
+    /// fixing release was found are skipped, items with one go first.
+    pub use_release_checks: bool,
+    /// Seconds a release check stays valid (3 600 – 2 592 000).
+    pub release_check_valid_for: u32,
 }
 
 impl Default for InstanceSettings {
@@ -162,6 +167,8 @@ impl Default for InstanceSettings {
             window_end: 23 * 60,
             window_days: ALL_DAYS,
             window_utc_offset: 0,
+            use_release_checks: true,
+            release_check_valid_for: 3 * DAY,
         }
     }
 }
@@ -200,6 +207,7 @@ impl InstanceSettings {
         if !(-720..=840).contains(&self.window_utc_offset) {
             return Err("window_utc_offset must be -720 – 840 minutes.");
         }
+        range(self.release_check_valid_for, HOUR, 30 * DAY, "release_check_valid_for must be 1 h – 30 d.")?;
         Ok(())
     }
 
@@ -402,6 +410,9 @@ mod tests {
             json!({ "window_utc_offset": 841 }),
             json!({ "window_utc_offset": -721 }),
             json!({ "window_mode": "sometimes" }),
+            json!({ "release_check_valid_for": 3599 }),
+            json!({ "release_check_valid_for": 30 * 86_400 + 1 }),
+            json!({ "use_release_checks": "yes" }),
         ] {
             assert!(base.patched(&bad).is_err(), "{bad}");
         }

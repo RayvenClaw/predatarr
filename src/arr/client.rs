@@ -333,6 +333,18 @@ impl ArrClient {
         }
     }
 
+    /// GET that is never retried: for requests that make the *arr query its
+    /// indexers (`/release`), where a retry would repeat the searches.
+    pub async fn get_once<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        cap: usize,
+    ) -> Result<T, ArrError> {
+        let bytes = self.send_once(Method::GET, &self.url(path, query), None, Size::List, cap).await?;
+        self.decode(&bytes)
+    }
+
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, ArrError> {
         let bytes = self.get_bytes(path, query, Size::Normal, BODY_CAP).await?;
         self.decode(&bytes)

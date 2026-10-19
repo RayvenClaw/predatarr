@@ -93,6 +93,7 @@ describe("item drawer hunting", () => {
             cooldown_until: 1_800_000_000,
             last_searched_at: 1_700_000_000,
           },
+          release_check: { running: false, error: null, last: null },
           file: null,
           trace: { accept: null, alternatives: [] },
         },
@@ -130,5 +131,135 @@ describe("item drawer hunting", () => {
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
     expect(api.find("POST", "/items/actions")[0]?.body).toEqual({ action: "hunt", item_ids: [1] });
     expect(await within(dialog).findByText(/Hunt queued/)).toBeTruthy();
+  });
+});
+
+describe("item drawer release check", () => {
+  const detail = (check: unknown) => ({
+    status: 200,
+    body: {
+      item: item(1, { kinds: ["audio"] }),
+      original_language: { code: "eng", name: "English", raw: "English" },
+      target: { id: 1, name: "German household" },
+      warnings: [],
+      tags: [],
+      hunt: { state: "idle", attempts: 0 },
+      release_check: check,
+      file: null,
+      trace: { accept: null, alternatives: [] },
+    },
+  });
+  const last = (over: object) => ({
+    checked_at: Math.floor(Date.now() / 1000) - 120,
+    verdict: "fixable",
+    current: true,
+    total: 12,
+    better: 3,
+    grabbable: 2,
+    unverifiable: 0,
+    best: {
+      title: "Movie.2020.GERMAN.DL.1080p",
+      indexer: "NZBdemo",
+      quality: "WEBDL-1080p",
+      languages: ["German", "English"],
+      size: 4_000_000_000,
+      custom_format_score: 0,
+      rejected: false,
+      rejections: [],
+      improves: ["audio_language"],
+    },
+    rejections: [],
+    ...over,
+  });
+
+  it("starts a check, follows it, and shows what the *arr found", async () => {
+    let phase: "idle" | "running" | "done" = "idle";
+    const api = server([item(1)], {
+      "GET /items/{id}": () => {
+        const body = phase === "idle" ? { running: false, error: null, last: null } : null;
+        if (phase === "running") {
+          phase = "done";
+          return detail({ running: true, error: null, last: null });
+        }
+        return detail(body ?? { running: false, error: null, last: last({}) });
+      },
+      "POST /items/{id}/release-check": () => {
+        phase = "running";
+        return { status: 202, body: { item_id: 1 } };
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    expect(await within(dialog).findByText(/Counts as one search toward your caps/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check for releases" }));
+    await waitFor(() => expect(api.find("POST", "/items/1/release-check")).toHaveLength(1));
+    expect(
+      await within(dialog).findByText("A fix is out there.", {}, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText("Movie.2020.GERMAN.DL.1080p")).toBeTruthy();
+    expect(within(dialog).getByText(/NZBdemo · WEBDL-1080p · German, English/)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(within(dialog).getByText(/Hunts use this result while it is recent/)).toBeTruthy();
+  });
+
+  it("explains rejections and marks an out-of-date result", async () => {
+    server([item(1)], {
+      "GET /items/{id}": detail({
+        running: false,
+        error: null,
+        last: last({
+          verdict: "rejected",
+          current: false,
+          grabbable: 0,
+          rejections: [{ reason: "Not an upgrade for existing movie file", count: 3 }],
+        }),
+      }),
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    expect(
+      await within(dialog).findByText("Radarr rejects every release that would fix this."),
+    ).toBeTruthy();
+    expect(within(dialog).getByText("Not an upgrade for existing movie file")).toBeTruthy();
+    expect(within(dialog).getByText(/Out of date: hunts ignore it/)).toBeTruthy();
+  });
+
+  it("reports a failed background check and a refused start", async () => {
+    server([item(1)], {
+      "GET /items/{id}": detail({ running: false, error: "instance_unreachable", last: null }),
+      "POST /items/{id}/release-check": {
+        status: 429,
+        body: {
+          error: {
+            code: "search_cap_reached",
+            message: "The hourly or daily search cap is spent.",
+            request_id: "r1",
+          },
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    expect(await within(dialog).findByText("Could not reach the instance.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check for releases" }));
+    expect(
+      await within(dialog).findByText(/The hourly or daily search cap is spent\./),
+    ).toBeTruthy();
+  });
+
+  it("offers no check for an item with nothing to fix", async () => {
+    server([item(1)], {
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          ...detail({ running: false, error: null, last: null }).body,
+          item: item(1, { status: "ok", kinds: [] }),
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    await within(dialog).findByText("Target:");
+    expect(within(dialog).queryByRole("button", { name: "Check for releases" })).toBeNull();
   });
 });

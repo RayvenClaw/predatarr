@@ -2267,6 +2267,64 @@
         }
       }
     },
+    "/api/v1/items/{id}/release-check": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Ask the *arr which releases it finds for the item and judge them against the\ntarget; nothing is grabbed. Runs in the background: poll the item for the result.",
+        "operationId": "release_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckStarted"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/languages": {
       "get": {
         "tags": [
@@ -3603,6 +3661,28 @@
             ]
           }
         }
+      },
+      "CheckStarted": {
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CheckVerdict": {
+        "type": "string",
+        "enum": [
+          "fixable",
+          "rejected",
+          "nothing_better",
+          "no_releases",
+          "unverifiable"
+        ]
       },
       "ClauseTrace": {
         "type": "object",
@@ -5308,6 +5388,13 @@
             "default": 86400,
             "minimum": 0
           },
+          "release_check_valid_for": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds a release check stays valid (3 600 – 2 592 000).",
+            "default": 259200,
+            "minimum": 0
+          },
           "season_pack_threshold": {
             "type": "number",
             "format": "double",
@@ -5320,6 +5407,11 @@
           "subtitle_fix": {
             "$ref": "#/components/schemas/SubtitleFix",
             "default": "report"
+          },
+          "use_release_checks": {
+            "type": "boolean",
+            "description": "Let a fresh release check (SPEC §6.4) steer the cycle: items where no\nfixing release was found are skipped, items with one go first.",
+            "default": true
           },
           "window_days": {
             "type": "integer",
@@ -5455,6 +5547,7 @@
           "trace",
           "warnings",
           "hunt",
+          "release_check",
           "tags"
         ],
         "properties": {
@@ -5497,6 +5590,10 @@
           },
           "original_language": {
             "$ref": "#/components/schemas/LanguageInfo"
+          },
+          "release_check": {
+            "$ref": "#/components/schemas/ReleaseCheckState",
+            "description": "\"Is a fix out there?\": the last release check and whether one is running."
           },
           "tags": {
             "type": "array",
@@ -6630,6 +6727,175 @@
           "propose",
           "auto"
         ]
+      },
+      "RejectionCount": {
+        "type": "object",
+        "required": [
+          "reason",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseBrief": {
+        "type": "object",
+        "description": "One release, as shown to the user.",
+        "required": [
+          "title",
+          "quality",
+          "languages",
+          "size",
+          "custom_format_score",
+          "rejected",
+          "rejections",
+          "improves"
+        ],
+        "properties": {
+          "custom_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "improves": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it would improve: `fills_missing`, `audio_language`, `subtitles`, `quality`."
+          },
+          "indexer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quality": {
+            "type": "string"
+          },
+          "rejected": {
+            "type": "boolean",
+            "description": "The *arr would not grab it."
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseCheckOut": {
+        "type": "object",
+        "description": "The result of a release check (SPEC §6.4).",
+        "required": [
+          "checked_at",
+          "verdict",
+          "current",
+          "total",
+          "better",
+          "grabbable",
+          "unverifiable",
+          "rejections"
+        ],
+        "properties": {
+          "best": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseBrief",
+                "description": "The best release that would fix the item."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "better": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, how many would fix the item."
+          },
+          "checked_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether the hunt still goes by it: recent enough, and the file has not changed since."
+          },
+          "grabbable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, how many the *arr would grab."
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RejectionCount"
+            },
+            "description": "Why the *arr rejects the releases that would fix it, most common first."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases the *arr found."
+          },
+          "unverifiable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases whose names do not say whether they fix it."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/CheckVerdict"
+          }
+        }
+      },
+      "ReleaseCheckState": {
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Error code of the last check, if it failed."
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": "A check of this item is running; it can take a minute."
+          }
+        }
       },
       "RestoreReport": {
         "type": "object",

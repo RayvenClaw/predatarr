@@ -670,6 +670,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/release-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the *arr which releases it finds for the item and judge them against the
+         *     target; nothing is grabbed. Runs in the background: poll the item for the result.
+         */
+        post: operations["release_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/languages": {
         parameters: {
             query?: never;
@@ -1082,6 +1102,12 @@ export interface components {
             items: components["schemas"]["CandidateOut"][];
             next_cursor?: string | null;
         };
+        CheckStarted: {
+            /** Format: int64 */
+            item_id: number;
+        };
+        /** @enum {string} */
+        CheckVerdict: "fixable" | "rejected" | "nothing_better" | "no_releases" | "unverifiable";
         ClauseTrace: {
             /** @description `audio` or `subtitles`. */
             clause: string;
@@ -1771,6 +1797,12 @@ export interface components {
              */
             queue_stalled_after: number;
             /**
+             * Format: int32
+             * @description Seconds a release check stays valid (3 600 – 2 592 000).
+             * @default 259200
+             */
+            release_check_valid_for: number;
+            /**
              * Format: double
              * @default 0.5
              */
@@ -1779,6 +1811,12 @@ export interface components {
             skip_unreleased: boolean;
             /** @default report */
             subtitle_fix: components["schemas"]["SubtitleFix"];
+            /**
+             * @description Let a fresh release check (SPEC §6.4) steer the cycle: items where no
+             *     fixing release was found are skipped, items with one go first.
+             * @default true
+             */
+            use_release_checks: boolean;
             /**
              * Format: int32
              * @description Days the window starts on: bit 0 Monday … bit 6 Sunday (1 – 127).
@@ -1851,6 +1889,8 @@ export interface components {
             hunt: components["schemas"]["HuntInfo"];
             item: components["schemas"]["ItemSummary"];
             original_language: components["schemas"]["LanguageInfo"];
+            /** @description "Is a fix out there?": the last release check and whether one is running. */
+            release_check: components["schemas"]["ReleaseCheckState"];
             tags: string[];
             target?: components["schemas"]["TargetRef"] | null;
             /** @description The evaluation, recomputed now. */
@@ -2247,6 +2287,65 @@ export interface components {
          * @enum {string}
          */
         QueueMode: "off" | "propose" | "auto";
+        RejectionCount: {
+            /** Format: int64 */
+            count: number;
+            reason: string;
+        };
+        /** @description One release, as shown to the user. */
+        ReleaseBrief: {
+            /** Format: int64 */
+            custom_format_score: number;
+            /** @description What it would improve: `fills_missing`, `audio_language`, `subtitles`, `quality`. */
+            improves: string[];
+            indexer?: string | null;
+            languages: string[];
+            quality: string;
+            /** @description The *arr would not grab it. */
+            rejected: boolean;
+            rejections: string[];
+            /** Format: int64 */
+            size: number;
+            title: string;
+        };
+        /** @description The result of a release check (SPEC §6.4). */
+        ReleaseCheckOut: {
+            best?: components["schemas"]["ReleaseBrief"] | null;
+            /**
+             * Format: int64
+             * @description Of those, how many would fix the item.
+             */
+            better: number;
+            /** Format: int64 */
+            checked_at: number;
+            /** @description Whether the hunt still goes by it: recent enough, and the file has not changed since. */
+            current: boolean;
+            /**
+             * Format: int64
+             * @description Of those, how many the *arr would grab.
+             */
+            grabbable: number;
+            /** @description Why the *arr rejects the releases that would fix it, most common first. */
+            rejections: components["schemas"]["RejectionCount"][];
+            /**
+             * Format: int64
+             * @description Releases the *arr found.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Releases whose names do not say whether they fix it.
+             */
+            unverifiable: number;
+            verdict: components["schemas"]["CheckVerdict"];
+        };
+        ReleaseCheckState: {
+            /** @description Error code of the last check, if it failed. */
+            error?: string | null;
+            last?: components["schemas"]["ReleaseCheckOut"] | null;
+            /** @description A check of this item is running; it can take a minute. */
+            running: boolean;
+        };
         RestoreReport: {
             /** @description Rules in the file that were not applied. */
             discovery_rules_ignored: number;
@@ -4155,6 +4254,51 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    release_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckStarted"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -50,6 +50,20 @@ series or files, but an import replaces the item's current file the way any upgr
 *arr's recycle bin setting applies), and removing a download can also remove it, with its data,
 from the download client.
 
+## Is a fix out there?
+
+An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they
+find for the item (the interactive search) and judges them against the item's target, the way queue
+automation judges a download. It reports `fixable`, `rejected` (a fix exists but the *arr refuses
+every one, with the reasons, which usually name the profile setting to change), `nothing_better`,
+`no_releases` or `unverifiable`, and shows the best fixing release with its indexer. Nothing is
+grabbed or downloaded.
+
+A check queries your indexers like a search, so it counts as one search toward the hourly and daily
+caps and runs only when you ask. Hunts use a recent result (default 3 days, per instance): items
+where nothing usable was found are skipped, items with a grabbable fix are searched first
+(`use_release_checks`).
+
 ## Quiet hours
 
 Per instance (Settings → Schedule) the hunt can be limited to a window, or kept out of one: hunt

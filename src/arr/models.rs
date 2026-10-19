@@ -798,6 +798,87 @@ impl ManualImportFile {
     }
 }
 
+/// A release the *arr found for an item (`GET /api/v3/release`). Only what
+/// predatarr judges is read; nothing here is ever sent back to the *arr.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Release {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub indexer: Option<String>,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub quality: serde_json::Value,
+    #[serde(default)]
+    pub languages: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub custom_format_score: Option<i64>,
+    /// The *arr would not grab it (see `rejections`).
+    #[serde(default)]
+    pub rejected: bool,
+    #[serde(default)]
+    pub rejections: Vec<serde_json::Value>,
+}
+
+impl Release {
+    pub fn valid(&self) -> bool {
+        ok_opt(&self.title)
+            && ok_opt(&self.indexer)
+            && self.languages.len() <= MAX_LANGS
+            && self.rejections.len() <= 64
+            && self.quality.to_string().len() <= MAX_STR
+            && self.languages.iter().all(|l| l.to_string().len() <= MAX_STR)
+    }
+
+    pub fn quality_model(&self) -> QualityModel {
+        serde_json::from_value(self.quality.clone()).unwrap_or_default()
+    }
+
+    pub fn language_names(&self) -> Vec<String> {
+        self.languages
+            .iter()
+            .filter_map(|l| l.get("name").and_then(|n| n.as_str()))
+            .map(|n| n.chars().take(32).collect())
+            .collect()
+    }
+
+    /// The *arr's reasons for rejecting it, as short plain strings.
+    pub fn rejection_texts(&self) -> Vec<String> {
+        self.rejections
+            .iter()
+            .filter_map(|r| r.as_str().or_else(|| r.get("reason").and_then(|x| x.as_str())))
+            .map(|s| s.chars().filter(|c| !c.is_control()).take(160).collect::<String>())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// What predatarr can tell of the release before it exists as a file: its
+    /// languages and quality, but no mediaInfo and no subtitles.
+    pub fn evidence(&self) -> FileEvidence {
+        let q = self.quality_model().quality;
+        FileEvidence {
+            release_name: self.title.clone().filter(|s| !s.is_empty()),
+            size: self.size.max(0),
+            release_langs: self
+                .language_names()
+                .into_iter()
+                .map(|raw| {
+                    let lang = lang::Lang::parse(&raw);
+                    Track { raw, lang }
+                })
+                .collect(),
+            quality: QualityInfo {
+                resolution: u32::try_from(q.resolution).unwrap_or(0),
+                name: q.name,
+                source: q.source,
+            },
+            cf_score: self.custom_format_score.unwrap_or(0),
+            ..FileEvidence::default()
+        }
+    }
+}
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueStatus {

@@ -21,6 +21,7 @@ use crate::settings::{InstanceSettings, QueueMode};
 pub mod cycle;
 pub mod evaluate;
 pub mod preflight;
+pub mod probe;
 pub mod sync;
 
 use sync::{Progress, SyncError, SyncReport};
@@ -160,11 +161,33 @@ struct Worker {
     tx: mpsc::Sender<Control>,
 }
 
+/// Which item each instance is checking (one at a time, so a slow interactive
+/// search is never stacked on another), and the error code of each item's last
+/// failed check.
+#[derive(Default)]
+struct Checks {
+    running: HashMap<i64, i64>,
+    failed: HashMap<i64, &'static str>,
+}
+
+/// Held while a release check runs against an instance.
+pub struct CheckSlot {
+    checks: Arc<Mutex<Checks>>,
+    instance_id: i64,
+}
+
+impl Drop for CheckSlot {
+    fn drop(&mut self) {
+        self.checks.lock().unwrap_or_else(|e| e.into_inner()).running.remove(&self.instance_id);
+    }
+}
+
 pub struct Supervisor {
     deps: Deps,
     workers: Mutex<HashMap<i64, Worker>>,
     shared: Mutex<HashMap<i64, Arc<Shared>>>,
     locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    checks: Arc<Mutex<Checks>>,
     pub events: broadcast::Sender<Event>,
 }
 
@@ -175,6 +198,7 @@ impl Supervisor {
             workers: Mutex::default(),
             shared: Mutex::default(),
             locks: Mutex::default(),
+            checks: Arc::default(),
             events: broadcast::channel(256).0,
         })
     }
@@ -194,6 +218,49 @@ impl Supervisor {
     /// Serializes sync and evaluation per instance.
     pub fn lock_for(&self, id: i64) -> Arc<tokio::sync::Mutex<()>> {
         self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+    }
+
+    /// Reserve the instance for a release check of `item_id`; `None` while it is checking another.
+    pub fn begin_check(&self, instance_id: i64, item_id: i64) -> Option<CheckSlot> {
+        let mut c = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        if c.running.contains_key(&instance_id) {
+            return None;
+        }
+        c.running.insert(instance_id, item_id);
+        c.failed.remove(&item_id);
+        Some(CheckSlot { checks: self.checks.clone(), instance_id })
+    }
+
+    /// Is a release check of this item running?
+    pub fn is_checking(&self, instance_id: i64, item_id: i64) -> bool {
+        self.checks.lock().unwrap_or_else(|e| e.into_inner()).running.get(&instance_id) == Some(&item_id)
+    }
+
+    /// The error code of the item's last failed release check, until the next one starts.
+    pub fn check_error(&self, item_id: i64) -> Option<&'static str> {
+        self.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.get(&item_id).copied()
+    }
+
+    /// Run the check in the background (an interactive search can take minutes;
+    /// the HTTP request would be cut off), then tell the GUI.
+    pub fn spawn_check(self: &Arc<Self>, inst: db::InstanceRow, item: crate::db::items::ItemRow, slot: CheckSlot) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let result = probe::check_item(&me.deps, &inst, &item, crate::now()).await;
+            if let Err(e) = &result {
+                tracing::warn!(instance = inst.id, item = item.id, error = %e, "release check failed");
+                let code = match e {
+                    probe::CheckError::Sync(s) => s.code(),
+                    probe::CheckError::CapReached => "search_cap_reached",
+                    probe::CheckError::NothingToFix => "nothing_to_fix",
+                    probe::CheckError::NoTarget => "no_target",
+                    _ => "internal",
+                };
+                me.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.insert(item.id, code);
+            }
+            drop(slot);
+            me.emit(Event::ItemsUpdated { instance_id: inst.id });
+        });
     }
 
     /// Start a worker for every stored instance.

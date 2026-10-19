@@ -205,7 +205,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("queue_daily_actions"), 1000)).toBeNull();
     expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
     expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
-    expect(all).toHaveLength(36);
+    expect(all).toHaveLength(38);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

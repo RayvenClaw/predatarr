@@ -18,7 +18,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 |---|---|---|---|
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
-| Fix | *arr search commands, *arr rescan | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
+| Fix | *arr search commands, *arr rescan, release check (§6.4) | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
@@ -316,8 +316,37 @@ row.
 
 Interactive search (`GET /release`) plus a push-grab would let predatarr pick a German release the
 profile doesn't rate. The *arr then rejects the import as "not an upgrade", and the download sits
-in the queue. Fixing the profile (§6.2) is the only path that holds. Release availability probing
-may come later, as a read-only "is a fix out there?" indicator.
+in the queue. Fixing the profile (§6.2) is the only path that holds. Release availability is shown by
+a read-only release check (§6.4).
+
+### 6.4 Release check: is a fix out there?
+
+The read-only indicator §6.3 left open. From an item's details a person can ask the *arr which
+releases it finds for the item (`GET /api/v3/release?movieId=` or `?episodeId=`, the interactive
+search) and have predatarr judge them against the item's target. Nothing is grabbed or sent
+back; the *arr's own automatic search stays the only thing that grabs.
+
+- **Cost.** The *arr queries its indexers for it just as for a search. A check therefore counts as
+  one search unit toward the hourly and daily caps (stored as a finished hunt of command
+  `ReleaseCheck`), is refused with 429 `search_cap_reached` when they are spent, and is never
+  retried (a retry would repeat the indexer queries). Nothing runs on its own: predatarr never
+  checks without a request, because a check costs as much as the search it would replace.
+- **Judging.** Each release is judged like a finished download (`queue::verify`): its audio counts
+  only through the languages in its name, its quality against the item's profile, and a release
+  that cannot show is `unverifiable`, never better. The first 1000 releases are judged.
+- **Verdict.** `fixable` (a release that fixes the item and that the *arr would grab), `rejected`
+  (fixing releases exist, but the *arr rejects every one; the most common reasons are shown, which
+  usually name the profile setting to change), `nothing_better`, `no_releases`, `unverifiable`.
+  The best fixing release is shown with its indexer, quality, languages and size.
+- **Running.** `POST /items/{id}/release-check` answers 202 and runs the check in the background
+  (an interactive search can outlast the 30 s request limit); the item's `release_check` field
+  reports `running`, the last `error` code and the last result. One check runs per instance.
+  409: `nothing_to_fix`, `no_target`, `instance_paused`, `check_running`.
+- **In the hunt.** With `use_release_checks` (on by default), a result that is recent
+  (`release_check_valid_for`, default 3 days) and made on the item's current file steers the
+  cycle: items whose verdict is `rejected`, `nothing_better` or `no_releases` are skipped, and
+  items with a `fixable` verdict are picked first, ahead of the gain ranking. Manual hunts ignore
+  it.
 
 ## 7. Backend
 
@@ -369,6 +398,7 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason` |
 | `audit` | `id`, `at`, `actor`, `action`, `target`, `detail_json` (logins, user/key/instance/target changes) |
 | `checkpoint` | `instance_id`, `history_since`, `last_full_sync_at` |
+| `release_check` | `item_id` PK, `checked_at`, `file_id`, `verdict`, counts, `detail_json` (§6.4) |
 | `item_outcome`, `grab` | when findings opened and closed, searches spent, who fixed them, and the indexer of each grab (§7.10) |
 
 ### 7.4 Configuration (env; everything else is in the UI and stored in SQLite)
@@ -406,7 +436,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
 | `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
 | `GET /items/facets` | counts for the same filters |
-| `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history |
+| `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
+| `POST /items/{id}/release-check` | Start a release check (§6.4). 202; 404, 409, 429 |
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
 | `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. |
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
