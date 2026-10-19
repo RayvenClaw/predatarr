@@ -1,0 +1,281 @@
+//! Queue automation storage: what was seen in the *arr queue, and the
+//! imports and removals proposed or run (docs/specs/queue-automation.md §6).
+
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+pub mod state {
+    pub const PROPOSED: &str = "proposed";
+    pub const APPROVED: &str = "approved";
+    pub const EXECUTING: &str = "executing";
+    pub const DONE: &str = "done";
+    pub const FAILED: &str = "failed";
+    pub const DISMISSED: &str = "dismissed";
+    pub const EXPIRED: &str = "expired";
+    pub const ALL: &[&str] = &[PROPOSED, APPROVED, EXECUTING, DONE, FAILED, DISMISSED, EXPIRED];
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SeenRow {
+    pub queue_id: i64,
+    pub group_key: String,
+    pub title: String,
+    pub status: String,
+    pub first_seen_at: i64,
+    pub last_seen_at: i64,
+    pub last_progress_at: i64,
+    pub sizeleft: Option<i64>,
+    pub blocked_since: Option<i64>,
+    pub class: String,
+    pub note: Option<String>,
+}
+
+pub async fn load_seen(db: &SqlitePool, instance_id: i64) -> Result<Vec<SeenRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
+                blocked_since, class, note
+         FROM queue_seen WHERE instance_id = ? ORDER BY queue_id",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Store exactly these entries: rows for entries that left the queue go.
+pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM queue_seen WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
+    for r in rows {
+        sqlx::query(
+            "INSERT INTO queue_seen (instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
+                                     last_progress_at, sizeleft, blocked_since, class, note)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(instance_id)
+        .bind(r.queue_id)
+        .bind(&r.group_key)
+        .bind(&r.title)
+        .bind(&r.status)
+        .bind(r.first_seen_at)
+        .bind(r.last_seen_at)
+        .bind(r.last_progress_at)
+        .bind(r.sizeleft)
+        .bind(r.blocked_since)
+        .bind(&r.class)
+        .bind(&r.note)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ActionRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub group_key: String,
+    pub queue_ids_json: String,
+    pub title: String,
+    pub action: String,
+    pub reason: String,
+    pub item_ids_json: String,
+    pub detail_json: String,
+    pub state: String,
+    pub trigger: String,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+const ACTION_COLS: &str = "id, instance_id, group_key, queue_ids_json, title, action, reason, item_ids_json, \
+                           detail_json, state, trigger, error, created_at, updated_at, finished_at";
+
+pub struct NewAction<'a> {
+    pub instance_id: i64,
+    pub group_key: &'a str,
+    pub queue_ids: &'a [i64],
+    pub title: &'a str,
+    pub action: &'a str,
+    pub reason: &'a str,
+    pub item_ids: &'a [i64],
+    pub detail: &'a serde_json::Value,
+    /// `proposed` or `approved`.
+    pub state: &'a str,
+    pub trigger: &'a str,
+}
+
+/// `None` if an action of this kind is already open for the download.
+pub async fn insert_action(db: &SqlitePool, a: &NewAction<'_>, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO queue_action (instance_id, group_key, queue_ids_json, title, action, reason, item_ids_json,
+                                   detail_json, state, trigger, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(a.instance_id)
+    .bind(a.group_key)
+    .bind(serde_json::to_string(a.queue_ids).unwrap_or_else(|_| "[]".into()))
+    .bind(a.title)
+    .bind(a.action)
+    .bind(a.reason)
+    .bind(serde_json::to_string(a.item_ids).unwrap_or_else(|_| "[]".into()))
+    .bind(a.detail.to_string())
+    .bind(a.state)
+    .bind(a.trigger)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
+}
+
+pub async fn get_action(db: &SqlitePool, id: i64) -> Result<Option<ActionRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {ACTION_COLS} FROM queue_action WHERE id = ?")).bind(id).fetch_optional(db).await
+}
+
+/// Proposed, approved and executing actions of an instance, oldest first.
+pub async fn open_actions(db: &SqlitePool, instance_id: i64) -> Result<Vec<ActionRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {ACTION_COLS} FROM queue_action
+         WHERE instance_id = ? AND state IN ('proposed', 'approved', 'executing') ORDER BY id"
+    ))
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Newest first; `before` is an exclusive id cursor.
+pub async fn list_actions(
+    db: &SqlitePool,
+    instance: Option<i64>,
+    states: &[&str],
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<ActionRow>, sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {ACTION_COLS} FROM queue_action WHERE id < "));
+    q.push_bind(before.unwrap_or(i64::MAX));
+    if let Some(i) = instance {
+        q.push(" AND instance_id = ").push_bind(i);
+    }
+    if !states.is_empty() {
+        q.push(" AND state IN (");
+        let mut sep = q.separated(", ");
+        for s in states {
+            sep.push_bind(*s);
+        }
+        sep.push_unseparated(")");
+    }
+    q.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Move an action to `to` if it is currently in one of `from`. False if it was not.
+pub async fn transition(
+    db: &SqlitePool,
+    id: i64,
+    from: &[&str],
+    to: &str,
+    error: Option<&str>,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE queue_action SET state = ");
+    q.push_bind(to).push(", error = ").push_bind(error).push(", updated_at = ").push_bind(now);
+    q.push(", finished_at = ").push_bind(matches!(to, "done" | "failed" | "dismissed" | "expired").then_some(now));
+    q.push(" WHERE id = ").push_bind(id).push(" AND state IN (");
+    let mut sep = q.separated(", ");
+    for s in from {
+        sep.push_bind(*s);
+    }
+    sep.push_unseparated(")");
+    Ok(q.build().execute(db).await?.rows_affected() == 1)
+}
+
+pub async fn set_detail(
+    db: &SqlitePool,
+    id: i64,
+    detail: &serde_json::Value,
+    items: &[i64],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE queue_action SET detail_json = ?, item_ids_json = ? WHERE id = ?")
+        .bind(detail.to_string())
+        .bind(serde_json::to_string(items).unwrap_or_else(|_| "[]".into()))
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The user turned this download down; predatarr doesn't propose it again.
+pub async fn dismissed(db: &SqlitePool, instance_id: i64, group_key: &str, action: &str) -> Result<bool, sqlx::Error> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM queue_action
+         WHERE instance_id = ? AND group_key = ? AND action = ? AND state = 'dismissed'",
+    )
+    .bind(instance_id)
+    .bind(group_key)
+    .bind(action)
+    .fetch_one(db)
+    .await?;
+    Ok(n > 0)
+}
+
+/// Automatic actions started since `since` (the daily limit).
+pub async fn auto_actions_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM queue_action
+         WHERE instance_id = ? AND trigger = 'auto' AND updated_at > ? AND state IN ('executing', 'done', 'failed')",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
+/// Open proposals per instance (for badges).
+pub async fn pending_counts(db: &SqlitePool) -> Result<Vec<(i64, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT instance_id, COUNT(*) FROM queue_action WHERE state = 'proposed' GROUP BY instance_id")
+        .fetch_all(db)
+        .await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ItemFacts {
+    pub id: i64,
+    pub title: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub tags_json: String,
+    pub file_json: Option<String>,
+    pub original_lang: Option<String>,
+    pub quality_profile_id: Option<i64>,
+}
+
+pub async fn item_facts(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: &str,
+    arr_id: i64,
+) -> Result<Option<ItemFacts>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, title, season, episode, tags_json, file_json, original_lang, quality_profile_id
+         FROM item WHERE instance_id = ? AND kind = ? AND arr_id = ?",
+    )
+    .bind(instance_id)
+    .bind(kind)
+    .bind(arr_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// A user approves a proposal: it becomes a manual action ready to run.
+pub async fn approve(db: &SqlitePool, id: i64, now: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE queue_action SET state = 'approved', trigger = 'manual', error = NULL, updated_at = ?
+         WHERE id = ? AND state = 'proposed'",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}

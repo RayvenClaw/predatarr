@@ -421,6 +421,29 @@ impl QualityProfile {
     }
 }
 
+impl QualityProfile {
+    /// Position of a quality in the profile (0 = lowest) and whether the
+    /// profile allows it. `None` if the profile doesn't list the quality.
+    pub fn place(&self, name: &str) -> Option<(usize, bool)> {
+        fn walk(items: &[ProfileItem], name: &str, pos: &mut usize, parent_allowed: bool) -> Option<(usize, bool)> {
+            for item in items {
+                let allowed = parent_allowed && item.allowed;
+                match &item.quality {
+                    Some(q) if q.name.eq_ignore_ascii_case(name) => return Some((*pos, allowed)),
+                    Some(_) => *pos += 1,
+                    None => {
+                        if let Some(hit) = walk(&item.items, name, pos, allowed) {
+                            return Some(hit);
+                        }
+                    }
+                }
+            }
+            None
+        }
+        walk(&self.items, name, &mut 0, true)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SpecField {
     #[serde(default)]
@@ -540,6 +563,224 @@ impl Command {
     /// completed, failed, aborted, cancelled or orphaned.
     pub fn finished(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed" | "aborted" | "cancelled" | "orphaned")
+    }
+}
+
+/// One line of `statusMessages` on a queue record.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusMessage {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub messages: Vec<String>,
+}
+
+/// A page of `/api/v3/queue`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuePage {
+    #[serde(default)]
+    pub total_records: i64,
+    #[serde(default)]
+    pub records: Vec<serde_json::Value>,
+}
+
+/// A download in the *arr queue. Sonarr lists one record per episode, all
+/// sharing the `download_id` of a season pack.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueRecord {
+    pub id: i64,
+    #[serde(default)]
+    pub download_id: Option<String>,
+    #[serde(default)]
+    pub movie_id: Option<i64>,
+    #[serde(default)]
+    pub series_id: Option<i64>,
+    #[serde(default)]
+    pub episode_id: Option<i64>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// downloading, paused, queued, completed, failed, warning, delay…
+    #[serde(default)]
+    pub status: String,
+    /// ok, warning, error.
+    #[serde(default)]
+    pub tracked_download_status: Option<String>,
+    /// downloading, importBlocked, importPending, importing, imported, failedPending, failed, ignored.
+    #[serde(default)]
+    pub tracked_download_state: Option<String>,
+    #[serde(default)]
+    pub status_messages: Vec<StatusMessage>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+    #[serde(default)]
+    pub size: f64,
+    #[serde(default)]
+    pub sizeleft: f64,
+    #[serde(default)]
+    pub output_path: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub download_client: Option<String>,
+}
+
+impl QueueRecord {
+    pub fn valid(&self) -> bool {
+        self.id > 0
+            && ok_opt(&self.download_id)
+            && ok_opt(&self.title)
+            && ok_opt(&self.tracked_download_status)
+            && ok_opt(&self.tracked_download_state)
+            && ok_opt(&self.error_message)
+            && ok_opt(&self.output_path)
+            && ok_opt(&self.download_client)
+            && ok_str(&self.status)
+            && self.status_messages.len() <= 64
+            && self
+                .status_messages
+                .iter()
+                .all(|m| ok_opt(&m.title) && m.messages.len() <= 64 && m.messages.iter().all(|t| ok_str(t)))
+    }
+
+    pub fn state(&self) -> &str {
+        self.tracked_download_state.as_deref().unwrap_or("")
+    }
+
+    /// Everything the *arr says about the download, lowercased, for keyword checks.
+    pub fn messages_lower(&self) -> String {
+        let mut out = self.error_message.clone().unwrap_or_default();
+        for m in &self.status_messages {
+            out.push(' ');
+            out.push_str(m.title.as_deref().unwrap_or(""));
+            for t in &m.messages {
+                out.push(' ');
+                out.push_str(t);
+            }
+        }
+        out.to_lowercase()
+    }
+
+    /// Bytes still to download, or `None` when the *arr doesn't say.
+    pub fn bytes_left(&self) -> Option<i64> {
+        (self.size > 0.0 && self.sizeleft >= 0.0).then_some(self.sizeleft as i64)
+    }
+
+    /// Grouping key: the download, or the record itself when it has no download id.
+    pub fn group_key(&self) -> String {
+        match self.download_id.as_deref().filter(|d| !d.is_empty()) {
+            Some(d) => format!("d:{d}"),
+            None => format!("q:{}", self.id),
+        }
+    }
+}
+
+/// `{ "id": n }` inside a manual-import listing (movie, series, episode).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct IdRef {
+    #[serde(default)]
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Rejection {
+    #[serde(default)]
+    pub reason: String,
+    /// `permanent` or `temporary`.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+}
+
+/// A file the *arr found in a finished download and could import by hand
+/// (`GET /api/v3/manualimport`). `quality`, `languages` and the flags are kept
+/// as the *arr sent them, so they go back unchanged in the import command.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualImportFile {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub movie: Option<IdRef>,
+    #[serde(default)]
+    pub series: Option<IdRef>,
+    #[serde(default)]
+    pub season_number: Option<i64>,
+    #[serde(default)]
+    pub episodes: Vec<IdRef>,
+    #[serde(default)]
+    pub quality: serde_json::Value,
+    #[serde(default)]
+    pub languages: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub release_group: Option<String>,
+    #[serde(default)]
+    pub download_id: Option<String>,
+    #[serde(default)]
+    pub custom_format_score: Option<i64>,
+    #[serde(default)]
+    pub indexer_flags: Option<serde_json::Value>,
+    #[serde(default)]
+    pub release_type: Option<serde_json::Value>,
+    #[serde(default)]
+    pub rejections: Vec<Rejection>,
+}
+
+impl ManualImportFile {
+    pub fn valid(&self) -> bool {
+        (1..=4096).contains(&self.path.len())
+            && ok_opt(&self.name)
+            && ok_opt(&self.release_group)
+            && ok_opt(&self.download_id)
+            && self.languages.len() <= MAX_LANGS
+            && self.episodes.len() <= 64
+            && self.rejections.len() <= 64
+            && self.rejections.iter().all(|r| ok_str(&r.reason))
+            && self.quality.to_string().len() <= MAX_STR
+            && self.languages.iter().all(|l| l.to_string().len() <= MAX_STR)
+    }
+
+    pub fn quality_model(&self) -> QualityModel {
+        serde_json::from_value(self.quality.clone()).unwrap_or_default()
+    }
+
+    pub fn language_names(&self) -> Vec<String> {
+        self.languages
+            .iter()
+            .filter_map(|l| l.get("name").and_then(|n| n.as_str()))
+            .map(|n| n.chars().take(32).collect())
+            .collect()
+    }
+
+    /// What predatarr knows about the file before it is imported: release
+    /// languages and quality, but no mediaInfo and no subtitles.
+    pub fn evidence(&self) -> FileEvidence {
+        let q = self.quality_model().quality;
+        FileEvidence {
+            relative_path: self.path.rsplit(['/', '\\']).next().unwrap_or("").to_owned(),
+            release_name: self.name.clone().filter(|s| !s.is_empty()),
+            size: self.size.max(0),
+            release_langs: self
+                .language_names()
+                .into_iter()
+                .map(|raw| {
+                    let lang = lang::Lang::parse(&raw);
+                    Track { raw, lang }
+                })
+                .collect(),
+            quality: QualityInfo {
+                resolution: u32::try_from(q.resolution).unwrap_or(0),
+                name: q.name,
+                source: q.source,
+            },
+            cf_score: self.custom_format_score.unwrap_or(0),
+            ..FileEvidence::default()
+        }
     }
 }
 

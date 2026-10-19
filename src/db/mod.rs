@@ -12,6 +12,7 @@ pub mod discover;
 pub mod hunts;
 pub mod items;
 pub mod library;
+pub mod queue;
 
 pub const DB_FILE: &str = "predatarr.db";
 

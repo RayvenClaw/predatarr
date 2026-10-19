@@ -273,7 +273,7 @@ impl ArrClient {
         cap: usize,
         client_errors: bool,
     ) -> Result<(StatusCode, Vec<u8>), ArrError> {
-        guard_request(&method, url.path(), body)?;
+        guard_request(&method, url, body)?;
         let timeout = match size {
             Size::Normal => REQUEST_TIMEOUT,
             Size::List => LIST_TIMEOUT,
@@ -365,6 +365,28 @@ impl ArrClient {
         Ok((status.as_u16(), bytes))
     }
 
+    /// Remove one entry from the *arr download queue (`DELETE /api/v3/queue/{id}`).
+    /// Never retried. `Ok(false)` means the entry was already gone.
+    pub async fn remove_queue_item(&self, id: i64, opts: RemoveOptions) -> Result<bool, ArrError> {
+        if id <= 0 {
+            return Err(ArrError::Forbidden("endpoint"));
+        }
+        let flag = |b: bool| if b { "true" } else { "false" }.to_owned();
+        let query = [
+            ("removeFromClient", flag(opts.remove_from_client)),
+            ("blocklist", flag(opts.blocklist)),
+            ("skipRedownload", flag(opts.skip_redownload)),
+            ("changeCategory", flag(false)),
+        ];
+        let url = self.url(&format!("/api/v3/queue/{id}"), &query);
+        let (status, _) = self.exchange(Method::DELETE, &url, None, Size::Normal, BODY_CAP, true).await?;
+        match status.as_u16() {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            other => Err(ArrError::Status(other)),
+        }
+    }
+
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, ArrError> {
         serde_json::from_slice(bytes).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))
     }
@@ -387,27 +409,50 @@ fn map_reqwest(e: reqwest::Error) -> ArrError {
 }
 
 /// 250 ms → 500 ms → 1 s (capped at 2 s), each scaled by a random 50–100 %.
-/// `/api/v3/command` names predatarr may send; none of them deletes anything.
-const ALLOWED_COMMANDS: &[&str] = &["MoviesSearch", "EpisodeSearch", "SeasonSearch", "RescanMovie", "RescanSeries"];
+/// `/api/v3/command` names predatarr may send. The searches and rescans
+/// delete nothing; `ManualImport` hands a finished download to the *arr (which,
+/// as for any upgrade, moves the file it replaces to its own recycle bin or
+/// removes it), and is only accepted for files inside a tracked download.
+const ALLOWED_COMMANDS: &[&str] =
+    &["MoviesSearch", "EpisodeSearch", "SeasonSearch", "RescanMovie", "RescanSeries", "ManualImport"];
 
-/// Refuses every request that could delete a file, series or movie: any
-/// method other than GET/POST/PUT, `DELETE`-style endpoints (`/bulk`,
-/// `/editor`, file removal), commands outside the allowlist, and bodies that
-/// ask for `deleteFiles`. Checked on every request, whatever the caller.
-fn guard_request(method: &Method, path: &str, body: Option<&serde_json::Value>) -> Result<(), ArrError> {
-    if !matches!(*method, Method::GET | Method::POST | Method::PUT) {
-        return Err(ArrError::Forbidden("method"));
+/// Query keys `DELETE /api/v3/queue/{id}` may carry. `deleteFiles` is not one.
+const QUEUE_REMOVAL_PARAMS: &[&str] = &["removefromclient", "blocklist", "skipredownload", "changecategory"];
+
+/// What happens to a download taken out of the *arr queue.
+#[derive(Debug, Clone, Copy)]
+pub struct RemoveOptions {
+    /// Also remove the download (and its data) from the download client.
+    pub remove_from_client: bool,
+    /// Add the release to the *arr blocklist so it is not grabbed again.
+    pub blocklist: bool,
+    /// Do not let the *arr search for a replacement.
+    pub skip_redownload: bool,
+}
+
+/// Refuses every request that could delete a library file, series or movie:
+/// any method other than GET/POST/PUT (the one exception is removing a single
+/// queue entry, below), `/bulk`, `/editor` and file endpoints, commands
+/// outside the allowlist, and bodies that ask for `deleteFiles`. Checked on
+/// every request, whatever the caller.
+fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -> Result<(), ArrError> {
+    let path = url.path().to_ascii_lowercase();
+    match *method {
+        Method::GET => return Ok(()),
+        Method::DELETE => return guard_queue_removal(&path, url),
+        Method::POST | Method::PUT => {}
+        _ => return Err(ArrError::Forbidden("method")),
     }
-    if *method == Method::GET {
-        return Ok(());
-    }
-    let path = path.to_ascii_lowercase();
     if path.ends_with("/bulk") || path.contains("/editor") || path.contains("file") {
         return Err(ArrError::Forbidden("endpoint"));
     }
     if path.ends_with("/api/v3/command") {
         let name = body.and_then(|b| b.get("name")).and_then(|n| n.as_str());
-        if !name.is_some_and(|n| ALLOWED_COMMANDS.contains(&n)) {
+        match name {
+            Some(n) if ALLOWED_COMMANDS.contains(&n) => {}
+            _ => return Err(ArrError::Forbidden("command")),
+        }
+        if name == Some("ManualImport") && !body.is_some_and(manual_import_ok) {
             return Err(ArrError::Forbidden("command"));
         }
     }
@@ -415,6 +460,42 @@ fn guard_request(method: &Method, path: &str, body: Option<&serde_json::Value>) 
         return Err(ArrError::Forbidden("body"));
     }
     Ok(())
+}
+
+/// `DELETE /api/v3/queue/{id}` with only the known switches: it removes a
+/// queue entry (and, if asked, the download client's copy), never library files.
+fn guard_queue_removal(path: &str, url: &Url) -> Result<(), ArrError> {
+    let id = path.rsplit_once("/api/v3/queue/").map(|(_, id)| id);
+    if !id.is_some_and(|id| (1..=18).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(ArrError::Forbidden("method"));
+    }
+    let known = url.query_pairs().all(|(k, v)| {
+        QUEUE_REMOVAL_PARAMS.contains(&k.to_ascii_lowercase().as_str()) && matches!(&*v, "true" | "false")
+    });
+    if known { Ok(()) } else { Err(ArrError::Forbidden("endpoint")) }
+}
+
+/// A `ManualImport` body names only `files` (each inside a tracked download:
+/// it carries a `downloadId` and a path without `..`) and an import mode.
+fn manual_import_ok(body: &serde_json::Value) -> bool {
+    let Some(obj) = body.as_object() else { return false };
+    if !obj.keys().all(|k| matches!(k.as_str(), "name" | "files" | "importMode")) {
+        return false;
+    }
+    if !obj.get("importMode").and_then(|m| m.as_str()).is_some_and(|m| matches!(m, "auto" | "move" | "copy")) {
+        return false;
+    }
+    let Some(files) = obj.get("files").and_then(|f| f.as_array()) else { return false };
+    !files.is_empty()
+        && files.len() <= 100
+        && files.iter().all(|f| {
+            let path = f.get("path").and_then(|p| p.as_str()).unwrap_or("");
+            let download = f.get("downloadId").and_then(|d| d.as_str()).unwrap_or("");
+            (1..=4096).contains(&path.len())
+                && !path.contains('\0')
+                && !path.split(['/', '\\']).any(|seg| seg == "..")
+                && (1..=256).contains(&download.len())
+        })
 }
 
 /// True if any key anywhere in the body is `deleteFiles` or `deleteFile` and set.
@@ -429,6 +510,7 @@ fn asks_to_delete(v: &serde_json::Value) -> bool {
     }
 }
 
+/// 250 ms → 500 ms → 1 s (capped at 2 s), each scaled by a random 50–100 %.
 fn backoff(attempt: u32) -> Duration {
     let base = (250u64 << (attempt.saturating_sub(1)).min(3)).min(2000);
     let jitter = 50 + u64::from(crate::secrets::random_bytes::<1>()[0]) % 51;
@@ -478,7 +560,8 @@ mod tests {
     fn deleting_requests_are_refused() {
         use serde_json::json;
         let forbidden = |m: Method, p: &str, b: Option<serde_json::Value>| {
-            matches!(guard_request(&m, p, b.as_ref()), Err(ArrError::Forbidden(_)))
+            let url = Url::parse(&format!("https://arr.test{p}")).unwrap();
+            matches!(guard_request(&m, &url, b.as_ref()), Err(ArrError::Forbidden(_)))
         };
         assert!(forbidden(Method::DELETE, "/api/v3/series/1", None));
         assert!(forbidden(Method::DELETE, "/api/v3/moviefile/1", None));
@@ -493,6 +576,51 @@ mod tests {
         assert!(!forbidden(Method::POST, "/api/v3/command", Some(json!({ "name": "MoviesSearch", "movieIds": [1] }))));
         assert!(!forbidden(Method::POST, "/api/v3/series", Some(json!({ "title": "x", "deleteFiles": false }))));
         assert!(!forbidden(Method::PUT, "/api/v3/series/1", Some(json!({ "monitored": true }))));
+    }
+
+    #[test]
+    fn only_queue_entries_may_be_removed() {
+        use serde_json::json;
+        let forbidden = |m: Method, p: &str, b: Option<serde_json::Value>| {
+            let url = Url::parse(&format!("https://arr.test{p}")).unwrap();
+            matches!(guard_request(&m, &url, b.as_ref()), Err(ArrError::Forbidden(_)))
+        };
+        let q = "/api/v3/queue/12?removeFromClient=true&blocklist=false&skipRedownload=true&changeCategory=false";
+        assert!(!forbidden(Method::DELETE, q, None));
+        assert!(!forbidden(Method::DELETE, "/radarr/api/v3/queue/12", None));
+        for bad in [
+            "/api/v3/queue/bulk",
+            "/api/v3/queue/bulk?removeFromClient=true",
+            "/api/v3/queue/12?deleteFiles=true",
+            "/api/v3/queue/12?removeFromClient=maybe",
+            "/api/v3/queue/",
+            "/api/v3/queue/1a",
+            "/api/v3/queue",
+            "/api/v3/movie/12",
+            "/api/v3/queue/12/../../movie/3",
+            "/api/v3/moviefile/12",
+        ] {
+            assert!(forbidden(Method::DELETE, bad, None), "{bad}");
+        }
+        assert!(forbidden(Method::PATCH, "/api/v3/queue/12", None));
+
+        let import = |files: serde_json::Value, mode: &str| {
+            Some(json!({ "name": "ManualImport", "files": files, "importMode": mode }))
+        };
+        let file = json!({ "path": "/downloads/Movie/movie.mkv", "downloadId": "ABC", "movieId": 3 });
+        assert!(!forbidden(Method::POST, "/api/v3/command", import(json!([file]), "auto")));
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([file]), "delete")));
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([]), "auto")));
+        let no_download = json!({ "path": "/media/movies/a.mkv" });
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([no_download]), "auto")));
+        let escape = json!({ "path": "/downloads/../media/a.mkv", "downloadId": "ABC" });
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([escape]), "auto")));
+        let win_escape = json!({ "path": "C:\\dl\\..\\a.mkv", "downloadId": "ABC" });
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([win_escape]), "auto")));
+        let deleting = json!({ "path": "/d/a.mkv", "downloadId": "ABC", "deleteFiles": true });
+        assert!(forbidden(Method::POST, "/api/v3/command", import(json!([deleting]), "auto")));
+        let extra = Some(json!({ "name": "ManualImport", "files": [file], "importMode": "auto", "deleteFiles": true }));
+        assert!(forbidden(Method::POST, "/api/v3/command", extra));
     }
 
     #[test]

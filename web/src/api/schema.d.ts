@@ -364,7 +364,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Live updates: `item.updated`, `hunt.updated`, `sync.progress`,
+         * Live updates: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`,
          *     `instance.status`, `discovery.updated`, and `log` (info and above).
          */
         get: operations["events"];
@@ -501,6 +501,23 @@ export interface paths {
         get: operations["instance_preflight"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/queue/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan the instance's download queue now. Returns at once. */
+        post: operations["scan_queue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -687,6 +704,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Imports and removals, newest first. */
+        get: operations["list_actions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/actions/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let predatarr carry out a proposed import or removal. It is judged once
+         *     more right before it runs, so it can still expire.
+         */
+        post: operations["approve_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/actions/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn a proposal down. predatarr doesn't propose that download again. */
+        post: operations["dismiss_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is in the *arr queues, as of each instance's last scan. */
+        get: operations["list_entries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -806,6 +894,40 @@ export interface components {
     schemas: {
         /** @enum {string} */
         Action: "propose" | "add";
+        /** @description An import or removal predatarr proposed or ran. */
+        ActionOut: {
+            /** @description `import` or `remove`. */
+            action: string;
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * @description The evidence: the *arr's status and messages, and for each file in the
+             *     download its quality, languages, and the verdict.
+             */
+            detail: Record<string, never>;
+            /** @description Why it failed or expired (a short code). */
+            error?: string | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description The library items an import fills or replaces. */
+            item_ids: number[];
+            /** @description The *arr queue entries of the download. */
+            queue_ids: number[];
+            /** @description `better_download`, `failed`, `stalled` or `unimportable`. */
+            reason: string;
+            /** @description proposed, approved, executing, done, failed, dismissed or expired. */
+            state: string;
+            title: string;
+            /** @description `auto` (predatarr decided) or `manual` (a person approved it). */
+            trigger: string;
+            /** Format: int64 */
+            updated_at: number;
+        };
         ActionResult: {
             /** Format: int64 */
             affected: number;
@@ -1113,6 +1235,36 @@ export interface components {
             /** Format: int64 */
             writes_last_24h: number;
         };
+        /** @description A download in an *arr queue, as predatarr last saw it. */
+        EntryOut: {
+            /**
+             * Format: int64
+             * @description When a finished download started waiting for an import.
+             */
+            blocked_since?: number | null;
+            /** Format: int64 */
+            bytes_left?: number | null;
+            /** @description healthy, failed, stalled or import_wait. */
+            class: string;
+            /** Format: int64 */
+            first_seen_at: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** Format: int64 */
+            last_progress_at: number;
+            /**
+             * @description Why predatarr is holding back, if it looked: `waiting`, `no_files`,
+             *     `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
+             *     `current_meets_target`, `language_unverified`, `no_improvement`…
+             */
+            note?: string | null;
+            /** Format: int64 */
+            queue_id: number;
+            /** @description The *arr's status: downloading, completed, failed… */
+            status: string;
+            title: string;
+        };
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -1418,6 +1570,57 @@ export interface components {
             monitored_only: boolean;
             /** @default least_recently_searched */
             order: components["schemas"]["Order"];
+            /**
+             * Format: int32
+             * @description Seconds a finished download waits for the *arr to import it before
+             *     predatarr steps in (3 600 – 2 592 000).
+             * @default 21600
+             */
+            queue_blocked_after: number;
+            /**
+             * @description Blocklist the release when removing it, so it isn't grabbed again.
+             * @default true
+             */
+            queue_blocklist: boolean;
+            /**
+             * Format: int32
+             * @description Imports and removals per 24 hours in `auto` mode (1 – 1 000).
+             * @default 25
+             */
+            queue_daily_actions: number;
+            /**
+             * @description Import finished downloads the *arr would not, when they are verifiably better.
+             * @default true
+             */
+            queue_import: boolean;
+            /** @default off */
+            queue_mode: components["schemas"]["QueueMode"];
+            /**
+             * @description Remove downloads the download client reports as failed.
+             * @default true
+             */
+            queue_remove_failed: boolean;
+            /**
+             * @description Also remove the download (and its data) from the download client.
+             * @default true
+             */
+            queue_remove_from_client: boolean;
+            /**
+             * @description Remove downloads that made no progress for `queue_stalled_after`.
+             * @default true
+             */
+            queue_remove_stalled: boolean;
+            /**
+             * @description Remove finished downloads the *arr won't import and that are not better.
+             * @default false
+             */
+            queue_remove_unimportable: boolean;
+            /**
+             * Format: int32
+             * @description Seconds without progress before a download counts as stalled (3 600 – 2 592 000).
+             * @default 86400
+             */
+            queue_stalled_after: number;
             /**
              * Format: double
              * @default 0.5
@@ -1791,6 +1994,11 @@ export interface components {
             result: components["schemas"]["Tri"];
             use_arr_cutoff: boolean;
         };
+        /**
+         * @description What queue automation does (docs/specs/queue-automation.md).
+         * @enum {string}
+         */
+        QueueMode: "off" | "propose" | "auto";
         RestoreReport: {
             /** @description Rules in the file that were not applied. */
             discovery_rules_ignored: number;
@@ -3308,6 +3516,41 @@ export interface operations {
             };
         };
     };
+    scan_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     resume_instance: {
         parameters: {
             query?: never;
@@ -3682,6 +3925,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_actions: {
+        parameters: {
+            query?: {
+                instance?: number;
+                /** @description Comma-separated: proposed, approved, executing, done, failed, dismissed, expired. */
+                state?: string;
+                /** @description Return actions older than this id. */
+                before?: number;
+                /** @description 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOut"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    dismiss_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_entries: {
+        parameters: {
+            query?: {
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"][];
                 };
             };
         };

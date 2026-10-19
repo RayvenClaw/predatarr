@@ -20,7 +20,8 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan | Bazarr subtitle search, webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | download-queue cleanup (Swaparr) — use a dedicated tool |
+| Ops | Web GUI, SSE live updates, JSON logs | notifications, Prometheus `/metrics`, declarative instance config, quiet hours | — |
+| Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 
 ### Huntarr parity

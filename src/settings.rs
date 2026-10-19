@@ -27,6 +27,19 @@ pub enum Order {
     Oldest,
 }
 
+/// What queue automation does (docs/specs/queue-automation.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueMode {
+    /// Leave the download queue alone.
+    #[default]
+    Off,
+    /// List what it would import or remove; a user approves each one.
+    Propose,
+    /// Import and remove by itself, within the daily limit.
+    Auto,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InstanceSettings {
@@ -61,6 +74,26 @@ pub struct InstanceSettings {
     pub skip_unreleased: bool,
     pub http_concurrency: u32,
     pub order: Order,
+    pub queue_mode: QueueMode,
+    /// Import finished downloads the *arr would not, when they are verifiably better.
+    pub queue_import: bool,
+    /// Remove downloads the download client reports as failed.
+    pub queue_remove_failed: bool,
+    /// Remove downloads that made no progress for `queue_stalled_after`.
+    pub queue_remove_stalled: bool,
+    /// Remove finished downloads the *arr won't import and that are not better.
+    pub queue_remove_unimportable: bool,
+    /// Seconds without progress before a download counts as stalled (3 600 – 2 592 000).
+    pub queue_stalled_after: u32,
+    /// Seconds a finished download waits for the *arr to import it before
+    /// predatarr steps in (3 600 – 2 592 000).
+    pub queue_blocked_after: u32,
+    /// Blocklist the release when removing it, so it isn't grabbed again.
+    pub queue_blocklist: bool,
+    /// Also remove the download (and its data) from the download client.
+    pub queue_remove_from_client: bool,
+    /// Imports and removals per 24 hours in `auto` mode (1 – 1 000).
+    pub queue_daily_actions: u32,
 }
 
 impl Default for InstanceSettings {
@@ -87,6 +120,16 @@ impl Default for InstanceSettings {
             skip_unreleased: true,
             http_concurrency: 4,
             order: Order::LeastRecentlySearched,
+            queue_mode: QueueMode::Off,
+            queue_import: true,
+            queue_remove_failed: true,
+            queue_remove_stalled: true,
+            queue_remove_unimportable: false,
+            queue_stalled_after: DAY,
+            queue_blocked_after: 6 * HOUR,
+            queue_blocklist: true,
+            queue_remove_from_client: true,
+            queue_daily_actions: 25,
         }
     }
 }
@@ -113,6 +156,9 @@ impl InstanceSettings {
             return Err("season_pack_threshold must be 0.1 – 1.0.");
         }
         range(self.http_concurrency, 1, 16, "http_concurrency must be 1 – 16.")?;
+        range(self.queue_stalled_after, HOUR, 30 * DAY, "queue_stalled_after must be 1 h – 30 d.")?;
+        range(self.queue_blocked_after, HOUR, 30 * DAY, "queue_blocked_after must be 1 h – 30 d.")?;
+        range(self.queue_daily_actions, 1, 1000, "queue_daily_actions must be 1 – 1 000.")?;
         Ok(())
     }
 
@@ -169,6 +215,11 @@ mod tests {
             json!({ "season_pack_threshold": 0.05 }),
             json!({ "season_pack_threshold": 1.5 }),
             json!({ "http_concurrency": 17 }),
+            json!({ "queue_stalled_after": 3599 }),
+            json!({ "queue_blocked_after": 30 * 86_400 + 1 }),
+            json!({ "queue_daily_actions": 0 }),
+            json!({ "queue_daily_actions": 1001 }),
+            json!({ "queue_mode": "sometimes" }),
             json!({ "batch_missing": -1 }),
             json!({ "batch_missing": "5" }),
             json!({ "order": "sideways" }),

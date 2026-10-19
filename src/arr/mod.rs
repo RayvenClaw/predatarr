@@ -3,4 +3,4 @@
 pub mod client;
 pub mod models;
 
-pub use client::{ArrClient, ArrError, ArrKind, HttpClient, validate_base_url};
+pub use client::{ArrClient, ArrError, ArrKind, HttpClient, RemoveOptions, validate_base_url};

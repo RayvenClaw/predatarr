@@ -4,7 +4,7 @@ Language-aware hunting for Radarr and Sonarr: finds movies and episodes that are
 the audio language, subtitle language or quality you want, and asks the *arr to search for a fix.
 See [docs/SPEC.md](docs/SPEC.md).
 
-Status: M2 (hunt). predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode
+Status: M2 (hunt) plus download-queue automation. predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode
 against your targets, explains each finding in the web GUI, and asks the *arr to search for fixes:
 capped (hourly/daily search units, a daily upgrade limit), biggest improvements first, crash-safe,
 and tracked from search to import.
@@ -30,6 +30,25 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `kitsu.io` | Fallback source while AniList is down |
 | `api.jikan.moe` | Optional second fallback (off by default) |
 | `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
+
+## Download queue automation
+
+Per instance (Settings → Download queue; off by default) predatarr can watch the *arr download
+queue ([spec](docs/specs/queue-automation.md)):
+
+- **Import** a finished download the *arr would not import ("Not an upgrade…"), but only when
+  predatarr verifies against the item's target that the file is better and loses nothing
+  (language, quality the profile allows, custom format score). Subtitles and mediaInfo of a
+  download are unknown, so audio fixes rely on the release name's language tags.
+- **Remove** failed and stalled downloads, and (opt-in) finished ones that can't be imported
+  and are provably not better. Removal leaves the replacement to predatarr's own capped hunts.
+
+`propose` (the recommended start) lists each action on the **Downloads** page for you to
+approve; `auto` acts by itself, at most `queue_daily_actions` times a day. Every action is checked
+again right before it runs. predatarr never sends `deleteFiles` and cannot remove movies,
+series or files, but an import replaces the item's current file the way any upgrade does (the
+*arr's recycle bin setting applies), and removing a download can also remove it, with its data,
+from the download client.
 
 ## Backups
 

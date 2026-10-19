@@ -5,6 +5,7 @@ pub mod hunts;
 pub mod instances;
 pub mod items;
 pub mod keys;
+pub mod queue;
 pub mod system;
 pub mod targets;
 

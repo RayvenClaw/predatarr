@@ -313,6 +313,21 @@ async fn real_radarr_and_sonarr_produce_the_expected_findings() {
     p.sync(r_id).await;
     p.sync(s_id).await;
 
+    queue_endpoints_answer_as_predatarr_expects(&radarr, &sonarr).await;
+    for id in [r_id, s_id] {
+        p.send(reqwest::Method::PATCH, &format!("/instances/{id}"), json!({ "settings": { "queue_mode": "propose" } }))
+            .await;
+        p.send(reqwest::Method::POST, &format!("/instances/{id}/queue/scan"), json!({})).await;
+    }
+    // Both scans read the real, empty queues and finish without a warning.
+    wait_for("both queue scans", 60, || async {
+        let logs = p.get("/logs?level=info&q=queue%20scan%20finished&limit=50").await;
+        (logs.as_array()?.len() >= 2).then_some(())
+    })
+    .await;
+    let warn = p.get("/logs?level=warn&q=queue%20scan%20failed&limit=50").await;
+    assert_eq!(warn, json!([]), "a queue scan failed against the real instances");
+
     let items = p.get("/items?limit=500").await;
     let mut got: BTreeMap<String, (String, Vec<String>, bool)> = BTreeMap::new();
     for it in items["items"].as_array().unwrap() {
@@ -431,4 +446,51 @@ async fn real_radarr_and_sonarr_produce_the_expected_findings() {
     let detail = p.get(&format!("/items/{boot}")).await;
     assert_eq!(detail["trace"]["alternatives"][0]["clauses"][0]["langs"][0]["via"], "release name");
     println!("e2e: {} items checked, {} findings matched", got.len(), expected.len());
+}
+
+/// Queue automation reads `/queue` and `/manualimport` and removes entries with
+/// `DELETE /queue/{id}`. No download client runs here, so the queue is empty, but the
+/// real instances must still answer in the shapes predatarr's models parse.
+async fn queue_endpoints_answer_as_predatarr_expects(radarr: &Arr, sonarr: &Arr) {
+    use predatarr::arr::models::{ManualImportFile, QueuePage};
+
+    for (arr, unknown) in [(radarr, "includeUnknownMovieItems"), (sonarr, "includeUnknownSeriesItems")] {
+        let page = arr.get(&format!("/api/v3/queue?page=1&pageSize=200&{unknown}=true")).await;
+        let page: QueuePage = serde_json::from_value(page).expect("the queue page parses");
+        assert_eq!((page.total_records, page.records.len()), (0, 0));
+        // Removing an entry that is not there answers 404, which predatarr reads as "already gone".
+        let resp = arr
+            .http
+            .delete(format!(
+                "{}/api/v3/queue/999999?removeFromClient=false&blocklist=false&skipRedownload=true&changeCategory=false",
+                arr.base
+            ))
+            .header("X-Api-Key", &arr.key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 404, "{} DELETE of a missing queue entry", arr.base);
+        // A download id the instance does not know lists nothing.
+        let listing = arr.get("/api/v3/manualimport?downloadId=NOSUCH&filterExistingFiles=true").await;
+        assert_eq!(listing, json!([]), "{}", arr.base);
+    }
+
+    // The real listing of a folder: what a stuck download looks like to predatarr.
+    let listing = radarr.get("/api/v3/manualimport?folder=/media/movies&filterExistingFiles=false").await;
+    let files = listing.as_array().expect("a manual-import listing is an array");
+    println!("e2e: manual import lists {} file(s) under /media/movies", files.len());
+    for f in files {
+        let parsed: ManualImportFile = serde_json::from_value(f.clone()).expect("a listed file parses");
+        assert!(parsed.valid(), "{f}");
+        let ev = parsed.evidence();
+        assert!(ev.quality.resolution > 0 || !ev.quality.name.is_empty(), "no quality in {f}");
+        println!(
+            "e2e:   {} movie={:?} quality={} langs={:?} rejections={:?}",
+            ev.relative_path,
+            parsed.movie.as_ref().map(|m| m.id),
+            ev.quality.name,
+            parsed.language_names(),
+            parsed.rejections.iter().map(|r| r.reason.clone()).collect::<Vec<_>>()
+        );
+    }
 }

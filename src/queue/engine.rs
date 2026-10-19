@@ -1,0 +1,827 @@
+//! The queue scan (docs/specs/queue-automation.md §5): read the *arr queue,
+//! sort the entries, and for each stale or import-blocked download either
+//! propose an action or, in auto mode, run it after checking it again.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use super::classify::{self, Class, Group, Seen};
+use super::verify::{self, Decision, Subject, Verdict};
+use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, QueueRecord};
+use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions};
+use crate::db::library::{self as lib, InstanceRow};
+use crate::db::queue::{self as qdb, ActionRow, NewAction, SeenRow, state};
+use crate::hunt::sync::{Meta, SyncError, parse_each};
+use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
+use crate::lang::Lang;
+use crate::rules::FileEvidence;
+use crate::settings::{InstanceSettings, QueueMode};
+
+const PAGE_SIZE: usize = 200;
+const MAX_PAGES: usize = 10;
+/// An `executing` action older than this belongs to a crashed run.
+const STUCK_EXECUTING: i64 = 600;
+/// Actions run per scan, and finished downloads judged per scan.
+const EXEC_PER_RUN: usize = 10;
+const EVAL_PER_RUN: usize = 20;
+/// Files of one download considered (a season pack holds a few dozen).
+const MAX_FILES: usize = 200;
+const COMMAND_POLL: Duration = Duration::from_secs(2);
+const COMMAND_WAIT: Duration = Duration::from_secs(120);
+const DAY: i64 = 86_400;
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub proposed: usize,
+    pub done: usize,
+    pub failed: usize,
+    /// The library changed (an import ran).
+    pub items_changed: bool,
+}
+
+/// Reasons recorded on an action.
+pub mod reason {
+    pub const BETTER: &str = "better_download";
+    pub const FAILED: &str = "failed";
+    pub const STALLED: &str = "stalled";
+    pub const UNIMPORTABLE: &str = "unimportable";
+}
+
+fn action_for(reason: &str) -> &'static str {
+    if reason == reason::BETTER { "import" } else { "remove" }
+}
+
+struct Ctx {
+    resolver: Resolver,
+    profiles: Vec<QualityProfile>,
+}
+
+async fn load_ctx(deps: &Deps, instance_id: i64) -> Result<Ctx, SyncError> {
+    let resolver = Resolver::load(&deps.db, instance_id).await?;
+    let meta = Meta::from_cache(lib::get_cache(&deps.db, instance_id).await?.as_ref());
+    Ok(Ctx { resolver, profiles: meta.profiles })
+}
+
+async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, ArrError> {
+    let unknown = match client.kind {
+        ArrKind::Radarr => "includeUnknownMovieItems",
+        ArrKind::Sonarr => "includeUnknownSeriesItems",
+    };
+    let mut out = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let q: QueuePage = client
+            .get(
+                "/api/v3/queue",
+                &[("page", page.to_string()), ("pageSize", PAGE_SIZE.to_string()), (unknown, "true".into())],
+            )
+            .await?;
+        let got = q.records.len();
+        let mut skipped = 0;
+        out.extend(parse_each(q.records, QueueRecord::valid, &mut skipped));
+        if got < PAGE_SIZE || (page * PAGE_SIZE) as i64 >= q.total_records {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn clip(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+// ---------------------------------------------------------------------------
+// Judging a finished download
+// ---------------------------------------------------------------------------
+
+/// Reasons the *arr gives for not importing that predatarr may second-guess:
+/// the ones that say the file is no upgrade. Anything else (sample, unknown
+/// series, file already there, no space…) is a real obstacle.
+fn overridable(reason: &str) -> bool {
+    let r = reason.to_lowercase();
+    r.contains("upgrade") || r.contains("cutoff") || r.contains("custom format score")
+}
+
+#[derive(Debug, Clone)]
+struct ItemRef {
+    id: i64,
+    arr_id: i64,
+    title: String,
+}
+
+#[derive(Debug, Clone)]
+struct FileEval {
+    file: ManualImportFile,
+    kind: &'static str,
+    items: Vec<ItemRef>,
+    series_arr_id: Option<i64>,
+    verdict: Option<Verdict>,
+    /// Why the file was not judged at all.
+    skip: Option<&'static str>,
+    selected: bool,
+}
+
+#[derive(Debug, Default)]
+struct ImportEval {
+    files: Vec<FileEval>,
+    /// Why nothing will be imported.
+    note: Option<String>,
+    /// Some file could not be judged either way.
+    unverifiable: bool,
+}
+
+impl ImportEval {
+    fn plan(&self) -> impl Iterator<Item = &FileEval> {
+        self.files.iter().filter(|f| f.selected)
+    }
+
+    fn has_plan(&self) -> bool {
+        self.files.iter().any(|f| f.selected)
+    }
+
+    fn item_ids(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.plan().flat_map(|f| f.items.iter().map(|i| i.id)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    fn detail(&self) -> Vec<Value> {
+        self.files
+            .iter()
+            .map(|f| {
+                let q = f.file.quality_model().quality;
+                json!({
+                    "name": clip(basename(&f.file.path), 200),
+                    "quality": q.name,
+                    "languages": f.file.language_names(),
+                    "size": f.file.size,
+                    "custom_format_score": f.file.custom_format_score,
+                    "items": f.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>(),
+                    "rejections": f.file.rejections.iter().take(5).map(|r| clip(&r.reason, 200)).collect::<Vec<_>>(),
+                    "verdict": f.verdict,
+                    "skip": f.skip,
+                    "selected": f.selected,
+                })
+            })
+            .collect()
+    }
+}
+
+fn combine(verdicts: Vec<Verdict>) -> Verdict {
+    let decision = if verdicts.iter().all(|v| v.decision == Decision::Better) {
+        Decision::Better
+    } else if verdicts.iter().any(|v| v.decision == Decision::NotBetter) {
+        Decision::NotBetter
+    } else {
+        Decision::Unverifiable
+    };
+    let mut improves: Vec<String> = verdicts.iter().flat_map(|v| v.improves.clone()).collect();
+    let mut blocks: Vec<String> = verdicts.iter().flat_map(|v| v.blocks.clone()).collect();
+    improves.dedup();
+    blocks.dedup();
+    Verdict { decision, improves, blocks, inferred: verdicts.iter().any(|v| v.inferred) }
+}
+
+/// Which library items a listed file belongs to, taken from what the grab
+/// itself named: the file must match the queue entries, never just a parse.
+fn identity(kind: ArrKind, f: &ManualImportFile, g: &Group) -> Option<(&'static str, Vec<i64>, Option<i64>)> {
+    match kind {
+        ArrKind::Radarr => {
+            let id = f.movie.as_ref()?.id;
+            (id > 0 && g.records.iter().any(|r| r.movie_id == Some(id))).then(|| ("movie", vec![id], None))
+        }
+        ArrKind::Sonarr => {
+            let series = f.series.as_ref()?.id;
+            let grabbed: HashSet<i64> = g.records.iter().filter_map(|r| r.episode_id).collect();
+            let episodes: Vec<i64> = f.episodes.iter().map(|e| e.id).collect();
+            let ok = series > 0
+                && g.records.iter().any(|r| r.series_id == Some(series))
+                && !episodes.is_empty()
+                && episodes.iter().all(|e| grabbed.contains(e));
+            ok.then_some(("episode", episodes, Some(series)))
+        }
+    }
+}
+
+fn inside_download(g: &Group, path: &str) -> bool {
+    match g.records.iter().find_map(|r| r.output_path.as_deref().filter(|p| !p.is_empty())) {
+        None => true,
+        Some(out) => {
+            let out = out.trim_end_matches(['/', '\\']);
+            path.strip_prefix(out).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+        }
+    }
+}
+
+/// List the files of a finished download and judge each against its item.
+async fn evaluate_import(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    ctx: &Ctx,
+    g: &Group,
+) -> Result<ImportEval, SyncError> {
+    let Some(download) = g.download_id() else {
+        return Ok(ImportEval { note: Some("no_download_id".into()), ..ImportEval::default() });
+    };
+    let listing: Vec<Value> = client
+        .get("/api/v3/manualimport", &[("downloadId", download.to_owned()), ("filterExistingFiles", "true".into())])
+        .await?;
+    let mut skipped = 0;
+    let mut files = parse_each(listing, ManualImportFile::valid, &mut skipped);
+    files.truncate(MAX_FILES);
+    let mut eval = ImportEval::default();
+    if files.is_empty() {
+        eval.note = Some("no_files".into());
+        return Ok(eval);
+    }
+    for file in files {
+        let mut fe = FileEval {
+            file,
+            kind: "movie",
+            items: vec![],
+            series_arr_id: None,
+            verdict: None,
+            skip: None,
+            selected: false,
+        };
+        fe.skip = judge(deps, inst, client.kind, ctx, g, &mut fe).await?;
+        eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| v.decision == Decision::Unverifiable);
+        eval.files.push(fe);
+    }
+    select(&mut eval);
+    if !eval.has_plan() {
+        eval.note = eval
+            .files
+            .iter()
+            .find_map(|f| f.verdict.as_ref().and_then(|v| v.blocks.first().cloned()))
+            .or_else(|| eval.files.iter().find_map(|f| f.skip.map(str::to_owned)));
+    }
+    Ok(eval)
+}
+
+/// Fill in `fe`'s items and verdict; returns why it could not be judged.
+async fn judge(
+    deps: &Deps,
+    inst: &InstanceRow,
+    kind: ArrKind,
+    ctx: &Ctx,
+    g: &Group,
+    fe: &mut FileEval,
+) -> Result<Option<&'static str>, SyncError> {
+    if fe.file.rejections.iter().any(|r| !overridable(&r.reason)) {
+        return Ok(Some("rejected_by_arr"));
+    }
+    if !inside_download(g, &fe.file.path) {
+        return Ok(Some("outside_download"));
+    }
+    if fe.file.download_id.as_deref().is_some_and(|d| Some(d) != g.download_id()) {
+        return Ok(Some("other_download"));
+    }
+    let Some((item_kind, arr_ids, series)) = identity(kind, &fe.file, g) else { return Ok(Some("not_matched")) };
+    fe.kind = item_kind;
+    fe.series_arr_id = series;
+    let evidence = fe.file.evidence();
+    let mut verdicts = Vec::new();
+    for arr_id in arr_ids {
+        let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else {
+            return Ok(Some("item_unknown"));
+        };
+        fe.items.push(ItemRef { id: item.id, arr_id, title: item_title(&item) });
+        let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
+        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(Some("no_target")) };
+        let current: Option<FileEvidence> = item.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
+        if item.file_json.is_some() && current.is_none() {
+            return Ok(Some("item_unreadable"));
+        }
+        let profile = item.quality_profile_id.and_then(|id| ctx.profiles.iter().find(|p| p.id == id));
+        let original = item.original_lang.as_deref().and_then(Lang::parse);
+        verdicts.push(verify::verify(&Subject { target, original, profile }, current.as_ref(), &evidence));
+    }
+    fe.verdict = Some(combine(verdicts));
+    Ok(None)
+}
+
+fn item_title(i: &qdb::ItemFacts) -> String {
+    match (i.season, i.episode) {
+        (Some(s), Some(e)) => format!("{} S{s:02}E{e:02}", i.title),
+        _ => i.title.clone(),
+    }
+}
+
+/// Pick the files to import: verified better, best per item, no overlaps.
+fn select(eval: &mut ImportEval) {
+    let mut order: Vec<usize> = (0..eval.files.len())
+        .filter(|&i| eval.files[i].verdict.as_ref().is_some_and(|v| v.decision == Decision::Better))
+        .collect();
+    let rank = |f: &FileEval| {
+        (f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
+    };
+    order.sort_by_key(|&i| std::cmp::Reverse(rank(&eval.files[i])));
+    let mut taken: HashSet<i64> = HashSet::new();
+    for i in order {
+        let ids: Vec<i64> = eval.files[i].items.iter().map(|it| it.id).collect();
+        if ids.iter().any(|id| taken.contains(id)) {
+            continue;
+        }
+        taken.extend(ids);
+        eval.files[i].selected = true;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The scan
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct Evidence<'a> {
+    status: &'a str,
+    state: &'a str,
+    messages: Vec<String>,
+    client: Option<&'a str>,
+    protocol: Option<&'a str>,
+    size: i64,
+    waited_secs: Option<i64>,
+    entries: usize,
+}
+
+fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
+    let r = &g.records[0];
+    let mut messages: Vec<String> = vec![];
+    for rec in &g.records {
+        if let Some(e) = &rec.error_message {
+            messages.push(clip(e, 300));
+        }
+        for m in &rec.status_messages {
+            messages.extend(m.messages.iter().map(|t| clip(t, 300)));
+            if let Some(t) = &m.title {
+                messages.push(clip(t, 300));
+            }
+        }
+    }
+    messages.dedup();
+    messages.truncate(6);
+    let since = match g.class {
+        Class::Stalled => g.records.iter().filter_map(|r| seen.get(&r.id)).map(|s| s.last_progress_at).max(),
+        _ => g.blocked_since,
+    };
+    serde_json::to_value(Evidence {
+        status: &r.status,
+        state: r.state(),
+        messages,
+        client: r.download_client.as_deref(),
+        protocol: r.protocol.as_deref(),
+        size: g.records.iter().map(|r| r.size as i64).sum(),
+        waited_secs: since.map(|s| (now - s).max(0)),
+        entries: g.records.len(),
+    })
+    .unwrap_or(Value::Null)
+}
+
+pub async fn run(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    events: &broadcast::Sender<Event>,
+    now: i64,
+) -> Result<Report, SyncError> {
+    let mut report = Report::default();
+    if settings.queue_mode == QueueMode::Off {
+        return Ok(report);
+    }
+    let ctx = load_ctx(deps, inst.id).await?;
+    let records = fetch_queue(client).await?;
+
+    // What we saw last time, updated with what the *arr says now.
+    let prev: HashMap<i64, SeenRow> =
+        qdb::load_seen(&deps.db, inst.id).await?.into_iter().map(|r| (r.queue_id, r)).collect();
+    let mut seen: HashMap<i64, Seen> = HashMap::new();
+    for r in &records {
+        let before = prev.get(&r.id).map(|p| Seen {
+            first_seen_at: p.first_seen_at,
+            last_progress_at: p.last_progress_at,
+            sizeleft: p.sizeleft,
+            blocked_since: p.blocked_since,
+        });
+        seen.insert(r.id, classify::next_seen(before.as_ref(), r, now));
+    }
+    let groups = classify::group(records, &seen, now, i64::from(settings.queue_stalled_after));
+
+    reconcile(deps, inst, settings, &groups, now).await?;
+
+    // Decide.
+    let mut daily_left =
+        (i64::from(settings.queue_daily_actions) - qdb::auto_actions_since(&deps.db, inst.id, now - DAY).await?).max(0);
+    let mut notes: HashMap<String, String> = HashMap::new();
+    let mut judged = 0;
+    for g in &groups {
+        let offer = Offer { deps, inst, settings, g, now };
+        match g.class {
+            Class::Healthy => {}
+            Class::Failed if settings.queue_remove_failed => {
+                let detail = evidence(g, now, &seen);
+                report.proposed += offer.make(reason::FAILED, &[], detail, &mut daily_left).await? as usize;
+            }
+            Class::Stalled if settings.queue_remove_stalled => {
+                let detail = evidence(g, now, &seen);
+                report.proposed += offer.make(reason::STALLED, &[], detail, &mut daily_left).await? as usize;
+            }
+            Class::ImportWait if settings.queue_import || settings.queue_remove_unimportable => {
+                let waited = g.blocked_since.is_some_and(|b| now - b >= i64::from(settings.queue_blocked_after));
+                if !waited {
+                    notes.insert(g.key.clone(), "waiting".into());
+                    continue;
+                }
+                if judged >= EVAL_PER_RUN {
+                    continue;
+                }
+                judged += 1;
+                let eval = match evaluate_import(deps, inst, client, &ctx, g).await {
+                    Ok(e) => e,
+                    Err(SyncError::Arr(e @ ArrError::Auth(_))) => return Err(e.into()),
+                    Err(e) => {
+                        tracing::warn!(instance = inst.id, error = %e, "judging a finished download failed");
+                        notes.insert(g.key.clone(), "listing_failed".into());
+                        continue;
+                    }
+                };
+                if let Some(n) = &eval.note {
+                    notes.insert(g.key.clone(), n.clone());
+                }
+                let mut detail = evidence(g, now, &seen);
+                detail["files"] = Value::Array(eval.detail());
+                if eval.has_plan() && settings.queue_import {
+                    let items = eval.item_ids();
+                    report.proposed += offer.make(reason::BETTER, &items, detail, &mut daily_left).await? as usize;
+                } else if !eval.has_plan() && !eval.unverifiable && settings.queue_remove_unimportable {
+                    report.proposed += offer.make(reason::UNIMPORTABLE, &[], detail, &mut daily_left).await? as usize;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Remember.
+    let rows: Vec<SeenRow> = groups
+        .iter()
+        .flat_map(|g| {
+            let title = g.title();
+            let note = notes.get(&g.key).cloned();
+            let seen = &seen;
+            g.records.iter().map(move |r| {
+                let s = &seen[&r.id];
+                SeenRow {
+                    queue_id: r.id,
+                    group_key: g.key.clone(),
+                    title: title.clone(),
+                    status: clip(&r.status, 32),
+                    first_seen_at: s.first_seen_at,
+                    last_seen_at: now,
+                    last_progress_at: s.last_progress_at,
+                    sizeleft: s.sizeleft,
+                    blocked_since: s.blocked_since,
+                    class: g.class.as_str().into(),
+                    note: note.clone(),
+                }
+            })
+        })
+        .collect();
+    qdb::replace_seen(&deps.db, inst.id, &rows).await?;
+
+    // Run what is approved.
+    let approved: Vec<ActionRow> = qdb::open_actions(&deps.db, inst.id)
+        .await?
+        .into_iter()
+        .filter(|a| a.state == state::APPROVED)
+        .take(EXEC_PER_RUN)
+        .collect();
+    for a in approved {
+        let Some(g) = groups.iter().find(|g| g.key == a.group_key) else { continue };
+        if !qdb::transition(&deps.db, a.id, &[state::APPROVED], state::EXECUTING, None, crate::now()).await? {
+            continue;
+        }
+        let result = execute(&Env { deps, inst, client, settings, ctx: &ctx }, g, &a, &mut report).await;
+        let at = crate::now();
+        match result {
+            Ok(Outcome::Done) => {
+                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::DONE, None, at).await?;
+                report.done += 1;
+            }
+            Ok(Outcome::Expired(why)) => {
+                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::EXPIRED, Some(why), at).await?;
+            }
+            Err(SyncError::Arr(e @ ArrError::Auth(_))) => {
+                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::APPROVED, None, at).await?;
+                return Err(e.into());
+            }
+            Err(e) => {
+                tracing::warn!(instance = inst.id, action = a.id, error = %e, "queue action failed");
+                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::FAILED, Some(e.code()), at).await?;
+                report.failed += 1;
+            }
+        }
+    }
+
+    tracing::info!(
+        instance = inst.id,
+        downloads = groups.len(),
+        proposed = report.proposed,
+        done = report.done,
+        failed = report.failed,
+        "queue scan finished"
+    );
+    if report.proposed + report.done + report.failed > 0 {
+        let _ = events.send(Event::QueueUpdated { instance_id: inst.id });
+    }
+    Ok(report)
+}
+
+/// Close actions that no longer describe the queue; free ones a crash left running.
+async fn reconcile(
+    deps: &Deps,
+    inst: &InstanceRow,
+    settings: &InstanceSettings,
+    groups: &[Group],
+    now: i64,
+) -> Result<(), SyncError> {
+    for a in qdb::open_actions(&deps.db, inst.id).await? {
+        let open = &[state::PROPOSED, state::APPROVED, state::EXECUTING];
+        match groups.iter().find(|g| g.key == a.group_key) {
+            None => {
+                qdb::transition(&deps.db, a.id, open, state::EXPIRED, Some("gone_from_queue"), now).await?;
+            }
+            Some(g) if !still_applies(&a.reason, g, settings) => {
+                qdb::transition(&deps.db, a.id, open, state::EXPIRED, Some("no_longer_applies"), now).await?;
+            }
+            Some(_) if a.state == state::EXECUTING && now - a.updated_at > STUCK_EXECUTING => {
+                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::APPROVED, None, now).await?;
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Does the download still fall under `reason`, and is that still switched on?
+fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
+    match reason {
+        reason::FAILED => g.class == Class::Failed && s.queue_remove_failed,
+        reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
+        reason::BETTER => g.class == Class::ImportWait && s.queue_import,
+        reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
+        _ => false,
+    }
+}
+
+struct Offer<'a> {
+    deps: &'a Deps,
+    inst: &'a InstanceRow,
+    settings: &'a InstanceSettings,
+    g: &'a Group,
+    now: i64,
+}
+
+impl Offer<'_> {
+    /// Record a proposal (or, in auto mode within the daily limit, an
+    /// approved action). Returns whether a new row was created.
+    async fn make(&self, reason: &str, items: &[i64], detail: Value, daily_left: &mut i64) -> Result<bool, SyncError> {
+        let action = action_for(reason);
+        if qdb::dismissed(&self.deps.db, self.inst.id, &self.g.key, action).await? {
+            return Ok(false);
+        }
+        let auto = self.settings.queue_mode == QueueMode::Auto && *daily_left > 0;
+        let new = NewAction {
+            instance_id: self.inst.id,
+            group_key: &self.g.key,
+            queue_ids: &self.g.queue_ids(),
+            title: &self.g.title(),
+            action,
+            reason,
+            item_ids: items,
+            detail: &detail,
+            state: if auto { state::APPROVED } else { state::PROPOSED },
+            trigger: "auto",
+        };
+        let created = qdb::insert_action(&self.deps.db, &new, self.now).await?.is_some();
+        if created && auto {
+            *daily_left -= 1;
+        }
+        Ok(created)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Running an action
+// ---------------------------------------------------------------------------
+
+enum Outcome {
+    Done,
+    /// It no longer holds; nothing was done.
+    Expired(&'static str),
+}
+
+/// What an action needs to run: the instance, a client for it, and the library context.
+#[derive(Clone, Copy)]
+struct Env<'a> {
+    deps: &'a Deps,
+    inst: &'a InstanceRow,
+    client: &'a ArrClient,
+    settings: &'a InstanceSettings,
+    ctx: &'a Ctx,
+}
+
+async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Report) -> Result<Outcome, SyncError> {
+    let Env { deps, inst, client, settings, ctx } = *env;
+    if !still_applies(&action.reason, g, settings) {
+        return Ok(Outcome::Expired("no_longer_applies"));
+    }
+    match action.reason.as_str() {
+        reason::BETTER => import(env, g, action, report).await,
+        reason::UNIMPORTABLE => {
+            // Look once more: a download that has become importable stays.
+            let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+            if eval.has_plan() || eval.unverifiable {
+                return Ok(Outcome::Expired("no_longer_unimportable"));
+            }
+            remove(client, settings, g).await
+        }
+        _ => remove(client, settings, g).await,
+    }
+}
+
+async fn remove(client: &ArrClient, settings: &InstanceSettings, g: &Group) -> Result<Outcome, SyncError> {
+    let opts = RemoveOptions {
+        remove_from_client: settings.queue_remove_from_client,
+        blocklist: settings.queue_blocklist,
+        // predatarr's own hunts, with their caps, look for a replacement.
+        skip_redownload: true,
+    };
+    for (n, rec) in g.records.iter().enumerate() {
+        match client.remove_queue_item(rec.id, opts).await {
+            Ok(_) => {}
+            // The first removal drops the whole download; later entries may already be gone.
+            Err(e) if n > 0 && !matches!(e, ArrError::Auth(_)) => {
+                tracing::debug!(queue_id = rec.id, error = %e, "removing a further entry of the download failed");
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(Outcome::Done)
+}
+
+fn import_body(kind: ArrKind, plan: &[&FileEval], download: &str) -> Value {
+    let files: Vec<Value> = plan
+        .iter()
+        .map(|f| {
+            let mut v = json!({
+                "path": f.file.path,
+                "quality": f.file.quality,
+                "languages": f.file.languages,
+                "downloadId": download,
+            });
+            let obj = v.as_object_mut().expect("object");
+            if let Some(g) = &f.file.release_group {
+                obj.insert("releaseGroup".into(), json!(g));
+            }
+            if let Some(flags) = &f.file.indexer_flags {
+                obj.insert("indexerFlags".into(), flags.clone());
+            }
+            match kind {
+                ArrKind::Radarr => {
+                    obj.insert("movieId".into(), json!(f.items[0].arr_id));
+                }
+                ArrKind::Sonarr => {
+                    obj.insert("seriesId".into(), json!(f.series_arr_id));
+                    obj.insert("episodeIds".into(), json!(f.items.iter().map(|i| i.arr_id).collect::<Vec<_>>()));
+                    if let Some(t) = &f.file.release_type {
+                        obj.insert("releaseType".into(), t.clone());
+                    }
+                }
+            }
+            v
+        })
+        .collect();
+    json!({ "name": "ManualImport", "files": files, "importMode": "auto" })
+}
+
+async fn wait_for(client: &ArrClient, id: i64) -> Result<Command, SyncError> {
+    let deadline = tokio::time::Instant::now() + COMMAND_WAIT;
+    loop {
+        match client.get::<Command>(&format!("/api/v3/command/{id}"), &[]).await {
+            Ok(c) if c.finished() => return Ok(c),
+            Ok(_) => {}
+            // The *arr forgets finished commands.
+            Err(ArrError::Status(404)) => {
+                return Ok(Command {
+                    id,
+                    name: String::new(),
+                    status: "completed".into(),
+                    queued: None,
+                    body: Value::Null,
+                });
+            }
+            Err(e) => return Err(e.into()),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(SyncError::Arr(ArrError::Timeout));
+        }
+        tokio::time::sleep(COMMAND_POLL).await;
+    }
+}
+
+/// Re-read the movies and series behind `eval` so the verdict rests on the files as they are now.
+async fn refresh(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    eval: &ImportEval,
+) -> Result<(), SyncError> {
+    let mut movies = HashSet::new();
+    let mut series = HashSet::new();
+    for f in eval.plan() {
+        match client.kind {
+            ArrKind::Radarr => movies.extend(f.items.iter().map(|i| i.arr_id)),
+            ArrKind::Sonarr => series.extend(f.series_arr_id),
+        }
+    }
+    cycle::refetch(deps, inst, client, settings, &movies, &series, crate::now()).await?;
+    evaluate::instance(deps, inst.id).await.map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+    Ok(())
+}
+
+async fn import(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Report) -> Result<Outcome, SyncError> {
+    let Env { deps, inst, client, settings, ctx } = *env;
+    let Some(download) = g.download_id().map(str::to_owned) else { return Ok(Outcome::Expired("no_download_id")) };
+    // Judge on the stored library, refresh what the plan touches, then judge again:
+    // the import only runs if the download is still better against the files as they are now.
+    let first = evaluate_import(deps, inst, client, ctx, g).await?;
+    if !first.has_plan() {
+        return Ok(Outcome::Expired("no_longer_better"));
+    }
+    refresh(deps, inst, client, settings, &first).await?;
+    let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+    if !eval.has_plan() {
+        return Ok(Outcome::Expired("no_longer_better"));
+    }
+    let plan: Vec<&FileEval> = eval.plan().collect();
+    let mut before: HashMap<i64, Option<i64>> = HashMap::new();
+    for f in &plan {
+        for it in &f.items {
+            let facts = qdb::item_facts(&deps.db, inst.id, f.kind, it.arr_id).await?;
+            let file_id = facts
+                .and_then(|i| i.file_json)
+                .and_then(|j| serde_json::from_str::<FileEvidence>(&j).ok())
+                .map(|e| e.file_id);
+            before.insert(it.arr_id, file_id);
+        }
+    }
+    qdb::set_detail(
+        &deps.db,
+        action.id,
+        &{
+            let mut d: Value = serde_json::from_str(&action.detail_json).unwrap_or(Value::Null);
+            d["files"] = Value::Array(eval.detail());
+            d
+        },
+        &eval.item_ids(),
+    )
+    .await?;
+
+    let body = import_body(client.kind, &plan, &download);
+    let cmd: Command = client.post("/api/v3/command", &body).await?;
+    let finished = wait_for(client, cmd.id).await?;
+    if finished.status != "completed" {
+        return Err(SyncError::Arr(ArrError::Invalid(
+            client.kind.app_name(),
+            format!("import command {}", finished.status),
+        )));
+    }
+    refresh(deps, inst, client, settings, &eval).await?;
+    report.items_changed = true;
+    for f in &plan {
+        for it in &f.items {
+            let now_file = qdb::item_facts(&deps.db, inst.id, f.kind, it.arr_id)
+                .await?
+                .and_then(|i| i.file_json)
+                .and_then(|j| serde_json::from_str::<FileEvidence>(&j).ok())
+                .map(|e| e.file_id);
+            if now_file.is_none() || now_file == before.get(&it.arr_id).copied().flatten() {
+                return Err(SyncError::Arr(ArrError::Invalid(
+                    client.kind.app_name(),
+                    "the file was not imported".into(),
+                )));
+            }
+        }
+    }
+    Ok(Outcome::Done)
+}

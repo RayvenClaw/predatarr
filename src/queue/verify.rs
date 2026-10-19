@@ -1,0 +1,374 @@
+//! Is a finished download better than the file an item has now? Pure: no I/O.
+//!
+//! "Better" is judged against the item's target (SPEC §4), never against the
+//! *arr's own opinion, and only from facts predatarr can see. A download has
+//! no mediaInfo and no subtitles yet, so its audio counts only through the
+//! languages in its release name, and anything it can't show stays unknown.
+//! Unknown never counts as better.
+
+use std::cmp::Ordering;
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use crate::arr::models::QualityProfile;
+use crate::lang::Lang;
+use crate::rules::{self, Facts, FileEvidence, Policy, QualityInfo, TargetDef, Tri, UndeterminedAudio, kinds};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    /// Verified: importing it improves the item and loses nothing.
+    Better,
+    /// Verified: importing it would not help, or would lose something.
+    NotBetter,
+    /// Not enough facts either way.
+    Unverifiable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Verdict {
+    pub decision: Decision,
+    /// What improves: `fills_missing`, `audio_language`, `subtitles`, `quality`.
+    pub improves: Vec<String>,
+    /// Why it is not better: `current_meets_target`, `current_unverified`,
+    /// `loses_language`, `lower_quality`, `quality_not_allowed`,
+    /// `lower_custom_format_score`, `known_violation`, `language_unverified`,
+    /// `no_improvement`.
+    pub blocks: Vec<String>,
+    /// The language match relied on the release name, not on a track.
+    pub inferred: bool,
+}
+
+/// What the verdict is judged against.
+pub struct Subject<'a> {
+    pub target: &'a TargetDef,
+    pub original: Option<Lang>,
+    pub profile: Option<&'a QualityProfile>,
+}
+
+const POLICY: Policy = Policy { monitored_only: false, skip_unreleased: false };
+
+fn evaluate(target: &TargetDef, original: Option<Lang>, file: &FileEvidence) -> rules::Finding {
+    let facts = Facts { monitored: true, available: true, original, file: Some(file) };
+    rules::evaluate(Some(target), &facts, POLICY)
+}
+
+/// Compare two qualities: by position in the item's quality profile when both
+/// are listed there, else by resolution when both are known.
+fn compare_quality(profile: Option<&QualityProfile>, cur: &QualityInfo, cand: &QualityInfo) -> Option<Ordering> {
+    if let Some(p) = profile
+        && let (Some((a, _)), Some((b, _))) = (p.place(&cur.name), p.place(&cand.name))
+    {
+        return Some(b.cmp(&a));
+    }
+    (cur.resolution > 0 && cand.resolution > 0).then(|| cand.resolution.cmp(&cur.resolution))
+}
+
+/// Judge `candidate` against `current` (`None`: the item has no file).
+pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: &FileEvidence) -> Verdict {
+    // A download shows no mediaInfo, so an "assume original" guess about its
+    // undetermined tracks would pass anything; only release languages count.
+    let mut cand_target = subject.target.clone();
+    cand_target.undetermined_audio = UndeterminedAudio::Unknown;
+    let mut cand = candidate.clone();
+    cand.cutoff_not_met = false;
+    // When the release names its languages, those stand in for its audio
+    // tracks: a language it doesn't name is then known to be missing. With no
+    // such label the audio stays unknown.
+    let release_known = !cand.release_langs.is_empty() && cand.release_langs.iter().all(|t| t.lang.is_some());
+    if release_known && cand.audio.is_none() {
+        cand.audio = Some(cand.release_langs.clone());
+    }
+    let cand_finding = evaluate(&cand_target, subject.original, &cand);
+    let cand_accept = cand_finding.trace.accept.unwrap_or(Tri::Unknown);
+    let cand_kinds = cand_finding.kinds;
+
+    let mut improves: Vec<&str> = vec![];
+    let mut blocks: Vec<&str> = vec![];
+    let mut unverified = false;
+
+    if let Some(p) = subject.profile
+        && let Some((_, false)) = p.place(&cand.quality.name)
+    {
+        blocks.push("quality_not_allowed");
+    }
+
+    match current {
+        None => {
+            if cand_kinds & !kinds::MISSING != 0 {
+                blocks.push("known_violation");
+            } else {
+                improves.push("fills_missing");
+            }
+        }
+        Some(cur) => {
+            let cur_finding = evaluate(subject.target, subject.original, cur);
+            match cur_finding.status {
+                rules::Status::Ok | rules::Status::Excluded => blocks.push("current_meets_target"),
+                rules::Status::Unknown => blocks.push("current_unverified"),
+                rules::Status::Missing => blocks.push("current_unverified"),
+                rules::Status::Violation => {
+                    let cur_accept = cur_finding.trace.accept.unwrap_or(Tri::Unknown);
+                    match (cur_accept, cand_accept) {
+                        (Tri::Fail, Tri::Pass) => {
+                            let subs =
+                                cur_finding.kinds & kinds::SUBTITLE != 0 && cur_finding.kinds & kinds::AUDIO == 0;
+                            improves.push(if subs { "subtitles" } else { "audio_language" });
+                        }
+                        (Tri::Fail, Tri::Unknown) => unverified = true,
+                        (Tri::Pass, other) if other != Tri::Pass => blocks.push("loses_language"),
+                        (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                        _ => {}
+                    }
+                    let cmp = compare_quality(subject.profile, &cur.quality, &cand.quality);
+                    if cur_finding.kinds & kinds::QUALITY != 0 {
+                        match cmp {
+                            Some(Ordering::Greater) => improves.push("quality"),
+                            Some(Ordering::Less) => blocks.push("lower_quality"),
+                            _ => {}
+                        }
+                    } else if cand_kinds & kinds::QUALITY != 0 {
+                        blocks.push("lower_quality");
+                    }
+                    if cand.cf_score < cur.cf_score {
+                        blocks.push("lower_custom_format_score");
+                    }
+                }
+            }
+        }
+    }
+
+    let decision = if !blocks.is_empty() {
+        Decision::NotBetter
+    } else if !improves.is_empty() {
+        Decision::Better
+    } else if unverified {
+        blocks.push("language_unverified");
+        Decision::Unverifiable
+    } else {
+        blocks.push("no_improvement");
+        Decision::NotBetter
+    };
+    // `current_unverified` is a lack of facts, not proof.
+    let decision = if decision == Decision::NotBetter && blocks == ["current_unverified"] {
+        Decision::Unverifiable
+    } else {
+        decision
+    };
+    let inferred = decision == Decision::Better && release_known && improves.contains(&"audio_language");
+    Verdict {
+        decision,
+        improves: improves.into_iter().map(str::to_owned).collect(),
+        blocks: blocks.into_iter().map(str::to_owned).collect(),
+        inferred,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::{Track, parse_track_list};
+
+    fn target() -> TargetDef {
+        serde_json::from_value(serde_json::json!({
+            "name": "German",
+            "accept": [{ "audio": { "any_of": ["deu"] } }],
+            "quality": { "use_arr_cutoff": true, "min_resolution": 720 }
+        }))
+        .unwrap()
+    }
+
+    fn profile() -> QualityProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 3,
+            "items": [
+                {"quality": {"id": 1, "name": "SDTV", "resolution": 480}, "items": [], "allowed": false},
+                {"quality": {"id": 4, "name": "HDTV-720p", "resolution": 720}, "items": [], "allowed": true},
+                {"quality": {"id": 3, "name": "WEBDL-1080p", "resolution": 1080}, "items": [], "allowed": true},
+                {"quality": {"id": 7, "name": "Bluray-1080p", "resolution": 1080}, "items": [], "allowed": true}
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn q(name: &str, resolution: u32) -> QualityInfo {
+        QualityInfo { name: name.into(), resolution, source: String::new() }
+    }
+
+    /// A library file with mediaInfo.
+    fn current(audio: &str, quality: QualityInfo, cutoff_not_met: bool) -> FileEvidence {
+        FileEvidence {
+            file_id: 1,
+            audio: Some(parse_track_list(audio)),
+            embedded_subs: Some(vec![]),
+            external_subs: Some(vec![]),
+            quality,
+            cutoff_not_met,
+            ..FileEvidence::default()
+        }
+    }
+
+    /// A download: release languages only.
+    fn download(langs: &[&str], quality: QualityInfo) -> FileEvidence {
+        FileEvidence {
+            release_langs: langs.iter().map(|l| Track { raw: (*l).into(), lang: Lang::parse(l) }).collect(),
+            quality,
+            ..FileEvidence::default()
+        }
+    }
+
+    fn run(cur: Option<&FileEvidence>, cand: &FileEvidence, profile: Option<&QualityProfile>) -> Verdict {
+        let t = target();
+        verify(&Subject { target: &t, original: Lang::parse("eng"), profile }, cur, cand)
+    }
+
+    #[test]
+    fn a_wrong_language_file_is_replaced_by_the_right_one() {
+        let cur = current("eng", q("WEBDL-1080p", 1080), false);
+        let cand = download(&["German"], q("WEBDL-1080p", 1080));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::Better, "{v:?}");
+        assert_eq!(v.improves, ["audio_language"]);
+        assert!(v.inferred, "the language came from the release name");
+    }
+
+    #[test]
+    fn an_unlabelled_download_proves_nothing() {
+        let cur = current("eng", q("WEBDL-1080p", 1080), false);
+        let cand = download(&[], q("Bluray-1080p", 1080));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::Unverifiable, "{v:?}");
+        assert_eq!(v.blocks, ["language_unverified"]);
+
+        // "Assume original" must not turn silence into a pass.
+        let mut t = target();
+        t.undetermined_audio = UndeterminedAudio::AssumeOriginal;
+        t.accept = serde_json::from_value(serde_json::json!([{ "audio": { "any_of": ["eng"] } }])).unwrap();
+        let cur = current("fra", q("WEBDL-1080p", 1080), false);
+        let v = verify(&Subject { target: &t, original: Lang::parse("eng"), profile: None }, Some(&cur), &cand);
+        assert_ne!(v.decision, Decision::Better, "{v:?}");
+    }
+
+    #[test]
+    fn a_release_naming_another_language_is_no_fix_even_when_subtitles_could_save_it() {
+        // Accepts German audio, or the original language with German subtitles.
+        let t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "household",
+            "accept": [
+                { "audio": { "any_of": ["deu"] } },
+                { "audio": { "any_of": ["$original"] }, "subtitles": { "any_of": ["deu"] } }
+            ]
+        }))
+        .unwrap();
+        let subject = Subject { target: &t, original: Lang::parse("eng"), profile: None };
+        let cur = current("fra", q("WEBDL-1080p", 1080), false);
+        // Spanish audio can't become either alternative.
+        let v = verify(&subject, Some(&cur), &download(&["Spanish"], q("WEBDL-1080p", 1080)));
+        assert_eq!((v.decision, v.blocks.as_slice()), (Decision::NotBetter, &["no_improvement".to_owned()][..]));
+        // English audio might carry German subtitles: unknown, not worse.
+        let v = verify(&subject, Some(&cur), &download(&["English"], q("WEBDL-1080p", 1080)));
+        assert_eq!(v.decision, Decision::Unverifiable, "{v:?}");
+        let v = verify(&subject, Some(&cur), &download(&["German"], q("WEBDL-1080p", 1080)));
+        assert_eq!(v.decision, Decision::Better, "{v:?}");
+    }
+
+    #[test]
+    fn a_file_that_already_meets_the_target_is_left_alone() {
+        let cur = current("deu", q("WEBDL-1080p", 1080), false);
+        let cand = download(&["German"], q("Bluray-1080p", 1080));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::NotBetter);
+        assert_eq!(v.blocks, ["current_meets_target"]);
+    }
+
+    #[test]
+    fn current_without_mediainfo_is_unverifiable_not_worse() {
+        let mut cur = current("", q("WEBDL-1080p", 1080), false);
+        cur.audio = None;
+        let cand = download(&["German"], q("WEBDL-1080p", 1080));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::Unverifiable, "{v:?}");
+    }
+
+    #[test]
+    fn fixing_the_language_at_a_lower_but_acceptable_quality_is_better() {
+        let cur = current("eng", q("Bluray-1080p", 1080), false);
+        let cand = download(&["German"], q("HDTV-720p", 720));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::Better, "{v:?}");
+    }
+
+    #[test]
+    fn dropping_below_the_minimum_resolution_is_not_better() {
+        let cur = current("eng", q("Bluray-1080p", 1080), false);
+        let cand = download(&["German"], q("SDTV", 480));
+        let v = run(Some(&cur), &cand, None);
+        assert_eq!(v.decision, Decision::NotBetter, "{v:?}");
+        assert_eq!(v.blocks, ["lower_quality"]);
+    }
+
+    #[test]
+    fn a_quality_the_profile_forbids_is_refused() {
+        let cur = current("eng", q("WEBDL-1080p", 1080), false);
+        let cand = download(&["German"], q("SDTV", 480));
+        let v = run(Some(&cur), &cand, Some(&profile()));
+        assert_eq!(v.decision, Decision::NotBetter);
+        assert!(v.blocks.contains(&"quality_not_allowed".to_owned()), "{v:?}");
+    }
+
+    #[test]
+    fn losing_the_language_for_quality_is_not_better() {
+        // Language is right, quality falls short of the cutoff.
+        let cur = current("deu", q("HDTV-720p", 720), true);
+        let better_quality = download(&["English"], q("Bluray-1080p", 1080));
+        let v = run(Some(&cur), &better_quality, Some(&profile()));
+        assert_eq!(v.decision, Decision::NotBetter, "{v:?}");
+        assert_eq!(v.blocks, ["loses_language"]);
+
+        let both = download(&["German"], q("Bluray-1080p", 1080));
+        let v = run(Some(&cur), &both, Some(&profile()));
+        assert_eq!(v.decision, Decision::Better, "{v:?}");
+        assert_eq!(v.improves, ["quality"]);
+    }
+
+    #[test]
+    fn a_lower_custom_format_score_blocks() {
+        let mut cur = current("eng", q("WEBDL-1080p", 1080), false);
+        cur.cf_score = 50;
+        let mut cand = download(&["German"], q("WEBDL-1080p", 1080));
+        cand.cf_score = 10;
+        let v = run(Some(&cur), &cand, None);
+        assert_eq!(v.decision, Decision::NotBetter);
+        assert_eq!(v.blocks, ["lower_custom_format_score"]);
+        cand.cf_score = 50;
+        assert_eq!(run(Some(&cur), &cand, None).decision, Decision::Better);
+    }
+
+    #[test]
+    fn a_quality_upgrade_counts_only_where_the_cutoff_is_unmet() {
+        let cand = download(&["German"], q("Bluray-1080p", 1080));
+        let unmet = current("deu", q("HDTV-720p", 720), true);
+        assert_eq!(run(Some(&unmet), &cand, Some(&profile())).decision, Decision::Better);
+        let met = current("deu", q("HDTV-720p", 720), false);
+        let v = run(Some(&met), &cand, Some(&profile()));
+        assert_eq!((v.decision, v.blocks.as_slice()), (Decision::NotBetter, &["current_meets_target".to_owned()][..]));
+        // Same quality again is no upgrade.
+        let same = current("deu", q("Bluray-1080p", 1080), true);
+        let v = run(Some(&same), &cand, Some(&profile()));
+        assert_eq!(v.blocks, ["no_improvement"]);
+    }
+
+    #[test]
+    fn a_missing_item_takes_any_download_without_a_known_violation() {
+        let ok = download(&["German"], q("WEBDL-1080p", 1080));
+        let v = run(None, &ok, Some(&profile()));
+        assert_eq!((v.decision, v.improves.as_slice()), (Decision::Better, &["fills_missing".to_owned()][..]));
+        let unlabelled = download(&[], q("WEBDL-1080p", 1080));
+        assert_eq!(run(None, &unlabelled, Some(&profile())).decision, Decision::Better);
+        let too_small = download(&["German"], q("SDTV", 480));
+        assert_eq!(run(None, &too_small, None).blocks, ["known_violation"]);
+        let wrong = download(&["French"], q("WEBDL-1080p", 1080));
+        assert_eq!(run(None, &wrong, None).blocks, ["known_violation"]);
+    }
+}

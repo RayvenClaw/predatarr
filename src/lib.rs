@@ -8,6 +8,7 @@ pub mod http;
 pub mod hunt;
 pub mod lang;
 pub mod logs;
+pub mod queue;
 pub mod rules;
 pub mod secrets;
 pub mod settings;

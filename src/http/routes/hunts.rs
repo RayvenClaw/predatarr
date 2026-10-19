@@ -184,11 +184,12 @@ fn sse_event(e: &Event) -> SseEvent {
         Event::HuntUpdated { instance_id, hunt_id } => {
             ("hunt.updated", serde_json::json!({ "instance_id": instance_id, "hunt_id": hunt_id }))
         }
+        Event::QueueUpdated { instance_id } => ("queue.updated", serde_json::json!({ "instance_id": instance_id })),
     };
     SseEvent::default().event(name).data(data.to_string())
 }
 
-/// Live updates: `item.updated`, `hunt.updated`, `sync.progress`,
+/// Live updates: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`,
 /// `instance.status`, `discovery.updated`, and `log` (info and above).
 #[utoipa::path(
     get, path = "/api/v1/events", tag = "events",

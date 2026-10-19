@@ -1,0 +1,573 @@
+//! Queue automation against a stateful mock Radarr (docs/specs/queue-automation.md).
+
+mod common;
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use common::arr::{self, fixture};
+use predatarr::db::library as lib;
+use predatarr::db::queue as qdb;
+use predatarr::hunt::sync::client_for;
+use predatarr::queue::engine::{self, Report};
+use predatarr::settings::InstanceSettings;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+#[derive(Default)]
+struct ArrState {
+    queue: Vec<Value>,
+    listings: BTreeMap<String, Vec<Value>>,
+    /// `path?query` of every DELETE.
+    deleted: Vec<String>,
+    commands: Vec<Value>,
+    /// Movies whose file the mock has replaced by the imported one.
+    imported: HashSet<i64>,
+    listing_status: u16,
+}
+
+#[derive(Clone, Default)]
+struct Arr(Arc<Mutex<ArrState>>);
+
+impl Arr {
+    fn set(&self, f: impl FnOnce(&mut ArrState)) {
+        f(&mut self.0.lock().unwrap());
+    }
+    fn posts(&self) -> Vec<Value> {
+        self.0.lock().unwrap().commands.clone()
+    }
+    fn deleted(&self) -> Vec<String> {
+        self.0.lock().unwrap().deleted.clone()
+    }
+}
+
+struct QueueGet(Arr);
+impl Respond for QueueGet {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let q = self.0.0.lock().unwrap().queue.clone();
+        ResponseTemplate::new(200).set_body_json(json!({
+            "page": 1, "pageSize": 200, "totalRecords": q.len(), "records": q
+        }))
+    }
+}
+
+struct ListingGet(Arr);
+impl Respond for ListingGet {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let s = self.0.0.lock().unwrap();
+        if s.listing_status != 200 {
+            return ResponseTemplate::new(s.listing_status);
+        }
+        let id =
+            req.url.query_pairs().find(|(k, _)| k == "downloadId").map(|(_, v)| v.into_owned()).unwrap_or_default();
+        ResponseTemplate::new(200).set_body_json(s.listings.get(&id).cloned().unwrap_or_default())
+    }
+}
+
+struct QueueDelete(Arr);
+impl Respond for QueueDelete {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let mut s = self.0.0.lock().unwrap();
+        let id: i64 = req.url.path().rsplit('/').next().unwrap().parse().unwrap();
+        s.deleted.push(format!("{}?{}", req.url.path(), req.url.query().unwrap_or("")));
+        let before = s.queue.len();
+        s.queue.retain(|r| r["id"] != id);
+        if s.queue.len() == before { ResponseTemplate::new(404) } else { ResponseTemplate::new(200) }
+    }
+}
+
+struct PostCommand(Arr);
+impl Respond for PostCommand {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let mut s = self.0.0.lock().unwrap();
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        if body["name"] == "ManualImport" {
+            for f in body["files"].as_array().unwrap() {
+                s.imported.extend(f["movieId"].as_i64());
+            }
+            // The *arr drops the queue entry once it has imported the download.
+            let dl: Vec<String> = body["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["downloadId"].as_str().unwrap().to_owned())
+                .collect();
+            s.queue.retain(|r| !dl.contains(&r["downloadId"].as_str().unwrap_or("").to_owned()));
+        }
+        s.commands.push(body.clone());
+        ResponseTemplate::new(201)
+            .set_body_json(json!({ "id": 500 + s.commands.len(), "name": body["name"], "status": "queued" }))
+    }
+}
+
+struct GetCommand;
+impl Respond for GetCommand {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let id: i64 = req.url.path().rsplit('/').next().unwrap().parse().unwrap();
+        ResponseTemplate::new(200).set_body_json(json!({ "id": id, "name": "ManualImport", "status": "completed" }))
+    }
+}
+
+struct MovieGet(Arr);
+impl Respond for MovieGet {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let id: i64 = req.url.path().rsplit('/').next().unwrap().parse().unwrap();
+        let mut movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+        if self.0.0.lock().unwrap().imported.contains(&id) {
+            movie["movieFile"] = json!({
+                "id": 900 + id, "relativePath": "Imported.mkv", "size": 5000,
+                "languages": [{ "id": 4, "name": "German" }],
+                "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
+                "customFormatScore": 500, "qualityCutoffNotMet": false,
+                "mediaInfo": { "audioLanguages": "ger", "subtitles": "" }
+            });
+        }
+        ResponseTemplate::new(200).set_body_json(movie)
+    }
+}
+
+async fn mount(server: &MockServer) -> Arr {
+    let arr = Arr::default();
+    arr.set(|s| s.listing_status = 200);
+    Mock::given(method("GET"))
+        .and(path("/api/v3/queue"))
+        .respond_with(QueueGet(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/manualimport"))
+        .respond_with(ListingGet(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v3/command"))
+        .respond_with(PostCommand(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path_regex(r"^/api/v3/queue/\d+$"))
+        .respond_with(QueueDelete(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/v3/command/\d+$"))
+        .respond_with(GetCommand)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/v3/movie/\d+$"))
+        .respond_with(MovieGet(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    arr
+}
+
+fn german_release(id: i64, movie: i64, dl: &str) -> (Value, Value) {
+    release(id, movie, dl, json!([{ "id": 4, "name": "German" }]), 500)
+}
+
+fn release(id: i64, movie: i64, dl: &str, languages: Value, cf: i64) -> (Value, Value) {
+    let rec = json!({
+        "id": id, "downloadId": dl, "movieId": movie, "title": format!("Release.{dl}"),
+        "status": "completed", "trackedDownloadStatus": "warning", "trackedDownloadState": "importBlocked",
+        "statusMessages": [{ "title": "Release.mkv", "messages": ["Not an upgrade for existing movie file(s)."] }],
+        "size": 5000.0, "sizeleft": 0.0, "outputPath": format!("/downloads/{dl}"),
+        "protocol": "torrent", "downloadClient": "qbit"
+    });
+    let file = json!({
+        "path": format!("/downloads/{dl}/Release.mkv"), "name": format!("Release.{dl}"), "size": 5000,
+        "movie": { "id": movie },
+        "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 },
+                     "revision": { "version": 1 } },
+        "languages": languages, "releaseGroup": "GRP", "downloadId": dl, "customFormatScore": cf, "indexerFlags": 0,
+        "rejections": [{ "reason": "Not an upgrade for existing movie file(s). Existing quality: Bluray-1080p.", "type": "permanent" }]
+    });
+    (rec, file)
+}
+
+struct Q {
+    app: common::TestApp,
+    _server: MockServer,
+    arr: Arr,
+    id: i64,
+    t0: i64,
+}
+
+impl Q {
+    async fn new() -> Self {
+        Self::on("radarr", arr::radarr().await).await
+    }
+
+    async fn on(kind: &str, server: MockServer) -> Self {
+        let app = common::app_with_user(&[]).await;
+        let arr = mount(&server).await;
+        let id = arr::add_instance(&app.state, kind, &server.uri()).await;
+        let inst = lib::get_instance(&app.state.db, id).await.unwrap().unwrap();
+        app.state.hunt.sync_now(&inst).await.unwrap();
+        Self { app, _server: server, arr, id, t0: predatarr::now() }
+    }
+
+    fn offer(&self, entries: Vec<(Value, Value)>) {
+        self.arr.set(|s| {
+            for (rec, file) in entries {
+                let dl = rec["downloadId"].as_str().unwrap().to_owned();
+                s.queue.push(rec);
+                s.listings.entry(dl).or_default().push(file);
+            }
+        });
+    }
+
+    /// One scan, `secs` after the first.
+    async fn scan(&self, settings: Value, secs: i64) -> Report {
+        let settings = InstanceSettings::default().patched(&settings).unwrap();
+        let inst = lib::get_instance(&self.app.state.db, self.id).await.unwrap().unwrap();
+        let deps = self.app.state.hunt.deps();
+        let client = client_for(deps, &inst).unwrap();
+        engine::run(deps, &inst, &client, &settings, &self.app.state.hunt.events, self.t0 + secs).await.unwrap()
+    }
+
+    async fn actions(&self) -> Vec<qdb::ActionRow> {
+        let mut a = qdb::list_actions(&self.app.state.db, Some(self.id), &[], None, 100).await.unwrap();
+        a.reverse();
+        a
+    }
+
+    async fn item(&self, title: &str) -> i64 {
+        sqlx::query_scalar("SELECT id FROM item WHERE title = ?")
+            .bind(title)
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
+    async fn status(&self, title: &str) -> String {
+        sqlx::query_scalar("SELECT f.status FROM finding f JOIN item i ON i.id = f.item_id WHERE i.title = ?")
+            .bind(title)
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+}
+
+const HOUR: i64 = 3600;
+
+fn on(extra: Value) -> Value {
+    let mut base = json!({ "queue_mode": "propose", "queue_blocked_after": 3600 });
+    base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    base
+}
+
+#[tokio::test]
+async fn a_better_download_is_proposed_then_imported_after_approval() {
+    let q = Q::new().await;
+    assert_eq!(q.status("French").await, "violation");
+    q.offer(vec![german_release(11, 8, "DL1")]);
+
+    // First sighting: the *arr gets its time to import it itself.
+    assert_eq!(q.scan(on(json!({})), 0).await.proposed, 0);
+    assert!(q.actions().await.is_empty());
+    let note: Option<String> =
+        sqlx::query_scalar("SELECT note FROM queue_seen WHERE queue_id = 11").fetch_one(&q.app.state.db).await.unwrap();
+    assert_eq!(note.as_deref(), Some("waiting"));
+
+    let r = q.scan(on(json!({})), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (1, 0));
+    let actions = q.actions().await;
+    assert_eq!(
+        (actions[0].action.as_str(), actions[0].reason.as_str(), actions[0].state.as_str()),
+        ("import", "better_download", "proposed")
+    );
+    assert_eq!(actions[0].item_ids_json, format!("[{}]", q.item("French").await));
+    let detail: Value = serde_json::from_str(&actions[0].detail_json).unwrap();
+    assert_eq!(detail["files"][0]["verdict"]["decision"], "better");
+    assert_eq!(detail["files"][0]["verdict"]["improves"], json!(["audio_language"]));
+    assert!(q.arr.posts().is_empty(), "propose mode changes nothing");
+    // The same proposal is not made twice.
+    assert_eq!(q.scan(on(json!({})), 2 * HOUR + 60).await.proposed, 0);
+    assert_eq!(q.actions().await.len(), 1);
+
+    assert!(qdb::approve(&q.app.state.db, actions[0].id, predatarr::now()).await.unwrap());
+    let r = q.scan(on(json!({})), 2 * HOUR + 120).await;
+    assert_eq!((r.done, r.failed, r.items_changed), (1, 0, true));
+    let posts = q.arr.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["name"], "ManualImport");
+    assert_eq!(posts[0]["importMode"], "auto");
+    let file = &posts[0]["files"][0];
+    assert_eq!(file["path"], "/downloads/DL1/Release.mkv");
+    assert_eq!((file["movieId"].as_i64(), file["downloadId"].as_str()), (Some(8), Some("DL1")));
+    assert_eq!(file["quality"]["quality"]["name"], "Bluray-1080p");
+    assert_eq!(file["languages"][0]["name"], "German");
+    assert_eq!(q.actions().await[0].state, "done");
+    assert_eq!(q.actions().await[0].trigger, "manual");
+    assert_eq!(q.status("French").await, "ok", "the item was refetched and re-evaluated");
+}
+
+#[tokio::test]
+async fn auto_mode_imports_by_itself_within_the_daily_limit() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1"), german_release(12, 1, "DL2")]);
+    let auto = on(json!({ "queue_mode": "auto", "queue_daily_actions": 1 }));
+    assert_eq!(q.scan(auto.clone(), 0).await.proposed, 0);
+    let r = q.scan(auto.clone(), 2 * HOUR).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    let states: Vec<_> = q.actions().await.iter().map(|a| (a.state.clone(), a.trigger.clone())).collect();
+    assert_eq!(states.len(), 2);
+    assert!(states.contains(&("done".into(), "auto".into())), "{states:?}");
+    assert!(states.contains(&("proposed".into(), "auto".into())), "past the limit it waits for a person: {states:?}");
+    assert_eq!(q.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_download_that_is_not_better_is_never_imported() {
+    let q = Q::new().await;
+    let mut spanish = release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0);
+    // A different movie than the one grabbed must not be imported either.
+    let other = release(12, 9, "DL2", json!([{ "id": 4, "name": "German" }]), 0);
+    spanish.1["movie"] = json!({ "id": 8 });
+    let mut wrong_match = other;
+    wrong_match.1["movie"] = json!({ "id": 1 });
+    let mut sample = release(13, 1, "DL3", json!([{ "id": 4, "name": "German" }]), 0);
+    sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    let mut escaped = release(14, 1, "DL4", json!([{ "id": 4, "name": "German" }]), 0);
+    escaped.1["path"] = json!("/media/movies/Other/Other.mkv");
+    q.offer(vec![spanish, wrong_match, sample, escaped]);
+    let s = on(json!({ "queue_mode": "auto" }));
+    q.scan(s.clone(), 0).await;
+    let r = q.scan(s, 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (0, 0));
+    assert!(q.arr.posts().is_empty() && q.arr.deleted().is_empty());
+    let notes: BTreeMap<i64, Option<String>> =
+        sqlx::query_as::<_, (i64, Option<String>)>("SELECT queue_id, note FROM queue_seen")
+            .fetch_all(&q.app.state.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    assert_eq!(notes[&11].as_deref(), Some("no_improvement"));
+    assert_eq!(notes[&12].as_deref(), Some("not_matched"));
+    assert_eq!(notes[&13].as_deref(), Some("rejected_by_arr"));
+    assert_eq!(notes[&14].as_deref(), Some("outside_download"));
+}
+
+#[tokio::test]
+async fn unimportable_downloads_are_removed_only_when_asked_and_provably_not_better() {
+    let q = Q::new().await;
+    q.offer(vec![
+        release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0),
+        // No language label: it might be fine, so it stays.
+        release(12, 1, "DL2", json!([]), 0),
+    ]);
+    // Switched off by default.
+    let auto = on(json!({ "queue_mode": "auto" }));
+    q.scan(auto.clone(), 0).await;
+    q.scan(auto.clone(), 2 * HOUR).await;
+    assert!(q.arr.deleted().is_empty());
+
+    let removing = on(json!({ "queue_mode": "auto", "queue_remove_unimportable": true }));
+    let r = q.scan(removing, 3 * HOUR).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(
+        q.arr.deleted(),
+        ["/api/v3/queue/11?removeFromClient=true&blocklist=true&skipRedownload=true&changeCategory=false"]
+    );
+    let a = q.actions().await;
+    assert_eq!((a[0].reason.as_str(), a[0].state.as_str()), ("unimportable", "done"));
+    assert_eq!(a.len(), 1);
+}
+
+#[tokio::test]
+async fn failed_and_stalled_downloads_are_removed_with_the_chosen_switches() {
+    let q = Q::new().await;
+    let failed = json!({
+        "id": 21, "downloadId": "F1", "movieId": 8, "title": "Failed.Release", "status": "failed",
+        "trackedDownloadStatus": "error", "trackedDownloadState": "failed", "size": 100.0, "sizeleft": 50.0,
+        "errorMessage": "Download failed"
+    });
+    let stalled = json!({
+        "id": 22, "downloadId": "S1", "movieId": 1, "title": "Stalled.Release", "status": "downloading",
+        "trackedDownloadStatus": "warning", "trackedDownloadState": "downloading", "size": 100.0, "sizeleft": 50.0,
+        "statusMessages": [{ "title": "t", "messages": ["The download is stalled with no connections"] }]
+    });
+    let moving_then_stuck = json!({
+        "id": 23, "downloadId": "M1", "movieId": 9, "title": "Moving.Release", "status": "downloading",
+        "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading", "size": 100.0, "sizeleft": 50.0
+    });
+    q.arr.set(|s| s.queue = vec![failed, stalled, moving_then_stuck]);
+    let s = json!({
+        "queue_mode": "propose", "queue_stalled_after": 3600, "queue_blocklist": false, "queue_remove_from_client": false
+    });
+    // Failed at once; stalled only after an hour without progress.
+    let r = q.scan(s.clone(), 0).await;
+    assert_eq!(r.proposed, 1);
+    q.arr.set(|a| a.queue[2]["sizeleft"] = json!(40.0));
+    assert_eq!(
+        q.scan(s.clone(), 2 * HOUR).await.proposed,
+        1,
+        "only the stalled download joins; the moving one doesn't"
+    );
+    let a = q.actions().await;
+    assert_eq!(a.iter().map(|x| x.reason.as_str()).collect::<Vec<_>>(), ["failed", "stalled"]);
+    assert!(q.arr.deleted().is_empty(), "propose mode removes nothing");
+
+    // Approving the failed one removes it, without blocklisting or touching the client.
+    qdb::approve(&q.app.state.db, a[0].id, predatarr::now()).await.unwrap();
+    let r = q.scan(s.clone(), 2 * HOUR + 60).await;
+    assert_eq!(r.done, 1);
+    assert_eq!(
+        q.arr.deleted(),
+        ["/api/v3/queue/21?removeFromClient=false&blocklist=false&skipRedownload=true&changeCategory=false"]
+    );
+
+    // Dismissing the other means it is not proposed again.
+    assert!(
+        qdb::transition(&q.app.state.db, a[1].id, &["proposed"], "dismissed", None, predatarr::now()).await.unwrap()
+    );
+    q.scan(s.clone(), 3 * HOUR).await;
+    let stalled_rows: Vec<_> = q.actions().await.into_iter().filter(|x| x.title == "Stalled.Release").collect();
+    assert_eq!(stalled_rows.len(), 1, "a dismissed download is not proposed again");
+    // The "moving" one has stood still for two hours by now, so it is stalled too.
+    assert!(q.actions().await.iter().any(|x| x.title == "Moving.Release" && x.reason == "stalled"));
+    assert_eq!(q.arr.deleted().len(), 1);
+
+    // Switched off per category.
+    let none = json!({ "queue_mode": "propose", "queue_stalled_after": 3600, "queue_remove_failed": false, "queue_remove_stalled": false });
+    let open = |a: Vec<qdb::ActionRow>| a.into_iter().filter(|x| x.state == "proposed").count();
+    assert_eq!(open(q.actions().await), 1);
+    q.scan(none, 4 * HOUR).await;
+    assert_eq!(open(q.actions().await), 0, "switching a category off closes its open proposals");
+}
+
+#[tokio::test]
+async fn an_import_is_checked_again_just_before_it_runs() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    q.scan(on(json!({})), 0).await;
+    q.scan(on(json!({})), 2 * HOUR).await;
+    let id = q.actions().await[0].id;
+    qdb::approve(&q.app.state.db, id, predatarr::now()).await.unwrap();
+    // Meanwhile the listing changes: the release now names another language.
+    q.arr.set(|s| s.listings.get_mut("DL1").unwrap()[0]["languages"] = json!([{ "id": 3, "name": "Spanish" }]));
+    let r = q.scan(on(json!({})), 2 * HOUR + 60).await;
+    assert_eq!(r.done, 0);
+    assert!(q.arr.posts().is_empty());
+    let a = &q.actions().await[0];
+    assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("no_longer_better")));
+}
+
+#[tokio::test]
+async fn off_mode_and_gone_downloads() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    let off = json!({ "queue_mode": "off", "queue_blocked_after": 3600 });
+    q.scan(off.clone(), 0).await;
+    q.scan(off, 2 * HOUR).await;
+    assert!(q.actions().await.is_empty());
+    let seen: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM queue_seen").fetch_one(&q.app.state.db).await.unwrap();
+    assert_eq!(seen, 0, "off means the queue isn't even read");
+
+    q.scan(on(json!({})), 3 * HOUR).await;
+    q.scan(on(json!({})), 6 * HOUR).await;
+    assert_eq!(q.actions().await[0].state, "proposed");
+    // The *arr (or a person) dealt with it meanwhile.
+    q.arr.set(|s| s.queue.clear());
+    q.scan(on(json!({})), 7 * HOUR).await;
+    let a = &q.actions().await[0];
+    assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("gone_from_queue")));
+}
+
+#[tokio::test]
+async fn a_failing_listing_is_noted_not_fatal() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    q.scan(on(json!({})), 0).await;
+    q.arr.set(|s| s.listing_status = 500);
+    let r = q.scan(on(json!({})), 2 * HOUR).await;
+    assert_eq!(r.proposed, 0);
+    let note: Option<String> =
+        sqlx::query_scalar("SELECT note FROM queue_seen WHERE queue_id = 11").fetch_one(&q.app.state.db).await.unwrap();
+    assert_eq!(note.as_deref(), Some("listing_failed"));
+}
+
+#[tokio::test]
+async fn a_season_pack_is_imported_file_by_file_for_the_episodes_it_was_grabbed_for() {
+    let server = arr::sonarr(false).await;
+    let series = fixture("sonarr", "series").as_array().unwrap()[0].clone();
+    Mock::given(method("GET"))
+        .and(path("/api/v3/series/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(series))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let q = Q::on("sonarr", server).await;
+    let entry = |id: i64, episode: i64| {
+        json!({
+            "id": id, "downloadId": "PACK", "seriesId": 1, "episodeId": episode, "seasonNumber": 1,
+            "title": "The.Show.S01.German", "status": "completed", "trackedDownloadStatus": "warning",
+            "trackedDownloadState": "importBlocked", "size": 9000.0, "sizeleft": 0.0,
+            "outputPath": "/downloads/The.Show.S01.German", "protocol": "usenet"
+        })
+    };
+    let file = |name: &str, episode: i64| {
+        json!({
+            "path": format!("/downloads/The.Show.S01.German/{name}.mkv"), "name": name, "size": 3000,
+            "series": { "id": 1 }, "seasonNumber": 1, "episodes": [{ "id": episode }],
+            "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
+            "languages": [{ "id": 4, "name": "German" }], "releaseGroup": "GRP", "downloadId": "PACK",
+            "customFormatScore": 0, "indexerFlags": 0, "releaseType": "seasonPack", "rejections": []
+        })
+    };
+    q.arr.set(|s| {
+        // Grabbed for E04 (has a French file) and E02 (missing); the pack also holds E03.
+        s.queue = vec![entry(31, 14), entry(32, 12)];
+        s.listings.insert(
+            "PACK".into(),
+            vec![file("S01E04", 14), file("S01E02", 12), file("S01E03", 13), file("S01E01", 11)],
+        );
+    });
+    let auto = on(json!({ "queue_mode": "propose" }));
+    q.scan(auto.clone(), 0).await;
+    assert_eq!(q.scan(auto.clone(), 2 * HOUR).await.proposed, 1, "one action for the whole download");
+    let a = q.actions().await;
+    assert_eq!(a[0].queue_ids_json, "[31,32]");
+    let detail: Value = serde_json::from_str(&a[0].detail_json).unwrap();
+    let chosen: Vec<_> = detail["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["name"].as_str().unwrap().to_owned(), f["selected"].as_bool().unwrap(), f["skip"].clone()))
+        .collect();
+    assert_eq!(
+        chosen,
+        [
+            ("S01E04.mkv".into(), true, Value::Null),
+            ("S01E02.mkv".into(), true, Value::Null),
+            ("S01E03.mkv".into(), false, json!("not_matched")),
+            ("S01E01.mkv".into(), false, json!("not_matched")),
+        ]
+    );
+
+    qdb::approve(&q.app.state.db, a[0].id, predatarr::now()).await.unwrap();
+    let r = q.scan(auto, 2 * HOUR + 60).await;
+    // The mock library never changes, so the check after the import notices nothing arrived.
+    assert_eq!((r.done, r.failed), (0, 1));
+    let posts = q.arr.posts();
+    assert_eq!(posts.len(), 1);
+    let files = posts[0]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for f in files {
+        assert_eq!(f["seriesId"], 1);
+        assert_eq!(f["downloadId"], "PACK");
+        assert_eq!(f["releaseType"], "seasonPack");
+    }
+    let ids: Vec<Value> = files.iter().map(|f| f["episodeIds"].clone()).collect();
+    assert!(ids.contains(&json!([14])) && ids.contains(&json!([12])), "{ids:?}");
+    assert_eq!(q.actions().await[0].state, "failed");
+}

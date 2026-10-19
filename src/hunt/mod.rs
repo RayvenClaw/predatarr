@@ -16,7 +16,7 @@ use crate::db::hunts;
 use crate::db::library as db;
 use crate::rules::TargetDef;
 use crate::secrets::SecretKey;
-use crate::settings::InstanceSettings;
+use crate::settings::{InstanceSettings, QueueMode};
 
 pub mod cycle;
 pub mod evaluate;
@@ -100,6 +100,8 @@ pub enum Control {
     Sync,
     /// Run a hunt cycle now (manual hunt or rescan requests are queued).
     Cycle,
+    /// Run the download-queue scan now (a proposal was approved).
+    Queue,
     /// Settings changed; recompute the schedule.
     Reload,
 }
@@ -108,10 +110,26 @@ pub enum Control {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    InstanceStatus { instance_id: i64 },
-    SyncProgress { instance_id: i64, phase: String, done: u64, total: u64 },
-    ItemsUpdated { instance_id: i64 },
-    HuntUpdated { instance_id: i64, hunt_id: i64 },
+    InstanceStatus {
+        instance_id: i64,
+    },
+    SyncProgress {
+        instance_id: i64,
+        phase: String,
+        done: u64,
+        total: u64,
+    },
+    ItemsUpdated {
+        instance_id: i64,
+    },
+    HuntUpdated {
+        instance_id: i64,
+        hunt_id: i64,
+    },
+    /// Queue automation proposed, ran or closed an action.
+    QueueUpdated {
+        instance_id: i64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -337,9 +355,27 @@ impl Supervisor {
         Ok(())
     }
 
+    /// One download-queue scan: classify, propose or run imports and removals.
+    /// Holds the instance lock, like a hunt tick.
+    pub async fn queue_tick(
+        &self,
+        inst: &db::InstanceRow,
+        settings: &InstanceSettings,
+    ) -> Result<crate::queue::engine::Report, SyncError> {
+        let lock = self.lock_for(inst.id);
+        let _guard = lock.lock().await;
+        let client = sync::client_for(&self.deps, inst)?;
+        let report = crate::queue::engine::run(&self.deps, inst, &client, settings, &self.events, crate::now()).await?;
+        if report.items_changed {
+            self.emit(Event::ItemsUpdated { instance_id: inst.id });
+        }
+        Ok(report)
+    }
+
     async fn run(self: Arc<Self>, id: i64, mut rx: mpsc::Receiver<Control>, shared: Arc<Shared>) {
         let mut forced_sync = false;
         let mut forced_cycle = false;
+        let mut forced_queue = false;
         let mut retry_at = 0;
         let mut plan: VecDeque<cycle::Planned> = VecDeque::new();
         loop {
@@ -386,6 +422,16 @@ impl Supervisor {
                         retry_at = crate::now() + cycle_secs.min(300);
                     }
                 }
+                if settings.queue_mode != QueueMode::Off
+                    && (cycle_due || forced_queue)
+                    && let Err(e) = self.queue_tick(&inst, &settings).await
+                {
+                    tracing::warn!(instance = id, error = %e, code = e.code(), "queue scan failed");
+                    if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
+                        let _ = db::set_paused(&self.deps.db, id, Some("auth_failed")).await;
+                    }
+                }
+                forced_queue = false;
                 let outstanding = hunts::open_hunts(&self.deps.db, id).await.map(|h| !h.is_empty()).unwrap_or(false);
                 busy = outstanding || !plan.is_empty();
             } else {
@@ -415,6 +461,7 @@ impl Supervisor {
                 msg = rx.recv() => match msg {
                     Some(Control::Sync) => forced_sync = true,
                     Some(Control::Cycle) => forced_cycle = true,
+                    Some(Control::Queue) => forced_queue = true,
                     Some(Control::Reload) => {}
                     None => break,
                 },

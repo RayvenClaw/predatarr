@@ -1067,7 +1067,7 @@
         "tags": [
           "events"
         ],
-        "summary": "Live updates: `item.updated`, `hunt.updated`, `sync.progress`,\n`instance.status`, `discovery.updated`, and `log` (info and above).",
+        "summary": "Live updates: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`,\n`instance.status`, `discovery.updated`, and `log` (info and above).",
         "operationId": "events",
         "responses": {
           "200": {
@@ -1576,6 +1576,47 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/queue/scan": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Scan the instance's download queue now. Returns at once.",
+        "operationId": "scan_queue",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2322,6 +2363,210 @@
         }
       }
     },
+    "/api/v1/queue/actions": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Imports and removals, newest first.",
+        "operationId": "list_actions",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Comma-separated: proposed, approved, executing, done, failed, dismissed, expired.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Return actions older than this id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–200, default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ActionOut"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/actions/{id}/approve": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Let predatarr carry out a proposed import or removal. It is judged once\nmore right before it runs, so it can still expire.",
+        "operationId": "approve_action",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/actions/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Turn a proposal down. predatarr doesn't propose that download again.",
+        "operationId": "dismiss_action",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/entries": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "What is in the *arr queues, as of each instance's last scan.",
+        "operationId": "list_entries",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions": {
       "get": {
         "tags": [
@@ -2664,6 +2909,99 @@
           "propose",
           "add"
         ]
+      },
+      "ActionOut": {
+        "type": "object",
+        "description": "An import or removal predatarr proposed or ran.",
+        "required": [
+          "id",
+          "instance_id",
+          "instance_name",
+          "action",
+          "reason",
+          "title",
+          "state",
+          "trigger",
+          "queue_ids",
+          "item_ids",
+          "detail",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`import` or `remove`."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detail": {
+            "type": "object",
+            "description": "The evidence: the *arr's status and messages, and for each file in the\ndownload its quality, languages, and the verdict."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed or expired (a short code)."
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The library items an import fills or replaces."
+          },
+          "queue_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The *arr queue entries of the download."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`better_download`, `failed`, `stalled` or `unimportable`."
+          },
+          "state": {
+            "type": "string",
+            "description": "proposed, approved, executing, done, failed, dismissed or expired."
+          },
+          "title": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string",
+            "description": "`auto` (predatarr decided) or `manual` (a person approved it)."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "ActionResult": {
         "type": "object",
@@ -3649,6 +3987,74 @@
           }
         }
       },
+      "EntryOut": {
+        "type": "object",
+        "description": "A download in an *arr queue, as predatarr last saw it.",
+        "required": [
+          "instance_id",
+          "instance_name",
+          "queue_id",
+          "title",
+          "status",
+          "class",
+          "first_seen_at",
+          "last_progress_at"
+        ],
+        "properties": {
+          "blocked_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a finished download started waiting for an import."
+          },
+          "bytes_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "class": {
+            "type": "string",
+            "description": "healthy, failed, stalled or import_wait."
+          },
+          "first_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "last_progress_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why predatarr is holding back, if it looked: `waiting`, `no_files`,\n`listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,\n`current_meets_target`, `language_unverified`, `no_improvement`…"
+          },
+          "queue_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "The *arr's status: downloading, completed, failed…"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -4511,6 +4917,61 @@
           "order": {
             "$ref": "#/components/schemas/Order",
             "default": "least_recently_searched"
+          },
+          "queue_blocked_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds a finished download waits for the *arr to import it before\npredatarr steps in (3 600 – 2 592 000).",
+            "default": 21600,
+            "minimum": 0
+          },
+          "queue_blocklist": {
+            "type": "boolean",
+            "description": "Blocklist the release when removing it, so it isn't grabbed again.",
+            "default": true
+          },
+          "queue_daily_actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Imports and removals per 24 hours in `auto` mode (1 – 1 000).",
+            "default": 25,
+            "minimum": 0
+          },
+          "queue_import": {
+            "type": "boolean",
+            "description": "Import finished downloads the *arr would not, when they are verifiably better.",
+            "default": true
+          },
+          "queue_mode": {
+            "$ref": "#/components/schemas/QueueMode",
+            "default": "off"
+          },
+          "queue_remove_failed": {
+            "type": "boolean",
+            "description": "Remove downloads the download client reports as failed.",
+            "default": true
+          },
+          "queue_remove_from_client": {
+            "type": "boolean",
+            "description": "Also remove the download (and its data) from the download client.",
+            "default": true
+          },
+          "queue_remove_stalled": {
+            "type": "boolean",
+            "description": "Remove downloads that made no progress for `queue_stalled_after`.",
+            "default": true
+          },
+          "queue_remove_unimportable": {
+            "type": "boolean",
+            "description": "Remove finished downloads the *arr won't import and that are not better.",
+            "default": false
+          },
+          "queue_stalled_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds without progress before a download counts as stalled (3 600 – 2 592 000).",
+            "default": 86400,
+            "minimum": 0
           },
           "season_pack_threshold": {
             "type": "number",
@@ -5666,6 +6127,15 @@
             "type": "boolean"
           }
         }
+      },
+      "QueueMode": {
+        "type": "string",
+        "description": "What queue automation does (docs/specs/queue-automation.md).",
+        "enum": [
+          "off",
+          "propose",
+          "auto"
+        ]
       },
       "RestoreReport": {
         "type": "object",

@@ -1,0 +1,161 @@
+# Download-queue automation
+
+Status: implemented. Companion to [SPEC.md](../SPEC.md); section numbers below are
+referenced from the code.
+
+## 1. Goal
+
+Radarr and Sonarr sometimes leave a finished download in their queue ("Manual Import
+required", "Not an upgrade for existing file(s)", unmatched episode …) and sometimes keep
+dead ones (failed, stalled). predatarr, per instance:
+
+1. **imports** such a download, but only when it can verify the file is *better* than the one
+   the item has now (§4);
+2. **removes** stale downloads: failed, stalled, and (opt-in) finished ones that cannot be
+   imported and are provably not better.
+
+Not goals: choosing or grabbing releases (searches stay in the hunt engine), touching
+anything outside the *arr queue, and deleting library files, series or movies.
+
+## 2. Safety
+
+- Off by default (`queue_mode = off`). `propose` lists what it would do and waits for a
+  person; `auto` acts by itself, at most `queue_daily_actions` times per 24 h, then falls back
+  to proposing.
+- The *arr client guard (`src/arr/client.rs`) admits exactly two new requests and refuses the
+  rest as before:
+  - `DELETE /api/v3/queue/{id}` with only `removeFromClient`, `blocklist`, `skipRedownload`
+    and `changeCategory`. This removes a queue entry (and, if asked, the download client's
+    copy). It cannot name a library file, `/bulk` or `deleteFiles`.
+  - the `ManualImport` command, only with `importMode` auto/move/copy and files that each
+    carry a `downloadId` and a path without `..`.
+- predatarr never sends `deleteFiles`. An import replaces the item's current file the way any
+  upgrade does: **the *arr** moves the old file to its recycle bin or deletes it, per its own
+  media-management setting. That is inherent to importing a better file and is shown in the
+  approval dialog.
+- Removal sends `skipRedownload=true`: replacements come from predatarr's own capped hunts,
+  not from an uncounted *arr search.
+- Every action is judged again immediately before it runs (§5.5). Imports refetch the touched
+  movie/series first and confirm afterwards that the library file really changed.
+- Paths for an import are taken from the *arr's own listing of that download in the same
+  scan, never from stored data or user input.
+
+## 3. Settings (per instance, `InstanceSettings`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `queue_mode` | `off` | `off`, `propose`, `auto` |
+| `queue_import` | true | import verifiably better downloads |
+| `queue_remove_failed` | true | remove downloads the client reports failed |
+| `queue_remove_stalled` | true | remove downloads without progress for `queue_stalled_after` |
+| `queue_remove_unimportable` | false | remove finished downloads that can't be imported and are provably not better |
+| `queue_stalled_after` | 24 h (1 h – 30 d) | time without a byte of progress |
+| `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
+| `queue_blocklist` | true | blocklist removed releases |
+| `queue_remove_from_client` | true | also remove the download and its data from the download client |
+| `queue_daily_actions` | 25 (1 – 1000) | automatic actions per 24 h |
+
+## 4. When is a download "better"? (`src/queue/verify.rs`)
+
+Judged against the item's **target** (SPEC §4), from facts predatarr can see. A download has
+no mediaInfo and no subtitles yet, so its audio counts only through the languages in its
+release name (the *arr's `languages`); with no such label the audio is *unknown*, and
+"assume original" is never applied to it. Unknown never counts as an improvement.
+
+Decision `better` needs at least one improvement and no block:
+
+- Item has **no file**: the download has no known target violation (`fills_missing`).
+- Item has a file that **violates** its target:
+  - `audio_language` / `subtitles`: the target's accept rule fails now and passes for the
+    download;
+  - `quality`: only if the current file is below the cutoff or minimum resolution and the
+    download ranks strictly higher in the item's quality profile (resolution if unlisted).
+- Blocks: `loses_language` (current passes, download doesn't), `lower_quality` (download breaks
+  the minimum resolution, or is lower where the quality already fails), `quality_not_allowed`
+  (the profile forbids it), `lower_custom_format_score`.
+- A current file that already meets its target is left alone (`current_meets_target`); one
+  without mediaInfo is `unverifiable`, not worse. The *arr's profile cutoff is respected: a
+  pure quality bump over a file that meets its cutoff is never imported.
+
+Results: `better`, `not_better`, `unverifiable`. Only `not_better` can lead to a removal as
+"unimportable"; `unverifiable` downloads stay.
+
+## 5. The scan (`src/queue/engine.rs`)
+
+Runs after every hunt cycle of an enabled, unpaused instance with `queue_mode != off`, and on
+demand (approval, "scan now").
+
+1. **Read** `GET /api/v3/queue` (≤ 10 pages of 200, unknown items included). Sonarr lists one
+   entry per episode; entries sharing a `downloadId` form one *download* (group).
+2. **Remember** (`queue_seen`): first seen, last progress (the left-to-download size shrank),
+   when an import wait began. Survives restarts.
+3. **Classify** (`src/queue/classify.rs`): `failed` (client state failed), `stalled`
+   (downloading/warning with no progress for `queue_stalled_after`; paused, queued and delayed
+   never stall), `import_wait` (completed with state importPending/importBlocked/importFailed),
+   else healthy. A group is failed if any entry failed, otherwise stalled/waiting only if all are.
+4. **Decide.** `failed` and `stalled` → remove (if enabled). `import_wait` for at least
+   `queue_blocked_after` → list the files (`GET /api/v3/manualimport?downloadId=…`) and judge
+   each:
+   - the *arr's rejections must be only "not an upgrade"-type ones (upgrade / cutoff / custom
+     format score); anything else (sample, unknown series, no space …) is a real obstacle;
+   - the file must lie inside the download's output path and carry the same download id;
+   - it must match what was grabbed: Radarr `movie.id` among the entries' movies; Sonarr
+     `series.id` among the entries' series and every mapped episode among the grabbed
+     episodes;
+   - the item must be in the synced library with a target (excluded or unassigned items are
+     skipped), then §4 decides.
+   Of several better files for the same item the best (custom format score, resolution, size)
+   is chosen; files never overlap.
+   Result: some file better → *import* proposal; none better and none unverifiable and
+   `queue_remove_unimportable` → *remove* proposal.
+   At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
+5. **Run** (`approved` rows, ≤ 10 per scan). In `auto` mode new actions are created approved
+   while the daily budget lasts, else proposed. Before running, the action must still apply
+   (still in the queue, same class, setting still on). An *import* is judged against the stored
+   library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
+   quality/languages/flags exactly as the *arr listed them) is sent, the command is polled
+   (≤ 120 s), items are refetched, and every item's file id must have changed. A *remove* of
+   an "unimportable" download re-lists it first. Removal deletes every entry of the group
+   (404 = already gone).
+6. Rows whose download left the queue, or no longer fits, become `expired`. A dismissed
+   download is not proposed again. An `executing` row older than 10 minutes (a crash) goes back
+   to approved; both actions are idempotent.
+
+## 6. Storage (migration 0007)
+
+- `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
+  last_progress_at, sizeleft, blocked_since, class, note)`: replaced wholesale each scan.
+- `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
+  reason better_download|failed|stalled|unimportable, item_ids_json, detail_json, state, trigger
+  auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
+  executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
+  download and kind.
+
+## 7. API
+
+All need a session or `X-Api-Key`.
+
+| Endpoint | |
+|---|---|
+| `GET /api/v1/queue/actions?instance=&state=&before=&limit=` | actions, newest first; `detail` holds the *arr's messages and, per file, quality, languages, verdict, why skipped |
+| `POST /api/v1/queue/actions/{id}/approve` | proposed → approved; 409 `queue_off`, `instance_paused`, `not_proposed`; audit-logged |
+| `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
+| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note |
+| `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
+
+SSE event `queue.updated`. Instance settings go through the existing `PATCH /instances/{id}`.
+
+## 8. Web GUI
+
+**Downloads** page: *Needs your decision* (cards with the evidence, Approve behind a
+confirmation, Dismiss), *In the queue* (non-healthy entries with their class and note), *History*.
+Settings → *Download queue* group on the instance page.
+
+## 9. Known limits
+
+- A candidate's subtitles and mediaInfo are unknown until imported, so subtitle-only fixes are
+  almost never verifiable and audio fixes rely on the release name's language tags.
+- Stalled detection needs two scans at least `queue_stalled_after` apart; very long
+  `cycle_interval`s delay it.
+- Season packs: a file for an episode that was not part of the grab is never imported; the rest
+  of the pack stays in the queue.

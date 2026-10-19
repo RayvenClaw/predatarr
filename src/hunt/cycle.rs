@@ -341,7 +341,7 @@ async fn recover(deps: &Deps, client: &ArrClient, h: &hdb::HuntRow, now: i64, co
 }
 
 /// Refetch single movies / whole series (SPEC §3 "single item refresh").
-async fn refetch(
+pub(crate) async fn refetch(
     deps: &Deps,
     inst: &InstanceRow,
     client: &ArrClient,
