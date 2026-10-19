@@ -23,6 +23,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
+| Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
 
 ### Huntarr parity
 

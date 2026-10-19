@@ -1,0 +1,600 @@
+# Indexer proxy: index sync, proxying and caching (a slim Prowlarr replacement)
+
+Status: proposed (draft 0.2, 2026-10-19). Companion to [SPEC.md](../SPEC.md). Nothing here is built
+yet. §12 holds what real Radarr 6.4.4, Sonarr 4.0.20 and Prowlarr 2.6.5 did when probed, and the
+rest of the document was corrected to match. Open decisions are in §14; D1 decides whether this can
+replace Prowlarr for you, and the numbers in §12.9 make it a hard one for torrent trackers.
+
+## 1. Goal
+
+Prowlarr does three jobs for Radarr and Sonarr: it holds the indexer list and credentials once, it
+**syncs** that list into each *arr as Torznab/Newznab indexers, and it sits **in the request path**
+as a proxy that translates every *arr query to the real indexer. predatarr can do all three, and do
+two things Prowlarr does not do well: **cache** repeated queries, and **budget** indexer traffic
+(API hits and grabs per day) against the same caps predatarr already applies to searches.
+
+```
+Radarr / Sonarr ──Torznab/Newznab──▶ predatarr proxy ──cache──▶ real indexers (Newznab / Torznab)
+       ▲                                   │
+       └──── index sync (POST/PUT/DELETE /api/v3/indexer) ◀── predatarr indexer list
+```
+
+Not goals: scraping trackers that have no Torznab/Newznab API (Cardigann, §14 D1), solving
+Cloudflare challenges, download-client management, choosing or grabbing releases (SPEC §6.3 stands:
+the *arr decides what to grab, the proxy only relays), a search UI of its own, Lidarr/Readarr.
+
+### 1.1 What Prowlarr does, and where it lands
+
+| Prowlarr | predatarr |
+|---|---|
+| Indexer list, one key per indexer | §4 `indexer` table; keys encrypted at rest, write-only over the API |
+| Native + Cardigann indexer definitions (633 of Prowlarr's 657, §12.9) | **Not in v1.** Only generic Newznab/Torznab indexers (every usenet indexer; torrent sites that expose a Torznab API themselves). §14 D1 |
+| Apps: push indexers to *arr, three sync levels | §6 index sync: `off`, `add_remove`, `full` |
+| Category mapping per app | §6.3 defaults per *arr kind, editable per link |
+| Torznab/Newznab proxy endpoint for the *arr | §5 |
+| No query cache (every *arr request goes upstream) | §7 |
+| Indexer stats, health, backoff | §8 |
+| Indexer proxies (HTTP, SOCKS5, FlareSolverr) | HTTP and SOCKS5 per indexer in v1 (§9.3); FlareSolverr later |
+| Manual search UI, push-to-client | Never; the *arr's interactive search and predatarr's release check (SPEC §6.4) stay the entry points |
+
+## 2. Design decisions
+
+| Decision | Why | Rejected |
+|---|---|---|
+| The proxy reads and **re-emits** results (parse into a `Release` struct, write canonical Torznab XML) instead of byte-forwarding | Lets predatarr rewrite download links (§5.4), strip upstream keys, filter categories, enforce size caps and cache a validated form | Byte pass-through: leaks the upstream key in `link`/`enclosure`, no validation, cache poisoned by garbage |
+| Cache **inside** the proxy path, keyed on the normalised query, shared by all *arr instances | Radarr and Sonarr RSS-poll the same indexer; identical interactive searches repeat; one upstream hit serves both | A cache in front of predatarr: cannot see the apikey-stripped key or purge by item |
+| Cache in SQLite (WAL), bounded | Survives restarts, no new moving part, hits well under 5 ms | In-memory only: cold after every restart, which is when RSS backfill hits the indexer hardest. Redis: another container |
+| One URL and one proxy key **per (instance, indexer)** | Attribution, per-instance on/off, revoke one without the other | One shared URL/key |
+| predatarr deletes *arr indexers **only** if it created them (§6.4) | Sync needs delete to be useful. README says "never deletes or unmonitors anything in Sonarr" for discovery; this is a narrow, explicit exception | Add-only sync: leaves dead entries after an indexer is removed |
+| Hunts purge the cache for the item they search (§7.5) | A hunt that re-searches from a 1 h old cache cannot find a release posted 10 minutes ago | TTL only: hunts would be blind for the TTL |
+
+## 3. Setup flow (user view)
+
+1. Settings → **Indexers** → Add: name, protocol (`usenet` / `torrent`), base URL, API path
+   (default `/api`), API key, optional limits. **Test** fetches `t=caps` and shows supported modes
+   and categories.
+2. Link it to instances: on each Radarr/Sonarr instance, tick the indexer. Categories, RSS,
+   automatic and interactive search default from the instance kind (§6.3).
+3. Choose the instance's **sync level** (default `off` until chosen, so upgrading never touches an
+   *arr). **Preview** shows exactly what would be added, changed or removed. **Sync** applies it.
+4. The *arr now lists `<name> (predatarr)`. Its test button works: the *arr's save/test is a `caps` call
+   plus one real RSS-style search (§12.2), both answered from the cache when possible.
+5. Optional: **Adopt from Prowlarr** (§11) reads Prowlarr's indexer list once, so the entries only
+   need their API keys.
+
+## 4. Data model (migration `0012_indexers.sql`; Unix seconds UTC; STRICT tables)
+
+| Table | Columns (abridged) |
+|---|---|
+| `indexer` | `id`, `name` (unique), `protocol` (`usenet`/`torrent`), `base_url`, `api_path`, `api_key_enc` (AAD `indexer:<id>:api_key`), `allow_http`, `enabled`, `priority` (1–50), `proxy_url_enc` (nullable, §9.3), `queries_per_day`, `grabs_per_day`, `min_interval_ms`, `max_concurrent`, `timeout_s`, `ttl_*` overrides, `caps_json`, `caps_fetched_at`, `state` (`ok`/`degraded`/`disabled`), `failures`, `backoff_until`, `last_error`, `last_ok_at` |
+| `indexer_link` | `indexer_id`, `instance_id` (PK pair), `enabled`, `enable_rss`, `enable_auto`, `enable_interactive`, `categories_json`, `anime_categories_json` (Sonarr), `min_seeders`, `seed_ratio`, `seed_time`, `priority`, `tags`; sync state: `arr_indexer_id`, `desired_hash`, `last_synced_at`, `last_sync_error` |
+| `proxy_key` | `instance_id` PK, `key_enc` (AAD `proxykey:<instance id>`), `created_at`, `rotated_at`, `last_used_at` |
+| `cache_entry` | `key` BLOB PK (SHA-256 of the normalised request), `indexer_id`, `kind` (`caps`/`rss`/`search`/`nzb`/`torrent`), `status`, `body` BLOB, `bytes`, `created_at`, `fresh_until`, `stale_until`, `last_hit_at`, `hits`, `terms` (the external ids and normalised text in the key, for purging §7.5) |
+| `release_link` | `id` (random 128-bit), `indexer_id`, `url_enc`, `expires_at`; what a rewritten download link points at |
+| `indexer_usage` | `(indexer_id, instance_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`, `latency_ms_sum` |
+| `indexer_request` | ring log for the GUI (last 7 days, ≤ 100k rows): `at`, `indexer_id`, `instance_id`, `kind`, `outcome` (`hit`/`miss`/`stale`/`coalesced`/`error`/`limited`), `latency_ms`, `results`. Never stores query text or URLs with keys |
+
+Cached bodies hold public release titles only and never contain the upstream key (§5.4). The
+configuration backup (SPEC §7.5) gains indexers and links **without** keys, using the same restore
+rules as instances (matched by name; keys never imported).
+
+## 5. The proxy endpoint
+
+### 5.1 URL and auth
+
+```
+GET /torznab/{instance_id}/{indexer_id}/api?t=…&apikey=<proxy key>&…
+GET /torznab/{instance_id}/{indexer_id}/dl/{link_id}
+```
+
+The *arr stores `baseUrl = <predatarr origin>/torznab/{instance}/{indexer}`, `apiPath = /api` and
+the proxy key as its `apiKey`. Radarr and Sonarr send the key **only** as the `apikey` query
+parameter and no auth header (§12.2), which is an exception to SPEC §3's "key in a header, URLs
+safe to log". They also print the whole request URL, key included, in their own validation errors
+and logs (§12.3). So a proxy key must be treated as one that will be seen. Mitigations, all
+required:
+
+- A proxy key is valid **only** under `/torznab/{its instance}/…`, for `GET` of the paths above. It
+  opens no GUI, no `/api/v1`, no other instance. A session cookie or predatarr API key does **not**
+  open `/torznab`: separate credential classes.
+- Compared in constant time against the instance's key; failures count in the existing per-IP
+  `LoginThrottle` (→ 429).
+- The `apikey` parameter is dropped before the request is logged, traced, audited or stored. A test
+  asserts no log line, cache key or error body contains it (§13).
+- Rotation (`POST /instances/{id}/proxy-key/rotate`) writes the new key and re-syncs the *arr
+  entries; the old key stops working at once.
+- **Download links carry their own credential.** The *arr fetches a release's `link` exactly as
+  given and stores it (`downloadUrl` is visible in its API and database, §12.5), without adding the
+  `apikey`. So `/dl/{link_id}` is authorised by the link id alone: 128 random bits, bound to one
+  (instance, indexer), valid 24 h, and scrubbed from logs like the key. The proxy key is not
+  required on `/dl`.
+- Unknown instance, indexer not linked, link disabled, or wrong key all answer the same
+  `401` (Newznab error `100`), so ids cannot be probed.
+
+### 5.2 Operations handled
+
+Allowlist; anything else is `400` (Newznab error `202`, "no such function"), never forwarded.
+
+| `t=` | From the *arr | Upstream | Cached |
+|---|---|---|---|
+| `caps` | on indexer test and periodically | `t=caps` | yes, §7.2 |
+| `search`, `tvsearch`, `movie` | RSS (no query), automatic, interactive search | same mode, sanitised parameters | yes, §7.2 |
+| `get` / `/dl/{id}` | grab | `link` of the release | file bytes only, short (§5.4) |
+
+Allowed query parameters: `t`, `q`, `cat`, `limit`, `offset`, `extended`, `season`, `ep`,
+`imdbid`, `tmdbid`, `tvdbid`, `tvmazeid`, `rid`, `year`, `genre`, `maxage`. The ones Radarr 6 and
+Sonarr 4 actually send are `t cat extended offset limit apikey` always, plus `tmdbid imdbid` (Radarr),
+`tvdbid imdbid season ep` (Sonarr) or `q` (and `season ep`) when the caps list no id search
+(§12.5). Each has a type and length check (ids digits only ≤ 12, except `imdbid` which is `tt?` + digits
+and is stored without the `tt`, because Radarr sends `0133093` and Sonarr `tt0903747`; `q` ≤ 256 chars, control characters rejected; `cat` ≤ 32
+comma-separated integers; `limit` clamped to 1–100; `offset` 0–10 000). Anything else is dropped,
+not forwarded. `cat` is intersected with the link's categories (§6.3), so an *arr can never query
+categories it was not given. Modes the upstream's caps do not list are refused with error `203`.
+
+### 5.3 Capabilities
+
+`t=caps` is served from the cached upstream caps, **re-emitted** with: the link's categories only,
+only the search modes and parameters the upstream really supports, `limits` clamped to our caps,
+no upstream-specific `server` details. An unreachable upstream with no cached caps answers `503`
+with `Retry-After`; the *arr then marks the indexer failed and backs off on its own.
+
+### 5.4 Results and download links
+
+Results are parsed (`quick-xml`, DTDs and entities disabled, depth ≤ 16, ≤ 5 MiB per page, ≤ 500
+items) into `Release { guid, title, link, pub_date, size, categories, attrs }` and re-emitted as
+Torznab XML (`torznab:attr`, `newznab:attr` kept for: `seeders`, `peers`, `infohash`, `magneturl`,
+`imdbid`, `tmdbid`, `tvdbid`, `season`, `episode`, `grabs`, `downloadvolumefactor`,
+`uploadvolumefactor`, `minimumratio`, `minimumseedtime`, `category`, `size`, `usenetdate`).
+Unknown attributes are dropped. Items with no title, no link or no size are dropped and counted.
+
+- **Link rewrite.** `link` and the enclosure `url` become `…/dl/{link_id}`; the upstream URL (which
+  usually carries the upstream key) is stored encrypted in `release_link` (expires after 24 h) and
+  never leaves predatarr. Magnet URIs (`magneturl`) pass through: they carry no key.
+- **Grab.** `/dl/{id}` fetches the file upstream, streams it to the *arr, counts one grab
+  (`grabs_per_day`), and records it so the Outcomes page can attribute a fix to the indexer
+  directly (SPEC §7.10, today inferred from *arr history). Expired id → `404` and the *arr
+  re-searches.
+- **Response checks.** `Content-Type` must be `application/x-bittorrent`, `application/x-nzb`,
+  `application/octet-stream` or `text/xml` (nzb); ≤ 5 MiB torrent, ≤ 50 MiB nzb. An HTML or
+  JSON error body (an expired-key page) is refused and **not** cached.
+- **Short file cache.** Downloaded `.torrent`/`.nzb` bytes are kept 10 min so a retried grab does
+  not spend a second grab against the daily limit.
+
+### 5.5 Errors toward the *arr
+
+Plain Newznab-style errors, nothing about upstream URLs or keys. Every failure toward the *arr costs the
+indexer at least a minute of unavailability in that *arr (all searches, not only the failed one), so
+the proxy prefers a stale or empty-but-valid answer to an error wherever the data allows (§7.3):
+
+| Situation | Answer |
+|---|---|
+| Upstream rate limit / our quota used | `429` + `Retry-After`, unless a stale entry exists (§7.3). The *arr honours it but **rounds up** to its own ladder (§12.4), so 60 s costs 1 min and 61 s costs 5 |
+| Upstream auth failure (`100`, `101`, `102`) | `401`-class Newznab error with a generic text; the indexer goes `disabled` (§8.2) |
+| Upstream down / timeout / malformed XML | stale entry if allowed, else `503`. The *arr ignores `Retry-After` on 5xx and backs off 1 min, then escalating (§12.4) |
+| Validation failure | `400` with Newznab error code `200`–`203` |
+
+## 6. Index sync
+
+### 6.1 Levels (per instance)
+
+| Level | Behaviour |
+|---|---|
+| `off` (default) | Nothing is written to the *arr. Preview still works. |
+| `add_remove` | Creates missing managed entries, deletes managed entries whose link is gone. Never edits an existing entry. |
+| `full` | Also updates a managed entry whose settings differ from the desired state (repairs manual drift, rotated keys, moved URL). |
+
+### 6.2 Reconcile algorithm (`src/indexers/sync.rs`, a pure planner plus an applier)
+
+1. Desired state: for every enabled `indexer_link` of the instance, the *arr indexer resource
+   (§6.3). `desired_hash` is a SHA-256 of its canonical JSON without secrets.
+2. Actual state: `GET /api/v3/indexer` (one call) and `GET /api/v3/indexer/schema` once per run
+   (the field list differs between Radarr and Sonarr versions, so the resource is built from the
+   schema, not hard-coded).
+3. Match managed entries: stored `arr_indexer_id` **and** `baseUrl` equal to our proxy URL for that
+   instance (compared after trimming a trailing `/`; Prowlarr's own entries end in `/`, §12.9)
+   **and** name `<indexer name> (predatarr)`. All three. An entry that fails any is
+   unmanaged: never changed or deleted, and listed in the preview ("not managed by predatarr").
+4. Plan: `create` (no managed match), `update` (`full` only; managed entry differs, compared on
+   the fields we own), `delete` (managed entry without a link, or link disabled). A plan with more
+   than `max(3, half of managed entries)` deletes is refused unless confirmed (guard against an
+   empty list after a bad restore).
+5. Apply: `POST /api/v3/indexer`, `PUT` with the *arr's own `id`, `DELETE`. The *arr validates every
+   save of an enabled entry by calling our proxy (`caps`, then one RSS-style search that must return
+   at least one release inside the entry's categories, §12.3). `forceSave=true` does not skip it. So a
+   save fails while the upstream is down and nothing is cached, or when the indexer has nothing in
+   those categories; such an entry stays `last_sync_error` and is retried with backoff. An entry
+   with all three enable flags off skips validation, so a link without any search enabled always syncs. Errors are
+   per entry: stored in `last_sync_error`, retried with backoff; one failing entry never blocks
+   the others.
+6. Persist `arr_indexer_id`, `desired_hash`, `last_synced_at`.
+
+Triggers: a change to an indexer or link (debounced 5 s), proxy key rotation, instance connected,
+the periodic drift check (default 6 h, only `full` writes), and the Sync button. The planner runs
+under the instance worker's lock so it never overlaps the hunt's own writes. Sync is **not**
+limited by quiet hours (it sends no searches).
+
+### 6.3 Desired resource
+
+| Field | Value |
+|---|---|
+| `name` | `<indexer name> (predatarr)` |
+| `implementation` / `configContract` | `Torznab` / `TorznabSettings` or `Newznab` / `NewznabSettings` by protocol |
+| `fields.baseUrl`, `apiPath` | our proxy URL for (instance, indexer), `/api` |
+| `fields.apiKey` | the instance's proxy key |
+| `fields.categories` | link categories. Default Radarr: upstream categories inside 2000–2999; Sonarr: 5000–5999 minus anime |
+| `fields.animeCategories` (Sonarr) | upstream categories inside 5070 and its children, if any |
+| `fields.minimumSeeders`, seed criteria | link values (torrent only) |
+| `enableRss`, `enableAutomaticSearch`, `enableInteractiveSearch` | link flags; defaults all on |
+| `priority` | link priority, else the indexer's |
+| `tags` | link tags (ids resolved by name; missing tags are created) |
+
+The resource is built from `GET /api/v3/indexer/schema`, never hard-coded. Probed field lists (§12.1):
+Radarr 6.4.4 has `categories`, `multiLanguages`, `failDownloads`, `removeYear`, `requiredFlags` and no
+`animeCategories`; Sonarr 4.0.20 has `categories`, `animeCategories`, `animeStandardFormatSearch` and
+`seedCriteria.seasonPackSeedTime`, plus the top-level `seasonSearchMaximumSingleEpisodeAge`. The
+schema's `enableRss`/`enableAutomaticSearch`/`enableInteractiveSearch` default to **false**: sync sets
+them from the link. `priority` defaults to 25.
+
+### 6.4 Safety rules for writes into the *arr
+
+- Only `/api/v3/indexer` (+ `/schema`, `/test`) and `/api/v3/tag` (create) are added to the *arr
+  client's allowlist. Nothing else changes.
+- Deletes only for entries that pass all three managed-entry checks of §6.2 step 3.
+- The *arr's masked fields (`********`) are never read back as truth: `apiKey` is compared by
+  predatarr's own record, not by the *arr's answer.
+- Every create/update/delete is audit-logged (instance, indexer name, *arr id, never keys).
+- A restore from backup or an upgrade never turns sync on (`off` is the default).
+
+## 7. Cache
+
+### 7.1 Key
+
+`SHA-256( indexer_id | kind | canonical(params) )`, where `canonical` lowercases and trims `q`,
+strips the `tt` from `imdbid`,
+collapses whitespace, sorts `cat`, sorts parameters, and drops `apikey`, `limit` when equal to the
+default, and every non-allowlisted parameter. The instance is **not** part of the key, so Radarr
+and Sonarr share entries for equal requests (categories differ by instance, so category-bearing
+queries naturally differ). Pagination (`offset`) is part of the key.
+
+### 7.2 Freshness (per-indexer overrides in the table)
+
+| Kind | Fresh | Stale-if-error | Why |
+|---|---|---|---|
+| `caps` | 24 h | 7 d | Changes almost never |
+| `rss` (no `q`, no ids) | 5 min | 6 h | *arr polls every 15 min by default; keep it below that, but coalesce several apps and manual refreshes |
+| `search` by id (`imdbid`, `tvdbid`, …) | 1 h | 24 h | Old titles' releases rarely change |
+| `search` by text | 1 h | 24 h | Same |
+| empty result (negative) | 10 min | 1 h | New releases appear; a hunt purge (§7.5) overrides |
+| `nzb` / `torrent` file | 10 min | 0 | Only to avoid a second counted grab |
+
+`ttl_*` overrides are bounded (30 s – 7 d) and validated. Because the *arr's save/test search is
+the same request as its RSS poll (§12.5), it shares the `rss` entry.
+
+### 7.3 Behaviour
+
+- **Single flight.** Concurrent identical misses wait for one upstream call (a per-key
+  in-flight map); all waiters get its result. The `coalesced` outcome counts them.
+- **Stale-if-error.** On upstream failure, timeout, rate limit or open breaker, a stale entry
+  inside its window is served with `X-Predatarr-Cache: stale`. The failure still counts toward
+  the breaker.
+- **Stale-while-revalidate for RSS.** An RSS entry past `fresh` but inside 2× `fresh` is served
+  at once and refreshed in the background, so the *arr never waits on a slow indexer for RSS.
+- **Never fail where stale or a valid empty page will do.** Each error costs the indexer 1–180 min in
+  that *arr (§12.4). Order: fresh → stale (inside its window) → upstream → error.
+- **Only good responses are stored:** HTTP 200, well-formed, no Newznab `<error>`, passed the
+  checks of §5.4. A zero-result page is stored as negative.
+- **Budget interaction.** A cache hit costs no upstream query and no quota. A miss that would
+  exceed `queries_per_day` is answered from stale if possible, else `429`.
+- **Bounds.** Total size default 256 MiB (50 MiB–4 GiB), entry ≤ 5 MiB. A janitor (every 5 min)
+  deletes expired entries and evicts least-recently-hit first down to 90 % of the bound. Every
+  proxy answer carries `X-Predatarr-Cache: hit|miss|stale|coalesced` (no other internals).
+- **Isolation.** Entries are per indexer; one indexer's entries can never answer another's key.
+  The proxy key is not part of the key and is never stored in an entry.
+
+### 7.4 What the cache does *not* do
+
+It does not cache by *meaning* (a text search for "Dune 2021" and an `imdbid` search are separate
+entries) and does not merge results across indexers: each indexer is its own *arr indexer, as in
+Prowlarr's per-indexer proxy mode. Cross-indexer aggregation is a non-goal.
+
+### 7.5 Hunt-aware purge
+
+Before the hunt (SPEC §5.3) sends `MoviesSearch`/`EpisodeSearch`/`SeasonSearch`, and before a
+release check (SPEC §6.4) asks the *arr, predatarr deletes the `search` and negative entries whose
+`terms` contain the item's external ids (`imdb`, `tmdb`, `tvdb`) on the indexers linked to that
+instance. RSS entries are untouched. This is necessary, not an optimisation: an interactive search, the automatic
+`MoviesSearch`/`EpisodeSearch`/`SeasonSearch` commands and (apart from the missing ids) the RSS poll all
+arrive as the same kind of request, with nothing that marks a hunt (§12.5). The purge is one indexed `DELETE`, controlled per instance by
+`purge_before_hunt` (default **on**), and never counts as upstream traffic. The hunt then pays the
+real cost once, and every later repeat inside the TTL is free.
+
+## 8. Limits and health
+
+### 8.1 Budgets
+
+Per indexer: `queries_per_day` (upstream calls, UTC day, default unlimited), `grabs_per_day`
+(default unlimited), `min_interval_ms` between upstream calls (default 0; 500+ recommended for
+indexers that ban bursts), `max_concurrent` (default 2). A token bucket per indexer enforces the
+interval; excess requests wait up to 5 s, then fail as `limited`. Counters live in
+`indexer_usage`, updated in the same transaction as the request log row.
+
+The existing hunt caps (SPEC §5.5) count *search units*. With the proxy they can also read
+`indexer_usage`: a hunt that finds every linked indexer out of `queries_per_day` skips dispatch
+instead of burning a command that returns nothing (reported as `indexers_exhausted`).
+
+### 8.2 Circuit breaker
+
+| Event | Reaction |
+|---|---|
+| timeout, 5xx, malformed body, connection error | `failures += 1`; backoff `min(2^failures × 30 s, 1 h)`; `state = degraded` |
+| 429 / `Retry-After` / Newznab 500 "limit reached" | backoff for exactly the advertised time (cap 24 h) |
+| auth failure (`100`–`102`, HTTP 401/403) | `state = disabled`, no retries until the user edits or tests the indexer; GUI shows the reason |
+| first success | `failures = 0`, `state = ok` |
+
+During backoff no upstream call is made; requests are served stale or answered `503`+`Retry-After`.
+
+## 9. Outbound requests
+
+### 9.1 Client
+
+Reuses the hardened `HttpClient` (rustls with verification, redirects off, `GuardedResolver`
+dropping link-local addresses; `src/arr/client.rs`). Fixed `User-Agent: predatarr/<version>`; no
+cookies; `Accept-Encoding: gzip` (decompressed with a hard output cap).
+
+### 9.2 URL rules
+
+Same as an *arr connection (`validate_base_url`): `https` unless `allow_http`, no
+credentials/query/fragment in the stored URL, link-local refused, ≤ 512 chars. The key is sent as
+`apikey=` (Torznab/Newznab allow nothing else), so every upstream error message is built
+**without** the request URL, and `reqwest` errors are stripped of their URL before logging.
+Redirects: not followed for API calls. Downloads may follow ≤ 3 redirects to the same host over
+`https`, each hop re-validated.
+
+### 9.3 Outbound proxy (optional, per indexer)
+
+`proxy_url` of `http://`, `https://` or `socks5h://` (DNS through the proxy). Stored encrypted
+(credentials may be embedded), write-only, same URL validation. FlareSolverr is out of scope
+(§14 D5).
+
+### 9.4 One port, https and plain http (inbound; decision D2)
+
+The *arr reach predatarr on its normal port (`PREDATARR_BIND`, default `127.0.0.1:9797`). Radarr and
+Sonarr reject predatarr's self-signed certificate by default (§12.6), and an operator should not have to
+change certificate validation or mount a CA to get a working indexer. So, when TLS is on, the one
+listener answers **both**: it reads the first byte of each connection (`0x16` = a TLS ClientHello) and
+hands the connection to the TLS acceptor or straight to the HTTP service.
+
+| | |
+|---|---|
+| Setting | `PREDATARR_PLAIN_HTTP` = `proxy` (default) \| `off`. `PREDATARR_TLS=off` already means plain only; the setting then has no effect |
+| What plain http serves | **Only** `/torznab/**` (and `/healthz`). Everything else (`/`, `/api/v1`, the GUI, the OpenAPI document) answers `421` with a JSON "use https" error, without reading the body. No session or API key is ever accepted or issued over plain http |
+| Who may use it | Only peers inside `PREDATARR_PLAIN_HTTP_NETS` (default: loopback, RFC 1918, `fc00::/7`, i.e. Docker bridges and a LAN). Any other peer address is closed before a byte is read. The check is on the socket peer, never on a header; behind a proxy it sees the proxy |
+| What is exposed | The proxy key and the search traffic cross the Docker network unencrypted. The key opens `/torznab` only (§5.1) and is already visible in the *arr's logs (§12.3). This is a deliberate exception to "TLS for anything leaving the host" for private-network *arr traffic only; operators who object set `off` and use the CA route below |
+| The sync's `baseUrl` | `http://<host>:<port>/torznab/…` when the instance's *arr is inside the plain-http networks, otherwise `https://…`. Chosen per instance (a link setting `proxy_scheme` = `auto`/`https`/`http`, default `auto`) |
+| Cookies | unchanged: `Secure`, so nothing session-related can ride on plain http |
+| Healthcheck | `predatarr healthcheck` keeps using https where TLS is on |
+
+Implementation notes: `axum-server` takes a custom acceptor; the sniffing acceptor peeks one byte with
+a 5 s timeout (a client that sends nothing is dropped) and must not consume it. Fallback if that proves
+fragile on the pinned `axum-server`: a second listener on `PREDATARR_PLAIN_HTTP_BIND`, same restrictions.
+The CA route stays supported and documented: put predatarr's `<data dir>/tls/ca.pem` where the *arr's OS
+trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Disable for Local Addresses*.
+
+## 10. HTTP API (`/api/v1`, session cookie or `X-Api-Key`; writes audit-logged)
+
+| Endpoint | |
+|---|---|
+| `GET/POST /indexers`, `GET/PUT/DELETE /indexers/{id}` | CRUD. `api_key` write-only, required on create and when the URL changes. Delete also unlinks and (per sync level) removes managed *arr entries |
+| `POST /indexers/test` | `{…, api_key?}` → `{ok, caps summary, code, message}` (the stored key is used when the URL is unchanged) |
+| `GET/PUT/DELETE /instances/{id}/indexers/{indexer_id}` | the link |
+| `GET/PUT /instances/{id}/indexer-sync` | `{level, drift_check_hours, purge_before_hunt}` |
+| `GET /instances/{id}/indexer-sync/preview` | the plan of §6.2: `create`/`update`/`delete`/`unmanaged`, no secrets |
+| `POST /instances/{id}/indexer-sync` | applies; body `{confirm_deletes?: bool}` |
+| `POST /instances/{id}/proxy-key/rotate` | new key; shown nowhere (the sync pushes it) |
+| `GET /indexers/{id}/usage?days=` | queries, hits, stale, grabs, errors, latency |
+| `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
+| `POST /prowlarr/inventory` | §11, `{url, api_key}` → list only, nothing stored |
+
+Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
+`indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
+`sync_confirm_required`.
+
+### 10.1 Web GUI: indexer management is its own area
+
+Hunting (findings, targets, queue, discovery) and indexer management are different jobs with
+different audiences and risks, so the GUI separates them instead of growing the Instances page.
+
+- **Navigation.** Two groups in the shell: **Hunt** (Dashboard, Findings, Targets, Activity, Upcoming,
+  Downloads, History) as today, and **Indexers** (Indexers, Sync, Cache and usage, Prowlarr import).
+  Settings and Logs stay global. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
+  with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
+- **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
+  "Indexers: 4 synced, sync level add_remove", linking to `/indexers/sync`. The sync level, proxy key
+  and `purge_before_hunt` are **not** edited there.
+- **Indexers** (list + editor): name, protocol, URL, write-only key, limits, outbound proxy; state
+  (`ok`/`degraded`/`disabled`, last error, backoff until), 7-day sparkline of queries, cache hits and
+  errors; Test; per-indexer link matrix (instances × flags, categories).
+- **Sync** (per instance): level, drift check, preview diff (create / update / delete / not managed),
+  Apply with the delete guard confirmation, per-entry last error, rotate proxy key (the key is never
+  displayed).
+- **Cache and usage:** size against the bound, hit ratio, per-indexer daily queries/grabs against
+  their limits, Purge by indexer or kind.
+- **Prowlarr import:** the inventory of §11 with portable/blocked and "needs key" states.
+- Accessibility names are unique across the two areas (Playwright matches substrings; see the
+  existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a
+  Playwright flow add indexer → link → preview → apply against the e2e stack.
+
+## 11. Moving off Prowlarr
+
+predatarr never needs Prowlarr running, but a safe cutover goes in this order:
+
+1. **Inventory** (`POST /prowlarr/inventory`, read-only, key used once and not stored): lists each
+   Prowlarr indexer by its `implementation` field and classifies it **portable** (`Newznab` or
+   `Torznab`) or **blocked** (`Cardigann`, `TorrentRssIndexer` and every native implementation such as
+   `BroadcastheNet` or `IPTorrents`: they work only inside Prowlarr, needs D1). Prowlarr returns API keys
+   masked (`********`, §12.9), so imports arrive **without keys** and show "needs key".
+2. Re-create portable indexers (keys entered by hand), linked to instances with sync `off`.
+3. Preview, then set `add_remove`: `X (predatarr)` entries appear **next to** the Prowlarr ones.
+4. Run both for a few days; compare grabs, failures and latency on the Indexers page.
+5. In the *arr, disable or delete the Prowlarr-synced entries (Prowlarr → Settings → Apps → remove
+   removes them). predatarr does not touch Prowlarr-managed entries (they fail the managed check).
+6. Stop Prowlarr. Rollback is the reverse: re-add the app in Prowlarr; predatarr's entries stay
+   until you unlink them.
+
+If inventory shows **blocked** indexers you rely on, keeping Prowlarr only for those (and predatarr
+for the rest) is a supported, if untidy, state.
+
+## 12. Probe results (what the real apps do)
+
+Run 2026-10-19 with `sh docs/specs/indexer-proxy-probe/probe.sh` (needs only Docker; about 4 min). It
+starts Radarr 6.4.4.10685, Sonarr 4.0.20.3014 (the pinned e2e images) and Prowlarr 2.6.5.5623 beside a
+mock Newznab/Torznab indexer on an internal Docker network, and prints the answers; the last run's
+output is in [indexer-proxy-probe/probe-output.txt](indexer-proxy-probe/probe-output.txt). Only the
+hash-pinned images are trusted: the *arr get an egress network for TMDB/TVDB lookups, the mock does not.
+The mock speaks Torznab only; real providers' pages were not available (§12.10).
+
+### 12.1 Indexer schema (`GET /api/v3/indexer/schema`)
+
+| | Radarr 6.4.4 | Sonarr 4.0.20 |
+|---|---|---|
+| Implementations | `Newznab`/`NewznabSettings`, `Torznab`/`TorznabSettings` | same |
+| Torznab fields | `baseUrl apiPath apiKey categories additionalParameters multiLanguages failDownloads removeYear minimumSeeders seedCriteria.seedRatio seedCriteria.seedTime rejectBlocklistedTorrentHashesWhileGrabbing requiredFlags` | `baseUrl apiPath apiKey categories animeCategories animeStandardFormatSearch additionalParameters multiLanguages failDownloads minimumSeeders seedCriteria.seedRatio seedCriteria.seedTime seedCriteria.seasonPackSeedTime rejectBlocklistedTorrentHashesWhileGrabbing` |
+| Top level | `enableRss enableAutomaticSearch enableInteractiveSearch` (all default `false`), `priority` 25, `downloadClientId` 0, `tags` | same plus `seasonSearchMaximumSingleEpisodeAge` |
+| Default categories | 2000–2060 | 5030, 5040 |
+
+`apiKey` has `privacy: apiKey`. Result: §6.3 builds the resource from the schema.
+
+### 12.2 How the *arr calls an indexer
+
+- The key is **only** the `apikey` query parameter. No `Authorization` or `X-Api-Key` header, no other
+  header than `Host`, `User-Agent` (`Radarr/6.4.4.10685 (alpine 3.24.2)`), `Accept`
+  (`application/rss+xml, text/rss+xml, application/xml, text/xml`) and `Accept-Encoding: gzip, br`.
+  → §5.1 keeps the query-key exception and its mitigations; responses may be gzip-compressed.
+- Saving or testing an enabled indexer sends `t=caps`, then **one real search** exactly like an RSS poll
+  (`t=movie|tvsearch&cat=<all>&extended=1&offset=0&limit=100`, no `q`, no ids). → §5.3, §6.2, §7.2.
+- The *arr **follows redirects** from an indexer (a 302 to another path was followed).
+
+### 12.3 What blocks a save
+
+| Upstream behaviour | Result of `POST /indexer` (also with `?forceSave=true`) |
+|---|---|
+| 429, 503 on the search | 400, "Unable to connect to indexer …" with the **full URL including `apikey`** in the message |
+| Newznab error 100 | 400, "Invalid API Key" |
+| A valid page with no release in the entry's categories | 400, "Query successful, but no results in the configured categories …" |
+| Self-signed or untrusted https | 400, "The SSL connection could not be established" |
+| All three `enable*` flags off | **201**, no validation at all |
+
+→ `forceSave` is no escape hatch; sync must expect failures (§6.2 step 5), a cached empty page is not a
+good answer to the save search, and the proxy key will appear in the *arr's UI and logs (§5.1).
+
+### 12.4 Failure backoff and `Retry-After` (read from the *arr's own `IndexerStatus` table)
+
+| Upstream answer | Backoff in Radarr and Sonarr (identical) |
+|---|---|
+| `429`, `Retry-After: 60` | 60 s (escalation level 1) |
+| `429`, `Retry-After: 600` | **900 s** (level 3) |
+| `429`, `Retry-After: 1800` | 1800 s (level 4) |
+| `429`, `Retry-After: 7200` | **10 800 s** (level 6) |
+| `429`, no header | 900 s |
+| `503`, `Retry-After: 1800` | 60 s: the header is **ignored** on 503 |
+| Newznab error 100 | 60 s, then escalating |
+
+So `Retry-After` is honoured for 429 only, rounded **up** to the next step of a ladder (1, 5, 15, 30,
+60, 180 … minutes). After one failure the indexer got no further request in either app (checked 20 s
+later during `RssSync`; the backoff is per indexer, not per request type). → §5.5, §7.3.
+
+### 12.5 Search requests (what the cache key must cover)
+
+| Trigger | Request (apikey omitted) |
+|---|---|
+| Radarr interactive search, `MoviesSearch` command | `t=movie cat=2000,2010,2020,2030,2040,2045,2050,2060 extended=1 offset=0 limit=100 tmdbid=603 imdbid=0133093` |
+| Radarr `RssSync` | the same without `tmdbid`, `imdbid` |
+| Sonarr interactive search, `EpisodeSearch` | `t=tvsearch cat=5030,5040 extended=1 offset=0 limit=100 tvdbid=81189 imdbid=tt0903747 season=1 ep=1` |
+| Sonarr `SeasonSearch` | the same without `ep` |
+| Sonarr `RssSync` | `t=tvsearch cat=5030,5040 extended=1 offset=0 limit=100` |
+| Caps without id search, Radarr / Sonarr | `t=search … q=Matrix 1999` / `t=tvsearch … q=Breaking Bad season=1 ep=1` |
+
+Interactive and automatic searches are **byte-identical**: the proxy cannot tell a hunt from anything
+else, which is why §7.5 purges by item before it hunts. One request per search (a page of fewer than
+`limit` results ends paging). `imdbid` is `0133093` from Radarr and `tt0903747` from Sonarr.
+`LastRssSyncReleaseInfo` and the `/release` API keep each release's `downloadUrl` verbatim, so the
+upstream key would sit in the *arr's database if links were not rewritten (§5.4).
+
+### 12.6 Certificates (D2)
+
+| Setting in the *arr | Self-signed `https://mock:8443` |
+|---|---|
+| Default `certificateValidation = enabled` | rejected |
+| `disabledForLocalAddresses` | accepted (private-network host) |
+| `disabled` | accepted |
+| `enabled` + the CA in the OS store (linuxserver.io `/custom-cont-init.d` script running `update-ca-certificates`, probe overlay `compose.ca.yaml`) | accepted, for the host name and for a SAN alias |
+
+→ §9.4: a dual-protocol port serves plain http to private callers, and the CA route is documented.
+
+### 12.7 Plain http works
+
+`http://mock:8080` (a Docker-network name) is accepted by both apps without any setting.
+
+### 12.8 `apiKey` readback
+
+`GET /api/v3/indexer` returns `apiKey` as `********` (Radarr, Sonarr, and Prowlarr's own API). → §6.4
+holds: sync compares against its own record. Restoring keys from Prowlarr is impossible (§11).
+
+### 12.9 Prowlarr
+
+- 657 definitions: **580 Cardigann, 53 native, 19 Newznab (usenet), 3 Torznab, 2 TorrentRssIndexer.**
+  Only the 22 generic Newznab/Torznab entries are portable. Every torrent tracker Prowlarr knows
+  by name is Cardigann or native, i.e. unreachable for predatarr without a scraping engine.
+- It syncs `name = "<indexer> (Prowlarr)"`, `baseUrl = http://prowlarr:9696/<id>/` (trailing `/`),
+  `apiPath = /api`, no tags, `apiKey` masked; per-indexer `baseSettings.queryLimit/grabLimit/limitsUnit`
+  exist, the model of §8.1.
+- Creating an indexer needs `appProfileId` ≥ 1.
+
+### 12.10 Not covered
+
+Real provider pages (needs accounts: §5.4's parser is built against Torznab/Newznab XML as the mock
+and the *arr's own parsing imply, and gets fixtures from real providers during milestone I1 before
+it is trusted), gzip/brotli request behaviour beyond the `Accept-Encoding` header, Sonarr's
+anime-category split on a real anime search, what the *arr does when `limit` in caps is below 100.
+
+## 13. Tests (all in containers, SPEC §11)
+
+| Where | What |
+|---|---|
+| `src/indexers/*` unit tests | param canonicalisation and allowlist, TTL selection, XML parse and re-emit round-trip (fixtures), entity/DTD bomb rejected, link rewrite hides the upstream key, planner (table-driven: create/update/delete/unmanaged/guard), breaker state machine |
+| `tests/indexer_api.rs` | auth, validation, key write-only and encrypted, URL change needs the key, audit, delete cascades, backup without keys |
+| `tests/indexer_proxy.rs` (wiremock upstream) | caps filtering; miss then hit (upstream called once); two parallel identical requests → one upstream call; stale-if-error; negative caching; RSS stale-while-revalidate; 429 → `Retry-After`; daily quota; wrong/other-instance/foreign-credential key all `401` and indistinguishable; session cookie rejected on `/torznab`; no `apikey` in logs, cache rows or errors; HTML body not cached; oversize rejected; download counts one grab and a retry within 10 min counts none; redirect to link-local refused |
+| `tests/proxy_listener.rs` | one port serves both: TLS handshake and plain request on the same socket; plain http reaches `/torznab/**` and `/healthz` only; `/api/v1`, `/` and cookies get `421`; a peer outside the nets is closed; a silent client is dropped after 5 s; `PREDATARR_TLS=off` and `PREDATARR_PLAIN_HTTP=off` behave; the https side is unchanged (existing `http_security` tests still pass) |
+| `tests/indexer_sync.rs` (mock *arr) | create, update (`full`) and no-op (`add_remove`), delete only managed, unmanaged same-name entry untouched, delete guard, per-entry failure isolation, `off` writes nothing, key rotation re-pushes |
+| `tests/hunt.rs` additions | purge before dispatch; `indexers_exhausted` skip |
+| `tests/e2e.rs` (real Radarr + Sonarr, `compose.test.yaml`, mock indexer container) | sync adds the indexer, the *arr's own test passes, an interactive search through the *arr returns results via the proxy, the second search is a cache hit (upstream counter 1), unlink deletes the entry, an unmanaged entry survives |
+| `tests/bench.rs` | cache hit p99 < 20 ms with 100 concurrent clients and 100k entries; miss overhead (parse + re-emit of 100 items) < 30 ms; cache stays under its bound |
+| web tests / Playwright | Indexers page, link dialog, sync preview and apply, cache and usage views, keys never shown |
+
+New dependencies, each tried in a disposable `--network none` container first, then pinned by
+`Cargo.lock` and checked by `cargo deny`: `quick-xml` (parser/writer), reqwest's `socks` and
+`gzip` features (outbound proxy, bounded decompression).
+
+## 14. Open decisions
+
+| # | Question | Recommendation |
+|---|---|---|
+| D1 | **Can you drop Prowlarr for your torrent trackers?** Probed: of 657 definitions, 22 are generic Newznab/Torznab; 580 are Cardigann and 53 native, which exist only inside Prowlarr (§12.9). **Usenet: yes, fully.** Torrent: only for sites with their own Torznab API, or if you put another Torznab source (Jackett, a tracker's native Torznab) behind predatarr. | Run the inventory (§11) first. If your trackers are Cardigann/native, either keep Prowlarr only for them (supported, §11) or make a Cardigann subset (public, no-login trackers; no private trackers' login flows) milestone I5 with its own spec |
+| D2 | *(decided 2026-10-19)* The *arr rejects predatarr's self-signed certificate by default (§12.6). | **One port serving https and plain http** (§9.4), plain restricted to `/torznab/**` and private peers. The CA route and the *arr's *Disable for Local Addresses* stay documented as alternatives |
+| D3 | Sync deletes: accept the narrow exception to "never deletes anything in the *arr" (§2)? | Yes, with the three-part managed check, preview and delete guard |
+| D4 | Cache bound and TTL defaults (§7.2/§7.3) | Ship as written, tune with a week of real `indexer_request` data |
+| D5 | FlareSolverr / Cloudflare-protected trackers | Later, and only as a user-supplied URL; not in v1 |
+| D6 | Should predatarr pre-fetch RSS itself on a timer, so the *arr's polls always hit cache? | Later: it makes upstream traffic independent of the number of *arr instances, at the cost of a scheduler |
+
+## 15. Milestones
+
+| | Delivers | Exit criterion |
+|---|---|---|
+| I0 | Probe (§12), answers written into this spec | **Done 2026-10-19** (`probe.sh`; the `limit`/anime/real-provider gaps are listed in §12.10 and covered in I1) |
+| I1 | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
+| I2 | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
+| I3 | Budgets, breaker, usage/health, hunt-aware purge and `indexers_exhausted`, GUI pages | Bench numbers of §13 met |
+| I4 | Prowlarr inventory, outbound proxy, backup/restore, README | A full cutover rehearsed in the e2e stack |
+| I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
+
+SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.

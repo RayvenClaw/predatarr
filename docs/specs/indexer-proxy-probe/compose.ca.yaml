@@ -1,0 +1,6 @@
+# Overlay: Radarr trusts the probe CA through the OS store (docs/specs/indexer-proxy.md §12, D2).
+services:
+  radarr:
+    volumes:
+      - ./.probe-ca.pem:/probe-ca.pem:ro,Z
+      - ./ca-init.sh:/custom-cont-init.d/10-ca.sh:ro,Z

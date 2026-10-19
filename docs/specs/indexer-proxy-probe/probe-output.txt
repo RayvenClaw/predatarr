@@ -1,0 +1,100 @@
+
+FINDING radarr: Torznab indexer schema
+    fields: baseUrl, apiPath, apiKey, categories, additionalParameters, multiLanguages, failDownloads, removeYear, minimumSeeders, seedCriteria.seedRatio, seedCriteria.seedTime, rejectBlocklistedTorrentHashesWhileGrabbing, requiredFlags
+    top level: enableRss, enableAutomaticSearch, enableInteractiveSearch, supportsRss, supportsSearch, protocol, priority, downloadClientId, name, implementation, configContract, tags
+
+FINDING sonarr: Torznab indexer schema
+    fields: baseUrl, apiPath, apiKey, categories, animeCategories, animeStandardFormatSearch, additionalParameters, multiLanguages, failDownloads, minimumSeeders, seedCriteria.seedRatio, seedCriteria.seedTime, seedCriteria.seasonPackSeedTime, rejectBlocklistedTorrentHashesWhileGrabbing
+    top level: enableRss, enableAutomaticSearch, enableInteractiveSearch, supportsRss, supportsSearch, protocol, priority, seasonSearchMaximumSingleEpisodeAge, downloadClientId, name, implementation, configContract, tags
+
+FINDING radarr: save, key transport and masking
+    POST /indexer -> 201
+    GET /indexer apiKey -> ['********']
+
+FINDING sonarr: save, key transport and masking
+    POST /indexer -> 201
+    GET /indexer apiKey -> ['********']
+
+FINDING request the *arr sends to an indexer
+    headers seen: ["accept", "accept-encoding", "host", "user-agent"]
+    any Authorization / X-Api-Key header: False
+    user-agents: ['Radarr/6.4.4.10685 (alpine 3.24.2)', 'Sonarr/4.0.20.3014 (alpine 3.24.2)']
+    accept-encoding: ['gzip, br']
+    apikey travels as query parameter: True
+    sequence on save: caps -> movie (the save test is a real RSS-style search, not only caps)
+    save-test params: {'t': 'movie', 'cat': '2000,2010,2020,2030,2040,2045,2050,2060', 'extended': '1', 'offset': '0', 'limit': '100', '_path': '/ok/api'}
+
+FINDING radarr: what blocks creating an indexer
+    429: forceSave=true -> 400 Unable to connect to indexer, check the log above the ValidationFailure for more details. HTTP request failed: [429:TooManyRequests] [GET] at [http://mock:8080/
+    503: forceSave=true -> 400 Unable to connect to indexer, indexer's server is unavailable. Try again later. HTTP request failed: [503:ServiceUnavailable] [GET] at [http://mock:8080/rl503/a
+    err100: forceSave=true -> 400 Invalid API Key
+    empty-after-redirect: forceSave=true -> 400 Query successful, but no results in the configured categories were returned from your indexer. This may be an issue with the indexer or your indexer category se
+    upstream down but all three enable flags off -> 201 (validation skipped for a disabled indexer)
+    self-signed https upstream (certificateValidation=enabled, the default) -> 400 Unable to connect to indexer, please check your DNS settings and ensure IPv6 is working or disabled. The SSL connection could not be established, see inner exce
+
+FINDING sonarr: what blocks creating an indexer
+    429: forceSave=true -> 400 Unable to connect to indexer: HTTP request failed: [429:TooManyRequests] [GET] at [http://mock:8080/rl429/api?t=tvsearch&cat=5030,5040&extended=1&apikey=SECRETK
+    503: forceSave=true -> 400 Unable to connect to indexer, indexer's server is unavailable. Try again later. HTTP request failed: [503:ServiceUnavailable] [GET] at [http://mock:8080/rl503/a
+    err100: forceSave=true -> 400 Invalid API Key
+    empty-after-redirect: forceSave=true -> 400 Query successful, but no results in the configured categories were returned from your indexer. This may be an issue with the indexer or your indexer category se
+    upstream down but all three enable flags off -> 201 (validation skipped for a disabled indexer)
+    self-signed https upstream (certificateValidation=enabled, the default) -> 400 Unable to connect to indexer, please check your DNS settings and ensure that IPv6 is working or disabled. The SSL connection could not be established, see inner
+
+FINDING redirects
+    the *arr followed a 302 from /redirect/api to /ok/api: True
+
+FINDING radarr: Retry-After and failure backoff
+    upstream searches on RssSync #1: {'flipA': 1, 'flipB': 1, 'flipC': 1, 'flipD': 1, 'flipE': 1, 'flipF': 1, 'flipG': 1}; on #2 (20 s later): 0
+    flipA (rl429:60): backed off for 60 s, escalation level 1
+    flipB (rl429:600): backed off for 900 s, escalation level 3
+    flipC (rl429:1800): backed off for 1800 s, escalation level 4
+    flipD (rl429:7200): backed off for 10800 s, escalation level 6
+    flipE (rl503:1800): backed off for 60 s, escalation level 1
+    flipF (err100): backed off for 60 s, escalation level 1
+    flipG (rl429): backed off for 900 s, escalation level 3
+
+FINDING sonarr: Retry-After and failure backoff
+    upstream searches on RssSync #1: {'flipA': 1, 'flipB': 1, 'flipC': 1, 'flipD': 1, 'flipE': 1, 'flipF': 1, 'flipG': 1}; on #2 (20 s later): 0
+    flipA (rl429:60): backed off for 60 s, escalation level 1
+    flipB (rl429:600): backed off for 900 s, escalation level 3
+    flipC (rl429:1800): backed off for 1800 s, escalation level 4
+    flipD (rl429:7200): backed off for 10800 s, escalation level 6
+    flipE (rl503:1800): backed off for 60 s, escalation level 1
+    flipF (err100): backed off for 60 s, escalation level 1
+    flipG (rl429): backed off for 900 s, escalation level 3
+
+FINDING search requests as the mock indexer saw them (apikey omitted)
+    radarr interactive search: [{'t': 'movie', 'cat': '2000,2010,2020,2030,2040,2045,2050,2060', 'extended': '1', 'offset': '0', 'limit': '100', 'tmdbid': '603', 'imdbid': '0133093'}]
+    radarr MoviesSearch command: [{'t': 'movie', 'cat': '2000,2010,2020,2030,2040,2045,2050,2060', 'extended': '1', 'offset': '0', 'limit': '100', 'tmdbid': '603', 'imdbid': '0133093'}]
+    radarr RssSync: [{'t': 'movie', 'cat': '2000,2010,2020,2030,2040,2045,2050,2060', 'extended': '1', 'offset': '0', 'limit': '100'}]
+    sonarr interactive search: [{'t': 'tvsearch', 'cat': '5030,5040', 'extended': '1', 'offset': '0', 'limit': '100', 'tvdbid': '81189', 'imdbid': 'tt0903747', 'season': '1', 'ep': '1'}]
+    sonarr EpisodeSearch command: [{'t': 'tvsearch', 'cat': '5030,5040', 'extended': '1', 'offset': '0', 'limit': '100', 'tvdbid': '81189', 'imdbid': 'tt0903747', 'season': '1', 'ep': '1'}]
+    sonarr SeasonSearch command: [{'t': 'tvsearch', 'cat': '5030,5040', 'extended': '1', 'offset': '0', 'limit': '100', 'tvdbid': '81189', 'imdbid': 'tt0903747', 'season': '1'}]
+    sonarr RssSync: [{'t': 'tvsearch', 'cat': '5030,5040', 'extended': '1', 'offset': '0', 'limit': '100'}]
+    radarr when the caps offer no id search: [{'t': 'search', 'cat': '2000,2010,2020,2030,2040,2045,2050,2060', 'extended': '1', 'offset': '0', 'limit': '100', 'q': 'Matrix 1999'}]
+    sonarr when the caps offer no id search: [{'t': 'tvsearch', 'cat': '5030,5040', 'extended': '1', 'offset': '0', 'limit': '100', 'q': 'Breaking Bad', 'season': '1', 'ep': '1'}]
+    the first three are byte-identical for interactive search and the automatic search command: the proxy cannot tell them apart
+
+FINDING radarr: certificate validation setting
+    default certificateValidation = enabled
+    certificateValidation=disabledForLocalAddresses: test against self-signed https://mock:8443 -> 200
+    certificateValidation=disabled: test against self-signed https://mock:8443 -> 200
+
+FINDING sonarr: certificate validation setting
+    default certificateValidation = enabled
+    certificateValidation=disabledForLocalAddresses: test against self-signed https://mock:8443 -> 200
+    certificateValidation=disabled: test against self-signed https://mock:8443 -> 200
+
+FINDING Prowlarr 657 indexer definitions by implementation
+    {"native": 53, "Cardigann": 580, "Newznab": 19, "TorrentRssIndexer": 2, "Torznab": 3}
+
+FINDING Prowlarr's own API and the entries it syncs into Radarr
+    create indexer -> 201; GET /api/v1/indexer apiKey -> [['********']]
+    Prowlarr's Torznab fields: baseUrl, apiPath, apiKey, torrentBaseSettings.appMinimumSeeders, torrentBaseSettings.seedRatio, torrentBaseSettings.seedTime, torrentBaseSettings.packSeedTime, torrentBaseSettings.preferMagnetUrl, additionalParameters, vipExpiration, baseSettings.queryLimit, baseSettings.grabLimit, baseSettings.limitsUnit
+    synced entry in Radarr: name='ok (Prowlarr)' baseUrl=['http://prowlarr:9696/1/'] apiPath=['/api'] apiKey=['********'] tags=[]
+
+FINDING Radarr with the CA in the OS trust store (custom-cont-init: update-ca-certificates)
+    test https://mock:8443 (leaf signed by that CA) -> 200 
+
+FINDING Radarr with the CA in the OS trust store (custom-cont-init: update-ca-certificates)
+    test https://mock.probe.test:8443 (leaf signed by that CA) -> 200 

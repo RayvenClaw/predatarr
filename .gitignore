@@ -15,6 +15,9 @@ web/node_modules/
 web/dist/
 web/coverage/
 
+# probe: throwaway CA fetched from the mock at run time
+docs/specs/indexer-proxy-probe/.probe-ca.pem
+
 # Local notes and assistant settings
 CLAUDE.md
 CLAUDE.local.md
