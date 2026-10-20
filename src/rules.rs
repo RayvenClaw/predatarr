@@ -184,6 +184,11 @@ pub struct TargetDef {
     pub quality: QualityRule,
     #[serde(default)]
     pub undetermined_audio: UndeterminedAudio,
+    /// Keep hunting until alternative 1–N passes. A file that passes only a
+    /// later alternative is kept but stays an upgrade candidate. `None`: any
+    /// alternative is enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_until: Option<u8>,
 }
 
 /// `any_of` xor `all_of`, as a typed set.
@@ -235,7 +240,18 @@ impl TargetDef {
         {
             return Err("min_resolution must be 480, 576, 720, 1080 or 2160.");
         }
+        if let Some(n) = self.upgrade_until
+            && (n == 0 || usize::from(n) > self.accept.len())
+        {
+            return Err("upgrade_until must name one of the target's alternatives.");
+        }
         Ok(())
+    }
+
+    /// The alternatives the hunt keeps searching for: the first `upgrade_until`, or all.
+    pub fn preferred(&self) -> &[Alternative] {
+        let n = self.upgrade_until.map_or(self.accept.len(), usize::from);
+        &self.accept[..n.min(self.accept.len())]
     }
 
     pub fn has_subtitle_rule(&self) -> bool {
@@ -249,17 +265,25 @@ impl TargetDef {
 
     /// Audio languages any alternative asks for, `$original` resolved.
     pub fn audio_langs(&self, original: Option<Lang>) -> Vec<Lang> {
-        let mut out: Vec<Lang> = self
-            .accept
-            .iter()
-            .filter_map(|a| a.audio.as_ref())
-            .flat_map(|a| lang_set(&a.any_of, &a.all_of).1.iter())
-            .filter_map(|r| resolve(*r, original))
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+        audio_langs_of(&self.accept, original)
     }
+
+    /// Audio languages the preferred alternatives ask for, `$original` resolved.
+    pub fn preferred_audio_langs(&self, original: Option<Lang>) -> Vec<Lang> {
+        audio_langs_of(self.preferred(), original)
+    }
+}
+
+fn audio_langs_of(alts: &[Alternative], original: Option<Lang>) -> Vec<Lang> {
+    let mut out: Vec<Lang> = alts
+        .iter()
+        .filter_map(|a| a.audio.as_ref())
+        .flat_map(|a| lang_set(&a.any_of, &a.all_of).1.iter())
+        .filter_map(|r| resolve(*r, original))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// A subtitle language a target accepts, with how forced and SDH tracks are treated.
@@ -457,6 +481,12 @@ pub struct Trace {
     pub accept: Option<Tri>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<AlternativeTrace>,
+    /// The target's `upgrade_until`, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_until: Option<u8>,
+    /// OR of alternatives 1–`upgrade_until`: what decides the status when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred: Option<Tri>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<QualityTrace>,
     /// The file has no mediaInfo; a rescan may fill it in.
@@ -501,7 +531,11 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
     let mut accept = Tri::Fail;
     let mut inferred = false;
     let mut audio_ok_subs_missing = false;
-    for alt in &target.accept {
+    // Only the preferred alternatives decide the status; later ones still
+    // show in the trace and let a download count as better (queue::verify).
+    let until = target.preferred().len();
+    let mut preferred = Tri::Fail;
+    for (i, alt) in target.accept.iter().enumerate() {
         let mut clauses = Vec::new();
         let mut result = Tri::Pass;
         let mut alt_inferred = false;
@@ -516,7 +550,7 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
         if let Some(rule) = &alt.subtitles {
             let clause = subtitle_clause(rule, facts.original, file);
             result = result.and(clause.result);
-            if non_sub == Tri::Pass && clause.result == Tri::Fail {
+            if i < until && non_sub == Tri::Pass && clause.result == Tri::Fail {
                 audio_ok_subs_missing = true;
             }
             clauses.push(clause);
@@ -525,12 +559,15 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
             inferred = alt_inferred;
         }
         accept = accept.or(result);
+        if i < until {
+            preferred = preferred.or(result);
+        }
         alternatives.push(AlternativeTrace { result, clauses });
     }
 
     let quality = quality_check(&target.quality, file);
     let mut bits = 0;
-    if accept == Tri::Fail {
+    if preferred == Tri::Fail {
         bits |= if audio_ok_subs_missing { kinds::SUBTITLE } else { kinds::AUDIO };
     }
     if quality.result == Tri::Fail {
@@ -538,7 +575,7 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
     }
     let status = if bits != 0 {
         Status::Violation
-    } else if accept == Tri::Unknown || quality.result == Tri::Unknown {
+    } else if preferred == Tri::Unknown || quality.result == Tri::Unknown {
         Status::Unknown
     } else {
         Status::Ok
@@ -546,11 +583,13 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
     Finding {
         status,
         kinds: bits,
-        inferred: inferred && accept == Tri::Pass,
+        inferred: inferred && preferred == Tri::Pass,
         trace: Trace {
             excluded: None,
             accept: Some(accept),
             alternatives,
+            upgrade_until: target.upgrade_until,
+            preferred: target.upgrade_until.map(|_| preferred),
             quality: Some(quality),
             media_info_missing: file.audio.is_none(),
         },
@@ -960,5 +999,80 @@ mod tests {
         assert_eq!(t.audio_langs(Some(lang("jpn"))), [lang("deu"), lang("jpn")]);
         assert_eq!(t.audio_langs(None), [lang("deu")]);
         assert!(t.wants_external_subs());
+    }
+
+    #[test]
+    fn upgrade_until_keeps_hunting_past_a_fallback_alternative() {
+        let mut t = spec_target();
+        t.upgrade_until = Some(1);
+        t.validate().unwrap();
+
+        // Passes only alternative 2 (original audio + German subs): kept, but
+        // still an audio violation, since alternative 1 wants German audio.
+        let mut f = file("jpn");
+        f.embedded_subs = Some(parse_track_list("ger"));
+        let r = eval(&t, Some(&f), "jpn", true);
+        assert_eq!(summary(&r), (Status::Violation, vec!["audio"], false));
+        assert_eq!(r.trace.accept, Some(Tri::Pass));
+        assert_eq!(r.trace.preferred, Some(Tri::Fail));
+        assert_eq!(r.trace.upgrade_until, Some(1));
+        // Without the setting the same file is ok and the trace stays as before.
+        let plain = eval(&spec_target(), Some(&f), "jpn", true);
+        assert_eq!(summary(&plain), (Status::Ok, vec![], false));
+        assert_eq!(plain.trace.preferred, None);
+
+        // Passing alternative 1 is ok.
+        assert_eq!(summary(&eval(&t, Some(&file("ger/eng")), "eng", true)), (Status::Ok, vec![], false));
+        // Unknown on alternative 1 stays unknown, even when a later one passes.
+        let mut subs_later: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "subs later",
+            "accept": [{ "audio": { "any_of": ["deu"] } }, { "subtitles": { "any_of": ["deu"] } }],
+            "upgrade_until": 1
+        }))
+        .unwrap();
+        subs_later.validate().unwrap();
+        let mut f = file("und");
+        f.embedded_subs = Some(parse_track_list("ger"));
+        let r = eval(&subs_later, Some(&f), "eng", true);
+        assert_eq!(
+            (r.status, r.trace.accept, r.trace.preferred),
+            (Status::Unknown, Some(Tri::Pass), Some(Tri::Unknown))
+        );
+        // The violation kind follows the preferred alternatives only: German
+        // audio without subtitles is fine for alternative 1 here.
+        let mut subs_first: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "subs first",
+            "accept": [{ "audio": { "any_of": ["$original"] }, "subtitles": { "any_of": ["deu"] } },
+                       { "audio": { "any_of": ["$original"] } }],
+            "upgrade_until": 1
+        }))
+        .unwrap();
+        subs_first.validate().unwrap();
+        assert_eq!(
+            summary(&eval(&subs_first, Some(&file("eng")), "eng", true)),
+            (Status::Violation, vec!["subtitle"], false)
+        );
+        assert_eq!(subs_first.preferred_audio_langs(Some(lang("eng"))), [lang("eng")]);
+        assert_eq!(t.preferred_audio_langs(Some(lang("jpn"))), [lang("deu")]);
+    }
+
+    #[test]
+    fn upgrade_until_must_name_an_alternative() {
+        let check = |n: serde_json::Value| {
+            let mut t: TargetDef = serde_json::from_value(serde_json::json!({
+                "name": "x", "accept": [{ "audio": { "any_of": ["de"] } }, { "audio": { "any_of": ["en"] } }],
+                "upgrade_until": n
+            }))
+            .map_err(|_| "parse")?;
+            t.validate()
+        };
+        assert!(check(serde_json::json!(1)).is_ok());
+        assert!(check(serde_json::json!(2)).is_ok());
+        assert!(check(serde_json::json!(0)).is_err());
+        assert!(check(serde_json::json!(3)).is_err());
+        assert!(check(serde_json::json!(-1)).is_err());
+        assert!(check(serde_json::json!(256)).is_err());
+        assert!(check(serde_json::json!("1")).is_err());
+        assert!(check(serde_json::Value::Null).is_ok(), "null clears the setting");
     }
 }

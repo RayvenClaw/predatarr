@@ -225,6 +225,7 @@ export const QUEUE_IMPROVE_LABEL: Record<string, string> = {
   fills_missing: "fills a missing file",
   audio_language: "has the wanted audio language",
   subtitles: "has the wanted subtitles",
+  preferred_alternative: "reaches an alternative the hunt keeps searching for",
   quality: "has higher quality",
 };
 

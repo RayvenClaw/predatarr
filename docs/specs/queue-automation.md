@@ -69,9 +69,12 @@ Decision `better` needs at least one improvement and no block:
 - Item has a file that **violates** its target:
   - `audio_language` / `subtitles`: the target's accept rule fails now and passes for the
     download;
+  - `preferred_alternative`: with `upgrade_until` set, the current file passes only a fallback
+    alternative and the download passes a preferred one (SPEC §4.2);
   - `quality`: only if the current file is below the cutoff or minimum resolution and the
     download ranks strictly higher in the item's quality profile (resolution if unlisted).
-- Blocks: `loses_language` (current passes, download doesn't), `lower_quality` (download breaks
+- Blocks: `loses_language` (current passes, download doesn't, or current passes a preferred
+  alternative and the download only a fallback one), `lower_quality` (download breaks
   the minimum resolution, or is lower where the quality already fails), `quality_not_allowed`
   (the profile forbids it), `lower_custom_format_score`.
 - A current file that already meets its target is left alone (`current_meets_target`); one

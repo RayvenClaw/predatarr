@@ -29,7 +29,8 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Verdict {
     pub decision: Decision,
-    /// What improves: `fills_missing`, `audio_language`, `subtitles`, `quality`.
+    /// What improves: `fills_missing`, `audio_language`, `subtitles`,
+    /// `preferred_alternative`, `quality`.
     pub improves: Vec<String>,
     /// Why it is not better: `current_meets_target`, `current_unverified`,
     /// `loses_language`, `lower_quality`, `quality_not_allowed`,
@@ -82,6 +83,7 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     }
     let cand_finding = evaluate(&cand_target, subject.original, &cand);
     let cand_accept = cand_finding.trace.accept.unwrap_or(Tri::Unknown);
+    let cand_preferred = cand_finding.trace.preferred.unwrap_or(cand_accept);
     let cand_kinds = cand_finding.kinds;
 
     let mut improves: Vec<&str> = vec![];
@@ -96,7 +98,8 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
 
     match current {
         None => {
-            if cand_kinds & !kinds::MISSING != 0 {
+            // Any alternative fills a missing file, preferred or not.
+            if cand_accept == Tri::Fail || cand_kinds & kinds::QUALITY != 0 {
                 blocks.push("known_violation");
             } else {
                 improves.push("fills_missing");
@@ -119,6 +122,17 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
                         (Tri::Fail, Tri::Unknown) => unverified = true,
                         (Tri::Pass, other) if other != Tri::Pass => blocks.push("loses_language"),
                         (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                        // Both pass: only reaching or leaving the preferred
+                        // alternatives (`upgrade_until`) changes anything.
+                        (Tri::Pass, Tri::Pass) => {
+                            match (cur_finding.trace.preferred.unwrap_or(Tri::Pass), cand_preferred) {
+                                (Tri::Fail, Tri::Pass) => improves.push("preferred_alternative"),
+                                (Tri::Fail, Tri::Unknown) => unverified = true,
+                                (Tri::Pass, other) if other != Tri::Pass => blocks.push("loses_language"),
+                                (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                                _ => {}
+                            }
+                        }
                         _ => {}
                     }
                     let cmp = compare_quality(subject.profile, &cur.quality, &cand.quality);
@@ -156,7 +170,9 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     } else {
         decision
     };
-    let inferred = decision == Decision::Better && release_known && improves.contains(&"audio_language");
+    let inferred = decision == Decision::Better
+        && release_known
+        && improves.iter().any(|i| matches!(*i, "audio_language" | "preferred_alternative"));
     Verdict {
         decision,
         improves: improves.into_iter().map(str::to_owned).collect(),
@@ -370,5 +386,41 @@ mod tests {
         assert_eq!(run(None, &too_small, None).blocks, ["known_violation"]);
         let wrong = download(&["French"], q("WEBDL-1080p", 1080));
         assert_eq!(run(None, &wrong, None).blocks, ["known_violation"]);
+    }
+
+    #[test]
+    fn upgrade_until_counts_reaching_a_preferred_alternative() {
+        // German audio is preferred; original audio with German subtitles is kept meanwhile.
+        let t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "household",
+            "accept": [
+                { "audio": { "any_of": ["deu"] } },
+                { "audio": { "any_of": ["$original"] }, "subtitles": { "any_of": ["deu"] } }
+            ],
+            "upgrade_until": 1
+        }))
+        .unwrap();
+        let subject = Subject { target: &t, original: Lang::parse("eng"), profile: None };
+        let mut fallback = current("eng", q("WEBDL-1080p", 1080), false);
+        fallback.embedded_subs = Some(parse_track_list("ger"));
+
+        let v = verify(&subject, Some(&fallback), &download(&["German"], q("WEBDL-1080p", 1080)));
+        assert_eq!((v.decision, v.improves.as_slice()), (Decision::Better, &["preferred_alternative".to_owned()][..]));
+        assert!(v.inferred);
+        // Another fallback-only release improves nothing.
+        let v = verify(&subject, Some(&fallback), &download(&["English"], q("WEBDL-1080p", 1080)));
+        assert_ne!(v.decision, Decision::Better, "{v:?}");
+
+        // A file on the preferred alternative must not drop to the fallback for quality.
+        let preferred = current("ger", q("HDTV-720p", 720), true);
+        let mut cand = download(&["English"], q("WEBDL-1080p", 1080));
+        cand.embedded_subs = Some(parse_track_list("ger"));
+        cand.audio = Some(parse_track_list("eng"));
+        let v = verify(&subject, Some(&preferred), &cand);
+        assert!(v.blocks.contains(&"loses_language".to_owned()), "{v:?}");
+
+        // A fallback still fills a missing file.
+        let v = verify(&subject, None, &cand);
+        assert_eq!(v.decision, Decision::Better, "{v:?}");
     }
 }

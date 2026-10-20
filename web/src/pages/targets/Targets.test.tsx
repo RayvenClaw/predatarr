@@ -70,6 +70,14 @@ describe("target model", () => {
     expect(toDef(fromDef(GERMAN_HOUSEHOLD))).toEqual(GERMAN_HOUSEHOLD);
   });
 
+  it("keeps upgrade_until only while a later alternative is left to fall back on", () => {
+    const def = { ...GERMAN_HOUSEHOLD, upgrade_until: 1 };
+    const m = fromDef(def);
+    expect(toDef(m)).toEqual(def);
+    m.alternatives.pop();
+    expect(toDef(m)).toEqual({ ...GERMAN_HOUSEHOLD, accept: GERMAN_HOUSEHOLD.accept.slice(0, 1) });
+  });
+
   it("reports the server's schema limits", () => {
     const m = fromDef(GERMAN_HOUSEHOLD);
     const [a, b] = m.alternatives;
@@ -160,6 +168,26 @@ describe("target builder", () => {
       quality: { use_arr_cutoff: false, min_resolution: 1080 },
       undetermined_audio: "assume_original",
     });
+  });
+
+  it("sets which alternatives the hunt keeps searching for", async () => {
+    const api = routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const until = screen.getByLabelText("Keep hunting until");
+    expect((until as HTMLSelectElement).value).toBe("");
+    fireEvent.change(until, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
+    expect(api.find("POST", "/targets")[0]?.body).toEqual({
+      ...GERMAN_HOUSEHOLD,
+      upgrade_until: 1,
+    });
+
+    // With a single alternative there is nothing to fall back on.
+    expect(await screen.findByRole("button", { name: "Save target" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove alternative 2" }));
+    expect(screen.queryByLabelText("Keep hunting until")).toBeNull();
   });
 
   it("operates the language picker from the keyboard", async () => {

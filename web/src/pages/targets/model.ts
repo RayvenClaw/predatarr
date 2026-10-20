@@ -39,6 +39,8 @@ export interface TargetModel {
   useArrCutoff: boolean;
   minResolution: number | null;
   undeterminedAudio: UndeterminedAudio;
+  /** Keep hunting until one of alternatives 1–N passes; `null`: any alternative is enough. */
+  upgradeUntil: number | null;
 }
 
 let seq = 0;
@@ -96,10 +98,18 @@ export function fromDef(def: TargetDef): TargetModel {
     useArrCutoff: def.quality?.use_arr_cutoff ?? true,
     minResolution: def.quality?.min_resolution ?? null,
     undeterminedAudio: def.undetermined_audio ?? "unknown",
+    upgradeUntil: def.upgrade_until ?? null,
   };
 }
 
+/** `upgradeUntil` if it still leaves a later alternative to fall back on, else `null`. */
+export function effectiveUpgradeUntil(m: TargetModel): number | null {
+  const n = m.upgradeUntil;
+  return n !== null && n >= 1 && n < m.alternatives.length ? n : null;
+}
+
 export function toDef(m: TargetModel): TargetDef {
+  const upgradeUntil = effectiveUpgradeUntil(m);
   return {
     name: m.name.trim(),
     accept: m.alternatives.map((a) => {
@@ -117,6 +127,7 @@ export function toDef(m: TargetModel): TargetDef {
     }),
     quality: { use_arr_cutoff: m.useArrCutoff, min_resolution: m.minResolution },
     undetermined_audio: m.undeterminedAudio,
+    ...(upgradeUntil !== null && { upgrade_until: upgradeUntil }),
   };
 }
 

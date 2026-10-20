@@ -156,7 +156,7 @@ impl Preflight {
             }
         }
         if finding.kinds & kinds::AUDIO != 0 {
-            if target.audio_langs(original).into_iter().any(|l| self.language_fixable(p, l, file)) {
+            if target.preferred_audio_langs(original).into_iter().any(|l| self.language_fixable(p, l, file)) {
                 fixable = true;
             } else {
                 first_reason = Some(PROFILE_IGNORES_LANGUAGE);

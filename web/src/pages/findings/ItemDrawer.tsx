@@ -129,6 +129,15 @@ function Trace({ detail }: { detail: ItemDetail }) {
       <p className={s.traceLine}>
         Languages overall: <TriBadge value={trace.accept} />
       </p>
+      {trace.preferred && trace.upgrade_until && (
+        <p className={s.traceLine}>
+          Hunting until{" "}
+          {trace.upgrade_until === 1
+            ? "alternative 1"
+            : `one of alternatives 1–${trace.upgrade_until}`}{" "}
+          passes: <TriBadge value={trace.preferred} />
+        </p>
+      )}
       {(trace.alternatives ?? []).length > 0 && (
         <ol className={s.alts}>
           {(trace.alternatives ?? []).map((alt, i) => (

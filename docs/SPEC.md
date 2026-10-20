@@ -134,6 +134,7 @@ to log. Redirects are not followed.
 | `quality.use_arr_cutoff` | violation iff `qualityCutoffNotMet` | `true` |
 | `quality.min_resolution` | `null`, 480, 576, 720, 1080, 2160 | `null` |
 | `undetermined_audio` | `unknown`, `assume_original`, `fail` | `unknown` |
+| `upgrade_until` | `null`, or 1 – number of alternatives: keep hunting until one of alternatives 1–N passes | `null` |
 
 Assignment, per instance: one default target plus ordered `*arr tag → target` overrides. The first
 matching tag wins. A tag can also map to `exclude`.
@@ -161,6 +162,12 @@ accept      = OR of alternatives   (Pass if any Pass, else Unknown if any Unknow
 - **Violation kind when `accept` = Fail:** `subtitle` if some alternative's non-subtitle clauses all
   Pass (the audio is fine and only subs are missing). Otherwise `audio`. This split decides the fix
   path (§6.1).
+- **`upgrade_until` = N:** only alternatives 1–N (the *preferred* ones) decide the status and the
+  violation kind. A file that passes only a later alternative is kept, but is a violation the hunt
+  searches an upgrade for; the trace still shows the overall `accept` and adds `preferred`.
+  Download verification (queue automation) counts reaching a preferred alternative from a fallback
+  one as `preferred_alternative`, leaving the preferred ones as `loses_language`, and lets any
+  alternative fill a missing file.
 - **Status precedence:** `excluded` (unmonitored when `monitored_only`, unreleased, tag-excluded) >
   `ignored` > `missing` > `violation` | `unknown` | `ok`.
 - **Unreleased:** Radarr `isAvailable == false`; Sonarr `airDateUtc` null or in the future.

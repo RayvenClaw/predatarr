@@ -331,6 +331,29 @@ describe("item drawer", () => {
     const until = await within(dialog).findByText("Ignored until");
     expect(until.nextElementSibling?.textContent).toBe("forever");
   });
+  it("explains a file kept on a fallback alternative while the hunt continues", async () => {
+    server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          item: item(1, { kinds: ["audio"] }),
+          original_language: { code: "eng", name: "English", raw: "English" },
+          target: { id: 1, name: "German household" },
+          fix: null,
+          warnings: [],
+          tags: [],
+          hunt: { state: "idle", attempts: 0 },
+          release_check: { running: false, error: null, last: null },
+          file: null,
+          trace: { accept: "pass", alternatives: [], upgrade_until: 1, preferred: "fail" },
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const line = await within(dialog).findByText(/Hunting until alternative 1/);
+    expect(line.textContent).toMatch(/passes:.*fail/);
+  });
 });
 
 describe("findings filters", () => {

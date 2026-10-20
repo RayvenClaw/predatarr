@@ -21,6 +21,7 @@ import {
 } from "../../components/ui";
 import { AlternativeEditor } from "./AlternativeEditor";
 import {
+  effectiveUpgradeUntil,
   emptyAlt,
   fromDef,
   GERMAN_HOUSEHOLD,
@@ -221,6 +222,35 @@ function Editor({ target }: { target?: Target }) {
               </span>
             </div>
           </div>
+
+          {model.alternatives.length > 1 && (
+            <Card>
+              <Field
+                label="Keep hunting until"
+                hint="A file that passes only a later alternative is kept, but stays a violation the hunt searches an upgrade for."
+              >
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={effectiveUpgradeUntil(model) ?? ""}
+                    onChange={(e) =>
+                      update((m) => ({
+                        ...m,
+                        upgradeUntil: e.target.value ? Number(e.target.value) : null,
+                      }))
+                    }
+                  >
+                    <option value="">Any alternative passes</option>
+                    {model.alternatives.slice(1).map((alt, i) => (
+                      <option key={alt.key} value={i + 1}>
+                        {i === 0 ? "Alternative 1 passes" : `One of alternatives 1–${i + 1} passes`}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </Card>
+          )}
 
           <Card>
             <h3 className={ui.cardTitle}>Quality</h3>

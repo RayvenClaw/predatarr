@@ -3627,6 +3627,13 @@ export interface components {
             name: string;
             quality?: components["schemas"]["QualityRule"];
             undetermined_audio?: components["schemas"]["UndeterminedAudio"];
+            /**
+             * Format: int32
+             * @description Keep hunting until alternative 1–N passes. A file that passes only a
+             *     later alternative is kept but stays an upgrade candidate. `None`: any
+             *     alternative is enough.
+             */
+            upgrade_until?: number | null;
         };
         TargetOut: {
             definition: components["schemas"]["TargetDef"];
@@ -3739,7 +3746,13 @@ export interface components {
             excluded?: string | null;
             /** @description The file has no mediaInfo; a rescan may fill it in. */
             media_info_missing?: boolean;
+            preferred?: components["schemas"]["Tri"] | null;
             quality?: components["schemas"]["QualityTrace"] | null;
+            /**
+             * Format: int32
+             * @description The target's `upgrade_until`, when set.
+             */
+            upgrade_until?: number | null;
         };
         /** @description One rule-trace line: the rule and its outcome (`match` or a miss code). */
         TraceLine: {

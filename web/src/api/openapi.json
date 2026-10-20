@@ -10928,6 +10928,15 @@
           },
           "undetermined_audio": {
             "$ref": "#/components/schemas/UndeterminedAudio"
+          },
+          "upgrade_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Keep hunting until alternative 1–N passes. A file that passes only a\nlater alternative is kept but stays an upgrade candidate. `None`: any\nalternative is enough.",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -11269,6 +11278,17 @@
             "type": "boolean",
             "description": "The file has no mediaInfo; a rescan may fill it in."
           },
+          "preferred": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tri",
+                "description": "OR of alternatives 1–`upgrade_until`: what decides the status when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "quality": {
             "oneOf": [
               {
@@ -11278,6 +11298,15 @@
                 "type": "null"
               }
             ]
+          },
+          "upgrade_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The target's `upgrade_until`, when set.",
+            "minimum": 0
           }
         }
       },
