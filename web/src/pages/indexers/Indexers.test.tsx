@@ -58,7 +58,6 @@ describe("navigation", () => {
     expect(names(indexers)).toEqual([
       "Indexers",
       "Index sync",
-      "Prowlarr import",
       "Cache and health",
       "Language titles",
     ]);
@@ -106,6 +105,20 @@ describe("indexers page", () => {
     mockApi({ "GET /indexers": { status: 200, body: [] } });
     renderPage(<IndexersPage />);
     expect(await screen.findByText("No indexers yet")).toBeTruthy();
+  });
+
+  it("opens the Prowlarr import from a button, not the sidebar", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: { kind: "user", name: "admin" } },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderApp("/indexers");
+    const sidebar = await screen.findByRole("group", { name: "Indexers" });
+    expect(within(sidebar).queryByRole("link", { name: /Prowlarr/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("link", { name: "Import from Prowlarr" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Prowlarr import" })).toBeTruthy();
   });
 
   it("adds an indexer: validates first, sends the key once, refreshes the list", async () => {
@@ -568,7 +581,7 @@ describe("cache page", () => {
     const api = mockApi({
       "GET /cache": {
         status: 200,
-        body: { entries: 12, bytes: 2048, max_bytes: 268435456, hits: 40 },
+        body: { entries: 12, bytes: 2048, max_bytes: 1073741824, hits: 40 },
       },
       "GET /indexers": {
         status: 200,
@@ -580,6 +593,7 @@ describe("cache page", () => {
     const stats = await screen.findByLabelText("Cache size");
     expect(within(stats).getByText("12")).toBeTruthy();
     expect(within(stats).getByText("40")).toBeTruthy();
+    expect(within(stats).getByText("of 1.0 GB allowed")).toBeTruthy();
     expect(await screen.findByText("Backing off")).toBeTruthy();
     expect(screen.getAllByText(/Queries today: 0 \(no limit\)/).length).toBe(2);
 

@@ -20,7 +20,7 @@ use crate::arr::{HttpClient, validate_base_url};
 use crate::db::indexers::{self as db, CachePut, IndexerRow};
 use crate::secrets::SecretKey;
 
-pub const MAX_CACHE_BYTES: i64 = 256 * 1024 * 1024;
+pub const MAX_CACHE_BYTES: i64 = 1024 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 5 * 1024 * 1024;
 const LINK_TTL_SECS: i64 = 24 * 3600;
 const JANITOR_SECS: u64 = 300;
@@ -303,6 +303,21 @@ impl Indexers {
     pub async fn probe_caps(&self, target: &Target) -> Result<Caps, FetchError> {
         let body = upstream::get_xml(target, &[("t", "caps".to_owned())], CAPS_CAP).await?;
         xml::parse_caps(&body).map_err(map_parse)
+    }
+
+    /// The GUI's Test button: caps, then one RSS-style search like the *arr's own test (spec
+    /// §12.2). Many indexers answer `t=caps` without looking at the key, so only the search proves it.
+    pub async fn probe(&self, target: &Target) -> Result<Caps, FetchError> {
+        let caps = self.probe_caps(target).await?;
+        let t = [("search", "search"), ("tv-search", "tvsearch"), ("movie-search", "movie")]
+            .into_iter()
+            .find(|(mode, _)| caps.supports(mode))
+            .map_or("search", |(_, t)| t);
+        let pairs =
+            [("t", t.to_owned()), ("extended", "1".to_owned()), ("offset", "0".to_owned()), ("limit", "1".to_owned())];
+        let body = upstream::get_xml(target, &pairs, PAGE_CAP).await?;
+        xml::parse_page(&body).map_err(map_parse)?;
+        Ok(caps)
     }
 
     // ---- public lookups --------------------------------------------------------------------------

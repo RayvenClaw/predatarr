@@ -492,7 +492,7 @@ fn fetch_message(e: &FetchError) -> &'static str {
     }
 }
 
-/// Fetch the indexer's capabilities now (not from the cache) to check the URL and key.
+/// Fetch the indexer's capabilities now (not from the cache), then run one search to check the key.
 #[utoipa::path(
     post, path = "/api/v1/indexers/test", tag = "indexers", request_body = IndexerTest,
     responses((status = 200, body = IndexerTestResult), (status = 400, body = ErrorBody)),
@@ -542,7 +542,7 @@ pub async fn test_indexer(
         key,
         timeout: std::time::Duration::from_secs(req.timeout_s as u64),
     };
-    Ok(Json(match st.indexers.probe_caps(&target).await {
+    Ok(Json(match st.indexers.probe(&target).await {
         Ok(caps) => {
             // A good answer from the stored connection clears its backoff and a refused key.
             if let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path) {

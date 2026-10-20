@@ -113,7 +113,7 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    hunt back while every linked indexer has used its day, and keeps a downloaded NZB for 10 minutes so a
    retried grab is not a second grab. `GET /api/v1/indexers/{id}/usage` has the numbers.
 6. **Tags**: a link can name tags; sync creates them in the instance and puts them on the entry.
-7. **From Prowlarr**: the *Prowlarr import* page (`POST /api/v1/prowlarr/inventory`) reads Prowlarr's list
+7. **From Prowlarr**: the Indexers page's *Import from Prowlarr* button (`POST /api/v1/prowlarr/inventory`) reads Prowlarr's list
    and says which indexers are generic Newznab/Torznab (they can move; you enter their keys) and which are
    Cardigann or native (they cannot). Prowlarr's own entries in your instances are never touched.
 8. **Backup**: `GET/POST /api/v1/backup/config` also carry the indexers, their links and each instance's

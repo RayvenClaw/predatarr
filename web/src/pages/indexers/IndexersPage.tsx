@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import {
   Button,
+  buttonClass,
   Card,
   Chip,
   Confirm,
@@ -107,9 +108,14 @@ export function IndexersPage() {
         title="Indexers"
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            <span aria-hidden="true">+</span> Add indexer
-          </Button>
+          <>
+            <Link className={buttonClass()} to="/indexers/import">
+              Import from Prowlarr
+            </Link>
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              <span aria-hidden="true">+</span> Add indexer
+            </Button>
+          </>
         }
       />
       {list.isPending && <Loading />}

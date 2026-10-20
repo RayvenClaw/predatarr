@@ -230,6 +230,31 @@ async fn testing_an_indexer_fetches_its_capabilities() {
 }
 
 #[tokio::test]
+async fn a_wrong_key_fails_the_test_even_when_caps_ignore_it() {
+    let s = setup().await;
+    // Like Prowlarr, Jackett and most Newznab sites: caps for anyone, searches only with the key.
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::query_param("t", "search"))
+        .respond_with(xml(r#"<error code="100" description="Incorrect user credentials"/>"#.to_owned()))
+        .with_priority(10)
+        .mount(&s.upstream)
+        .await;
+    let url = s.upstream.uri();
+    let test = |key: &'static str| {
+        post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true, "api_key": key })).cookie(&s.cookie)
+    };
+    let wrong = s.app.send(test("wrong-key")).await;
+    assert_eq!((wrong.body["ok"].clone(), wrong.body["code"].clone()), (json!(false), json!("indexer_auth_failed")));
+    let right = s.app.send(test(UPSTREAM_KEY)).await;
+    assert_eq!(right.body["ok"], json!(true), "{}", right.raw);
+
+    let searches = s.upstream.received_requests().await.unwrap();
+    let probe = searches.iter().rfind(|r| r.url.query().is_some_and(|q| q.contains("t=search"))).unwrap();
+    let q: std::collections::HashMap<_, _> = probe.url.query_pairs().into_owned().collect();
+    assert_eq!((q["limit"].as_str(), q.contains_key("q")), ("1", false), "an RSS-style probe: {q:?}");
+}
+
+#[tokio::test]
 async fn a_good_test_clears_a_disabled_indexer() {
     let s = setup().await;
     sqlx::query("UPDATE indexer SET state = 'disabled', last_error = 'indexer_auth_failed', failures = 3")
@@ -324,7 +349,8 @@ async fn the_cache_can_be_inspected_and_purged() {
     s.api("t=movie&cat=2000&tmdbid=603").await;
     let stats = s.app.send(get("/api/v1/cache").cookie(&s.cookie)).await;
     assert_eq!(stats.body["entries"], json!(3));
-    assert!(stats.body["bytes"].as_i64().unwrap() > 0 && stats.body["max_bytes"].as_i64().unwrap() > 0);
+    assert!(stats.body["bytes"].as_i64().unwrap() > 0);
+    assert_eq!(stats.body["max_bytes"], json!(1024 * 1024 * 1024), "the cache holds up to 1 GiB");
     let bad = s.app.send(post("/api/v1/cache/purge", json!({ "kind": "files" })).cookie(&s.cookie)).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     let rss = s.app.send(post("/api/v1/cache/purge", json!({ "kind": "rss" })).cookie(&s.cookie)).await;

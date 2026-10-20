@@ -52,7 +52,8 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 
 1. Settings → **Indexers** → Add: name, protocol (`usenet` / `torrent`), base URL, API path
    (default `/api`), API key, optional limits. **Test** fetches `t=caps` and shows supported modes
-   and categories.
+   and categories, then runs one RSS-style search (`limit=1`, no `q`): many indexers answer caps
+   without checking the key, so only the search proves it.
 2. Link it to instances: on each Radarr/Sonarr instance, tick the indexer. Categories, RSS,
    automatic and interactive search default from the instance kind (§6.3).
 3. Choose the instance's **sync level** (default `off` until chosen, so upgrading never touches an
@@ -287,7 +288,7 @@ the same request as its RSS poll (§12.5), it shares the `rss` entry.
   checks of §5.4. A zero-result page is stored as negative.
 - **Budget interaction.** A cache hit costs no upstream query and no quota. A miss that would
   exceed `queries_per_day` is answered from stale if possible, else `429`.
-- **Bounds.** Total size default 256 MiB (50 MiB–4 GiB), entry ≤ 5 MiB. A janitor (every 5 min)
+- **Bounds.** Total size default 1 GiB (50 MiB–4 GiB), entry ≤ 5 MiB. A janitor (every 5 min)
   deletes expired entries and evicts least-recently-hit first down to 90 % of the bound. Every
   proxy answer carries `X-Predatarr-Cache: hit|miss|stale|coalesced` (no other internals).
 - **Isolation.** Entries are per indexer; one indexer's entries can never answer another's key.
@@ -407,7 +408,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
 
 - **Navigation.** Three groups in the shell: **Hunting** (Dashboard, Findings, Targets, Activity, History,
   Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health) and
-  **System** (Instances, Logs, Settings). Prowlarr import is a fourth page. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
+  **System** (Instances, Logs, Settings). Prowlarr import is a sub-page reached from a button on the Indexers page, not a sidebar entry. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
   with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
 - **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
   "Indexers: 4 synced, sync level add_remove", linking to `/indexers/sync`. The sync level, proxy key

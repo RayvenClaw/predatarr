@@ -1313,7 +1313,7 @@
         "tags": [
           "indexers"
         ],
-        "summary": "Fetch the indexer's capabilities now (not from the cache) to check the URL and key.",
+        "summary": "Fetch the indexer's capabilities now (not from the cache), then run one search to check the key.",
         "operationId": "test_indexer",
         "requestBody": {
           "content": {

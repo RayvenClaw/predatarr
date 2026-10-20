@@ -467,7 +467,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Fetch the indexer's capabilities now (not from the cache) to check the URL and key. */
+        /** Fetch the indexer's capabilities now (not from the cache), then run one search to check the key. */
         post: operations["test_indexer"];
         delete?: never;
         options?: never;
