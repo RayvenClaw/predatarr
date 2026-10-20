@@ -14,6 +14,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
+import { useLeaveGuard } from "../../lib/hooks";
 import s from "./Instances.module.css";
 
 type Assignments = Schemas["Assignments"];
@@ -72,6 +73,7 @@ function Editor({
   }
   const [note, setNote] = useState("");
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  useLeaveGuard(dirty);
   const usedTags = new Set(draft.overrides.map((o) => o.tag_id));
   const freeTag = tags.find((t) => !usedTags.has(t.id));
   const tagLabel = (id: number) => tags.find((t) => t.id === id)?.label ?? `tag #${id}`;

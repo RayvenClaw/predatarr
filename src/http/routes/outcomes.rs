@@ -124,8 +124,9 @@ pub async fn outcomes(
     {
         return Err(ApiError::NOT_FOUND);
     }
-    let now = crate::now();
-    let (from, to) = (now - days * DAY_SECS, now + 1);
+    // Whole UTC days, like the history charts on the same page.
+    let (first, last) = crate::db::history::last_days(crate::now(), days);
+    let (from, to) = (first * DAY_SECS, (last + 1) * DAY_SECS);
 
     let s = odb::summary(&st.db, from, to, q.instance).await?;
     let searches: i64 =

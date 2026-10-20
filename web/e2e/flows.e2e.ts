@@ -53,8 +53,11 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
   await page.getByRole("button", { name: "Create key" }).click();
   await expect(page.getByRole("dialog")).toContainText("Your new API key");
   await page.getByRole("button", { name: "I saved it" }).click();
-  await expect(page.getByRole("cell", { name: keyName })).toBeVisible();
-  await page
+  const keys = page.getByRole("table", { name: "API keys" });
+  await expect(keys.getByRole("cell", { name: keyName })).toBeVisible();
+  // The audit log on the same page shows it without a reload.
+  await expect(page.getByRole("table", { name: "Audit log" })).toContainText(keyName);
+  await keys
     .getByRole("row", { name: new RegExp(keyName) })
     .getByRole("button", { name: "Revoke" })
     .click();
@@ -62,7 +65,7 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
     .getByRole("alertdialog")
     .getByRole("button", { name: /Revoke/ })
     .click();
-  await expect(page.getByRole("cell", { name: keyName })).toHaveCount(0);
+  await expect(keys.getByRole("cell", { name: keyName })).toHaveCount(0);
 });
 
 test("targets: validation, create, edit and delete", async ({ page }) => {
@@ -89,6 +92,27 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   // The deleted target's address is gone from the history too.
   await page.goBack();
   await expect(page).not.toHaveURL(/\/targets\/\d+/);
+});
+
+test("an edited target asks before a link leaves it", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/targets");
+  await page.getByRole("main").getByRole("link", { name: "German household" }).click();
+  const name = page.getByLabel("Name");
+  await name.fill(`${await name.inputValue()} (edited)`);
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await nav(page).getByRole("link", { name: "Findings" }).click();
+  expect(asked).toContain("Leave without saving");
+  await expect(page).toHaveURL(/\/targets\/\d+$/);
+  await expect(name).toHaveValue(/\(edited\)$/);
+  // Going anyway discards the edit.
+  page.once("dialog", (d) => void d.accept());
+  await nav(page).getByRole("link", { name: "Findings" }).click();
+  await expect(page).toHaveURL(/\/findings/);
 });
 
 test("instance settings reject out-of-range values and save valid ones", async ({ page }) => {

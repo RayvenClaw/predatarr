@@ -33,7 +33,9 @@ import {
   type TargetModel,
   type UndeterminedAudio,
 } from "./model";
+import { useLeaveGuard } from "../../lib/hooks";
 import { PreviewPanel } from "./PreviewPanel";
+import { UsedBy } from "./UsedBy";
 import s from "./Targets.module.css";
 
 const CRUMBS: Crumb[] = [{ label: "Targets", to: "/targets" }];
@@ -73,6 +75,11 @@ function Editor({ target }: { target?: Target }) {
   const problems = validate(model);
   const invalid = hasProblems(problems);
   const def = toDef(model);
+  // What was loaded or last saved, to tell unsaved edits apart.
+  const [baseline, setBaseline] = useState(() =>
+    JSON.stringify(toDef(fromDef(target?.definition ?? GERMAN_HOUSEHOLD))),
+  );
+  useLeaveGuard(JSON.stringify(def) !== baseline);
 
   const update = (fn: (m: TargetModel) => TargetModel) => {
     setSaved("");
@@ -92,6 +99,7 @@ function Editor({ target }: { target?: Target }) {
       void qc.invalidateQueries({ queryKey: keys.items });
       const message = `Saved "${out.name}".`;
       setSaved(message);
+      setBaseline(JSON.stringify(toDef(fromDef(out.definition))));
       if (!target) {
         qc.setQueryData(keys.target(out.id), out);
         void navigate(`/targets/${out.id}`, { replace: true, state: { saved: message } });
@@ -110,13 +118,29 @@ function Editor({ target }: { target?: Target }) {
       <PageHeader
         crumbs={CRUMBS}
         title={target ? target.name : "New target"}
-        description="A file meets the target if any alternative passes."
+        description={
+          <>
+            A file meets the target if any alternative passes.
+            {target && target.used_by.length > 0 && (
+              <>
+                {" "}
+                Used by <UsedBy ids={target.used_by} />: choose another target there to delete this
+                one.
+              </>
+            )}
+          </>
+        }
         actions={
-          target && (
+          target &&
+          (target.used_by.length > 0 ? (
+            <Button variant="danger" disabled>
+              Delete
+            </Button>
+          ) : (
             <Confirm
               trigger={<Button variant="danger">Delete</Button>}
               title={`Delete ${target.name}?`}
-              description="Findings that use this target are no longer evaluated against it. A target that an instance still uses cannot be deleted."
+              description="Findings that use this target are no longer evaluated against it."
               confirmLabel="Delete target"
               onConfirm={async () => {
                 await unwrap(
@@ -127,7 +151,7 @@ function Editor({ target }: { target?: Target }) {
                 void navigate("/targets", { replace: true });
               }}
             />
-          )
+          ))
         }
       />
       <div className={s.layout}>

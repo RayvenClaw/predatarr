@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
 import {
   Button,
   Checkbox,
   Chip,
+  Confirm,
   EmptyState,
   ErrorText,
   Field,
@@ -14,8 +16,11 @@ import {
   ui,
   cx,
 } from "../../components/ui";
-import { indexerKeys, type Indexer, type IndexerLink } from "./queries";
+import { indexerKeys, wholeError, type Indexer, type IndexerLink } from "./queries";
 import s from "./Indexers.module.css";
+
+/** The API takes at most this many category ids per link. */
+const MAX_CATEGORIES = 64;
 
 /** The settings of one indexer in one instance. Saving creates the link. */
 function LinkForm({
@@ -46,9 +51,13 @@ function LinkForm({
     ...c.subs.map((x) => ({ id: x.id, name: `${c.name} / ${x.name}` })),
   ]);
   const seedersN = Number(seeders);
-  const priorityN = priority === "" ? null : Number(priority);
-  const seedersBad = indexer.protocol === "torrent" && !(seedersN >= 0 && seedersN <= 1000);
-  const priorityBad = priorityN !== null && !(priorityN >= 1 && priorityN <= 50);
+  const priorityN = priority.trim() === "" ? null : Number(priority);
+  const seedersError = indexer.protocol === "torrent" ? wholeError(seeders, 0, 1000) : undefined;
+  const priorityError = priorityN === null ? undefined : wholeError(priority, 1, 50);
+  const catsError =
+    cats.length > MAX_CATEGORIES
+      ? `Tick at most ${MAX_CATEGORIES} categories; ${cats.length} are ticked.`
+      : undefined;
 
   const save = useMutation({
     mutationFn: () =>
@@ -86,7 +95,7 @@ function LinkForm({
   });
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!seedersBad && !priorityBad && !tagsBad) save.mutate();
+    if (!seedersError && !priorityError && !tagsBad && !catsError) save.mutate();
   }
 
   return (
@@ -104,7 +113,7 @@ function LinkForm({
       </fieldset>
       <div className={s.two}>
         {indexer.protocol === "torrent" && (
-          <Field label="Minimum seeders" error={seedersBad ? "0–1000." : undefined}>
+          <Field label="Minimum seeders" error={seedersError}>
             {(p) => (
               <input
                 {...p}
@@ -121,7 +130,7 @@ function LinkForm({
         <Field
           label="Priority in this instance"
           hint="Empty: the indexer's own priority."
-          error={priorityBad ? "1–50." : undefined}
+          error={priorityError}
         >
           {(p) => (
             <input
@@ -176,16 +185,21 @@ function LinkForm({
             </div>
           </>
         )}
+        {catsError && <p className={ui.errorText}>{catsError}</p>}
       </fieldset>
-      <ErrorText error={save.error ?? unlink.error} />
+      <ErrorText error={save.error} />
       <div className={s.actions}>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save
         </Button>
         {link && (
-          <Button variant="danger" busy={unlink.isPending} onClick={() => unlink.mutate()}>
-            Remove from {inst.name}
-          </Button>
+          <Confirm
+            trigger={<Button variant="danger">Remove from {inst.name}</Button>}
+            title={`Remove ${indexer.name} from ${inst.name}?`}
+            description={`Its settings for ${inst.name} are lost, and the next sync deletes its entry in ${inst.name}.`}
+            confirmLabel="Remove"
+            onConfirm={() => unlink.mutateAsync()}
+          />
         )}
       </div>
     </form>
@@ -211,7 +225,12 @@ export function LinkDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Instances using ${indexer.name}`}
-      description="An instance can only use an indexer it is linked to. Use the sync page to put linked indexers into the instance."
+      description={
+        <>
+          An instance can only use an indexer it is linked to. Use the{" "}
+          <Link to="/indexers/sync">sync page</Link> to put linked indexers into the instance.
+        </>
+      }
       wide
     >
       {instances.isPending && <Loading />}

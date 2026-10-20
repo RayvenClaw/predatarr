@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import {
   Button,
@@ -123,7 +124,8 @@ export function IndexersPage() {
               </Button>
             }
           >
-            Add one, link it to an instance, then let the sync page put it there.
+            Add one, link it to an instance, then let the <Link to="/indexers/sync">sync page</Link>{" "}
+            put it there.
           </EmptyState>
         </Card>
       )}

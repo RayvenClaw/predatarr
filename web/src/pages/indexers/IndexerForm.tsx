@@ -12,7 +12,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
-import { indexerKeys, INDEXER_ERROR, type Indexer } from "./queries";
+import { indexerKeys, INDEXER_ERROR, wholeError, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
 const NAME_MAX = 64;
@@ -80,6 +80,7 @@ export function IndexerForm({
   const qc = useQueryClient();
   const [draft, setDraft] = useState(() => initial(indexer, prefill));
   const [touched, setTouched] = useState(false);
+  const [testTried, setTestTried] = useState(false);
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
     test.reset();
@@ -125,18 +126,14 @@ export function IndexerForm({
             ? "Changing the URL, API path or protocol needs the API key again."
             : "Enter the indexer's API key."
           : undefined,
-    priority: !(priority >= 1 && priority <= 50) ? "1–50." : undefined,
-    timeout: !(timeout >= 5 && timeout <= 25) ? "5–25 seconds." : undefined,
+    priority: wholeError(draft.priority, 1, 50),
+    timeout: wholeError(draft.timeout, 5, 25),
     queries: badLimit(queries)
       ? "A whole number from 1 to 1000000, or empty for no limit."
       : undefined,
     grabs: badLimit(grabs) ? "A whole number from 1 to 1000000, or empty for no limit." : undefined,
-    interval: !(Number.isInteger(interval) && interval >= 0 && interval <= 60_000)
-      ? "0–60000 milliseconds."
-      : undefined,
-    concurrent: !(Number.isInteger(concurrent) && concurrent >= 1 && concurrent <= 10)
-      ? "1–10."
-      : undefined,
+    interval: wholeError(draft.interval, 0, 60_000),
+    concurrent: wholeError(draft.concurrent, 1, 10),
     proxy:
       proxy && !/^(https?|socks5h?):\/\/[^\s/?#]+/i.test(proxy)
         ? "Start with http://, https://, socks5:// or socks5h://."
@@ -200,8 +197,17 @@ export function IndexerForm({
     setTouched(true);
     if (!invalid) save.mutate();
   }
+  // A test needs only the connection fields. Like Save, the button stays usable and a click on
+  // it marks what is wrong, instead of a disabled button that cannot say why.
+  const testBlocked =
+    !!errors.url || !!errors.apiPath || !!errors.key || !!errors.timeout || !!errors.proxy;
+  function runTest() {
+    if (testBlocked) setTestTried(true);
+    else test.mutate();
+  }
   const formId = `indexer-form-${indexer?.id ?? "new"}`;
   const show = (m: string | undefined) => (touched ? m : undefined);
+  const showForTest = (m: string | undefined) => (touched || testTried ? m : undefined);
 
   return (
     <Modal
@@ -212,11 +218,7 @@ export function IndexerForm({
       wide
       footer={
         <>
-          <Button
-            busy={test.isPending}
-            disabled={!!errors.url || !!errors.apiPath || !!errors.key}
-            onClick={() => test.mutate()}
-          >
+          <Button busy={test.isPending} onClick={runTest}>
             Test indexer
           </Button>
           <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
@@ -252,7 +254,7 @@ export function IndexerForm({
             )}
           </Field>
         </div>
-        <Field label="Indexer URL" error={show(errors.url)}>
+        <Field label="Indexer URL" error={showForTest(errors.url)}>
           {(p) => (
             <input
               {...p}
@@ -269,7 +271,7 @@ export function IndexerForm({
           )}
         </Field>
         <div className={s.two}>
-          <Field label="API path" hint="Usually /api." error={show(errors.apiPath)}>
+          <Field label="API path" hint="Usually /api." error={showForTest(errors.apiPath)}>
             {(p) => (
               <input
                 {...p}
@@ -288,7 +290,7 @@ export function IndexerForm({
                 ? "A key is stored. Enter a new one to replace it."
                 : "From the indexer's account page."
             }
-            error={show(errors.key)}
+            error={showForTest(errors.key)}
           >
             {(p) => (
               <input
@@ -319,7 +321,7 @@ export function IndexerForm({
               />
             )}
           </Field>
-          <Field label="Timeout (seconds)" error={show(errors.timeout)}>
+          <Field label="Timeout (seconds)" error={showForTest(errors.timeout)}>
             {(p) => (
               <input
                 {...p}
@@ -393,7 +395,7 @@ export function IndexerForm({
               ? "A proxy is set. Enter a new address to replace it, or tick the box below to remove it."
               : "Optional: http://, https://, socks5:// or socks5h:// (resolves names at the proxy)."
           }
-          error={show(errors.proxy)}
+          error={showForTest(errors.proxy)}
         >
           {(p) => (
             <input

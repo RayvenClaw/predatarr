@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { fromDef, GERMAN_HOUSEHOLD, toDef, validate } from "./model";
+import { instance } from "../../test/fixtures";
 import { TargetEditorPage } from "./TargetEditorPage";
+import { TargetsPage } from "./TargetsPage";
 
 const LANGUAGES = [
   { code: "deu", name: "German" },
@@ -219,5 +221,38 @@ describe("target builder", () => {
     expect(screen.getByText("Film 14")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(screen.queryByText("Film 14")).toBeNull();
+  });
+});
+
+describe("target usage", () => {
+  const used = { id: 5, name: "German household", definition: GERMAN_HOUSEHOLD, updated_at: 1 };
+  const server = () =>
+    mockApi({
+      "GET /languages": { status: 200, body: LANGUAGES },
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 1, name: "Movies" }), instance({ id: 2, name: "Shows" })],
+      },
+      "POST /targets/preview": { status: 200, body: PREVIEW },
+      "GET /targets": { status: 200, body: [{ ...used, used_by: [1, 2] }] },
+      "GET /targets/{id}": { status: 200, body: { ...used, used_by: [2] } },
+    });
+
+  it("names the instances that use a target, linked to their assignments", async () => {
+    server();
+    renderPage(<TargetsPage />, { path: "/targets" });
+    const shows = await screen.findByRole("link", { name: "Shows" });
+    expect(shows.getAttribute("href")).toBe("/instances/2?tab=assignments");
+    expect(screen.getByRole("link", { name: "Movies" }).getAttribute("href")).toBe(
+      "/instances/1?tab=assignments",
+    );
+  });
+
+  it("says where a target in use is chosen instead of offering a Delete that fails", async () => {
+    server();
+    renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
+    const shows = await screen.findByRole("link", { name: "Shows" });
+    expect(shows.getAttribute("href")).toBe("/instances/2?tab=assignments");
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveProperty("disabled", true);
   });
 });

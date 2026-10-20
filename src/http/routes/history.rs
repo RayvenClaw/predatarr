@@ -118,8 +118,7 @@ pub async fn history(
     {
         return Err(ApiError::NOT_FOUND);
     }
-    let last = crate::now() / DAY_SECS;
-    let first = last - days + 1;
+    let (first, last) = hdb::last_days(crate::now(), days);
     let (from, to) = (first * DAY_SECS, (last + 1) * DAY_SECS);
 
     let mut counts = hdb::daily_counts(&st.db, first, last, q.instance).await?;

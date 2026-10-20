@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { useInstances, useTargets } from "../../api/queries";
+import { useTargets } from "../../api/queries";
 import {
   buttonClass,
   Card,
@@ -12,11 +12,10 @@ import {
 } from "../../components/ui";
 import { formatRelative } from "../../lib/format";
 import { summarize } from "./model";
+import { UsedBy } from "./UsedBy";
 
 export function TargetsPage() {
   const targets = useTargets();
-  const instances = useInstances();
-  const instanceName = (id: number) => instances.data?.find((i) => i.id === id)?.name ?? `#${id}`;
 
   return (
     <>
@@ -65,9 +64,9 @@ export function TargetsPage() {
                 </div>
                 <div className={ui.rowMeta}>
                   {t.used_by.length > 0 ? (
-                    <Chip tone="info" title={t.used_by.map(instanceName).join(", ")}>
-                      Used by {t.used_by.length} {t.used_by.length === 1 ? "instance" : "instances"}
-                    </Chip>
+                    <span className={ui.hint}>
+                      Used by <UsedBy ids={t.used_by} />
+                    </span>
                   ) : (
                     <Chip tone="outline">Unused</Chip>
                   )}

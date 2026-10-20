@@ -9,6 +9,13 @@ use super::items;
 use crate::rules::kinds;
 
 pub const DAY_SECS: i64 = 86_400;
+
+/// The last `days` whole UTC days up to `now`, today included, as (first, last) day numbers. The
+/// history charts draw these days and the outcomes beside them count them, so both agree.
+pub fn last_days(now: i64, days: i64) -> (i64, i64) {
+    let last = now.div_euclid(DAY_SECS);
+    (last - days + 1, last)
+}
 /// Snapshots older than this many days are dropped.
 const KEEP_DAYS: i64 = 730;
 
@@ -245,4 +252,22 @@ pub async fn queue_days(
     .bind(instance)
     .fetch_all(db)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_days_are_whole_utc_days_ending_today() {
+        // 2026-10-20 18:00 UTC.
+        let now = 1_792_519_200;
+        let (first, last) = last_days(now, 7);
+        assert_eq!(last * DAY_SECS, 1_792_454_400); // 2026-10-20 00:00
+        assert_eq!(last - first, 6);
+        assert_eq!(last_days(now, 1), (last, last));
+        // Midnight belongs to the new day.
+        assert_eq!(last_days(last * DAY_SECS, 1).1, last);
+        assert_eq!(last_days(last * DAY_SECS - 1, 1).1, last - 1);
+    }
 }

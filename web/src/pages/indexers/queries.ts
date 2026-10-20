@@ -49,6 +49,20 @@ export function useCacheStats() {
   });
 }
 
+/**
+ * Whether a form field holds a whole number from `min` to `max`. The API's numbers are integers:
+ * a decimal fails to parse there and only gets the generic "The request is not valid." back.
+ */
+export function wholeIn(text: string, min: number, max: number): boolean {
+  const n = Number(text);
+  return text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max;
+}
+
+/** The field error for text that is not a whole number from `min` to `max`. */
+export function wholeError(text: string, min: number, max: number): string | undefined {
+  return wholeIn(text, min, max) ? undefined : `A whole number from ${min} to ${max}.`;
+}
+
 export const STATE_TEXT: Record<string, string> = {
   ok: "Working",
   degraded: "Backing off",

@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   useEffect,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type HTMLAttributes,
@@ -427,6 +428,7 @@ export function Confirm({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <AlertDialog.Root
       open={open}
@@ -435,10 +437,21 @@ export function Confirm({
         if (o) setError(null);
       }}
     >
-      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+      <AlertDialog.Trigger asChild ref={triggerRef}>
+        {trigger}
+      </AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={s.overlay} />
-        <AlertDialog.Content className={s.dialog}>
+        <AlertDialog.Content
+          className={s.dialog}
+          onCloseAutoFocus={(e) => {
+            // What it removed may have been the button that opened it (a revoked key's row):
+            // keep keyboard focus in the page rather than dropping it to <body>.
+            if (triggerRef.current?.isConnected) return;
+            e.preventDefault();
+            document.getElementById("main")?.focus();
+          }}
+        >
           <div>
             <AlertDialog.Title asChild>
               <h2>{title}</h2>

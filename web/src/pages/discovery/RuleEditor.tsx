@@ -31,26 +31,46 @@ function toggle<T>(list: readonly T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
+/** A number field's value; blank is NaN so that it fails the whole-number checks. */
+const numberOf = (text: string) => (text.trim() === "" ? NaN : Number(text));
+
+/** The API's numbers are integers: a decimal only gets the generic "not valid" answer there. */
+const wholeIn = (n: number, min: number, max: number) =>
+  Number.isInteger(n) && n >= min && n <= max;
+
+// The server's count limits (src/discover/rules.rs).
+const COUNTRIES_MAX = 16;
+const TAGS_MAX = 8;
+const LIST_MAX = 32;
+
+function listError(list: string[]): string | undefined {
+  if (list.length > LIST_MAX) return `Use at most ${LIST_MAX} entries.`;
+  if (list.some((t) => t.length > 64)) return "Entries are at most 64 characters.";
+  return undefined;
+}
+
 /** Client-side checks mirroring the server's (it re-validates everything). */
 export function ruleErrors(def: RuleDraft): Record<string, string> {
   const e: Record<string, string> = {};
   const name = def.name.trim();
   if (name === "" || name.length > 64) e.name = "Use 1–64 characters.";
   if (def.match.formats.length === 0) e.formats = "Pick at least one format.";
-  if (def.match.countries.some((c) => !/^[A-Z]{2}$/.test(c)))
+  if (!wholeIn(def.match.min_popularity, 0, 10_000_000))
+    e.popularity = "A whole number from 0 to 10000000.";
+  if (def.match.countries.length > COUNTRIES_MAX)
+    e.countries = `Use at most ${COUNTRIES_MAX} countries.`;
+  else if (def.match.countries.some((c) => !/^[A-Z]{2}$/.test(c)))
     e.countries = "Use two-letter country codes such as JP, CN, KR.";
   if (!def.sonarr.instance_id) e.instance = "Pick a Sonarr instance.";
   if (!def.sonarr.root_folder) e.root = "Pick a root folder.";
   if (!def.sonarr.quality_profile_id) e.profile = "Pick a quality profile.";
-  if (def.sonarr.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
+  if (def.sonarr.tags.length > TAGS_MAX) e.tags = `Use at most ${TAGS_MAX} tags.`;
+  else if (def.sonarr.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
     e.tags = "Tags use a–z, 0–9 and '-' only.";
-  for (const list of [
-    def.match.title_exclude,
-    def.match.tags.exclude_any,
-    def.match.tags.include_any,
-  ]) {
-    if (list.some((t) => t.length > 64)) e.lists = "Entries are at most 64 characters.";
-  }
+  const lists = listError(def.match.tags.exclude_any) ?? listError(def.match.tags.include_any);
+  if (lists) e.lists = lists;
+  const titles = listError(def.match.title_exclude);
+  if (titles) e.titles = titles;
   return e;
 }
 
@@ -66,7 +86,8 @@ export function RuleEditor({
   const instances = useInstances();
   const sonarrs = (instances.data ?? []).filter((i) => i.kind === "sonarr");
   const [def, setDef] = useState<RuleDraft>(() => (rule ? toDraft(rule.definition) : blankRule(0)));
-  const [position, setPosition] = useState(rule?.position ?? 0);
+  const [order, setOrder] = useState(String(rule?.position ?? 0));
+  const [popularity, setPopularity] = useState(String(def.match.min_popularity));
   const [titleExclude, setTitleExclude] = useState(def.match.title_exclude.join(", "));
   const [tagExclude, setTagExclude] = useState(def.match.tags.exclude_any.join(", "));
   const [countries, setCountries] = useState(def.match.countries.join(", "));
@@ -88,6 +109,7 @@ export function RuleEditor({
       ...def.match,
       title_exclude: splitList(titleExclude),
       countries: splitList(countries).map((c) => c.toUpperCase()),
+      min_popularity: numberOf(popularity),
       tags: { ...def.match.tags, exclude_any: splitList(tagExclude) },
     },
     sonarr: {
@@ -98,7 +120,11 @@ export function RuleEditor({
       tags: splitList(sonarrTags),
     },
   };
-  const errors = ruleErrors(full);
+  const position = numberOf(order);
+  const defErrors = ruleErrors(full);
+  const errors = wholeIn(position, 0, 1000)
+    ? defErrors
+    : { ...defErrors, order: "A whole number from 0 to 1000." };
   const show = (k: string) => (touched ? errors[k] : undefined);
   const set = (patch: Partial<RuleDraft>) => setDef((d) => ({ ...d, ...patch }));
   const setMatch = (patch: Partial<RuleDraft["match"]>) =>
@@ -115,6 +141,11 @@ export function RuleEditor({
       { onSuccess: () => onOpenChange(false) },
     );
   };
+  // The server checks the definition before previewing it; the order does not matter there.
+  const runPreview = () => {
+    setTouched(true);
+    if (Object.keys(defErrors).length === 0) preview.mutate(full);
+  };
 
   return (
     <Modal
@@ -125,7 +156,7 @@ export function RuleEditor({
       description="Which upcoming shows match, and what happens in Sonarr."
       footer={
         <>
-          <Button onClick={() => preview.mutate(full)} busy={preview.isPending}>
+          <Button onClick={runPreview} busy={preview.isPending}>
             Preview
           </Button>
           <Button variant="primary" busy={save.isPending} onClick={submit}>
@@ -147,7 +178,11 @@ export function RuleEditor({
               />
             )}
           </Field>
-          <Field label="Order" hint="Lower runs first; the first matching rule owns a show.">
+          <Field
+            label="Order"
+            hint="Lower runs first; the first matching rule owns a show."
+            error={show("order")}
+          >
             {(p) => (
               <input
                 {...p}
@@ -155,10 +190,8 @@ export function RuleEditor({
                 type="number"
                 min={0}
                 max={1000}
-                value={position}
-                onChange={(e) =>
-                  setPosition(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
-                }
+                value={order}
+                onChange={(e) => setOrder(e.target.value)}
               />
             )}
           </Field>
@@ -323,6 +356,7 @@ export function RuleEditor({
             <Field
               label="Minimum popularity"
               hint="AniList users with it on a list. Not applied to sequels of your shows."
+              error={show("popularity")}
             >
               {(p) => (
                 <input
@@ -331,15 +365,8 @@ export function RuleEditor({
                   type="number"
                   min={0}
                   max={10000000}
-                  value={def.match.min_popularity}
-                  onChange={(e) =>
-                    setMatch({
-                      min_popularity: Math.max(
-                        0,
-                        Math.min(10_000_000, Number(e.target.value) || 0),
-                      ),
-                    })
-                  }
+                  value={popularity}
+                  onChange={(e) => setPopularity(e.target.value)}
                 />
               )}
             </Field>
@@ -392,6 +419,7 @@ export function RuleEditor({
             <Field
               label="Exclude titles containing"
               hint="Comma-separated, e.g. recap, picture drama."
+              error={show("titles")}
             >
               {(p) => (
                 <input

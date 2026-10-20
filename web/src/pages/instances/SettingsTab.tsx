@@ -12,6 +12,7 @@ import {
   type FieldControlProps,
 } from "../../components/ui";
 import { formatDuration } from "../../lib/format";
+import { useLeaveGuard } from "../../lib/hooks";
 import {
   bestUnit,
   clockText,
@@ -289,6 +290,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   }
   const invalid = Object.values(errors).some(Boolean);
   const changed = specs.filter((sp) => draft[sp.key] !== inst.settings[sp.key]);
+  useLeaveGuard(changed.length > 0);
 
   const save = useMutation({
     mutationFn: () => {

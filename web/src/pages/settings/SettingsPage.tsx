@@ -20,6 +20,9 @@ import {
 import { formatDateTime, formatRelative } from "../../lib/format";
 import s from "./Settings.module.css";
 
+/** The audit log below records what this page does, so its actions refresh it. */
+const AUDIT = ["audit"];
+
 const PW_MIN = 12;
 const PW_MAX = 256;
 const KEY_NAME_MAX = 64;
@@ -52,6 +55,7 @@ function PasswordCard() {
       setTouched(false);
       setDone("Password changed. Every other session was signed out.");
       void qc.invalidateQueries({ queryKey: ["sessions"] });
+      void qc.invalidateQueries({ queryKey: AUDIT });
     },
     onError: () => setCurrent(""),
   });
@@ -147,6 +151,7 @@ function SessionsCard() {
         if (!(e instanceof ApiError && e.status === 404)) throw e;
       }
     }
+    void qc.invalidateQueries({ queryKey: AUDIT });
     await qc.invalidateQueries({ queryKey: ["sessions"] });
   };
   return (
@@ -176,7 +181,7 @@ function SessionsCard() {
       )}
       {sessions.data && (
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <table className={ui.table} aria-label="Sessions">
             <thead>
               <tr>
                 <th scope="col">User</th>
@@ -219,6 +224,7 @@ function SessionsCard() {
                           await unwrap(
                             api.DELETE("/api/v1/sessions/{id}", { params: { path: { id: x.id } } }),
                           );
+                          void qc.invalidateQueries({ queryKey: AUDIT });
                           await qc.invalidateQueries({ queryKey: ["sessions"] });
                         }}
                       />
@@ -252,7 +258,10 @@ function NewKeyDialog({
 
   const create = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/api-keys", { body: { name: trimmed } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["api-keys"] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["api-keys"] });
+      void qc.invalidateQueries({ queryKey: AUDIT });
+    },
   });
   const created = create.data;
 
@@ -373,7 +382,7 @@ function ApiKeysCard() {
       {keysQ.data?.length === 0 && <EmptyState title="No API keys" />}
       {keysQ.data && keysQ.data.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <table className={ui.table} aria-label="API keys">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -404,6 +413,7 @@ function ApiKeysCard() {
                         await unwrap(
                           api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id: k.id } } }),
                         );
+                        void qc.invalidateQueries({ queryKey: AUDIT });
                         await qc.invalidateQueries({ queryKey: ["api-keys"] });
                       }}
                     />
@@ -435,7 +445,7 @@ function Detail({ value }: { value: Schemas["AuditEntry"]["detail"] }) {
 
 function AuditCard() {
   const audit = useInfiniteQuery({
-    queryKey: ["audit"],
+    queryKey: AUDIT,
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/api/v1/audit", {
@@ -458,7 +468,7 @@ function AuditCard() {
       {audit.data && rows.length === 0 && <EmptyState title="Nothing recorded yet" />}
       {rows.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <table className={ui.table} aria-label="Audit log">
             <thead>
               <tr>
                 <th scope="col">When</th>

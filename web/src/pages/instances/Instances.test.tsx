@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
 import { Link, Route, Routes, useNavigate } from "react-router";
@@ -164,6 +164,23 @@ describe("instances pages", () => {
     expect(await screen.findByRole("dialog", { name: "Edit Movies" })).toBeTruthy();
   });
 
+  it("keeps unsaved settings when switching tabs and back", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Searches per hour"), {
+      target: { value: "33" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Overview" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances/7"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Settings" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances/7?tab=settings"));
+    expect((screen.getByLabelText("Searches per hour") as HTMLInputElement).value).toBe("33");
+    expect(screen.getByText("1 unsaved change")).toBeTruthy();
+  });
+
   it("does not carry one instance's unsaved settings over to another", async () => {
     const other = instance({ id: 8, name: "Shows" });
     const api = mockApi({
@@ -181,7 +198,11 @@ describe("instances pages", () => {
     const original = (perHour as HTMLInputElement).value;
     fireEvent.change(perHour, { target: { value: "33" } });
     expect(screen.getByText("1 unsaved change")).toBeTruthy();
+    // Leaving with an unsaved change asks first; here the user goes anyway.
+    const leave = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("link", { name: "Shows" }));
+    expect(leave).toHaveBeenCalledOnce();
+    leave.mockRestore();
     await screen.findByRole("heading", { level: 1, name: "Shows" });
     expect((screen.getByLabelText("Searches per hour") as HTMLInputElement).value).toBe(original);
     expect(screen.queryByText("1 unsaved change")).toBeNull();
@@ -242,6 +263,13 @@ describe("instances pages", () => {
     await waitFor(() => expect(currentLocation()).toBe("/instances"));
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(currentLocation()).toBe("/"));
+  });
+
+  it("links an instance to its findings", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [{ ...INST, items: 12 }] } });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const link = await screen.findByRole("link", { name: "Show its findings" });
+    expect(link.getAttribute("href")).toBe("/findings?instance=7");
   });
 
   it("PATCHes only changed settings, in seconds", async () => {

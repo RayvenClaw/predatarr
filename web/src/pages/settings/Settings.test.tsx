@@ -118,6 +118,8 @@ describe("settings page", () => {
     const table = (await screen.findByText("This session")).closest("table") as HTMLElement;
     // This browser first.
     expect(within(table).getAllByRole("row")[1]?.textContent).toContain("This session");
+    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(0));
+    const auditLoads = api.find("GET", "/audit").length;
     fireEvent.click(screen.getByRole("button", { name: "Revoke all others (2)" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Revoke 2 other sessions?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
@@ -126,6 +128,8 @@ describe("settings page", () => {
     expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
     expect(api.find("DELETE", "/sessions/3")).toHaveLength(1);
     expect(api.find("DELETE", "/sessions/1")).toHaveLength(0);
+    // The audit log on the same page shows the revocations without a reload.
+    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(auditLoads));
   });
 
   it("marks the current session and pages the audit log with before=", async () => {

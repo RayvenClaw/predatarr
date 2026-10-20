@@ -87,7 +87,15 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             <dt>API key</dt>
             <dd>{inst.api_key_set ? "stored (write-only)" : "missing"}</dd>
             <dt>Items</dt>
-            <dd>{formatCount(inst.items)}</dd>
+            <dd>
+              {formatCount(inst.items)}
+              {inst.items > 0 && (
+                <>
+                  {" · "}
+                  <Link to={`/findings?instance=${inst.id}`}>Show its findings</Link>
+                </>
+              )}
+            </dd>
             <dt>Enabled</dt>
             <dd>{inst.enabled ? "yes" : "no"}</dd>
           </dl>
@@ -268,10 +276,11 @@ export function InstanceDetailPage() {
         <Tabs.Content value="overview" className={s.tabPanel}>
           <Overview inst={inst} onEdit={() => setEditOpen(true)} />
         </Tabs.Content>
-        <Tabs.Content value="assignments" className={s.tabPanel}>
+        {/* Kept mounted while hidden, so switching tabs keeps unsaved edits. */}
+        <Tabs.Content value="assignments" className={s.tabPanel} forceMount>
           <AssignmentsTab inst={inst} />
         </Tabs.Content>
-        <Tabs.Content value="settings" className={s.tabPanel}>
+        <Tabs.Content value="settings" className={s.tabPanel} forceMount>
           <SettingsTab inst={inst} />
         </Tabs.Content>
         <Tabs.Content value="preflight" className={s.tabPanel}>

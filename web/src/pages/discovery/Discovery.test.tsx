@@ -301,6 +301,94 @@ describe("discovery page", () => {
     expect(body.definition.match).toMatchObject({ countries: ["JP"], title_exclude: ["recap"] });
   });
 
+  // The API's numbers are integers: a decimal would only get "The request is not valid." back.
+  it("marks a decimal order or popularity instead of sending it", async () => {
+    const api = server({
+      "POST /discovery/rules": (c: Call) => ({
+        status: 201,
+        body: { id: 1, ...(c.body as object), updated_at: 1 },
+      }),
+      "POST /discovery/rules/preview": {
+        status: 200,
+        body: { candidates: 0, counts: [], samples: [], library_known: true },
+      },
+    });
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Seasonal TV" } });
+    fireEvent.change(within(dialog).getByLabelText("Order"), { target: { value: "1.5" } });
+    fireEvent.change(within(dialog).getByLabelText("Minimum popularity"), {
+      target: { value: "100.5" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Preview" }));
+    expect(within(dialog).getByText("A whole number from 0 to 10000000.")).toBeTruthy();
+    expect(api.find("POST", "/discovery/rules/preview")).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    expect(within(dialog).getByText("A whole number from 0 to 1000.")).toBeTruthy();
+    expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Order"), { target: { value: "2" } });
+    fireEvent.change(within(dialog).getByLabelText("Minimum popularity"), {
+      target: { value: "100" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+    const body = api.find("POST", "/discovery/rules")[0]?.body as {
+      position: number;
+      definition: { match: { min_popularity: number } };
+    };
+    expect(body.position).toBe(2);
+    expect(body.definition.match.min_popularity).toBe(100);
+  });
+
+  it("refuses more tags, countries and list entries than the server takes", async () => {
+    const api = server({
+      "POST /discovery/rules": (c: Call) => ({
+        status: 201,
+        body: { id: 1, ...(c.body as object), updated_at: 1 },
+      }),
+    });
+    const list = (n: number, f: (i: number) => string) =>
+      Array.from({ length: n }, (_, i) => f(i)).join(", ");
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    const field = (label: string) => within(dialog).getByLabelText(label);
+    fireEvent.change(field("Name"), { target: { value: "Seasonal TV" } });
+    fireEvent.change(field("Sonarr tags"), { target: { value: list(9, (i) => `tag-${i}`) } });
+    fireEvent.change(field("Countries"), {
+      target: { value: list(17, (i) => `A${String.fromCharCode(65 + i)}`) },
+    });
+    fireEvent.change(field("Exclude tags"), { target: { value: list(33, (i) => `Tag ${i}`) } });
+    fireEvent.change(field("Exclude titles containing"), {
+      target: { value: list(33, (i) => `word ${i}`) },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    expect(within(dialog).getByText("Use at most 8 tags.")).toBeTruthy();
+    expect(within(dialog).getByText("Use at most 16 countries.")).toBeTruthy();
+    expect(within(dialog).getAllByText("Use at most 32 entries.")).toHaveLength(2);
+    expect(field("Exclude titles containing").getAttribute("aria-invalid")).toBe("true");
+    expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
+
+    fireEvent.change(field("Sonarr tags"), { target: { value: list(8, (i) => `tag-${i}`) } });
+    fireEvent.change(field("Countries"), {
+      target: { value: list(16, (i) => `A${String.fromCharCode(65 + i)}`) },
+    });
+    fireEvent.change(field("Exclude tags"), { target: { value: list(32, (i) => `Tag ${i}`) } });
+    fireEvent.change(field("Exclude titles containing"), {
+      target: { value: list(32, (i) => `word ${i}`) },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+  });
+
   it("turns automatic checks on with a partial PATCH", async () => {
     const api = server({
       "PATCH /discovery/settings": (c: Call) => ({

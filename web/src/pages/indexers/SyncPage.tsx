@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { api, ApiError, NO_BODY, unwrap } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
 import {
@@ -27,6 +28,7 @@ import {
   useIndexers,
   useProxyKeyStatus,
   useSyncSettings,
+  wholeError,
   type SyncPreview,
   type SyncResult,
   type SyncSettings,
@@ -51,31 +53,41 @@ function Settings({
   current: SyncSettings;
   saved: boolean;
   onSaved: () => void;
-  /** Any change after a save: "Saved" no longer describes the form. */
-  onEdit: () => void;
+  /**
+   * Any change: "Saved" no longer describes the form. `unsaved` says whether the form now
+   * differs from the saved settings, which are what a preview or a sync uses.
+   */
+  onEdit: (unsaved: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const [level, setLevelRaw] = useState<Level>(current.level);
-  const [url, setUrlRaw] = useState(current.proxy_url ?? "");
-  const [hours, setHoursRaw] = useState(String(current.drift_check_hours));
-  const [purge, setPurgeRaw] = useState(current.purge_before_hunt);
-  const edited =
-    <T,>(set: (v: T) => void) =>
-    (v: T) => {
-      onEdit();
-      set(v);
-    };
-  const setLevel = edited(setLevelRaw);
-  const setUrl = edited(setUrlRaw);
-  const setHours = edited(setHoursRaw);
-  const setPurge = edited(setPurgeRaw);
+  const [form, setForm] = useState({
+    level: current.level,
+    url: current.proxy_url ?? "",
+    hours: String(current.drift_check_hours),
+    purge: current.purge_before_hunt,
+  });
+  const { level, url, hours, purge } = form;
+  const change = (patch: Partial<typeof form>) => {
+    const next = { ...form, ...patch };
+    setForm(next);
+    onEdit(
+      next.level !== current.level ||
+        next.url.trim() !== (current.proxy_url ?? "") ||
+        Number(next.hours) !== current.drift_check_hours ||
+        next.purge !== current.purge_before_hunt,
+    );
+  };
+  const setLevel = (v: Level) => change({ level: v });
+  const setUrl = (v: string) => change({ url: v });
+  const setHours = (v: string) => change({ hours: v });
+  const setPurge = (v: boolean) => change({ purge: v });
   const [touched, setTouched] = useState(false);
   const hoursN = Number(hours);
   const urlError =
     level !== "off" && !/^https?:\/\/[^\s/?#]+/i.test(url.trim())
       ? "Enter the address, for example http://predatarr:9797."
       : undefined;
-  const hoursError = !(hoursN >= 1 && hoursN <= 168) ? "1–168 hours." : undefined;
+  const hoursError = wholeError(hours, 1, 168);
   const save = useMutation({
     mutationFn: () =>
       unwrap(
@@ -89,8 +101,9 @@ function Settings({
           },
         }),
       ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: indexerKeys.sync(inst.id) });
+    onSuccess: (data) => {
+      // The answer is the saved settings: Preview and Sync now follow them at once.
+      qc.setQueryData(indexerKeys.sync(inst.id), data);
       onSaved();
     },
   });
@@ -323,6 +336,14 @@ function InstanceSync({ inst }: { inst: Instance }) {
     onError: (e) => setNeedsConfirm(e instanceof ApiError && e.code === "sync_confirm_required"),
   });
 
+  // The settings form starts over whenever the saved settings change.
+  const formKey = settings.data
+    ? `${settings.data.level}|${settings.data.proxy_url}|${settings.data.drift_check_hours}|${settings.data.purge_before_hunt}`
+    : "";
+  // Preview and sync use the saved settings, so they wait while the form differs from them.
+  const [unsavedIn, setUnsavedIn] = useState<string | null>(null);
+  const unsaved = unsavedIn === formKey;
+
   const linked = (indexers.data ?? []).flatMap((ix) =>
     ix.links.filter((l) => l.instance_id === inst.id).map((l) => ({ ix, l })),
   );
@@ -332,7 +353,8 @@ function InstanceSync({ inst }: { inst: Instance }) {
     <Card aria-label={`Index sync for ${inst.name}`}>
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>
-          {inst.name} <Chip tone="outline">{inst.kind}</Chip>
+          <Link to={`/instances/${inst.id}`}>{inst.name}</Link>{" "}
+          <Chip tone="outline">{inst.kind}</Chip>
         </h2>
         {settings.isPending && <Loading />}
         {settings.isError && (
@@ -341,15 +363,22 @@ function InstanceSync({ inst }: { inst: Instance }) {
         {settings.data && (
           <>
             <Settings
-              key={`${settings.data.level}|${settings.data.proxy_url}|${settings.data.drift_check_hours}|${settings.data.purge_before_hunt}`}
+              key={formKey}
               inst={inst}
               current={settings.data}
               saved={saved}
-              onSaved={() => setSaved(true)}
-              onEdit={() => setSaved(false)}
+              onSaved={() => {
+                setSaved(true);
+                setUnsavedIn(null);
+              }}
+              onEdit={(changed) => {
+                setSaved(false);
+                setUnsavedIn(changed ? formKey : null);
+              }}
             />
             <div className={cx(s.actions, s.section)}>
               <Button
+                disabled={unsaved}
                 busy={plan.isPending}
                 onClick={() => plan.mutate()}
                 aria-label={`Preview the sync of ${inst.name}`}
@@ -358,14 +387,20 @@ function InstanceSync({ inst }: { inst: Instance }) {
               </Button>
               <Button
                 variant="primary"
-                disabled={off}
+                disabled={unsaved || off}
                 busy={run.isPending}
                 onClick={() => run.mutate(false)}
                 aria-label={`Sync ${inst.name} now`}
               >
                 Sync now
               </Button>
-              {off && <span className={ui.hint}>Choose a level other than Off to sync.</span>}
+              {unsaved ? (
+                <span className={ui.hint}>
+                  Save the settings first: preview and sync use the saved ones.
+                </span>
+              ) : (
+                off && <span className={ui.hint}>Choose a level other than Off to sync.</span>
+              )}
             </div>
             <ErrorText error={plan.error} />
             {run.error && !needsConfirm && (
@@ -379,7 +414,12 @@ function InstanceSync({ inst }: { inst: Instance }) {
                 <span>
                   Preview the changes, and confirm only if removing them is what you want.
                 </span>
-                <Button variant="danger" busy={run.isPending} onClick={() => run.mutate(true)}>
+                <Button
+                  variant="danger"
+                  disabled={unsaved}
+                  busy={run.isPending}
+                  onClick={() => run.mutate(true)}
+                >
                   Confirm and remove
                 </Button>
               </Alert>
@@ -394,7 +434,8 @@ function InstanceSync({ inst }: { inst: Instance }) {
         <h3 className={cx(ui.eyebrow, s.section)}>Linked indexers</h3>
         {linked.length === 0 ? (
           <p className={ui.hint}>
-            No indexer is linked to {inst.name}. Link one on the Indexers page.
+            No indexer is linked to {inst.name}. Link one on the{" "}
+            <Link to="/indexers">Indexers page</Link>.
           </p>
         ) : (
           <table className={ui.table} aria-label={`Indexers linked to ${inst.name}`}>

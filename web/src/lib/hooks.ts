@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useHref, useLocation } from "react-router";
 
 /** `value`, updated only after it has been stable for `ms`. */
 export function useDebounced<T>(value: T, ms: number): T {
@@ -20,4 +21,38 @@ export function useMediaQuery(query: string): boolean {
     return () => mql.removeEventListener("change", onChange);
   }, [query]);
   return matches;
+}
+
+const LEAVE_MESSAGE = "Leave without saving? Your changes will be lost.";
+
+/**
+ * While `dirty`, leaving asks first: closing or reloading the tab gets the browser's own prompt,
+ * and a link to another page a confirmation. (The router cannot hold Back without a data router,
+ * so Back still leaves.)
+ */
+export function useLeaveGuard(dirty: boolean) {
+  // This page's path as links spell it, base path included.
+  const here = useHref(useLocation().pathname);
+  useEffect(() => {
+    if (!dirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!(a instanceof HTMLAnchorElement) || a.target === "_blank") return;
+      // Another site opens elsewhere; the same page (a tab, a dialog, a skip link) keeps the form.
+      if (a.origin !== window.location.origin || a.pathname === here) return;
+      if (!window.confirm(LEAVE_MESSAGE)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("beforeunload", onUnload);
+    // Capture: runs before the router's own click handler.
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dirty, here]);
 }
