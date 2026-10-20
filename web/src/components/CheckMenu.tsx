@@ -1,5 +1,5 @@
-import * as Menu from "@radix-ui/react-dropdown-menu";
-import { Button, ui as s } from "./ui";
+import { Menu, MenuItem, MenuSeparator } from "./Menu";
+import { ui as s } from "./ui";
 
 /** A dropdown of checkboxes for a multi-value filter. */
 export function CheckMenu({
@@ -16,40 +16,37 @@ export function CheckMenu({
   onChange: (v: string[]) => void;
 }) {
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        <Button size="sm" className={value.length ? s.activeFilter : undefined}>
-          {label}
-          {value.length > 0 && <span className={s.badge}>{value.length}</span>}
-          <span aria-hidden="true">▾</span>
-        </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content className={s.menu} align="start" sideOffset={4}>
-          {options.map((o) => (
-            <Menu.CheckboxItem
-              key={o}
-              className={s.menuItem}
-              checked={value.includes(o)}
-              onSelect={(e) => e.preventDefault()}
-              onCheckedChange={(c) =>
-                onChange(options.filter((x) => (x === o ? c : value.includes(x))))
-              }
-            >
-              <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
-              {labels[o] ?? o}
-            </Menu.CheckboxItem>
-          ))}
-          {value.length > 0 && (
-            <>
-              <Menu.Separator className={s.menuSep} />
-              <Menu.Item className={s.menuItem} onSelect={() => onChange([])}>
-                Clear
-              </Menu.Item>
-            </>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Menu
+      button={{
+        size: "sm",
+        className: value.length ? s.activeFilter : undefined,
+        children: (
+          <>
+            {label}
+            {value.length > 0 && <span className={s.badge}>{value.length}</span>}
+            <span aria-hidden="true">▾</span>
+          </>
+        ),
+      }}
+    >
+      {options.map((o) => (
+        <MenuItem
+          key={o}
+          type="checkbox"
+          checked={value.includes(o)}
+          onSelect={() =>
+            onChange(options.filter((x) => (x === o ? !value.includes(o) : value.includes(x))))
+          }
+        >
+          {labels[o] ?? o}
+        </MenuItem>
+      ))}
+      {value.length > 0 && (
+        <>
+          <MenuSeparator />
+          <MenuItem onSelect={() => onChange([])}>Clear</MenuItem>
+        </>
+      )}
+    </Menu>
   );
 }

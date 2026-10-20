@@ -1,10 +1,10 @@
-import * as Dialog from "@radix-ui/react-dialog";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useInstances } from "../../api/queries";
 import {
   Alert,
   Button,
   Chip,
+  Dialog,
   ErrorState,
   ErrorText,
   Field,
@@ -306,31 +306,26 @@ function Body({ detail }: { detail: CandidateDetail }) {
 /** The candidate detail as a side sheet. */
 export function CandidateDrawer({ id, onClose }: { id: number | null; onClose: () => void }) {
   const detail = useCandidate(id);
+  const titleId = useId();
+  if (id === null) return null;
   return (
-    <Dialog.Root open={id !== null} onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={ui.overlay} />
-        <Dialog.Content className={ui.sheet} aria-describedby={undefined}>
-          <div className={s.drawerHead}>
-            <Dialog.Title className={s.drawerTitle}>{detail.data?.title ?? "Show"}</Dialog.Title>
-            <Dialog.Close asChild>
-              <Button variant="ghost" icon aria-label="Close details">
-                ✕
-              </Button>
-            </Dialog.Close>
-          </div>
-          {detail.isPending && (
-            <div className={s.drawerBody} aria-busy="true">
-              <Skeleton height="10rem" />
-              <Skeleton height="6rem" />
-            </div>
-          )}
-          {detail.isError && (
-            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
-          )}
-          {detail.data && <Body detail={detail.data} />}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog onClose={onClose} className={ui.sheet} aria-labelledby={titleId}>
+      <div className={s.drawerHead}>
+        <h2 id={titleId} className={s.drawerTitle}>
+          {detail.data?.title ?? "Show"}
+        </h2>
+        <Button variant="ghost" icon aria-label="Close details" onClick={onClose}>
+          ✕
+        </Button>
+      </div>
+      {detail.isPending && (
+        <div className={s.drawerBody} aria-busy="true">
+          <Skeleton height="10rem" />
+          <Skeleton height="6rem" />
+        </div>
+      )}
+      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
+      {detail.data && <Body detail={detail.data} />}
+    </Dialog>
   );
 }

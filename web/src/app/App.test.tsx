@@ -75,7 +75,7 @@ describe("auth gating", () => {
     expect(await screen.findByLabelText("Username")).toBeTruthy();
   });
 
-  it("sends {} with JSON content type on logout", async () => {
+  it("declares JSON on the bodiless logout, which the CSRF guard requires", async () => {
     const api = mockApi({
       "GET /auth/me": { status: 200, body: ME },
       "GET /instances": { status: 200, body: [] },
@@ -89,7 +89,7 @@ describe("auth gating", () => {
     await waitFor(() => expect(api.find("POST", "/auth/logout")).toHaveLength(1));
     const [logout] = api.find("POST", "/auth/logout");
     expect(logout?.headers.get("content-type")).toBe("application/json");
-    expect(logout?.body).toEqual({});
+    expect(logout?.body).toBeUndefined();
   });
 
   it("links to Instances from the empty dashboard", async () => {

@@ -12,11 +12,6 @@
   outline: none;
 }
 
-/* Force-mounted panels (they keep unsaved edits) stay in the page while another tab shows. */
-.tabPanel[data-state="inactive"] {
-  display: none;
-}
-
 .overview {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));

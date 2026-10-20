@@ -6,7 +6,7 @@ import { afterEach, vi } from "vitest";
 configure({ asyncUtilTimeout: 5_000 });
 
 if (typeof window !== "undefined") {
-  // jsdom lacks the layout APIs that Radix and TanStack Virtual touch.
+  // jsdom lacks the layout APIs that TanStack Virtual and the charts touch.
   class ResizeObserverStub {
     observe() {}
     unobserve() {}
@@ -42,9 +42,15 @@ if (typeof window !== "undefined") {
     });
   }
 
+  // jsdom has no modal dialogs: showModal() and close() only toggle `open`.
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
+    this.open = false;
+  };
+
   Element.prototype.scrollIntoView ??= function scrollIntoView() {};
-  Element.prototype.hasPointerCapture ??= () => false;
-  Element.prototype.releasePointerCapture ??= () => {};
 }
 
 afterEach(() => {

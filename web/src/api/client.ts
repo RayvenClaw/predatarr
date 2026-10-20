@@ -2,12 +2,11 @@
  * Typed client for /api/v1, generated from the committed OpenAPI document.
  *
  * - The base URL comes from <base href>, which the server rewrites to PREDATARR_BASE_PATH.
- * - The server's CSRF guard wants `Content-Type: application/json` on every mutation, so
- *   bodiless POSTs send `{}` (see `NO_BODY`). Browsers add `Origin` themselves.
+ * - The server's CSRF guard wants `Content-Type: application/json` on every mutation, bodiless
+ *   ones included. Browsers add `Origin` themselves.
  * - Every non-2xx answer becomes an `ApiError` carrying the server's generic message and
  *   request id; a 401 outside the auth endpoints tells the app to show the login screen.
  */
-import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -23,30 +22,92 @@ export function basePath(): string {
   return path === "" ? "/" : path;
 }
 
-export const api = createClient<paths>({
-  baseUrl: baseUrl(),
-  credentials: "same-origin",
+type Method = "get" | "post" | "put" | "patch" | "delete";
+
+/** The paths that answer `M`. */
+type PathsFor<M extends Method> = {
+  [P in keyof paths]: paths[P][M] extends undefined ? never : P;
+}[keyof paths];
+
+type Op<M extends Method, P extends PathsFor<M>> = NonNullable<paths[P][M]>;
+
+type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+
+/** `params` (path and query) and the JSON `body`, each required when the operation needs it. */
+type Init<O> = (O extends { parameters: infer X }
+  ? RequiredKeys<Pick<X, keyof X & ("path" | "query")>> extends never
+    ? { params?: Pick<X, keyof X & ("path" | "query")> }
+    : { params: Pick<X, keyof X & ("path" | "query")> }
+  : unknown) &
+  (O extends { requestBody: { content: { "application/json": infer B } } }
+    ? { body: B }
+    : { body?: never });
+
+type Args<O> = RequiredKeys<Init<O>> extends never ? [init?: Init<O>] : [init: Init<O>];
+
+/** The JSON of the success answers; `undefined` for one without a body (204). */
+type Data<O> = O extends { responses: infer R }
+  ? {
+      [S in keyof R & (200 | 201 | 202 | 204)]: R[S] extends {
+        content: { "application/json": infer D };
+      }
+        ? D
+        : undefined;
+    }[keyof R & (200 | 201 | 202 | 204)]
+  : never;
+
+export interface Result<T> {
+  data?: T;
+  /** The parsed error body, when the answer was not a success. */
+  error?: unknown;
+  response: Response;
+}
+
+async function request(
+  method: Method,
+  path: string,
+  { params, body }: { params?: { path?: object; query?: object }; body?: unknown } = {},
+): Promise<Result<unknown>> {
+  const pathParams: Record<string, unknown> = { ...params?.path };
+  const url = new URL(
+    baseUrl() +
+      path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(pathParams[name]))),
+  );
+  for (const [name, value] of Object.entries(params?.query ?? {})) {
+    if (value !== undefined && value !== null) url.searchParams.set(name, String(value));
+  }
+  const headers = new Headers();
+  if (method !== "get") headers.set("Content-Type", "application/json");
   // Resolve fetch per call so tests can stub it after this module loads.
-  fetch: (request: Request) => globalThis.fetch(request),
-});
+  const response = await globalThis.fetch(
+    new Request(url, {
+      method: method.toUpperCase(),
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+    }),
+  );
+  const text = response.status === 204 ? "" : await response.text();
+  if (response.ok) return { data: text ? (JSON.parse(text) as unknown) : undefined, response };
+  try {
+    return { error: JSON.parse(text) as unknown, response };
+  } catch {
+    return { error: undefined, response };
+  }
+}
 
-// Bodiless mutations (every DELETE, some POSTs) carry no Content-Type of their own, and the
-// server's CSRF guard refuses them. Declare JSON on all of them.
-api.use({
-  onRequest({ request }) {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
-      if (!request.headers.has("Content-Type"))
-        request.headers.set("Content-Type", "application/json");
-    }
-    return request;
-  },
-});
+const method =
+  <M extends Method>(m: M) =>
+  <P extends PathsFor<M>>(path: P, ...[init]: Args<Op<M, P>>) =>
+    request(m, path, init as Parameters<typeof request>[2]) as Promise<Result<Data<Op<M, P>>>>;
 
-/**
- * Spread into the options of a bodiless POST: `{}` is serialized as the body, which also makes
- * openapi-fetch send `Content-Type: application/json`.
- */
-export const NO_BODY = { body: {} } as unknown as Record<never, never>;
+export const api = {
+  GET: method("get"),
+  POST: method("post"),
+  PUT: method("put"),
+  PATCH: method("patch"),
+  DELETE: method("delete"),
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -75,14 +136,14 @@ function isErrorBody(v: unknown): v is { error: Partial<Schemas["ErrorDetail"]> 
 }
 
 /**
- * Await an openapi-fetch call and return its data, or throw an `ApiError`.
+ * Await an `api` call and return its data, or throw an `ApiError`.
  * `authCall` marks login/me, whose 401 is an answer rather than a lost session.
  */
 export async function unwrap<T>(
-  call: Promise<{ data?: T; error?: unknown; response: Response }>,
+  call: Promise<Result<T>>,
   { authCall = false }: { authCall?: boolean } = {},
 ): Promise<T> {
-  let result: { data?: T; error?: unknown; response: Response };
+  let result: Result<T>;
   try {
     result = await call;
   } catch {

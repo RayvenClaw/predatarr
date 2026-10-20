@@ -1,8 +1,7 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useInstances, useTargets } from "../api/queries";
-import { cx } from "../components/ui";
+import { cx, Dialog } from "../components/ui";
 import { NAV_GROUPS } from "./nav";
 import s from "./QuickJump.module.css";
 
@@ -182,15 +181,10 @@ export function QuickJump({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
-        <Dialog.Content className={s.dialog} aria-describedby={undefined}>
-          <Dialog.Title className="visually-hidden">Go to</Dialog.Title>
-          <Palette onDone={() => onOpenChange(false)} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog onClose={() => onOpenChange(false)} className={s.dialog} aria-label="Go to">
+      <Palette onDone={() => onOpenChange(false)} />
+    </Dialog>
   );
 }

@@ -221,43 +221,6 @@
   padding-bottom: var(--sp-3);
 }
 
-.menu {
-  z-index: 50;
-  min-width: 9rem;
-  padding: var(--sp-1);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-}
-
-.menuLabel {
-  padding: var(--sp-1) var(--sp-2);
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-}
-
-.menuItem {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-5);
-  border-radius: var(--radius-sm);
-  position: relative;
-  cursor: pointer;
-  outline: none;
-}
-
-.menuItem[data-highlighted] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.menuCheck {
-  position: absolute;
-  left: var(--sp-2);
-}
-
 @keyframes fade {
   from {
     opacity: 0;
@@ -270,19 +233,15 @@
   }
 }
 
-.overlay {
+.drawer::backdrop {
   animation: fade 0.18s var(--ease);
   backdrop-filter: blur(2px);
-  position: fixed;
-  inset: 0;
   background: var(--overlay);
-  z-index: 40;
 }
 
 .drawer {
   animation: slideIn 0.22s var(--ease);
   position: fixed;
-  z-index: 41;
   top: 0;
   left: 0;
   bottom: 0;

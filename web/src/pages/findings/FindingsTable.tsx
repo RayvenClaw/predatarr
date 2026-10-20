@@ -1,10 +1,3 @@
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type Row,
-} from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useEffect,
@@ -14,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { Link } from "react-router";
 import type { ItemSummary } from "../../api/queries";
@@ -161,32 +155,33 @@ function Hunt({ item }: { item: ItemSummary }) {
   );
 }
 
-const COLUMNS: ColumnDef<ItemSummary>[] = [
+/** The wide layout's columns. "select" and "title" render their own cells (see `cells`). */
+const COLUMNS: { id: string; header: string; cell?: (item: ItemSummary) => ReactNode }[] = [
   { id: "select", header: "Select" },
   { id: "title", header: "Title" },
-  { id: "instance", header: "Instance", cell: ({ row }) => row.original.instance_name },
+  { id: "instance", header: "Instance", cell: (item) => item.instance_name },
   {
     id: "status",
     header: "Status",
-    cell: ({ row }) => (
+    cell: (item) => (
       <span className={s.chips}>
         <StatusChips
-          status={row.original.status}
-          kinds={row.original.kinds}
-          blocked={row.original.blocked_reason}
-          inferred={row.original.inferred}
+          status={item.status}
+          kinds={item.kinds}
+          blocked={item.blocked_reason}
+          inferred={item.inferred}
         />
       </span>
     ),
   },
-  { id: "audio", header: "Audio", cell: ({ row }) => <Langs codes={row.original.audio} /> },
-  { id: "subs", header: "Subtitles (emb | ext)", cell: ({ row }) => <Subs item={row.original} /> },
-  { id: "quality", header: "Quality", cell: ({ row }) => <Quality item={row.original} /> },
-  { id: "hunt", header: "Hunt", cell: ({ row }) => <Hunt item={row.original} /> },
+  { id: "audio", header: "Audio", cell: (item) => <Langs codes={item.audio} /> },
+  { id: "subs", header: "Subtitles (emb | ext)", cell: (item) => <Subs item={item} /> },
+  { id: "quality", header: "Quality", cell: (item) => <Quality item={item} /> },
+  { id: "hunt", header: "Hunt", cell: (item) => <Hunt item={item} /> },
   {
     id: "searched",
     header: "Last searched",
-    cell: ({ row }) => formatRelative(row.original.last_searched_at),
+    cell: (item) => formatRelative(item.last_searched_at),
   },
 ];
 
@@ -223,17 +218,9 @@ export function FindingsTable({
   const wantFocus = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // TanStack Table returns fresh functions each render; the React Compiler skips this component.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
-    data: items,
-    columns: COLUMNS,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (r) => String(r.id),
-  });
-  const rowsById = table.getRowModel().rowsById;
-
   const count = entries.length + (hasMore ? 1 : 0);
+  // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
@@ -344,14 +331,13 @@ export function FindingsTable({
     e.preventDefault();
   }
 
-  function cellFor(row: Row<ItemSummary>, entry: Extract<Entry, { type: "item" }>) {
+  function cells(entry: Extract<Entry, { type: "item" }>) {
     const item = entry.item;
     const title = itemTitle(item);
-    return row.getVisibleCells().map((cell) => {
-      const id = cell.column.id;
+    return COLUMNS.map(({ id, cell }) => {
       if (id === "select") {
         return (
-          <div role="gridcell" key={cell.id} className={s.cellSelect}>
+          <div role="gridcell" key={id} className={s.cellSelect}>
             <input
               type="checkbox"
               tabIndex={-1}
@@ -368,7 +354,7 @@ export function FindingsTable({
       }
       if (id === "title") {
         return (
-          <div role="gridcell" key={cell.id} className={s.cellTitle}>
+          <div role="gridcell" key={id} className={s.cellTitle}>
             <Link
               to={{ search: itemLink(item.id) }}
               state={DRAWER_STATE}
@@ -382,8 +368,8 @@ export function FindingsTable({
         );
       }
       return (
-        <div role="gridcell" key={cell.id} className={cx(s.cell, s[`col_${id}`])}>
-          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+        <div role="gridcell" key={id} className={cx(s.cell, s[`col_${id}`])}>
+          {cell?.(item)}
         </div>
       );
     });
@@ -455,9 +441,9 @@ export function FindingsTable({
     >
       {!narrow && (
         <div className={s.headRow} role="row" aria-rowindex={1}>
-          {table.getHeaderGroups()[0]?.headers.map((h) =>
-            h.column.id === "select" ? (
-              <div role="columnheader" key={h.id} className={s.cellSelect}>
+          {COLUMNS.map(({ id, header }) =>
+            id === "select" ? (
+              <div role="columnheader" key={id} className={s.cellSelect}>
                 <input
                   type="checkbox"
                   aria-label="Select all loaded items"
@@ -473,13 +459,10 @@ export function FindingsTable({
             ) : (
               <div
                 role="columnheader"
-                key={h.id}
-                className={cx(
-                  s.cell,
-                  h.column.id === "title" ? s.cellTitle : s[`col_${h.column.id}`],
-                )}
+                key={id}
+                className={cx(s.cell, id === "title" ? s.cellTitle : s[`col_${id}`])}
               >
-                {flexRender(h.column.columnDef.header, h.getContext())}
+                {header}
               </div>
             ),
           )}
@@ -549,7 +532,6 @@ export function FindingsTable({
               </div>
             );
           }
-          const row = rowsById[String(entry.item.id)];
           const isSelected = selected.has(entry.item.id);
           return (
             <div
@@ -568,7 +550,7 @@ export function FindingsTable({
                 onOpen(entry.item.id);
               }}
             >
-              {narrow ? card(entry) : row && cellFor(row, entry)}
+              {narrow ? card(entry) : cells(entry)}
             </div>
           );
         })}

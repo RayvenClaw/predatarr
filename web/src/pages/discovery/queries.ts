@@ -1,6 +1,6 @@
 /** Server state for the discovery pages. */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, NO_BODY, unwrap, type Schemas } from "../../api/client";
+import { api, unwrap, type Schemas } from "../../api/client";
 import { liveConnected } from "../../lib/events";
 import type { RuleDef } from "./model";
 
@@ -143,7 +143,7 @@ export function useDiscoveryAction() {
 export function useRunNow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/discovery/run", NO_BODY)),
+    mutationFn: () => unwrap(api.POST("/api/v1/discovery/run")),
     onSettled: () => qc.invalidateQueries({ queryKey: dkeys.status }),
   });
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { api, ApiError, NO_BODY, unwrap } from "../../api/client";
+import { api, ApiError, unwrap } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
 import {
   Alert,
@@ -262,7 +262,6 @@ function ProxyKey({ inst }: { inst: Instance }) {
       unwrap(
         api.POST("/api/v1/instances/{id}/proxy-key/rotate", {
           params: { path: { id: inst.id } },
-          ...NO_BODY,
         }),
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) }),

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api, ApiError, NO_BODY, unwrap, type Schemas } from "../api/client";
+import { api, ApiError, unwrap, type Schemas } from "../api/client";
 
 export type Me = Schemas["Me"];
 
@@ -28,9 +28,7 @@ export function signedOut(qc: QueryClient) {
 export function useLogout() {
   const qc = useQueryClient();
   return async () => {
-    await unwrap(api.POST("/api/v1/auth/logout", NO_BODY), { authCall: true }).catch(
-      () => undefined,
-    );
+    await unwrap(api.POST("/api/v1/auth/logout"), { authCall: true }).catch(() => undefined);
     signedOut(qc);
   };
 }

@@ -1,7 +1,6 @@
-import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, NO_BODY, unwrap } from "../../api/client";
+import { api, unwrap } from "../../api/client";
 import { keys, useInstances, type Instance } from "../../api/queries";
 import {
   InstanceAlerts,
@@ -26,6 +25,7 @@ import {
 } from "../../components/ui";
 import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
+import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
 import { IndexersCard } from "./IndexersCard";
@@ -43,9 +43,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   const navigate = useNavigate();
   const test = useMutation({
     mutationFn: () =>
-      unwrap(
-        api.POST("/api/v1/instances/{id}/test", { params: { path: { id: inst.id } }, ...NO_BODY }),
-      ),
+      unwrap(api.POST("/api/v1/instances/{id}/test", { params: { path: { id: inst.id } } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.instances }),
   });
   const enable = useMutation({
@@ -249,44 +247,39 @@ export function InstanceDetailPage() {
         actions={<InstanceState inst={inst} />}
       />
       {/* One instance's drafts and results must not carry over to the next one. */}
-      <Tabs.Root
+      <Tabs
         key={inst.id}
+        label="Instance sections"
         value={tab}
-        onValueChange={(v) => {
+        onChange={(v) => {
           const next = new URLSearchParams(params);
           if (v === "overview") next.delete("tab");
           else next.set("tab", v);
           setParams(next, { replace: true });
         }}
-      >
-        <Tabs.List className={ui.tabs} aria-label="Instance sections">
-          <Tabs.Trigger className={ui.tab} value="overview">
-            Overview
-          </Tabs.Trigger>
-          <Tabs.Trigger className={ui.tab} value="assignments">
-            Assignments
-          </Tabs.Trigger>
-          <Tabs.Trigger className={ui.tab} value="settings">
-            Settings
-          </Tabs.Trigger>
-          <Tabs.Trigger className={ui.tab} value="preflight">
-            Preflight
-          </Tabs.Trigger>
-        </Tabs.List>
-        <Tabs.Content value="overview" className={s.tabPanel}>
-          <Overview inst={inst} onEdit={() => setEditOpen(true)} />
-        </Tabs.Content>
-        {/* Kept mounted while hidden, so switching tabs keeps unsaved edits. */}
-        <Tabs.Content value="assignments" className={s.tabPanel} forceMount>
-          <AssignmentsTab inst={inst} />
-        </Tabs.Content>
-        <Tabs.Content value="settings" className={s.tabPanel} forceMount>
-          <SettingsTab inst={inst} />
-        </Tabs.Content>
-        <Tabs.Content value="preflight" className={s.tabPanel}>
-          <PreflightTab inst={inst} />
-        </Tabs.Content>
-      </Tabs.Root>
+        panelClassName={s.tabPanel}
+        tabs={[
+          {
+            value: "overview",
+            label: "Overview",
+            panel: <Overview inst={inst} onEdit={() => setEditOpen(true)} />,
+          },
+          // Kept mounted while hidden, so switching tabs keeps unsaved edits.
+          {
+            value: "assignments",
+            label: "Assignments",
+            panel: <AssignmentsTab inst={inst} />,
+            keepMounted: true,
+          },
+          {
+            value: "settings",
+            label: "Settings",
+            panel: <SettingsTab inst={inst} />,
+            keepMounted: true,
+          },
+          { value: "preflight", label: "Preflight", panel: <PreflightTab inst={inst} /> },
+        ]}
+      />
       {editOpen && <InstanceForm instance={inst} open={editOpen} onOpenChange={setEditOpen} />}
     </>
   );

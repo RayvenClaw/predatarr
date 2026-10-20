@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { api, NO_BODY, unwrap } from "../api/client";
+import { api, unwrap } from "../api/client";
 import { keys, type Instance } from "../api/queries";
 import { formatRelative, label, PHASE_LABEL, syncErrorText } from "../lib/format";
 import { Alert, Button, Chip, ErrorText, Progress, ui } from "./ui";
@@ -129,9 +129,7 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
 
   const sync = useMutation({
     mutationFn: () =>
-      unwrap(
-        api.POST("/api/v1/instances/{id}/sync", { params: { path: { id: inst.id } }, ...NO_BODY }),
-      ),
+      unwrap(api.POST("/api/v1/instances/{id}/sync", { params: { path: { id: inst.id } } })),
     onSuccess: () => {
       setNote(`Sync of ${inst.name} started.`);
       void refresh();
@@ -139,9 +137,7 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
   });
   const hunt = useMutation({
     mutationFn: () =>
-      unwrap(
-        api.POST("/api/v1/instances/{id}/hunt", { params: { path: { id: inst.id } }, ...NO_BODY }),
-      ),
+      unwrap(api.POST("/api/v1/instances/{id}/hunt", { params: { path: { id: inst.id } } })),
     onSuccess: () => {
       setNote(`Hunt on ${inst.name} started.`);
       void refresh();
@@ -153,11 +149,9 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
         paused
           ? api.POST("/api/v1/instances/{id}/resume", {
               params: { path: { id: inst.id } },
-              ...NO_BODY,
             })
           : api.POST("/api/v1/instances/{id}/pause", {
               params: { path: { id: inst.id } },
-              ...NO_BODY,
             }),
       ),
     onSuccess: (_, wasPaused) => {

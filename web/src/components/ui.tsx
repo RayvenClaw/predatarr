@@ -1,16 +1,19 @@
-import * as AlertDialog from "@radix-ui/react-alert-dialog";
-import * as Dialog from "@radix-ui/react-dialog";
 import {
+  cloneElement,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type HTMLAttributes,
+  type MouseEvent,
+  type ReactElement,
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import s from "./ui.module.css";
@@ -358,6 +361,71 @@ export function Checkbox({
   );
 }
 
+/** True when a click on a `<dialog>` landed on its backdrop rather than on the dialog. */
+function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
+  if (e.target !== e.currentTarget) return false;
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+}
+
+/**
+ * A modal `<dialog>`, mounted while open. The browser keeps focus inside it, makes the page
+ * behind it inert and asks to close it on Escape; a click on the backdrop closes it too unless
+ * `dismissable` is false. Closing puts focus back on what opened it.
+ */
+export function Dialog({
+  onClose,
+  dismissable = true,
+  children,
+  ...rest
+}: {
+  onClose: () => void;
+  dismissable?: boolean;
+  children: ReactNode;
+} & HTMLAttributes<HTMLDialogElement>) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const pressed = useRef(false);
+
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      // Once this commit is done: what it removed may have been the opener (a revoked key's
+      // row), and then focus stays in the page rather than dropping to <body>.
+      setTimeout(() => {
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+        else document.getElementById("main")?.focus();
+      });
+    };
+  }, []);
+
+  // Events from a nested dialog bubble through the React tree; each one acts on its own only.
+  return createPortal(
+    <dialog
+      ref={ref}
+      {...rest}
+      onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
+      onPointerDown={(e) => {
+        pressed.current = dismissable && onBackdrop(e);
+      }}
+      onClick={(e) => {
+        if (pressed.current && onBackdrop(e)) onClose();
+        pressed.current = false;
+      }}
+    >
+      {children}
+    </dialog>,
+    document.body,
+  );
+}
+
 /** Modal dialog with a title, optional description and footer. */
 export function Modal({
   open,
@@ -376,36 +444,37 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  const id = useId();
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
-        <Dialog.Content
-          className={cx(s.dialog, wide && s.dialogWide)}
-          {...(description ? {} : { "aria-describedby": undefined })}
+    <Dialog
+      onClose={() => onOpenChange(false)}
+      className={cx(s.dialog, wide && s.dialogWide)}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={description ? `${id}-desc` : undefined}
+    >
+      <div className={s.dialogHeader}>
+        <div>
+          <h2 id={`${id}-title`}>{title}</h2>
+          {description && (
+            <p id={`${id}-desc`} className={s.dialogDescription}>
+              {description}
+            </p>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          icon
+          size="sm"
+          aria-label="Close"
+          onClick={() => onOpenChange(false)}
         >
-          <div className={s.dialogHeader}>
-            <div>
-              <Dialog.Title asChild>
-                <h2>{title}</h2>
-              </Dialog.Title>
-              {description && (
-                <Dialog.Description className={s.dialogDescription}>
-                  {description}
-                </Dialog.Description>
-              )}
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" icon size="sm" aria-label="Close">
-                ✕
-              </Button>
-            </Dialog.Close>
-          </div>
-          {children}
-          {footer && <div className={s.dialogFooter}>{footer}</div>}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          ✕
+        </Button>
+      </div>
+      {children}
+      {footer && <div className={s.dialogFooter}>{footer}</div>}
+    </Dialog>
   );
 }
 
@@ -419,7 +488,8 @@ export function Confirm({
   confirmLabel,
   onConfirm,
 }: {
-  trigger: ReactNode;
+  /** The button that opens it; it gets an `onClick`. */
+  trigger: ReactElement<{ onClick?: () => void }>;
   title: string;
   description: ReactNode;
   confirmLabel: string;
@@ -428,43 +498,33 @@ export function Confirm({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
   return (
-    <AlertDialog.Root
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (o) setError(null);
-      }}
-    >
-      <AlertDialog.Trigger asChild ref={triggerRef}>
-        {trigger}
-      </AlertDialog.Trigger>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className={s.overlay} />
-        <AlertDialog.Content
+    <>
+      {cloneElement(trigger, {
+        onClick: () => {
+          setError(null);
+          setOpen(true);
+        },
+      })}
+      {open && (
+        <Dialog
+          role="alertdialog"
+          dismissable={false}
+          onClose={() => setOpen(false)}
           className={s.dialog}
-          onCloseAutoFocus={(e) => {
-            // What it removed may have been the button that opened it (a revoked key's row):
-            // keep keyboard focus in the page rather than dropping it to <body>.
-            if (triggerRef.current?.isConnected) return;
-            e.preventDefault();
-            document.getElementById("main")?.focus();
-          }}
+          aria-labelledby={`${id}-title`}
+          aria-describedby={`${id}-desc`}
         >
           <div>
-            <AlertDialog.Title asChild>
-              <h2>{title}</h2>
-            </AlertDialog.Title>
-            <AlertDialog.Description className={s.dialogDescription}>
+            <h2 id={`${id}-title`}>{title}</h2>
+            <p id={`${id}-desc`} className={s.dialogDescription}>
               {description}
-            </AlertDialog.Description>
+            </p>
           </div>
           <ErrorText error={error} />
           <div className={s.dialogFooter}>
-            <AlertDialog.Cancel asChild>
-              <Button>Cancel</Button>
-            </AlertDialog.Cancel>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
             <Button
               variant="danger"
               busy={busy}
@@ -486,9 +546,9 @@ export function Confirm({
               {confirmLabel}
             </Button>
           </div>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+        </Dialog>
+      )}
+    </>
   );
 }
 

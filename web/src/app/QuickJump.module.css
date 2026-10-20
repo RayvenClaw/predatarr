@@ -11,18 +11,14 @@
   }
 }
 
-.overlay {
+.dialog::backdrop {
   animation: fade 0.15s var(--ease);
-  position: fixed;
-  inset: 0;
   background: var(--overlay);
-  z-index: 40;
 }
 
 .dialog {
   animation: rise 0.18s var(--ease);
   position: fixed;
-  z-index: 41;
   left: 50%;
   top: min(12vh, 6rem);
   transform: translateX(-50%);

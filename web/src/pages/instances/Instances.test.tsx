@@ -173,9 +173,9 @@ describe("instances pages", () => {
     fireEvent.change(await screen.findByLabelText("Searches per hour"), {
       target: { value: "33" },
     });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     await waitFor(() => expect(currentLocation()).toBe("/instances/7"));
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     await waitFor(() => expect(currentLocation()).toBe("/instances/7?tab=settings"));
     expect((screen.getByLabelText("Searches per hour") as HTMLInputElement).value).toBe("33");
     expect(screen.getByText("1 unsaved change")).toBeTruthy();

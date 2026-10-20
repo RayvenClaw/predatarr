@@ -1,8 +1,7 @@
-import * as Dialog from "@radix-ui/react-dialog";
-import * as Menu from "@radix-ui/react-dropdown-menu";
-import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
-import { Button, cx } from "../components/ui";
+import { Menu, MenuItem, MenuLabel } from "../components/Menu";
+import { Button, cx, Dialog } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { loadTheme, saveTheme, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
@@ -112,34 +111,35 @@ const THEME_LABEL: Record<ThemePref, string> = { system: "System", light: "Light
 function ThemeMenu() {
   const [theme, setTheme] = useState<ThemePref>(loadTheme);
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`Theme: ${THEME_LABEL[theme]}`}>
-          <span aria-hidden="true">{theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐"}</span>
-          <span>{THEME_LABEL[theme]}</span>
-        </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content className={s.menu} align="end" sideOffset={4}>
-          <Menu.Label className={s.menuLabel}>Theme</Menu.Label>
-          <Menu.RadioGroup
-            value={theme}
-            onValueChange={(v) => {
-              const pref = v as ThemePref;
-              setTheme(pref);
-              saveTheme(pref);
-            }}
-          >
-            {(Object.keys(THEME_LABEL) as ThemePref[]).map((t) => (
-              <Menu.RadioItem key={t} value={t} className={s.menuItem}>
-                <Menu.ItemIndicator className={s.menuCheck}>✓</Menu.ItemIndicator>
-                {THEME_LABEL[t]}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Menu
+      align="end"
+      button={{
+        variant: "ghost",
+        size: "sm",
+        "aria-label": `Theme: ${THEME_LABEL[theme]}`,
+        children: (
+          <>
+            <span aria-hidden="true">{theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐"}</span>
+            <span>{THEME_LABEL[theme]}</span>
+          </>
+        ),
+      }}
+    >
+      <MenuLabel>Theme</MenuLabel>
+      {(Object.keys(THEME_LABEL) as ThemePref[]).map((t) => (
+        <MenuItem
+          key={t}
+          type="radio"
+          checked={t === theme}
+          onSelect={() => {
+            setTheme(t);
+            saveTheme(t);
+          }}
+        >
+          {THEME_LABEL[t]}
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 
@@ -195,6 +195,7 @@ function skipToMain(e: MouseEvent<HTMLAnchorElement>) {
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
+  const menuTitle = useId();
   const openJump = useCallback(() => {
     setMenuOpen(false);
     setJumpOpen(true);
@@ -245,37 +246,42 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
               <path d={SEARCH_ICON} />
             </svg>
           </Button>
-          <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
-            <Dialog.Trigger asChild>
-              <Button
-                variant="ghost"
-                aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
-              >
-                ☰ <span>Menu</span>
-                {waiting > 0 && <span className={s.menuDot} aria-hidden="true" />}
-              </Button>
-            </Dialog.Trigger>
-            <Dialog.Portal>
-              <Dialog.Overlay className={s.overlay} />
-              <Dialog.Content className={s.drawer} aria-describedby={undefined}>
-                <div className={s.drawerHead}>
-                  <Dialog.Title className={s.brand}>
-                    <span className={s.logo} aria-hidden="true">
-                      ◆
-                    </span>
-                    predatarr
-                  </Dialog.Title>
-                  <Dialog.Close asChild>
-                    <Button variant="ghost" icon aria-label="Close menu">
-                      ✕
-                    </Button>
-                  </Dialog.Close>
-                </div>
-                <Nav onNavigate={() => setMenuOpen(false)} />
-                <UserBox me={me} />
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
+          <Button
+            variant="ghost"
+            aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            ☰ <span>Menu</span>
+            {waiting > 0 && <span className={s.menuDot} aria-hidden="true" />}
+          </Button>
+          {menuOpen && (
+            <Dialog
+              onClose={() => setMenuOpen(false)}
+              className={s.drawer}
+              aria-labelledby={menuTitle}
+            >
+              <div className={s.drawerHead}>
+                <h2 id={menuTitle} className={s.brand}>
+                  <span className={s.logo} aria-hidden="true">
+                    ◆
+                  </span>
+                  predatarr
+                </h2>
+                <Button
+                  variant="ghost"
+                  icon
+                  aria-label="Close menu"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  ✕
+                </Button>
+              </div>
+              <Nav onNavigate={() => setMenuOpen(false)} />
+              <UserBox me={me} />
+            </Dialog>
+          )}
         </span>
       </header>
       <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />

@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { api, errorMessage, NO_BODY, unwrap } from "../../api/client";
+import { api, errorMessage, unwrap } from "../../api/client";
 import {
   keys,
   useInstances,
@@ -150,11 +150,9 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
         what === "approve"
           ? api.POST("/api/v1/queue/actions/{id}/approve", {
               params: { path: { id: a.id } },
-              ...NO_BODY,
             })
           : api.POST("/api/v1/queue/actions/{id}/dismiss", {
               params: { path: { id: a.id } },
-              ...NO_BODY,
             }),
       ),
     onSettled: () => void qc.invalidateQueries({ queryKey: keys.queue }),
@@ -343,7 +341,6 @@ export function DownloadsPage() {
           unwrap(
             api.POST("/api/v1/instances/{id}/queue/scan", {
               params: { path: { id: inst.id } },
-              ...NO_BODY,
             }),
           ).then(
             (): ScanOutcome => ({ inst, ok: true }),

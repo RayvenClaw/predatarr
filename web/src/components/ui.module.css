@@ -403,16 +403,13 @@ textarea.input {
   align-items: center;
 }
 
-.overlay {
-  position: fixed;
-  inset: 0;
+.dialog::backdrop,
+.sheet::backdrop {
   background: var(--overlay);
-  z-index: 40;
 }
 
 .dialog {
   position: fixed;
-  z-index: 41;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
@@ -435,7 +432,6 @@ textarea.input {
 
 .sheet {
   position: fixed;
-  z-index: 41;
   top: 0;
   right: 0;
   bottom: 0;
@@ -695,15 +691,27 @@ textarea.input {
   font-size: var(--fs-xs);
 }
 
-/* Dropdown menus (Radix). */
+/* Dropdown menus (Menu.tsx): fixed beside their button, placed by script. */
 .menu {
+  position: fixed;
   z-index: 50;
   min-width: 12rem;
+  overflow: auto;
   padding: var(--sp-1);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
+}
+
+.menu:focus {
+  outline: none;
+}
+
+.menuLabel {
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
 }
 
 .menuItem {
@@ -718,7 +726,7 @@ textarea.input {
   font-size: var(--fs-md);
 }
 
-.menuItem[data-highlighted] {
+.menuItem:focus {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -741,7 +749,7 @@ textarea.input {
   background: var(--border);
 }
 
-/* Tabs: used for both Radix tab lists and plain tablists. */
+/* Tabs: used for both the Tabs component and plain tablists. */
 .tabs {
   display: flex;
   gap: var(--sp-1);
@@ -771,7 +779,6 @@ textarea.input {
   outline-offset: -2px;
 }
 
-.tab[data-state="active"],
 .tab[aria-selected="true"] {
   color: var(--accent-text);
   border-bottom-color: var(--accent);

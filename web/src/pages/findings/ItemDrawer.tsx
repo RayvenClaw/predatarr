@@ -1,6 +1,5 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, languageName, useLanguages, type ItemDetail } from "../../api/queries";
@@ -9,6 +8,7 @@ import {
   Alert,
   Button,
   Chip,
+  Dialog,
   ErrorState,
   ErrorText,
   Lang,
@@ -501,34 +501,29 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
     refetchInterval: (q) => (q.state.data?.release_check.running ? 2_000 : false),
   });
   const title = detail.data ? itemTitle(detail.data.item) : "Item";
+  const titleId = useId();
 
+  if (id === null) return null;
   return (
-    <Dialog.Root open={id !== null} onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={ui.overlay} />
-        <Dialog.Content className={ui.sheet} aria-describedby={undefined}>
-          <div className={s.drawerHead}>
-            <Dialog.Title className={s.drawerTitle}>{title}</Dialog.Title>
-            <Dialog.Close asChild>
-              <Button variant="ghost" icon aria-label="Close details">
-                ✕
-              </Button>
-            </Dialog.Close>
-          </div>
-          {detail.isPending && (
-            <div className={s.drawerBody} aria-busy="true">
-              <Skeleton height="10rem" />
-              <Skeleton height="6rem" />
-              <Skeleton height="6rem" />
-            </div>
-          )}
-          {detail.isError && (
-            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
-          )}
-          {/* Keyed: a note or error about one item must not show on the next. */}
-          {detail.data && <Body key={detail.data.item.id} detail={detail.data} />}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog onClose={onClose} className={ui.sheet} aria-labelledby={titleId}>
+      <div className={s.drawerHead}>
+        <h2 id={titleId} className={s.drawerTitle}>
+          {title}
+        </h2>
+        <Button variant="ghost" icon aria-label="Close details" onClick={onClose}>
+          ✕
+        </Button>
+      </div>
+      {detail.isPending && (
+        <div className={s.drawerBody} aria-busy="true">
+          <Skeleton height="10rem" />
+          <Skeleton height="6rem" />
+          <Skeleton height="6rem" />
+        </div>
+      )}
+      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
+      {/* Keyed: a note or error about one item must not show on the next. */}
+      {detail.data && <Body key={detail.data.item.id} detail={detail.data} />}
+    </Dialog>
   );
 }

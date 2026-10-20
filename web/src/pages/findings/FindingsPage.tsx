@@ -1,10 +1,10 @@
-import * as Menu from "@radix-ui/react-dropdown-menu";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
+import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import {
   Button,
   buttonClass,
@@ -59,40 +59,39 @@ function MultiMenu({
 }) {
   const labels = label === "Status" ? STATUS_LABEL : KIND_LABEL;
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        <Button size="sm" className={value.length ? ui.activeFilter : undefined}>
-          {label}
-          {value.length > 0 && <span className={ui.badge}>{value.length}</span>}
-          <span aria-hidden="true">▾</span>
-        </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content className={ui.menu} align="start" sideOffset={4}>
-          {options.map((o) => (
-            <Menu.CheckboxItem
-              key={o}
-              className={ui.menuItem}
-              checked={value.includes(o)}
-              onSelect={(e) => e.preventDefault()}
-              onCheckedChange={(c) => onChange(c ? [...value, o] : value.filter((x) => x !== o))}
-            >
-              <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
-              <span>{labels[o] ?? o}</span>
-              {counts && <span className={ui.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
-            </Menu.CheckboxItem>
-          ))}
-          {value.length > 0 && (
-            <>
-              <Menu.Separator className={ui.menuSep} />
-              <Menu.Item className={ui.menuItem} onSelect={() => onChange([])}>
-                Clear
-              </Menu.Item>
-            </>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Menu
+      button={{
+        size: "sm",
+        className: value.length ? ui.activeFilter : undefined,
+        children: (
+          <>
+            {label}
+            {value.length > 0 && <span className={ui.badge}>{value.length}</span>}
+            <span aria-hidden="true">▾</span>
+          </>
+        ),
+      }}
+    >
+      {options.map((o) => (
+        <MenuItem
+          key={o}
+          type="checkbox"
+          checked={value.includes(o)}
+          onSelect={() =>
+            onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])
+          }
+        >
+          <span>{labels[o] ?? o}</span>
+          {counts && <span className={ui.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
+        </MenuItem>
+      ))}
+      {value.length > 0 && (
+        <>
+          <MenuSeparator />
+          <MenuItem onSelect={() => onChange([])}>Clear</MenuItem>
+        </>
+      )}
+    </Menu>
   );
 }
 
@@ -108,36 +107,28 @@ function InstanceMenu({
   const instances = useInstances();
   const current = instances.data?.find((i) => i.id === value);
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        <Button size="sm" className={value !== null ? ui.activeFilter : undefined}>
-          {current ? `Instance: ${current.name}` : "Instance"}
-          <span aria-hidden="true">▾</span>
-        </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content className={ui.menu} align="start" sideOffset={4}>
-          <Menu.RadioGroup
-            value={value === null ? "" : String(value)}
-            onValueChange={(v) => onChange(v ? Number(v) : null)}
-          >
-            <Menu.RadioItem value="" className={ui.menuItem}>
-              <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
-              All instances
-            </Menu.RadioItem>
-            {instances.data?.map((i) => (
-              <Menu.RadioItem key={i.id} value={String(i.id)} className={ui.menuItem}>
-                <Menu.ItemIndicator className={ui.menuCheck}>✓</Menu.ItemIndicator>
-                <span>{i.name}</span>
-                {counts && (
-                  <span className={ui.menuCount}>{formatCount(counts[String(i.id)] ?? 0)}</span>
-                )}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Menu
+      button={{
+        size: "sm",
+        className: value !== null ? ui.activeFilter : undefined,
+        children: (
+          <>
+            {current ? `Instance: ${current.name}` : "Instance"}
+            <span aria-hidden="true">▾</span>
+          </>
+        ),
+      }}
+    >
+      <MenuItem type="radio" checked={value === null} onSelect={() => onChange(null)}>
+        All instances
+      </MenuItem>
+      {instances.data?.map((i) => (
+        <MenuItem key={i.id} type="radio" checked={value === i.id} onSelect={() => onChange(i.id)}>
+          <span>{i.name}</span>
+          {counts && <span className={ui.menuCount}>{formatCount(counts[String(i.id)] ?? 0)}</span>}
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 

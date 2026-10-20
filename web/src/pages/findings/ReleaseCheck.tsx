@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, NO_BODY, unwrap } from "../../api/client";
+import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
 import { Alert, Button, ErrorText, Spinner, ui } from "../../components/ui";
 import { formatBytes, formatRelative, SYNC_ERROR_LABEL } from "../../lib/format";
@@ -113,7 +113,6 @@ export function ReleaseCheck({
       unwrap(
         api.POST("/api/v1/items/{id}/release-check", {
           params: { path: { id: itemId } },
-          ...NO_BODY,
         }),
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.item(itemId) }),

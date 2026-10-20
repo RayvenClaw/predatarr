@@ -152,6 +152,23 @@ html {
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* Modal dialogs: each one's class frames and places it, so drop the browser's frame and
+   centring. The page behind an open one doesn't scroll. */
+dialog {
+  inset: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
 h1,
 h2,
 h3,
