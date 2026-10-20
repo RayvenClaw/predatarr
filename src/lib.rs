@@ -15,6 +15,7 @@ pub mod queue;
 pub mod rules;
 pub mod secrets;
 pub mod settings;
+pub mod titles;
 pub mod tls;
 pub mod users;
 

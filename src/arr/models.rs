@@ -177,6 +177,14 @@ pub fn poster_path(images: &[Image]) -> Option<String> {
     safe.then(|| path.to_owned())
 }
 
+/// An alternate title of a movie or series, as Radarr and Sonarr list them.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternateTitle {
+    #[serde(default)]
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Movie {
@@ -203,6 +211,14 @@ pub struct Movie {
     pub added: Option<String>,
     #[serde(default)]
     pub images: Vec<Image>,
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub alternate_titles: Vec<AlternateTitle>,
 }
 
 impl Movie {
@@ -211,6 +227,7 @@ impl Movie {
             && ok_str(&self.title)
             && ok_opt(&self.sort_title)
             && self.tags.len() <= 1024
+            && self.alternate_titles.len() <= 512
             && self.movie_file.as_ref().is_none_or(MediaFile::valid)
     }
 }
@@ -237,11 +254,23 @@ pub struct Series {
     pub added: Option<String>,
     #[serde(default)]
     pub images: Vec<Image>,
+    #[serde(default)]
+    pub tvdb_id: Option<i64>,
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub alternate_titles: Vec<AlternateTitle>,
 }
 
 impl Series {
     pub fn valid(&self) -> bool {
-        self.id > 0 && ok_str(&self.title) && ok_opt(&self.sort_title) && self.tags.len() <= 1024
+        self.id > 0
+            && ok_str(&self.title)
+            && ok_opt(&self.sort_title)
+            && self.tags.len() <= 1024
+            && self.alternate_titles.len() <= 512
     }
 }
 

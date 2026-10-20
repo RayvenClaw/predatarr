@@ -22,6 +22,7 @@ use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
 use crate::lang::{ExternalSub, Lang};
 use crate::rules::{self, FileEvidence, Policy, Tri};
 use crate::settings::InstanceSettings;
+use crate::titles::library::LibraryTitle;
 
 /// External subtitle lists are reused for this long (SPEC §5.1).
 const EXTRAS_TTL: i64 = 86_400;
@@ -222,16 +223,24 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     let settings = InstanceSettings::from_db(&inst.settings_json);
 
     let mut report = SyncReport { version: status.version.clone(), ..SyncReport::default() };
+    let mut library: Vec<LibraryTitle> = Vec::new();
     let (items, keep_series) = match client.kind {
         ArrKind::Radarr => {
-            (radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, now).await?, vec![])
+            (radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, now).await?, vec![])
         }
-        ArrKind::Sonarr => sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, now).await?,
+        ArrKind::Sonarr => {
+            sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, now).await?
+        }
     };
     progress.set_phase("saving", items.len());
     report.items = items.len();
     db::put_cache(&deps.db, inst.id, &meta).await?;
     db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
+    // The title store must never hold a sync back; it is rebuilt from what was just read.
+    match crate::db::titles::replace_library(&deps.db, inst.id, &library, now).await {
+        Ok(()) => crate::titles::changed(),
+        Err(e) => tracing::warn!(instance = inst.id, error = %e, "storing the library titles failed"),
+    }
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
 }
@@ -370,11 +379,13 @@ async fn radarr(
     settings: &InstanceSettings,
     progress: &Progress,
     report: &mut SyncReport,
+    library: &mut Vec<LibraryTitle>,
     now: i64,
 ) -> Result<Vec<ItemRecord>, SyncError> {
     progress.set_phase("movies", 0);
     let raw: Vec<Value> = client.get_list("/api/v3/movie", &[]).await?;
     let movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
+    library.extend(movies.iter().filter_map(LibraryTitle::from_movie));
     let prev = previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
 
     let mut out: Vec<(ItemRecord, Option<FileEvidence>)> = Vec::with_capacity(movies.len());
@@ -481,11 +492,13 @@ async fn sonarr(
     settings: &InstanceSettings,
     progress: &Progress,
     report: &mut SyncReport,
+    library: &mut Vec<LibraryTitle>,
     now: i64,
 ) -> Result<(Vec<ItemRecord>, Vec<i64>), SyncError> {
     progress.set_phase("series", 0);
     let raw: Vec<Value> = client.get_list("/api/v3/series", &[]).await?;
     let series: Vec<Series> = parse_each(raw, Series::valid, &mut report.skipped);
+    library.extend(series.iter().filter_map(LibraryTitle::from_series));
     progress.set_phase("episodes", series.len());
 
     let jobs = series.into_iter().map(|s| {

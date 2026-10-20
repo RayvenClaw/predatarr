@@ -21,6 +21,8 @@ use crate::indexers::params::{Mode, ParamError, Query};
 use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
+use crate::titles::normalize::Scratch;
+use crate::titles::plan;
 
 const MAX_QUERY: usize = 4096;
 /// Release files are kept this long, up to this size, so a retried grab is not a second grab.
@@ -179,10 +181,30 @@ async fn api(
         // Only categories this instance was not given: nothing to ask, nothing to cache.
         return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
     }
-    let (mut page, origin) = match st.indexers.search(&ix, &query).await {
+    // Language titles (docs/specs/language-titles.md): resolve the item, search by its other titles
+    // too, rename what comes back. Off for an instance that did not ask for it.
+    let titles = st.titles.snapshot();
+    let local = titles.instances.get(&instance_id).copied().filter(|_| crate::titles::Titles::applies(&query));
+    let item = local
+        .filter(|_| crate::titles::Titles::expands(&query))
+        .and_then(|_| titles.resolve(instance_id, &query, &mut Scratch::default()));
+    let extras = match (local, item) {
+        (Some(inst), Some(i)) if inst.expand => {
+            let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
+            plan::extra_queries(titles.index.item(i), &query, caps.as_ref(), inst.max_extra)
+        }
+        _ => Vec::new(),
+    };
+    let (mut page, origin, ran) = match st.indexers.search_with_extras(&ix, &query, extras).await {
         Ok(p) => p,
         Err(e) => return proxy_error(e),
     };
+    if local.is_some() {
+        if ran > 0 {
+            st.titles.note_expansion(instance_id, indexer_id, ran);
+        }
+        st.titles.rewrite_page(&titles, instance_id, indexer_id, item, &mut page);
+    }
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
         return param_error(ParamError::Invalid);
     };

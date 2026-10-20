@@ -44,6 +44,20 @@ pub enum QueueMode {
     Auto,
 }
 
+/// What the proxy does with releases that carry a library item's alias
+/// (docs/specs/language-titles.md §6.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleRewrite {
+    /// Leave release names alone.
+    Off,
+    /// Work out and count the renames, change nothing: look before switching on.
+    #[default]
+    Log,
+    /// Rename the release to the title the *arr expects.
+    On,
+}
+
 /// How the hunt schedule window applies (SPEC §5.6).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -134,6 +148,18 @@ pub struct InstanceSettings {
     pub bazarr_daily_cap: u32,
     /// Seconds to wait for Bazarr to fetch a subtitle before giving up (60 – 3 600).
     pub bazarr_wait: u32,
+    /// Local language titles (docs/specs/language-titles.md): master switch. Off changes nothing.
+    pub titles_enabled: bool,
+    /// What to do with releases named by a German title.
+    pub titles_rewrite: TitleRewrite,
+    /// Also search by the item's German title, not only by id.
+    pub titles_expand: bool,
+    /// Text searches added to an id search (0 – 6).
+    pub titles_max_extra_queries: u32,
+    /// Read German titles from the IMDb dataset (one weekly bulk download).
+    pub titles_imdb: bool,
+    /// Look up what IMDb lacks on Wikidata (sends public ids of unresolved items).
+    pub titles_wikidata: bool,
 }
 
 impl Default for InstanceSettings {
@@ -180,6 +206,12 @@ impl Default for InstanceSettings {
             bazarr_batch: 5,
             bazarr_daily_cap: 50,
             bazarr_wait: 10 * MIN,
+            titles_enabled: false,
+            titles_rewrite: TitleRewrite::Log,
+            titles_expand: true,
+            titles_max_extra_queries: 3,
+            titles_imdb: true,
+            titles_wikidata: false,
         }
     }
 }
@@ -222,6 +254,7 @@ impl InstanceSettings {
         range(self.bazarr_batch, 0, 50, "bazarr_batch must be 0 – 50.")?;
         range(self.bazarr_daily_cap, 1, 1000, "bazarr_daily_cap must be 1 – 1 000.")?;
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
+        range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
         Ok(())
     }
 
@@ -432,6 +465,8 @@ mod tests {
             json!({ "bazarr_daily_cap": 1001 }),
             json!({ "bazarr_wait": 59 }),
             json!({ "bazarr_wait": 3601 }),
+            json!({ "titles_max_extra_queries": 7 }),
+            json!({ "titles_rewrite": "maybe" }),
             json!({ "subtitle_fix": "bazaar" }),
         ] {
             assert!(base.patched(&bad).is_err(), "{bad}");

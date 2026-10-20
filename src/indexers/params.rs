@@ -98,6 +98,9 @@ pub struct Query {
     pub year: Option<String>,
     pub genre: Option<String>,
     pub maxage: Option<String>,
+    /// `imdb:… tmdb:…` of the library item an expansion query was made for. Not part of the cache
+    /// key; it only lets a hunt purge the entry (language-titles spec §7.3).
+    pub owner: Option<String>,
 }
 
 fn digits(v: &str, max_len: usize) -> Result<String, ParamError> {
@@ -188,6 +191,7 @@ impl Query {
             year: opt_digits("year", 4)?,
             genre: get("genre").map(|v| text(v, 64)).transpose()?.flatten(),
             maxage: opt_digits("maxage", 5)?,
+            owner: None,
         })
     }
 
@@ -211,6 +215,9 @@ impl Query {
     /// `imdb:… tmdb:…` tokens, for purging the cache by item (spec §7.5).
     pub fn terms(&self) -> String {
         let mut t = Vec::new();
+        if let Some(o) = &self.owner {
+            t.push(o.clone());
+        }
         for (name, v) in
             [("imdb", &self.imdbid), ("tmdb", &self.tmdbid), ("tvdb", &self.tvdbid), ("tvmaze", &self.tvmazeid)]
         {

@@ -58,6 +58,8 @@ pub struct AppState {
     pub discover: Arc<crate::discover::Discovery>,
     /// The indexer proxy and its cache (docs/specs/indexer-proxy.md).
     pub indexers: Arc<crate::indexers::Indexers>,
+    /// Local language titles (docs/specs/language-titles.md).
+    pub titles: Arc<crate::titles::Titles>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     setup_done: Arc<AtomicBool>,
@@ -71,6 +73,7 @@ impl AppState {
         let hunt = Supervisor::new(deps.clone());
         let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
+        let titles = crate::titles::Titles::new(db.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -79,6 +82,7 @@ impl AppState {
             hunt,
             discover,
             indexers,
+            titles,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),

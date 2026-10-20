@@ -24,6 +24,8 @@ pub const MAX_CACHE_BYTES: i64 = 256 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 5 * 1024 * 1024;
 const LINK_TTL_SECS: i64 = 24 * 3600;
 const JANITOR_SECS: u64 = 300;
+/// Most releases in an answer merged from several searches (the parser's page limit).
+const MAX_MERGED: usize = 500;
 
 /// What is kept in the cache. Release links are encrypted (`link` holds hex of the ciphertext).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +265,60 @@ impl Indexers {
             Stored::Page(p) => Ok((p.clone(), origin)),
             Stored::Caps(_) => Err(ProxyError::Internal),
         }
+    }
+
+    /// Whether the indexer can take extra text searches now: not backing off, and at least a fifth
+    /// of its daily query limit left, so expansion never starves the *arr's own searches and RSS
+    /// (docs/specs/language-titles.md §7.2).
+    async fn has_room_for_extras(&self, ix: &IndexerRow) -> bool {
+        let now = crate::now();
+        if ix.state != "ok" || ix.backoff_until.is_some_and(|u| u > now) {
+            return false;
+        }
+        let Some(limit) = ix.queries_per_day.filter(|l| *l > 0) else {
+            return true;
+        };
+        match db::usage_day(&self.db, ix.id, db::day_of(now)).await {
+            Ok(u) => (limit - u.queries) * 5 >= limit,
+            Err(_) => false,
+        }
+    }
+
+    /// The *arr's search plus `extras` (text searches for the same item), all through the cache
+    /// and the budgets. The first search decides success: a failing extra is ignored, so an
+    /// expansion never makes a search worse. Returns how many extras ran.
+    pub async fn search_with_extras(
+        self: &Arc<Self>,
+        ix: &IndexerRow,
+        query: &Query,
+        extras: Vec<Query>,
+    ) -> Result<(Page, Origin, usize), ProxyError> {
+        if extras.is_empty() || query.offset > 0 || !self.has_room_for_extras(ix).await {
+            let (page, origin) = self.search(ix, query).await?;
+            return Ok((page, origin, 0));
+        }
+        let ran = extras.len();
+        let (base, rest) = tokio::join!(
+            self.search(ix, query),
+            futures_util::future::join_all(extras.iter().map(|q| self.search(ix, q)))
+        );
+        let (mut page, origin) = base?;
+        let mut seen: std::collections::HashSet<String> = page.releases.iter().map(|r| r.guid.clone()).collect();
+        let mut same: std::collections::HashSet<(String, u64)> =
+            page.releases.iter().map(|r| (r.title.to_lowercase(), r.size)).collect();
+        for result in rest {
+            let Ok((extra, _)) = result else { continue };
+            for r in extra.releases {
+                if page.releases.len() >= MAX_MERGED {
+                    break;
+                }
+                if seen.insert(r.guid.clone()) && same.insert((r.title.to_lowercase(), r.size)) {
+                    page.releases.push(r);
+                }
+            }
+        }
+        page.total = page.total.max(page.releases.len() as u64);
+        Ok((page, origin, ran))
     }
 
     // ---- the cache -------------------------------------------------------------------------------

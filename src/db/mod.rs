@@ -18,6 +18,7 @@ pub mod library;
 pub mod outcomes;
 pub mod probes;
 pub mod queue;
+pub mod titles;
 
 pub const DB_FILE: &str = "predatarr.db";
 

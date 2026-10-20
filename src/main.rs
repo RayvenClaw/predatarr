@@ -169,6 +169,7 @@ async fn serve() -> anyhow::Result<()> {
     state.hunt.start_all().await.context("starting instance workers")?;
     state.discover.start();
     state.indexers.start_janitor();
+    state.titles.start();
     state.indexers.start_sync_loop();
     let plain = state.cfg.plain_http.enabled;
     let plain_nets = state.cfg.plain_http.nets.clone();

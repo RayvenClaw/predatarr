@@ -7167,6 +7167,38 @@
             "$ref": "#/components/schemas/SubtitleFix",
             "default": "report"
           },
+          "titles_enabled": {
+            "type": "boolean",
+            "description": "Local language titles (docs/specs/language-titles.md): master switch. Off changes nothing.",
+            "default": false
+          },
+          "titles_expand": {
+            "type": "boolean",
+            "description": "Also search by the item's German title, not only by id.",
+            "default": true
+          },
+          "titles_imdb": {
+            "type": "boolean",
+            "description": "Read German titles from the IMDb dataset (one weekly bulk download).",
+            "default": true
+          },
+          "titles_max_extra_queries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Text searches added to an id search (0 – 6).",
+            "default": 3,
+            "minimum": 0
+          },
+          "titles_rewrite": {
+            "$ref": "#/components/schemas/TitleRewrite",
+            "description": "What to do with releases named by a German title.",
+            "default": "log"
+          },
+          "titles_wikidata": {
+            "type": "boolean",
+            "description": "Look up what IMDb lacks on Wikidata (sends public ids of unresolved items).",
+            "default": false
+          },
           "use_release_checks": {
             "type": "boolean",
             "description": "Let a fresh release check (SPEC §6.4) steer the cycle: items where no\nfixing release was found are skipped, items with one go first.",
@@ -10186,6 +10218,15 @@
             "format": "int64"
           }
         }
+      },
+      "TitleRewrite": {
+        "type": "string",
+        "description": "What the proxy does with releases that carry a library item's alias\n(docs/specs/language-titles.md §6.6).",
+        "enum": [
+          "off",
+          "log",
+          "on"
+        ]
       },
       "Titles": {
         "type": "object",

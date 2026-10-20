@@ -1,0 +1,755 @@
+//! The in-memory title index and the release matcher (docs/specs/language-titles.md §6).
+//!
+//! The index is immutable: [`TitleIndex::build`] makes a new one from the stored titles and the
+//! service swaps it in. Matching a release name is a handful of hash probes, one per token
+//! boundary, longest first; there is no work per alias.
+
+use std::collections::HashMap;
+
+use super::normalize::{self, MAX_TOKENS, Scratch};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    Movie,
+    Series,
+}
+
+impl MediaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Series => "series",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "movie" => Some(Self::Movie),
+            "series" => Some(Self::Series),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdKind {
+    Tvdb,
+    Tmdb,
+    Imdb,
+}
+
+/// A stored alias, as the index builder needs it.
+#[derive(Debug, Clone)]
+pub struct AliasInput {
+    pub title: String,
+    pub source: String,
+    /// `official`, `alternative` or `original`.
+    pub role: String,
+    pub region: Option<String>,
+    pub blocked: bool,
+}
+
+/// A library item with its aliases.
+#[derive(Debug, Clone)]
+pub struct MediaInput {
+    pub media_id: i64,
+    pub instance_id: i64,
+    pub kind: MediaKind,
+    pub tvdb_id: Option<u64>,
+    pub tmdb_id: Option<u64>,
+    pub imdb_id: Option<u64>,
+    /// The title as the *arr has it: the one a renamed release must carry.
+    pub title: String,
+    pub year: Option<i32>,
+    pub aliases: Vec<AliasInput>,
+}
+
+/// What the index keeps per item.
+#[derive(Debug, Clone)]
+pub struct ItemData {
+    pub media_id: i64,
+    pub instance_id: i64,
+    pub kind: MediaKind,
+    pub expected: String,
+    pub year: Option<i32>,
+    /// Titles worth sending to an indexer as text, best first: not the expected title,
+    /// not original-language titles, not blocked.
+    pub search_titles: Vec<String>,
+    /// The title as the *arr has it, normalised.
+    pub expected_norm: String,
+}
+
+impl ItemData {
+    pub fn has_alternative(&self) -> bool {
+        !self.search_titles.is_empty()
+    }
+}
+
+type KeyMap = HashMap<Box<str>, Vec<(u32, bool)>>;
+
+#[derive(Debug, Default)]
+pub struct TitleIndex {
+    items: Vec<ItemData>,
+    by_id: HashMap<(i64, IdKind, u64), u32>,
+    by_key: HashMap<i64, KeyMap>,
+    max_tokens: usize,
+}
+
+/// What a lookup of a release name found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing in the library starts like this release.
+    NoMatch,
+    /// The release already carries the title the *arr expects.
+    Own { item: u32 },
+    /// Rename the first `orig_end` bytes of the release to the item's expected title.
+    Rename { item: u32, orig_end: usize, key: String },
+    /// A match was found and refused.
+    Skip { item: Option<u32>, why: Why },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// Two library items share the title and the year does not decide.
+    Ambiguous,
+    /// The release names another library item than the one being searched.
+    OtherItem,
+    /// The year in the release is not the item's year.
+    YearMismatch,
+}
+
+impl Why {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ambiguous => "ambiguous",
+            Self::OtherItem => "other_item",
+            Self::YearMismatch => "year_mismatch",
+        }
+    }
+}
+
+/// Context of a lookup.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ctx {
+    /// The item an id search is for. The release may only be renamed to this item.
+    pub searched: Option<u32>,
+}
+
+fn source_rank(s: &str) -> u8 {
+    match s {
+        "manual" => 0,
+        "imdb" => 1,
+        "wikidata" => 2,
+        _ => 3,
+    }
+}
+
+fn role_rank(r: &str) -> u8 {
+    match r {
+        "official" => 0,
+        "alternative" => 1,
+        _ => 2,
+    }
+}
+
+fn region_rank(r: Option<&str>) -> u8 {
+    match r {
+        Some("DE") => 0,
+        Some("AT") => 1,
+        Some("CH") => 2,
+        _ => 3,
+    }
+}
+
+impl TitleIndex {
+    pub fn build(media: Vec<MediaInput>) -> Self {
+        let mut idx = Self::default();
+        for m in media {
+            idx.add(m);
+        }
+        idx
+    }
+
+    fn add(&mut self, m: MediaInput) {
+        let Some(expected_norm) = normalize::normalize(&m.title) else {
+            return;
+        };
+        let year_suffix = normalize::trailing_year(&expected_norm).map(str::to_owned);
+        let item = self.items.len() as u32;
+        let mut aliases: Vec<&AliasInput> = m.aliases.iter().filter(|a| !a.blocked).collect();
+        aliases.sort_by_key(|a| {
+            (
+                u8::from(a.source != "manual"),
+                role_rank(&a.role),
+                region_rank(a.region.as_deref()),
+                source_rank(&a.source),
+            )
+        });
+        let mut search_titles: Vec<String> = Vec::new();
+        let mut seen = vec![expected_norm.clone()];
+        let keys = self.by_key.entry(m.instance_id).or_default();
+        let mut put = |key: String, own: bool| {
+            let slot = keys.entry(key.into_boxed_str()).or_default();
+            match slot.iter_mut().find(|(i, _)| *i == item) {
+                Some(e) => e.1 |= own,
+                None => slot.push((item, own)),
+            }
+        };
+        // Only the title as the *arr spells it (and without its trailing year) is "own": a
+        // release carrying it needs no rename. `Die Aerzte` for `Die Ärzte` does, so it is not.
+        let mut own = vec![expected_norm.clone()];
+        if year_suffix.is_some() {
+            own.extend(expected_norm.rsplit_once(' ').map(|(head, _)| head.to_owned()));
+        }
+        for k in normalize::variants(&expected_norm, None) {
+            if normalize::usable(&k) {
+                let is_own = own.contains(&k);
+                put(k, is_own);
+            }
+        }
+        for a in aliases {
+            let Some(n) = normalize::normalize(&a.title).filter(|n| normalize::usable(n)) else {
+                continue;
+            };
+            for k in normalize::variants(&n, year_suffix.as_deref()) {
+                if normalize::usable(&k) {
+                    put(k, false);
+                }
+            }
+            if a.role != "original" && !seen.contains(&n) {
+                seen.push(n);
+                if search_titles.len() < 8 {
+                    search_titles.push(a.title.trim().to_owned());
+                }
+            }
+        }
+        for (id_kind, id) in [(IdKind::Tvdb, m.tvdb_id), (IdKind::Tmdb, m.tmdb_id), (IdKind::Imdb, m.imdb_id)] {
+            if let Some(id) = id.filter(|i| *i > 0) {
+                self.by_id.insert((m.instance_id, id_kind, id), item);
+            }
+        }
+        self.items.push(ItemData {
+            media_id: m.media_id,
+            instance_id: m.instance_id,
+            kind: m.kind,
+            expected: m.title,
+            year: m.year,
+            search_titles,
+            expected_norm,
+        });
+    }
+
+    /// Call once after the last item: the longest key bounds the probe loop.
+    pub fn finish(mut self) -> Self {
+        self.max_tokens = self
+            .by_key
+            .values()
+            .flat_map(|m| m.keys())
+            .map(|k| k.split(' ').count())
+            .max()
+            .unwrap_or(0)
+            .min(MAX_TOKENS);
+        self
+    }
+
+    pub fn item(&self, i: u32) -> &ItemData {
+        &self.items[i as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Number of distinct match keys, for sizing checks.
+    pub fn key_count(&self) -> usize {
+        self.by_key.values().map(HashMap::len).sum()
+    }
+
+    pub fn by_media_id(&self, media_id: i64) -> Option<u32> {
+        self.items.iter().position(|i| i.media_id == media_id).map(|i| i as u32)
+    }
+
+    pub fn by_external_id(&self, instance: i64, kind: IdKind, id: u64) -> Option<u32> {
+        self.by_id.get(&(instance, kind, id)).copied()
+    }
+
+    /// Match the start of a release name against the library of `instance`.
+    pub fn find(&self, instance: i64, release: &str, ctx: Ctx, sc: &mut Scratch) -> Verdict {
+        let Some(keys) = self.by_key.get(&instance) else {
+            return Verdict::NoMatch;
+        };
+        normalize::tokenize(release, sc);
+        let n = sc.len();
+        for k in (1..=self.max_tokens.min(n)).rev() {
+            let Some(cands) = keys.get(sc.prefix(k)) else {
+                continue;
+            };
+            if k < n && !is_boundary(sc.token(k)) {
+                continue;
+            }
+            let year = if k < n { release_year(sc.token(k)) } else { None };
+            return self.decide(cands, year, ctx, sc.orig_end(k - 1), sc.prefix(k));
+        }
+        Verdict::NoMatch
+    }
+
+    fn decide(&self, cands: &[(u32, bool)], year: Option<i32>, ctx: Ctx, orig_end: usize, key: &str) -> Verdict {
+        let chosen = if let Some(s) = ctx.searched {
+            match cands.iter().find(|(i, _)| *i == s) {
+                Some(c) => *c,
+                None => return Verdict::Skip { item: cands.first().map(|c| c.0), why: Why::OtherItem },
+            }
+        } else if let [one] = cands {
+            *one
+        } else {
+            let fits: Vec<(u32, bool)> = cands
+                .iter()
+                .copied()
+                .filter(|(i, _)| year.zip(self.items[*i as usize].year).is_some_and(|(y, iy)| (y - iy).abs() <= 1))
+                .collect();
+            match fits.as_slice() {
+                [one] => *one,
+                _ => return Verdict::Skip { item: None, why: Why::Ambiguous },
+            }
+        };
+        let (item, own) = chosen;
+        if let Some((y, iy)) = year.zip(self.items[item as usize].year)
+            && (y - iy).abs() > 1
+        {
+            return Verdict::Skip { item: Some(item), why: Why::YearMismatch };
+        }
+        if own { Verdict::Own { item } } else { Verdict::Rename { item, orig_end, key: key.to_owned() } }
+    }
+
+    /// The renamed release for a [`Verdict::Rename`]: the *arr's title, the release's separator,
+    /// the rest of the name untouched.
+    pub fn renamed(&self, release: &str, item: u32, orig_end: usize) -> String {
+        let sep = release.chars().find(|c| matches!(c, '.' | '_' | ' ')).unwrap_or('.');
+        let mut out = normalize::release_form(&self.items[item as usize].expected, sep);
+        out.push_str(&release[orig_end..]);
+        out
+    }
+
+    /// The single library item a text query names (`q=Dune 2021`), for a search with no ids.
+    pub fn resolve_text(&self, instance: i64, q: &str, sc: &mut Scratch) -> Option<u32> {
+        let keys = self.by_key.get(&instance)?;
+        normalize::tokenize(q, sc);
+        let n = sc.len();
+        for k in (1..=self.max_tokens.min(n)).rev() {
+            let Some(cands) = keys.get(sc.prefix(k)) else {
+                continue;
+            };
+            // The query must be the title, optionally followed by a year.
+            let rest_ok = k == n || (k + 1 == n && release_year(sc.token(k)).is_some());
+            if !rest_ok {
+                continue;
+            }
+            let year = if k < n { release_year(sc.token(k)) } else { None };
+            return match cands.as_slice() {
+                [(i, _)] => Some(*i),
+                many => {
+                    let fits: Vec<u32> = many
+                        .iter()
+                        .map(|c| c.0)
+                        .filter(|i| year.zip(self.items[*i as usize].year).is_some_and(|(y, iy)| (y - iy).abs() <= 1))
+                        .collect();
+                    (fits.len() == 1).then(|| fits[0])
+                }
+            };
+        }
+        None
+    }
+}
+
+fn release_year(t: &str) -> Option<i32> {
+    (t.len() == 4 && (t.starts_with("19") || t.starts_with("20"))).then(|| t.parse().ok()).flatten()
+}
+
+const TAGS: &[&str] = &[
+    "german",
+    "deutsch",
+    "dubbed",
+    "multi",
+    "dual",
+    "dl",
+    "ml",
+    "ac3",
+    "ac3d",
+    "dts",
+    "dtshd",
+    "truehd",
+    "atmos",
+    "aac",
+    "bluray",
+    "bdrip",
+    "brrip",
+    "bd",
+    "webrip",
+    "web",
+    "webdl",
+    "webhd",
+    "hdtv",
+    "dvdrip",
+    "dvd",
+    "dvdr",
+    "remux",
+    "complete",
+    "repack",
+    "proper",
+    "internal",
+    "extended",
+    "uncut",
+    "unrated",
+    "directors",
+    "theatrical",
+    "remastered",
+    "hdr",
+    "hdr10",
+    "dv",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "hevc",
+    "avc",
+    "xvid",
+    "pal",
+    "ntsc",
+    "sd",
+    "hd",
+    "uhd",
+    "4k",
+    "staffel",
+    "season",
+    "folge",
+    "episode",
+    "limited",
+    "retail",
+    "sub",
+    "subbed",
+    "nf",
+    "amzn",
+];
+
+/// Whether `t` (a normalised token) can follow a title in a release name: a year, a season or
+/// episode marker, a resolution or a quality or language tag.
+fn is_boundary(t: &str) -> bool {
+    if release_year(t).is_some() || TAGS.contains(&t) {
+        return true;
+    }
+    let b = t.as_bytes();
+    // 1080p, 2160p, 720i
+    if (3..=4).contains(&(b.len().saturating_sub(1))) && b[..b.len() - 1].iter().all(u8::is_ascii_digit) {
+        return matches!(b[b.len() - 1], b'p' | b'i');
+    }
+    // s01, s01e02, s01e02e03
+    if let Some(rest) = t.strip_prefix('s').filter(|r| r.as_bytes().first().is_some_and(u8::is_ascii_digit)) {
+        let mut parts = rest.split('e');
+        let season = parts.next().unwrap_or("");
+        return (1..=4).contains(&season.len())
+            && season.bytes().all(|c| c.is_ascii_digit())
+            && parts.all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()));
+    }
+    // 1x02
+    if let Some((s, e)) = t.split_once('x') {
+        return (1..=2).contains(&s.len())
+            && (2..=3).contains(&e.len())
+            && s.bytes().chain(e.bytes()).all(|c| c.is_ascii_digit());
+    }
+    // e01 (anime style)
+    if let Some(e) = t.strip_prefix('e') {
+        return (2..=4).contains(&e.len()) && e.bytes().all(|c| c.is_ascii_digit());
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alias(title: &str, source: &str, role: &str, region: Option<&str>) -> AliasInput {
+        AliasInput {
+            title: title.into(),
+            source: source.into(),
+            role: role.into(),
+            region: region.map(Into::into),
+            blocked: false,
+        }
+    }
+
+    fn media(id: i64, kind: MediaKind, title: &str, year: Option<i32>, aliases: Vec<AliasInput>) -> MediaInput {
+        MediaInput {
+            media_id: id,
+            instance_id: 1,
+            kind,
+            tvdb_id: Some(id as u64 * 10),
+            tmdb_id: Some(id as u64 * 100),
+            imdb_id: Some(id as u64 * 1000),
+            title: title.into(),
+            year,
+            aliases,
+        }
+    }
+
+    fn lib() -> TitleIndex {
+        TitleIndex::build(vec![
+            media(
+                1,
+                MediaKind::Movie,
+                "The Godfather",
+                Some(1972),
+                vec![alias("Der Pate", "imdb", "official", Some("DE"))],
+            ),
+            media(
+                2,
+                MediaKind::Series,
+                "Star Trek",
+                Some(1966),
+                vec![alias("Raumschiff Enterprise", "imdb", "official", Some("DE"))],
+            ),
+            media(
+                3,
+                MediaKind::Series,
+                "Star Trek: Picard",
+                Some(2020),
+                vec![alias("Star Trek Picard", "arr", "alternative", None)],
+            ),
+            media(4, MediaKind::Movie, "Dune", Some(2021), vec![alias("Dune", "imdb", "official", Some("DE"))]),
+            media(5, MediaKind::Movie, "Dune", Some(1984), vec![]),
+            media(6, MediaKind::Series, "Die Ärzte", None, vec![alias("Die Aerzte", "manual", "official", None)]),
+            media(
+                7,
+                MediaKind::Movie,
+                "Beauty and the Beast",
+                Some(1991),
+                vec![alias("Die Schöne und das Biest", "imdb", "official", Some("DE"))],
+            ),
+            media(
+                8,
+                MediaKind::Series,
+                "Frieren: Beyond Journey's End",
+                Some(2023),
+                vec![alias("Frieren", "arr", "alternative", None)],
+            ),
+        ])
+        .finish()
+    }
+
+    fn find(idx: &TitleIndex, release: &str) -> Verdict {
+        idx.find(1, release, Ctx::default(), &mut Scratch::default())
+    }
+
+    fn renamed(idx: &TitleIndex, release: &str) -> Option<String> {
+        match find(idx, release) {
+            Verdict::Rename { item, orig_end, .. } => Some(idx.renamed(release, item, orig_end)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_german_release_gets_the_title_the_arr_expects() {
+        let idx = lib();
+        assert_eq!(
+            renamed(&idx, "Der.Pate.1972.German.DL.1080p.BluRay.x264-GROUP").as_deref(),
+            Some("The.Godfather.1972.German.DL.1080p.BluRay.x264-GROUP")
+        );
+        assert_eq!(
+            renamed(&idx, "Der Pate 1972 German DL 1080p").as_deref(),
+            Some("The Godfather 1972 German DL 1080p"),
+            "the release's own separator is kept"
+        );
+        assert_eq!(
+            renamed(&idx, "Raumschiff.Enterprise.S01E01.German.DL.720p").as_deref(),
+            Some("Star.Trek.S01E01.German.DL.720p")
+        );
+    }
+
+    #[test]
+    fn spelling_variants_of_umlauts_all_match() {
+        let idx = lib();
+        for r in [
+            "Die.Schöne.und.das.Biest.1991.German",
+            "Die.Schoene.und.das.Biest.1991.German",
+            "Die.Schone.und.das.Biest.1991.German",
+            "Schöne.und.das.Biest.1991.German",
+        ] {
+            assert_eq!(renamed(&idx, r).as_deref().map(|s| &s[..20]), Some("Beauty.and.the.Beast"), "{r}");
+        }
+        // and the alias "Die Aerzte" reaches the *arr's "Die Ärzte"
+        assert_eq!(renamed(&idx, "Die.Ärzte.S01E01.German").as_deref(), None, "already the expected title");
+        assert!(matches!(find(&idx, "Die.Ärzte.S01E01.German"), Verdict::Own { .. }));
+        assert_eq!(renamed(&idx, "Die.Aerzte.S01E01.German").as_deref(), Some("Die.Ärzte.S01E01.German"));
+        assert_eq!(renamed(&idx, "Die.Arzte.S01E01.German").as_deref(), Some("Die.Ärzte.S01E01.German"));
+    }
+
+    #[test]
+    fn a_release_with_the_expected_title_is_left_alone() {
+        let idx = lib();
+        assert!(matches!(find(&idx, "The.Godfather.1972.German.DL.1080p"), Verdict::Own { .. }));
+        assert_eq!(find(&idx, "The.Matrix.1999.German.DL"), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn the_longest_title_wins() {
+        let idx = lib();
+        // "Star Trek Picard" is item 3; the shorter "Star Trek" (item 2) must not capture it.
+        let r = "Star.Trek.Picard.S01E01.German.DL.1080p";
+        let Verdict::Own { item } = find(&idx, r) else { panic!("{:?}", find(&idx, r)) };
+        assert_eq!(idx.item(item).media_id, 3, "the colon of the *arr's title is not part of a release name");
+    }
+
+    #[test]
+    fn a_prefix_of_a_longer_title_needs_a_boundary() {
+        let idx = lib();
+        // "Frieren" is an alias of item 8, but "Frieren Remake" is not a boundary.
+        assert_eq!(find(&idx, "Frieren.Remake.S01E01.German"), Verdict::NoMatch);
+        assert!(matches!(find(&idx, "Frieren.S01E01.German.DL"), Verdict::Rename { .. }));
+        // A title word that happens to follow is not a boundary either.
+        assert_eq!(find(&idx, "Der.Pate.Rache.1990.German"), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn two_items_with_one_title_need_the_year() {
+        let idx = lib();
+        // Both Dunes are "Dune": the year decides, and a year that fits neither skips.
+        assert!(
+            matches!(find(&idx, "Dune.2021.German.DL.1080p"), Verdict::Own { item } if idx.item(item).media_id == 4)
+        );
+        assert!(
+            matches!(find(&idx, "Dune.1984.German.DL.1080p"), Verdict::Own { item } if idx.item(item).media_id == 5)
+        );
+        assert_eq!(find(&idx, "Dune.German.DL.1080p"), Verdict::Skip { item: None, why: Why::Ambiguous });
+        assert_eq!(find(&idx, "Dune.2000.German.DL"), Verdict::Skip { item: None, why: Why::Ambiguous });
+    }
+
+    #[test]
+    fn a_wrong_year_is_never_renamed() {
+        let idx = lib();
+        // "Der Pate" (1972) released as a 1990 title: that is another film.
+        assert!(matches!(find(&idx, "Der.Pate.1990.German.DL"), Verdict::Skip { why: Why::YearMismatch, .. }));
+        assert!(matches!(find(&idx, "Der.Pate.1973.German.DL"), Verdict::Rename { .. }), "one year off is tolerated");
+    }
+
+    #[test]
+    fn an_id_search_only_renames_to_the_searched_item() {
+        let idx = lib();
+        let picard = idx.by_external_id(1, IdKind::Tvdb, 30).unwrap();
+        let trek = idx.by_external_id(1, IdKind::Tvdb, 20).unwrap();
+        let mut sc = Scratch::default();
+        let r = "Star.Trek.Picard.S01E01.German.DL";
+        assert!(matches!(idx.find(1, r, Ctx { searched: Some(picard) }, &mut sc), Verdict::Own { .. }));
+        // searching "Star Trek", the Picard release belongs to the other item: left alone
+        assert!(matches!(
+            idx.find(1, r, Ctx { searched: Some(trek) }, &mut sc),
+            Verdict::Skip { why: Why::OtherItem, .. }
+        ));
+    }
+
+    #[test]
+    fn blocked_aliases_and_generic_words_are_not_indexed() {
+        let mut a = alias("Der Pate", "imdb", "official", Some("DE"));
+        a.blocked = true;
+        let generic = alias("Die", "imdb", "alternative", None);
+        let idx =
+            TitleIndex::build(vec![media(1, MediaKind::Movie, "The Godfather", Some(1972), vec![a, generic])]).finish();
+        assert_eq!(find(&idx, "Der.Pate.1972.German"), Verdict::NoMatch);
+        assert_eq!(find(&idx, "Die.1972.German"), Verdict::NoMatch);
+        assert!(idx.item(0).search_titles.is_empty());
+    }
+
+    #[test]
+    fn the_year_the_arr_appends_does_not_stop_a_match() {
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Series,
+            "Avatar: The Last Airbender (2024)",
+            Some(2024),
+            vec![alias("Avatar - Der Herr der Elemente", "imdb", "official", Some("DE"))],
+        )])
+        .finish();
+        let r = "Avatar.Der.Herr.der.Elemente.S01E01.German.DL";
+        assert!(matches!(find(&idx, r), Verdict::Rename { .. }), "{:?}", find(&idx, r));
+        let r = "Avatar.Der.Herr.der.Elemente.2024.S01E01.German.DL";
+        assert!(matches!(find(&idx, r), Verdict::Rename { .. }), "{:?}", find(&idx, r));
+    }
+
+    #[test]
+    fn instances_do_not_see_each_others_libraries() {
+        let mut m =
+            media(1, MediaKind::Movie, "The Godfather", Some(1972), vec![alias("Der Pate", "imdb", "official", None)]);
+        m.instance_id = 2;
+        let idx = TitleIndex::build(vec![m]).finish();
+        assert_eq!(find(&idx, "Der.Pate.1972.German"), Verdict::NoMatch);
+        assert!(matches!(
+            idx.find(2, "Der.Pate.1972.German", Ctx::default(), &mut Scratch::default()),
+            Verdict::Rename { .. }
+        ));
+    }
+
+    #[test]
+    fn search_titles_are_ranked_and_exclude_the_expected_and_original_titles() {
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "The Godfather",
+            Some(1972),
+            vec![
+                alias("The Godfather", "imdb", "original", None),
+                alias("Pate, Der", "arr", "alternative", None),
+                alias("Der Pate", "imdb", "official", Some("DE")),
+                alias("Der Pate", "wikidata", "official", None),
+            ],
+        )])
+        .finish();
+        assert_eq!(idx.item(0).search_titles, vec!["Der Pate".to_owned(), "Pate, Der".to_owned()]);
+    }
+
+    #[test]
+    fn text_queries_resolve_to_one_item() {
+        let idx = lib();
+        let mut sc = Scratch::default();
+        assert_eq!(idx.resolve_text(1, "Der Pate", &mut sc), idx.by_external_id(1, IdKind::Tvdb, 10));
+        assert_eq!(idx.resolve_text(1, "Dune 2021", &mut sc), idx.by_external_id(1, IdKind::Tvdb, 40));
+        assert_eq!(idx.resolve_text(1, "Dune", &mut sc), None, "two Dunes");
+        assert_eq!(idx.resolve_text(1, "Der Pate Teil II", &mut sc), None, "more than the title");
+    }
+
+    #[test]
+    fn boundaries() {
+        for t in [
+            "2021",
+            "s01",
+            "s01e02",
+            "s01e02e03",
+            "1x02",
+            "e105",
+            "1080p",
+            "720p",
+            "2160p",
+            "480i",
+            "german",
+            "dl",
+            "4k",
+            "bluray",
+        ] {
+            assert!(is_boundary(t), "{t}");
+        }
+        for t in ["rache", "remake", "s", "sx", "x", "1080", "12345p", "s12345", "the"] {
+            assert!(!is_boundary(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn empty_library_and_odd_names_are_safe() {
+        let idx = TitleIndex::default().finish();
+        assert_eq!(find(&idx, "Der.Pate.1972"), Verdict::NoMatch);
+        let idx = lib();
+        for r in ["", "...", "-", "ä", &"x ".repeat(5000), "\0\u{202e}Der Pate"] {
+            let _ = find(&idx, r);
+        }
+    }
+}

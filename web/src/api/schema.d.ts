@@ -2313,6 +2313,37 @@ export interface components {
             /** @default report */
             subtitle_fix: components["schemas"]["SubtitleFix"];
             /**
+             * @description Local language titles (docs/specs/language-titles.md): master switch. Off changes nothing.
+             * @default false
+             */
+            titles_enabled: boolean;
+            /**
+             * @description Also search by the item's German title, not only by id.
+             * @default true
+             */
+            titles_expand: boolean;
+            /**
+             * @description Read German titles from the IMDb dataset (one weekly bulk download).
+             * @default true
+             */
+            titles_imdb: boolean;
+            /**
+             * Format: int32
+             * @description Text searches added to an id search (0 – 6).
+             * @default 3
+             */
+            titles_max_extra_queries: number;
+            /**
+             * @description What to do with releases named by a German title.
+             * @default log
+             */
+            titles_rewrite: components["schemas"]["TitleRewrite"];
+            /**
+             * @description Look up what IMDb lacks on Wikidata (sends public ids of unresolved items).
+             * @default false
+             */
+            titles_wikidata: boolean;
+            /**
              * @description Let a fresh release check (SPEC §6.4) steer the cycle: items where no
              *     fixing release was found are skipped, items with one go first.
              * @default true
@@ -3334,6 +3365,12 @@ export interface components {
             /** Format: int64 */
             p90_secs?: number | null;
         };
+        /**
+         * @description What the proxy does with releases that carry a library item's alias
+         *     (docs/specs/language-titles.md §6.6).
+         * @enum {string}
+         */
+        TitleRewrite: "off" | "log" | "on";
         Titles: {
             english?: string | null;
             native?: string | null;
