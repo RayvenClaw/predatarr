@@ -2,7 +2,7 @@
 //! and counting the proxy does with them (docs/specs/language-titles.md §6, §7).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -11,6 +11,8 @@ use tokio::sync::Notify;
 
 use super::index::{Ctx, IdKind, MediaKind, TitleIndex, Verdict, Why};
 use super::normalize::Scratch;
+use super::sources::{imdb, wikidata};
+use crate::arr::HttpClient;
 use crate::db::library as lib_db;
 use crate::db::titles as db;
 use crate::indexers::params::{Kind, Mode, Query};
@@ -74,6 +76,12 @@ struct Pending {
 
 pub struct Titles {
     db: SqlitePool,
+    http: HttpClient,
+    imdb_base: Mutex<String>,
+    running: AtomicBool,
+    wd_running: AtomicBool,
+    wikidata: Mutex<(String, Duration)>,
+    contact: Option<String>,
     state: RwLock<Arc<State>>,
     pending: Mutex<Pending>,
     generation: AtomicU64,
@@ -99,9 +107,15 @@ impl State {
 }
 
 impl Titles {
-    pub fn new(db: SqlitePool) -> Arc<Self> {
+    pub fn new(db: SqlitePool, http: HttpClient, contact: Option<String>) -> Arc<Self> {
         Arc::new(Self {
             db,
+            http,
+            imdb_base: Mutex::new(imdb::BASE.to_owned()),
+            running: AtomicBool::new(false),
+            wd_running: AtomicBool::new(false),
+            wikidata: Mutex::new((wikidata::BASE.to_owned(), Duration::from_secs(2))),
+            contact,
             state: RwLock::new(Arc::new(State::default())),
             pending: Mutex::default(),
             generation: AtomicU64::new(0),
@@ -154,6 +168,7 @@ impl Titles {
             if let Err(e) = me.rebuild().await {
                 tracing::warn!(error = %e, "building the title index failed");
             }
+            let mut last_schedule = std::time::Instant::now() - SCHEDULE_EVERY;
             loop {
                 tokio::select! {
                     () = CHANGED.notified() => {
@@ -162,7 +177,20 @@ impl Titles {
                             tracing::warn!(error = %e, "rebuilding the title index failed");
                         }
                     }
-                    () = tokio::time::sleep(FLUSH_EVERY) => me.flush().await,
+                    () = tokio::time::sleep(FLUSH_EVERY) => {
+                        me.flush().await;
+                        if last_schedule.elapsed() >= SCHEDULE_EVERY {
+                            last_schedule = std::time::Instant::now();
+                            if me.imdb_due(crate::now()).await.unwrap_or(false) {
+                                let again = me.clone();
+                                tokio::spawn(async move { again.refresh_imdb().await });
+                            }
+                            if me.wikidata_due(crate::now()).await.unwrap_or(false) {
+                                let again = me.clone();
+                                tokio::spawn(async move { again.refresh_wikidata().await });
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -308,5 +336,159 @@ impl Titles {
             .execute(&self.db)
             .await;
         }
+    }
+}
+
+/// How often the background loop looks at the schedule.
+const SCHEDULE_EVERY: Duration = Duration::from_secs(15 * 60);
+const DAY: i64 = 86_400;
+/// An IMDb pass is repeated at most this often when nothing is wrong, and after a failure not sooner.
+const IMDB_REFRESH: i64 = 7 * DAY;
+const IMDB_MIN_GAP: i64 = DAY;
+const IMDB_RETRY: i64 = 6 * 3600;
+
+impl Titles {
+    pub(crate) fn db(&self) -> &SqlitePool {
+        &self.db
+    }
+
+    pub(crate) fn http(&self) -> &HttpClient {
+        &self.http
+    }
+
+    pub(crate) fn imdb_base(&self) -> String {
+        self.imdb_base.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Point the IMDb source somewhere else. For tests; production always uses [`imdb::BASE`].
+    #[doc(hidden)]
+    pub fn set_imdb_base(&self, base: &str) {
+        *self.imdb_base.lock().unwrap_or_else(|e| e.into_inner()) = base.trim_end_matches('/').to_owned();
+    }
+
+    /// Instances that want German titles from the IMDb dataset.
+    pub(crate) async fn imdb_instances(&self) -> Result<Vec<i64>, sqlx::Error> {
+        let mut out = Vec::new();
+        for inst in lib_db::list_instances(&self.db).await? {
+            let s = InstanceSettings::from_db(&inst.settings_json);
+            if inst.enabled && s.titles_enabled && s.titles_imdb {
+                out.push(inst.id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether an IMDb pass should start now: the library gained titles, or the data is a week
+    /// old, but never twice within a day and not again soon after a failure.
+    pub async fn imdb_due(&self, now: i64) -> Result<bool, sqlx::Error> {
+        let instances = self.imdb_instances().await?;
+        if instances.is_empty() {
+            return Ok(false);
+        }
+        let mut allowed = false;
+        for inst in lib_db::list_instances(&self.db).await?.into_iter().filter(|i| instances.contains(&i.id)) {
+            allowed |= InstanceSettings::from_db(&inst.settings_json).hunting_allowed(now);
+        }
+        if !allowed {
+            return Ok(false);
+        }
+        let wanted = db::imdb_wanted(&self.db, &instances).await?;
+        if wanted.is_empty() {
+            return Ok(false);
+        }
+        let state = db::source_state(&self.db, "imdb").await?;
+        let Some(last) = state.last_pass_at else { return Ok(true) };
+        if state.status == "error" {
+            return Ok(now - last >= IMDB_RETRY);
+        }
+        if now - last < IMDB_MIN_GAP {
+            return Ok(false);
+        }
+        let new_titles = state.wanted_hash.as_deref() != Some(imdb::wanted_hash(&wanted).as_str());
+        Ok(new_titles || state.last_ok_at.is_none_or(|ok| now - ok >= IMDB_REFRESH))
+    }
+
+    /// Run an IMDb pass unless one is running, then rebuild the index. Returns false when one was.
+    pub async fn refresh_imdb(&self) -> bool {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        if let Ok(super::sources::pass::Outcome::Updated { .. }) = super::sources::pass::run(self).await
+            && let Err(e) = self.rebuild().await
+        {
+            tracing::warn!(error = %e, "rebuilding the title index failed");
+        }
+        self.running.store(false, Ordering::Release);
+        true
+    }
+
+    pub fn pass_running(&self, wikidata: bool) -> bool {
+        if wikidata { self.wd_running.load(Ordering::Acquire) } else { self.running.load(Ordering::Acquire) }
+    }
+}
+
+/// A Wikidata pass is repeated at most this often; each pass asks about at most 500 items.
+const WIKIDATA_GAP: i64 = 3600;
+
+impl Titles {
+    pub(crate) fn wikidata_base(&self) -> String {
+        self.wikidata.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+    }
+
+    pub(crate) fn wikidata_delay(&self) -> Duration {
+        self.wikidata.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+
+    pub(crate) fn user_agent(&self) -> String {
+        match &self.contact {
+            Some(c) => format!("predatarr/{} ({c})", env!("CARGO_PKG_VERSION")),
+            None => format!("predatarr/{}", env!("CARGO_PKG_VERSION")),
+        }
+    }
+
+    /// Point the Wikidata source somewhere else and shorten the pause between requests. For tests.
+    #[doc(hidden)]
+    pub fn set_wikidata(&self, base: &str, delay: Duration) {
+        *self.wikidata.lock().unwrap_or_else(|e| e.into_inner()) = (base.trim_end_matches('/').to_owned(), delay);
+    }
+
+    /// Instances that want Wikidata to fill the gaps.
+    pub(crate) async fn wikidata_instances(&self) -> Result<Vec<i64>, sqlx::Error> {
+        let mut out = Vec::new();
+        for inst in lib_db::list_instances(&self.db).await? {
+            let s = InstanceSettings::from_db(&inst.settings_json);
+            if inst.enabled && s.titles_enabled && s.titles_wikidata {
+                out.push(inst.id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether items are waiting for Wikidata and the last pass is over an hour ago.
+    pub async fn wikidata_due(&self, now: i64) -> Result<bool, sqlx::Error> {
+        let instances = self.wikidata_instances().await?;
+        if instances.is_empty() {
+            return Ok(false);
+        }
+        let state = db::source_state(&self.db, "wikidata").await?;
+        if state.last_pass_at.is_some_and(|last| now - last < WIKIDATA_GAP) {
+            return Ok(false);
+        }
+        Ok(!db::wikidata_candidates(&self.db, &instances, now, 1).await?.is_empty())
+    }
+
+    /// Run a Wikidata pass unless one is running, then rebuild the index.
+    pub async fn refresh_wikidata(&self) -> bool {
+        if self.wd_running.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        if let Ok(r) = super::sources::pass::run_wikidata(self).await
+            && r.hit > 0
+            && let Err(e) = self.rebuild().await
+        {
+            tracing::warn!(error = %e, "rebuilding the title index failed");
+        }
+        self.wd_running.store(false, Ordering::Release);
+        true
     }
 }

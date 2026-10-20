@@ -3,9 +3,10 @@
 Not part of predatarr. Serves http on :8080 and https (self-signed) on :8443.
 Paths: /ok/api, /rl429/api, /rl503/api, /err100/api, /redirect/api, /textonly/api (behaviour per prefix),
 /flip*/api (behaviour set at run time with /_mode?p=flipX&m=),
+/german/api (names a release by its German title and ignores ids; language-titles e2e),
 /dl/<n> (a fake .torrent), /_log (JSON of every request seen), /_reset.
 """
-import json, ssl, threading, time
+import hashlib, json, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
@@ -30,6 +31,42 @@ def results(host):
 <torznab:attr name="infohash" value="{i:040x}"/></item>"""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>mock</title>{items}</channel></rss>"""
+
+
+def t_is_search(q):
+    return q.get("t", "") in ("search", "tvsearch", "movie")
+
+
+def item(host, guid, title, cat=2040):
+    return f"""<item><title>{title}</title><guid>{guid}</guid><link>http://{host}/dl/0?apikey=UPSTREAMSECRET</link>
+<pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>1500000000</size><category>{cat}</category>
+<enclosure url="http://{host}/dl/0?apikey=UPSTREAMSECRET" length="1500000000" type="application/x-bittorrent"/>
+<torznab:attr name="category" value="{cat}"/><torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="14"/>
+<torznab:attr name="infohash" value="{hashlib.sha1(guid.encode()).hexdigest()}"/></item>"""
+
+
+def feed(items):
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>mock</title>{"".join(items)}</channel></rss>"""
+
+
+def german(h, q, host):
+    """An indexer that names German releases by their German title and ignores ids (language-titles e2e).
+
+    An id search yields a full page of unrelated releases (the *arr asks for page 2 when a page is full),
+    the text search "Die Matrix" yields the German release, a bare RSS poll one unrelated release (the *arr
+    refuses an indexer whose test search is empty), page 2 is empty.
+    """
+    if int(q.get("offset", "0") or 0) >= 100:
+        return h.reply(200, feed([]))
+    text = q.get("q", "").strip().lower()
+    if text == "die matrix":
+        return h.reply(200, feed([item(host, "de-matrix", "Die.Matrix.1999.German.DL.1080p.BluRay.x264-GRP")]))
+    if text:
+        return h.reply(200, feed([]))
+    if "tmdbid" in q or "imdbid" in q:
+        return h.reply(200, feed([item(host, f"junk-{i}", f"Junk.Movie.{i}.2020.1080p.BluRay.x264-GRP") for i in range(100)]))
+    return h.reply(200, feed([item(host, "junk-rss", "Junk.Movie.RSS.2020.1080p.BluRay.x264-GRP")]))
 
 
 class H(BaseHTTPRequestHandler):
@@ -67,6 +104,8 @@ class H(BaseHTTPRequestHandler):
         mode = u.path.split("/")[1]
         if mode.startswith("flip"):
             mode = MODE.get(mode, "ok")
+        if mode == "german" and t_is_search(q):
+            return german(self, q, host)
         t = q.get("t", "")
         if t == "caps":
             if mode == "textonly":  # caps that offer no id search: the *arr must fall back to q=

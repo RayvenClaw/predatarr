@@ -208,6 +208,30 @@ services:
       indexer: { condition: service_started }
       prowlarr: { condition: service_healthy }
 
+  # Language titles E2E: a real Radarr, and a mock indexer that names the German release by its German
+  # title and ignores ids (docs/specs/language-titles.md).
+  #   docker compose -f compose.test.yaml run --rm e2e-titles
+  e2e-titles:
+    image: predatarr-dev:local
+    user: "${PREDATARR_DEV_UID:-1000}:${PREDATARR_DEV_GID:-1000}"
+    <<: *hardened
+    working_dir: /src
+    environment:
+      E2E_PREDATARR: http://predatarr:9797
+      E2E_RADARR: http://radarr:7878
+      E2E_INDEXER: http://indexer:8080
+      E2E_SECRETS: /run/secrets
+    volumes:
+      - .:/src:ro,Z
+      - e2e-cargo-home:/cargo
+      - e2e-target:/target
+      - smoke-secrets:/run/secrets:ro
+    command: ["cargo", "test", "--locked", "--test", "e2e_titles", "--", "--ignored", "--nocapture", "--test-threads=1"]
+    depends_on:
+      predatarr: { condition: service_healthy }
+      radarr: { condition: service_healthy }
+      indexer: { condition: service_started }
+
   # Browser E2E (web/e2e): run after `e2e`, against the stack it populated.
   ui:
     image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:7852dc5a7d72f5fe458a597d690f6c42fbc8e9e26ddfa95f8e6ef552558d9bbf

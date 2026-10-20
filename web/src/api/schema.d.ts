@@ -1187,6 +1187,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_titles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["match_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_titles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/renames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["title_renames"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["title_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["title_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_title"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/{id}/aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_alias"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/{id}/aliases/{alias_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_alias"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1236,6 +1380,21 @@ export interface components {
          * @enum {string}
          */
         AiringStatus: "NOT_YET_RELEASED" | "RELEASING" | "FINISHED" | "CANCELLED" | "HIATUS" | "OTHER";
+        AliasIn: {
+            title: string;
+        };
+        AliasOut: {
+            /** @description A block the user set: this title is not used, whichever source has it. */
+            blocked: boolean;
+            /** Format: int64 */
+            id: number;
+            region?: string | null;
+            /** @description `official`, `alternative` or `original`. */
+            role: string;
+            /** @description `arr`, `imdb`, `wikidata` or `manual`. */
+            source: string;
+            title: string;
+        };
         Alternative: {
             audio?: components["schemas"]["AudioRule"] | null;
             subtitles?: components["schemas"]["SubtitleRule"] | null;
@@ -1357,6 +1516,25 @@ export interface components {
         };
         BackupTarget: {
             definition: components["schemas"]["TargetDef"];
+        };
+        /** @description A title alias or block the user set, with the library item it belongs to. */
+        BackupTitleAlias: {
+            alias: string;
+            /** @description A block: this title is not used for the item, whatever source has it. */
+            blocked: boolean;
+            /** Format: int64 */
+            imdb_id?: number | null;
+            /** @description Matched by name and kind. */
+            instance: string;
+            instance_kind: components["schemas"]["ArrKind"];
+            /** @description The item's title in the *arr, used when no id matches. */
+            item_title: string;
+            /** @description `movie` or `series`. */
+            media_kind: string;
+            /** Format: int64 */
+            tmdb_id?: number | null;
+            /** Format: int64 */
+            tvdb_id?: number | null;
         };
         BazarrOut: {
             allow_http: boolean;
@@ -1482,6 +1660,8 @@ export interface components {
             indexers?: components["schemas"]["BackupIndexer"][];
             instances: components["schemas"]["BackupInstance"][];
             targets: components["schemas"]["BackupTarget"][];
+            /** @description The user's own title aliases and blocks (never the ones a source found). */
+            title_aliases?: components["schemas"]["BackupTitleAlias"][];
             /** Format: int32 */
             version: number;
         };
@@ -2696,6 +2876,30 @@ export interface components {
              */
             title_exclude: string[];
         };
+        MatchIn: {
+            /** Format: int64 */
+            instance_id: number;
+            /**
+             * Format: int64
+             * @description Match as an id search for this item would (only it may be renamed to).
+             */
+            media_id?: number | null;
+            release_title: string;
+        };
+        MatchOut: {
+            item_title?: string | null;
+            /** @description The key the release matched under. */
+            key?: string | null;
+            /** Format: int64 */
+            media_id?: number | null;
+            /** @description Why a match was refused: `ambiguous`, `other_item` or `year_mismatch`. */
+            reason?: string | null;
+            renamed?: string | null;
+            /** @description `none`, `own` (already the title the *arr expects), `rename` or `skipped`. */
+            result: string;
+            /** @description What the proxy would do with this instance's current setting. */
+            rewrite: components["schemas"]["TitleRewrite"];
+        };
         Me: {
             kind: components["schemas"]["PrincipalKind"];
             name: string;
@@ -2940,6 +3144,10 @@ export interface components {
          * @enum {string}
          */
         QueueMode: "off" | "propose" | "auto";
+        RefreshIn: {
+            /** @description `imdb` or `wikidata`. */
+            source: string;
+        };
         RejectionCount: {
             /** Format: int64 */
             count: number;
@@ -2999,6 +3207,18 @@ export interface components {
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
         };
+        RenameOut: {
+            /** @description False for `log` mode: nothing was changed. */
+            applied: boolean;
+            /** Format: int64 */
+            at: number;
+            /** Format: int64 */
+            instance_id: number;
+            /** Format: int64 */
+            media_id?: number | null;
+            original: string;
+            renamed: string;
+        };
         RestoreReport: {
             /**
              * @description Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;
@@ -3022,6 +3242,10 @@ export interface components {
             links_skipped: number;
             targets_created: string[];
             targets_updated: string[];
+            /** @description Title aliases and blocks put back. */
+            title_aliases_restored: number;
+            /** @description Those whose item is not in the library here (sync the instance, then restore again). */
+            title_aliases_skipped: number;
         };
         /** @description A stored rule's definition (everything but id and position). */
         RuleDef: {
@@ -3155,6 +3379,21 @@ export interface components {
             /** Format: int64 */
             last_ok_at?: number | null;
         };
+        SourceOut: {
+            /** @description A stable code, never a URL or a response body. */
+            last_error?: string | null;
+            /** Format: int64 */
+            last_ok_at?: number | null;
+            /** Format: int64 */
+            last_pass_at?: number | null;
+            /** Format: int64 */
+            rows_kept: number;
+            running: boolean;
+            /** @description `imdb` or `wikidata`. */
+            source: string;
+            /** @description `never`, `ok` or `error`. */
+            status: string;
+        };
         SourcesHealth: {
             anilist: components["schemas"]["SourceHealth"];
             /**
@@ -3167,6 +3406,49 @@ export interface components {
             jikan: components["schemas"]["SourceHealth"];
             kitsu: components["schemas"]["SourceHealth"];
             kometa: components["schemas"]["SourceHealth"];
+        };
+        SourcesOut: {
+            /**
+             * Format: int64
+             * @description Items in the live index (instances that switched titles on).
+             */
+            indexed: number;
+            /**
+             * Format: int64
+             * @description Items stored, and how many have an alternative title.
+             */
+            items: number;
+            /** Format: int64 */
+            resolved: number;
+            sources: components["schemas"]["SourceOut"][];
+        };
+        StatDay: {
+            /**
+             * Format: int64
+             * @description Releases a title matched but two library items share it.
+             */
+            ambiguous: number;
+            /**
+             * Format: int64
+             * @description Days since 1970-01-01 (UTC).
+             */
+            day: number;
+            /**
+             * Format: int64
+             * @description Searches that also ran text searches.
+             */
+            expanded: number;
+            /** Format: int64 */
+            extra_queries: number;
+            /** Format: int64 */
+            instance_id: number;
+            /** Format: int64 */
+            renamed: number;
+            /**
+             * Format: int64
+             * @description Renames `log` mode only counted.
+             */
+            would_rename: number;
         };
         /** @enum {string} */
         State: "pending" | "filtered_out" | "unmapped" | "expired" | "skipped" | "proposed" | "approved" | "adding" | "added" | "season_monitored" | "rejected" | "failed";
@@ -3364,6 +3646,40 @@ export interface components {
             median_secs?: number | null;
             /** Format: int64 */
             p90_secs?: number | null;
+        };
+        TitleDetail: components["schemas"]["TitleItem"] & {
+            aliases: components["schemas"]["AliasOut"][];
+        };
+        TitleItem: {
+            /**
+             * Format: int64
+             * @description How many alternative titles are known (the original-language title is not counted).
+             */
+            alias_count: number;
+            /** @description The best alternative title: the user's own, else an official German one. */
+            best_title?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            imdb_id?: number | null;
+            /** Format: int64 */
+            instance_id: number;
+            /** @description `movie` or `series`. */
+            kind: string;
+            /** @description `resolved` (has an alternative title) or `gap`. */
+            status: string;
+            title: string;
+            /** Format: int64 */
+            tmdb_id?: number | null;
+            /** Format: int64 */
+            tvdb_id?: number | null;
+            /** Format: int64 */
+            year?: number | null;
+        };
+        TitleList: {
+            items: components["schemas"]["TitleItem"][];
+            /** Format: int64 */
+            total: number;
         };
         /**
          * @description What the proxy does with releases that carry a library item's alias
@@ -6393,6 +6709,288 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_titles: {
+        parameters: {
+            query?: {
+                instance_id?: number | null;
+                /** @description Matches the title or any alias. */
+                q?: string | null;
+                /** @description `resolved` or `gap`. */
+                status?: string | null;
+                limit?: number | null;
+                offset?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    match_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refresh_titles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshIn"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    title_renames: {
+        parameters: {
+            query?: {
+                instance_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenameOut"][];
+                };
+            };
+        };
+    };
+    title_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcesOut"];
+                };
+            };
+        };
+    };
+    title_stats: {
+        parameters: {
+            query?: {
+                instance_id?: number | null;
+                /** @description 1 – 365, default 30. */
+                days?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatDay"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_title: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_alias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AliasIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_alias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                alias_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDetail"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -6,5 +6,6 @@ pub mod library;
 pub mod normalize;
 pub mod plan;
 pub mod service;
+pub mod sources;
 
 pub use service::{Titles, changed};

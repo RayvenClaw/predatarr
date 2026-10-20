@@ -24,7 +24,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
-| Titles | — | local German title lookup from the *arr, the IMDb dataset and Wikidata; query expansion and release renaming in the indexer proxy, no third-party service ([feature spec, proposed](specs/language-titles.md)) | fuzzy matching, writing aliases into the *arr |
+| Titles | — | local German title lookup from the *arr, the IMDb dataset and Wikidata; query expansion and release renaming in the indexer proxy, no third-party service ([feature spec](specs/language-titles.md)) | fuzzy matching, writing aliases into the *arr |
 
 ### Huntarr parity
 

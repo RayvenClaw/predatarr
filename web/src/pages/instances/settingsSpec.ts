@@ -384,6 +384,56 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
       },
     ],
   },
+  {
+    title: "Language titles",
+    description:
+      "Find and rename releases named by a German title, for the indexers predatarr proxies. Off changes nothing.",
+    specs: [
+      {
+        key: "titles_enabled",
+        kind: "bool",
+        label: "Use language titles",
+        hint: "Searches also try the item's German title; releases named by it can be renamed.",
+      },
+      {
+        key: "titles_rewrite",
+        kind: "enum",
+        label: "Releases named by a German title",
+        hint: "Look first: “Only record” changes nothing and fills the report on the Titles page.",
+        options: [
+          ["off", "Leave names alone"],
+          ["log", "Only record what would change"],
+          ["on", "Rename to the *arr's title"],
+        ],
+      },
+      {
+        key: "titles_expand",
+        kind: "bool",
+        label: "Also search by the German title",
+        hint: "Extra text searches cost indexer queries; they stop when an indexer is nearly out.",
+      },
+      {
+        key: "titles_max_extra_queries",
+        kind: "int",
+        label: "Extra searches per search",
+        hint: "0 – 6",
+        min: 0,
+        max: 6,
+      },
+      {
+        key: "titles_imdb",
+        kind: "bool",
+        label: "Read German titles from the IMDb dataset",
+        hint: "A weekly download of about 0.5 GB, filtered to your library. Nothing about your library is sent.",
+      },
+      {
+        key: "titles_wikidata",
+        kind: "bool",
+        label: "Fill gaps from Wikidata",
+        hint: "Sends the public IMDb, TVDB and TMDB ids of items nothing else resolved to wikidata.org.",
+      },
+    ],
+  },
 ];
 
 export const UNITS = [

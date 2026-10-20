@@ -134,6 +134,41 @@ networks (default loopback, RFC 1918, `fc00::/7`). The GUI, the API and logins a
 alternatives are mounting predatarr's CA into the *arr's container or setting its *Certificate Validation*
 to *Disabled for Local Addresses*.
 
+## Language titles
+
+Radarr and Sonarr search and parse by the English title, so releases named by a German title are not
+found or not recognised. predatarr already sits between the *arr and your indexers, so it can fix both
+with no third-party title service ([spec](docs/specs/language-titles.md)):
+
+- **Search by the German title too.** An id search also sends a few text searches with the item's other
+  titles (and their umlaut spellings), because indexers rarely tag German releases with ids. They go through
+  the same cache and daily limits as any search, and stop while an indexer has under a fifth of its day left.
+- **Rename what comes back.** A release whose name starts with a known title of a library item (`Der.Pate.1972.German…`)
+  is renamed to the title the *arr expects (`The.Godfather.1972.German…`), the rest of the name untouched, so the
+  *arr parses it. The original name is kept in a `predatarr_original_title` attribute. An id search only renames
+  releases of the item it was for; two library items with one title are told apart by the year; a title that merely
+  starts like another is left alone.
+
+It is **off until you switch it on** per instance (Instances → Settings → Language titles). Then it starts in
+*look-only* mode: it counts and records what it would rename and changes nothing, so you can read the report on the
+**Language titles** page and then switch renaming on. Wrong titles can be blocked per item, and you can add your own.
+
+Where the titles come from, all local to the library:
+
+| Source | What it needs | What it sends |
+|---|---|---|
+| The *arr's own data (ids, alternate titles) | nothing, read with every sync | nothing |
+| The IMDb `title.akas` dataset, weekly | `datasets.imdbws.com` over https, about 0.5 GB streamed, never stored | nothing about your library |
+| Wikidata, **opt-in** | `query.wikidata.org` over https | the public IMDb, TVDB and TMDB ids of the few items nothing else resolved |
+| Your own titles and blocks | the Language titles page | nothing |
+
+The IMDb dataset may be used for personal, non-commercial purposes only; predatarr keeps just the
+titles of your library in the languages you picked and never passes the data on. `PREDATARR_CONTACT` (an address or URL) is put into the
+User-Agent of requests to Wikimedia, as their policy asks. Your own titles and blocks are in the configuration backup.
+
+Matching is a hash probe per word boundary, so it costs microseconds: a release name is matched in about 1 µs with
+10 000 library items, and a search answered from the cache takes about 60 µs.
+
 ## Quiet hours
 
 Per instance (Settings → Schedule) the hunt can be limited to a window, or kept out of one: hunt

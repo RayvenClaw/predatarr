@@ -13,6 +13,7 @@ pub mod prowlarr;
 pub mod queue;
 pub mod system;
 pub mod targets;
+pub mod titles;
 pub mod torznab;
 
 /// Path ids are positive SQLite rowids; anything else can't exist.

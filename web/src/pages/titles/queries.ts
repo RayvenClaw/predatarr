@@ -1,0 +1,106 @@
+/** Data hooks and wording for the language titles page (docs/specs/language-titles.md §8.1). */
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, unwrap, type Schemas } from "../../api/client";
+
+export type TitleItem = Schemas["TitleItem"];
+export type TitleDetail = Schemas["TitleDetail"];
+export type TitleSources = Schemas["SourcesOut"];
+export type MatchResult = Schemas["MatchOut"];
+export type RenameRow = Schemas["RenameOut"];
+
+export const titleKeys = {
+  all: ["titles"] as const,
+  list: (f: ListFilter) => ["titles", "list", f] as const,
+  detail: (id: number) => ["titles", "detail", id] as const,
+  sources: ["titles", "sources"] as const,
+  renames: ["titles", "renames"] as const,
+};
+
+export interface ListFilter {
+  instance: string;
+  status: string;
+  text: string;
+  limit: number;
+}
+
+export function useTitles(f: ListFilter) {
+  return useQuery({
+    queryKey: titleKeys.list(f),
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/titles", {
+          params: {
+            query: {
+              ...(f.instance ? { instance_id: Number(f.instance) } : {}),
+              ...(f.status ? { status: f.status } : {}),
+              ...(f.text.trim() ? { q: f.text.trim() } : {}),
+              limit: f.limit,
+            },
+          },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useTitle(id: number) {
+  return useQuery({
+    queryKey: titleKeys.detail(id),
+    queryFn: () => unwrap(api.GET("/api/v1/titles/{id}", { params: { path: { id } } })),
+  });
+}
+
+export function useTitleSources() {
+  return useQuery({
+    queryKey: titleKeys.sources,
+    queryFn: () => unwrap(api.GET("/api/v1/titles/sources")),
+    refetchInterval: (q) => (q.state.data?.sources.some((s) => s.running) ? 2_000 : false),
+  });
+}
+
+export function useRenames() {
+  return useQuery({
+    queryKey: titleKeys.renames,
+    queryFn: () => unwrap(api.GET("/api/v1/titles/renames", { params: { query: {} } })),
+  });
+}
+
+export const SOURCE_NAME: Record<string, string> = {
+  imdb: "IMDb dataset",
+  wikidata: "Wikidata",
+};
+
+export const SOURCE_ERROR: Record<string, string> = {
+  unreachable: "The host could not be reached.",
+  too_large: "The download was larger than expected, so it was not used.",
+  unreadable: "The download could not be read.",
+  timeout: "The download took too long.",
+  internal: "Something went wrong on this side.",
+  http_429: "The service asked for fewer requests.",
+};
+
+export function sourceError(code: string): string {
+  return (
+    SOURCE_ERROR[code] ?? (code.startsWith("http_") ? `The host answered ${code.slice(5)}.` : code)
+  );
+}
+
+export const ALIAS_SOURCE: Record<string, string> = {
+  arr: "From the *arr",
+  imdb: "IMDb",
+  wikidata: "Wikidata",
+  manual: "Yours",
+};
+
+export const MATCH_TEXT: Record<string, string> = {
+  none: "No library title starts like this release. It would be left alone.",
+  own: "Already carries the title the *arr expects. Nothing to change.",
+  rename: "Would be renamed.",
+  skipped: "Matched, but left alone.",
+};
+
+export const SKIP_REASON: Record<string, string> = {
+  ambiguous: "two library items share this title and the year does not decide",
+  other_item: "it belongs to another library item than the one searched",
+  year_mismatch: "the year is not the item's year",
+};

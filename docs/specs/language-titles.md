@@ -1,8 +1,21 @@
 # Language titles: local German (and other) title lookup, query expansion and release renaming
 
-Status: proposed (draft 0.1, 2026-10-19). Companion to [indexer-proxy.md](indexer-proxy.md) and
-[SPEC.md](../SPEC.md). Nothing here is built. §3 holds what was checked against the live sources;
-§14 lists what must still be probed against a real Sonarr, Radarr and indexer before code is written.
+Status: built through T4 (draft 0.2, 2026-10-20; milestones in §16). Companion to
+[indexer-proxy.md](indexer-proxy.md) and [SPEC.md](../SPEC.md). §3 holds what was checked against the
+live sources; §14 lists the probes and §17 what they found. The README documents the feature for users.
+
+**Where the build differs from the plan below** (the text of the spec is otherwise as built):
+
+| Plan | As built |
+|---|---|
+| Settings as `titles.*` | Flat `titles_*` fields of the instance settings (`titles_enabled`, `titles_rewrite`, `titles_expand`, `titles_max_extra_queries`, `titles_imdb`, `titles_wikidata`), so the backup, the PATCH endpoint and the settings page need no new path |
+| Per-link `titles_expand` (§4) | Not built. The instance switch and the indexer's budget rule (§7.2) cover it; a link toggle is small and can follow |
+| `title.basics` for year and original title (§5.2) | Not used. The original-language title comes from the akas rows flagged `isOriginalTitle`, the year from the *arr |
+| Status filter `ambiguous` (§8) | The list filters `resolved` and `gap`. Ambiguous matches are counted per day (`title_stat.ambiguous`) and shown by the release tester |
+| Optional L1 cache of merged pages (§7.4, D5) | Built, but as a general in-memory copy of every decoded fresh cache answer (all hits, not only expanded ones), dropped by every purge through an epoch counter. The merged page is not cached. Measured in §10 |
+| `PUT /instances/{id}/titles` (§8) | The settings travel with the instance (`PATCH /instances/{id}`) |
+| Wikidata in T5 | Built with T3, still opt-in |
+| Per-indexer learning of the productive spelling (T5) | Not built |
 
 ## 1. Goal
 
@@ -112,9 +125,9 @@ Costs nothing extra: same requests, same cycle.
 
 Schedule: weekly, immediately after an item with an IMDb id and no IMDb rows appears (at most once per 24 h),
 inside the instance's schedule window (SPEC §5.6), at low priority (one blocking thread). The expected cost is a
-download of ≈ 750 MB and a few tens of seconds of one core; **P6 measures it** and sets the byte caps.
-Per-pass bounds: compressed ≤ 2× the size seen in P6, decompressed ≤ 12× compressed (zip-bomb guard), line ≤ 4 KiB
-(longer lines are skipped and counted), pass wall time ≤ 30 min. Failure keeps the old rows.
+download of ≈ 520 MB (the akas file alone is all that is read; `title.basics` is not used). P6 measured it: the pass is
+bound by the network, not the CPU (§17). Per-pass bounds: compressed ≤ 2 GiB (4× today), decompressed ≤ 16 GiB
+(zip-bomb guard), line ≤ 4 KiB (longer lines are skipped and counted), pass wall time ≤ 2 h. Failure keeps the old rows.
 
 New dependency: `flate2` with the pure-Rust backend (no C, no `unsafe` of our own). Tried in a disposable
 `--network none` container first, then pinned by `Cargo.lock` and checked by `cargo deny`.
@@ -325,7 +338,7 @@ work must be negligible next to it.
 | Cache hit of an expanded search, 100 concurrent clients (the existing bench) | p99 stays inside the existing 20 ms budget; regression ≤ 2 ms against the same bench without the feature |
 | Index build, 10 000 items, 20 aliases each | < 2 s, off the request path; swap < 1 ms |
 | Index memory | ≤ 64 MiB at 10 000 items × 20 aliases; above that the lowest-ranked aliases are dropped, never the match |
-| IMDb pass | < 2 min of one core on the reference runner (**P6**), memory flat (`O(library)`) |
+| IMDb pass | CPU negligible next to the download (§17), memory flat (`O(library)`: 33 MiB peak) |
 | Wikidata | ≤ 1 request per 2 s, ≤ 50 ids each |
 | Startup | index loaded before listening; no network |
 
@@ -399,9 +412,44 @@ SPEC.md's feature table gets a row pointing here.
 
 | | Delivers | Exit criterion |
 |---|---|---|
-| T0 | Probes P1–P7; results become §17 of this spec | P2 coverage and P4 import answers known; D2/D3 decided |
-| T1 | Migration, `media_title`/`title_alias`, library-sync fields, normaliser, index, matcher, `POST /titles/match` | Corpus and negative corpus pass; match p99 < 10 µs |
-| T2 | Renaming in the proxy (`log`/`on`), settings, stats, GUI tester and log report | `tests/titles_proxy.rs` rename cases; e2e finds and accepts a German-named release |
-| T3 | IMDb pass, state and gaps, manual aliases and blocks, backup | Source tests pass; P6 caps applied |
-| T4 | Query expansion, merge, purge integration, budget rule | Expansion tests pass; the repeat search makes zero upstream calls |
-| T5 | Per-indexer learning of the productive spelling; optional Wikidata; optional L1 cache | Fewer extra queries at equal recall on the coverage set |
+| T0 **[partly done]** | Probes P1–P7; results become §17 of this spec | P5, P6, P7 done; P1–P4 need your libraries and a download client (§17) |
+| T1 **[built]** | Migration, `media_title`/`title_alias`, library-sync fields, normaliser, index, matcher, `POST /titles/match` | Corpus and negative corpus pass; match p99 < 10 µs |
+| T2 **[built]** | Renaming in the proxy (`log`/`on`), settings, stats, GUI tester and log report | `tests/titles_proxy.rs` rename cases; e2e finds and accepts a German-named release |
+| T3 **[built]** | IMDb pass, state and gaps, manual aliases and blocks, backup | Source tests pass; P6 caps applied |
+| T4 **[built]** | Query expansion, merge, purge integration, budget rule | Expansion tests pass; the repeat search makes zero upstream calls |
+| T5 **[partly built]** | Per-indexer learning of the productive spelling (not built); optional Wikidata and the L1 cache (built) | Fewer extra queries at equal recall on the coverage set |
+
+## 17. Measured and probed (2026-10-20)
+
+### 17.1 Performance (§10), release build, `tests/bench_titles.rs` and `tests/bench.rs`
+
+| Operation | Budget | Measured |
+|---|---|---|
+| Resolve an *arr id | < 1 µs | one `HashMap` probe (not separately timed) |
+| Match one release name, 10 000 items × 20 aliases (408 000 keys) | p99 < 10 µs | **p99 1.3 µs** |
+| Rename a page of 100 releases | p99 < 1 ms | **p99 79 µs** |
+| Index build, same library | < 2 s | **0.62 s**, off the request path |
+| Cache hit, 100 clients, 100 000 cached entries | p99 < 20 ms | **60 µs** (12.4 ms before the in-memory copy, §7.4) |
+| The same hit with language titles on, 10 000 items, 3 text searches per search | +2 ms | **85 µs** (the first version, without the in-memory copy, was +9 ms) |
+| IMDb pass memory | `O(library)` | **33 MiB** peak with the real dataset |
+
+The in-memory copy of decoded cache answers (§7.4) is what made the expanded hit cheap: an expanded search reads
+several cache entries, and each was a SQLite read plus a JSON decode. It helps every hit, with or without this feature.
+
+### 17.2 Probes (§14)
+
+| # | Result |
+|---|---|
+| P5 | **Radarr 6.4.4 accepts a first page larger than `limit`.** The e2e (`tests/e2e_titles.rs`) returned 101 releases for a 100-item page 0 (the *arr's id search plus the German text search), Radarr listed them all and asked for the next page, which predatarr answers from the base search alone |
+| P6 | The real `title.akas.tsv.gz` (518 MB, 2026-10-19): a pass over 8 library items took **1029 s, almost all waiting for the download (CPU about 2 %)**, memory 33 MiB. So the pass is limited by the network; the timeout was raised from 30 min to 2 h. German-region rows found for the sample: *The Godfather* → "Der Pate" (region AT; there is no DE row), *Money Heist* → "Haus des Geldes", *Once Upon a Time in America* → "Es war einmal in Amerika" (AT), *Das Boot* → "Das Boot - Director's Cut". *Dark*, *Babylon Berlin*, *Dune* and *Game of Thrones* have a German title equal to the original, so no alias is needed. Original-language titles (`La casa de papel`, `C'era una volta in America`) arrive as role `original` |
+| P7 | Wikidata answered a 5-id `VALUES` query with the German label and aliases (spec §3); the property ids are the ones in §5.3. Request latency was not measured; one request every 2 s is the pace the pass keeps The policy asks for a contact in the User-Agent: `PREDATARR_CONTACT` |
+| P4 (partly) | In the e2e, Radarr **maps the renamed release to the movie** (`mappedMovieId`, `movieTitles: ["The Matrix"]`), parses German as a language and the quality as Bluray-1080p, and its only rejections are about the movie's existing file. A real grab and import needs a download client and was **not** run. Usenet should work (the *arr uploads the NZB under the renamed title); torrents keep their own internal name, which is why the rename defaults to `log` and is a per-instance switch (D3) |
+| P1, P2, P3 | Need your libraries and indexers. P2 (coverage) is what the Titles page now shows per instance (items with an alternative title versus gaps) once a pass has run; P3 (which umlaut spelling an indexer needs) is what the three spellings in §7.2 are for, and what T5 would learn |
+
+### 17.3 Behaviour worth knowing
+
+- The proxy's per-indexer daily query limit is respected by the extra searches: below 20 % of the day left, the
+  search is sent alone (tested in `tests/titles_proxy.rs`).
+- `rewrite = log` fills the report on the Titles page; switching to `on` takes effect at the next search (the index
+  is rebuilt within about two seconds of a settings change).
+- A fetched title that matches wrongly is blocked, not deleted, so the next refresh cannot bring it back.

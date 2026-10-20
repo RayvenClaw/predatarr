@@ -4112,6 +4112,440 @@
           }
         }
       }
+    },
+    "/api/v1/titles": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "list_titles",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches the title or any alias.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`resolved` or `gap`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/match": {
+      "post": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "match_release",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/refresh": {
+      "post": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "refresh_titles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/renames": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "title_renames",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RenameOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/sources": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "title_sources",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcesOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/stats": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "title_stats",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "1 – 365, default 30.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatDay"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/{id}": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "get_title",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/{id}/aliases": {
+      "post": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "add_alias",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/{id}/aliases/{alias_id}": {
+      "delete": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "remove_alias",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "alias_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4240,6 +4674,55 @@
           "HIATUS",
           "OTHER"
         ]
+      },
+      "AliasIn": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AliasOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "source",
+          "role",
+          "blocked"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "description": "A block the user set: this title is not used, whichever source has it."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "description": "`official`, `alternative` or `original`."
+          },
+          "source": {
+            "type": "string",
+            "description": "`arr`, `imdb`, `wikidata` or `manual`."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "Alternative": {
         "type": "object",
@@ -4683,6 +5166,64 @@
         "properties": {
           "definition": {
             "$ref": "#/components/schemas/TargetDef"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupTitleAlias": {
+        "type": "object",
+        "description": "A title alias or block the user set, with the library item it belongs to.",
+        "required": [
+          "instance",
+          "instance_kind",
+          "media_kind",
+          "item_title",
+          "alias",
+          "blocked"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "A block: this title is not used for the item, whatever source has it."
+          },
+          "imdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Matched by name and kind."
+          },
+          "instance_kind": {
+            "$ref": "#/components/schemas/ArrKind"
+          },
+          "item_title": {
+            "type": "string",
+            "description": "The item's title in the *arr, used when no id matches."
+          },
+          "media_kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -5176,6 +5717,13 @@
             "items": {
               "$ref": "#/components/schemas/BackupTarget"
             }
+          },
+          "title_aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupTitleAlias"
+            },
+            "description": "The user's own title aliases and blocks (never the ones a source found)."
           },
           "version": {
             "type": "integer",
@@ -8173,6 +8721,81 @@
         },
         "additionalProperties": false
       },
+      "MatchIn": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "release_title"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "media_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Match as an id search for this item would (only it may be renamed to)."
+          },
+          "release_title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MatchOut": {
+        "type": "object",
+        "required": [
+          "result",
+          "rewrite"
+        ],
+        "properties": {
+          "item_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key the release matched under."
+          },
+          "media_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a match was refused: `ambiguous`, `other_item` or `year_mismatch`."
+          },
+          "renamed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "type": "string",
+            "description": "`none`, `own` (already the title the *arr expects), `rename` or `skipped`."
+          },
+          "rewrite": {
+            "$ref": "#/components/schemas/TitleRewrite",
+            "description": "What the proxy would do with this instance's current setting."
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "required": [
@@ -8869,6 +9492,19 @@
           "auto"
         ]
       },
+      "RefreshIn": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`imdb` or `wikidata`."
+          }
+        },
+        "additionalProperties": false
+      },
       "RejectionCount": {
         "type": "object",
         "required": [
@@ -9038,6 +9674,43 @@
           }
         }
       },
+      "RenameOut": {
+        "type": "object",
+        "required": [
+          "at",
+          "instance_id",
+          "applied",
+          "original",
+          "renamed"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "False for `log` mode: nothing was changed."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "media_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "original": {
+            "type": "string"
+          },
+          "renamed": {
+            "type": "string"
+          }
+        }
+      },
       "RestoreReport": {
         "type": "object",
         "required": [
@@ -9052,7 +9725,9 @@
           "indexers_restored",
           "indexers_skipped",
           "links_skipped",
-          "indexer_sync_left_off"
+          "indexer_sync_left_off",
+          "title_aliases_restored",
+          "title_aliases_skipped"
         ],
         "properties": {
           "bazarr_not_connected": {
@@ -9123,6 +9798,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "title_aliases_restored": {
+            "type": "integer",
+            "description": "Title aliases and blocks put back.",
+            "minimum": 0
+          },
+          "title_aliases_skipped": {
+            "type": "integer",
+            "description": "Those whose item is not in the library here (sync the instance, then restore again).",
+            "minimum": 0
           }
         }
       },
@@ -9543,6 +10228,53 @@
           }
         }
       },
+      "SourceOut": {
+        "type": "object",
+        "required": [
+          "source",
+          "status",
+          "rows_kept",
+          "running"
+        ],
+        "properties": {
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A stable code, never a URL or a response body."
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_pass_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rows_kept": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "description": "`imdb` or `wikidata`."
+          },
+          "status": {
+            "type": "string",
+            "description": "`never`, `ok` or `error`."
+          }
+        }
+      },
       "SourcesHealth": {
         "type": "object",
         "required": [
@@ -9579,6 +10311,83 @@
           },
           "kometa": {
             "$ref": "#/components/schemas/SourceHealth"
+          }
+        }
+      },
+      "SourcesOut": {
+        "type": "object",
+        "required": [
+          "sources",
+          "items",
+          "resolved",
+          "indexed"
+        ],
+        "properties": {
+          "indexed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items in the live index (instances that switched titles on)."
+          },
+          "items": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items stored, and how many have an alternative title."
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceOut"
+            }
+          }
+        }
+      },
+      "StatDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "instance_id",
+          "expanded",
+          "extra_queries",
+          "renamed",
+          "would_rename",
+          "ambiguous"
+        ],
+        "properties": {
+          "ambiguous": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases a title matched but two library items share it."
+          },
+          "day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days since 1970-01-01 (UTC)."
+          },
+          "expanded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches that also ran text searches."
+          },
+          "extra_queries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "renamed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "would_rename": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Renames `log` mode only counted."
           }
         }
       },
@@ -10215,6 +11024,118 @@
               "integer",
               "null"
             ],
+            "format": "int64"
+          }
+        }
+      },
+      "TitleDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TitleItem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "aliases"
+            ],
+            "properties": {
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AliasOut"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "TitleItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "instance_id",
+          "kind",
+          "title",
+          "alias_count",
+          "status"
+        ],
+        "properties": {
+          "alias_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many alternative titles are known (the original-language title is not counted)."
+          },
+          "best_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The best alternative title: the user's own, else an official German one."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "imdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "status": {
+            "type": "string",
+            "description": "`resolved` (has an alternative title) or `gap`."
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "TitleList": {
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitleItem"
+            }
+          },
+          "total": {
+            "type": "integer",
             "format": "int64"
           }
         }

@@ -31,6 +31,7 @@ use crate::db::auth::audit;
 use crate::db::discover as disc_db;
 use crate::db::indexers as idb;
 use crate::db::library::{self as db, AssignmentRow};
+use crate::db::titles as tdb;
 use crate::discover::rules::RuleDef;
 use crate::http::auth::Principal;
 use crate::http::routes::indexers::{Protocol, SyncLevel};
@@ -38,6 +39,8 @@ use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::rules::TargetDef;
 use crate::secrets::random_token;
 use crate::settings::{InstanceSettings, SubtitleFix};
+use crate::titles::library::clean_title;
+use crate::titles::normalize;
 
 const FORMAT: &str = "predatarr-config";
 const VERSION: u32 = 1;
@@ -45,6 +48,7 @@ const MAX_TARGETS: usize = 200;
 const MAX_INSTANCES: usize = 50;
 const MAX_OVERRIDES: usize = 100;
 const MAX_INDEXERS: usize = 200;
+const MAX_TITLE_ALIASES: usize = 5000;
 const TMP_DIR: &str = ".backup-tmp";
 const CHUNK: usize = 64 * 1024;
 
@@ -107,6 +111,25 @@ pub struct BackupLink {
     pub tags: Vec<String>,
 }
 
+/// A title alias or block the user set, with the library item it belongs to.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupTitleAlias {
+    /// Matched by name and kind.
+    pub instance: String,
+    pub instance_kind: ArrKind,
+    /// `movie` or `series`.
+    pub media_kind: String,
+    pub tvdb_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
+    pub imdb_id: Option<i64>,
+    /// The item's title in the *arr, used when no id matches.
+    pub item_title: String,
+    pub alias: String,
+    /// A block: this title is not used for the item, whatever source has it.
+    pub blocked: bool,
+}
+
 /// An indexer without its API key and outbound proxy.
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -146,6 +169,9 @@ pub struct ConfigBackup {
     pub instances: Vec<BackupInstance>,
     #[serde(default)]
     pub indexers: Vec<BackupIndexer>,
+    /// The user's own title aliases and blocks (never the ones a source found).
+    #[serde(default)]
+    pub title_aliases: Vec<BackupTitleAlias>,
     /// The discovery settings object, if any were saved.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
@@ -186,6 +212,10 @@ pub struct RestoreReport {
     pub links_skipped: usize,
     /// Instances whose backup had index sync switched on; it stays off until you switch it on.
     pub indexer_sync_left_off: Vec<String>,
+    /// Title aliases and blocks put back.
+    pub title_aliases_restored: usize,
+    /// Those whose item is not in the library here (sync the instance, then restore again).
+    pub title_aliases_skipped: usize,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -270,6 +300,22 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         });
     }
 
+    let mut title_aliases = Vec::new();
+    for m in tdb::export_manual(&st.db).await?.into_iter().take(MAX_TITLE_ALIASES) {
+        let Some((name, kind)) = instance_names.get(&m.instance_id).cloned() else { continue };
+        title_aliases.push(BackupTitleAlias {
+            instance: name,
+            instance_kind: kind,
+            media_kind: m.kind,
+            tvdb_id: m.tvdb_id,
+            tmdb_id: m.tmdb_id,
+            imdb_id: m.imdb_id,
+            item_title: m.item_title,
+            alias: m.alias,
+            blocked: m.blocked,
+        });
+    }
+
     let discovery_settings = match disc_db::get_settings(&st.db).await? {
         Some(raw) => Some(serde_json::from_str(&raw).map_err(ApiError::internal)?),
         None => None,
@@ -290,6 +336,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         targets,
         instances,
         indexers,
+        title_aliases,
         discovery_settings,
         discovery_rules,
     }))
@@ -305,6 +352,9 @@ struct Plan {
     indexers_skipped: Vec<String>,
     links_skipped: usize,
     sync_left_off: Vec<String>,
+    /// (instance id, entry) for instances that exist here.
+    title_aliases: Vec<(i64, BackupTitleAlias)>,
+    title_aliases_no_instance: usize,
 }
 
 struct PlannedIndexer {
@@ -414,7 +464,48 @@ fn plan(
         });
     }
     let (indexers, indexers_skipped, links_skipped) = plan_indexers(backup.indexers, existing, indexers_here)?;
-    Ok(Plan { targets, instances, skipped, bazarr_missing, indexers, indexers_skipped, links_skipped, sync_left_off })
+    let (title_aliases, title_aliases_no_instance) = plan_title_aliases(backup.title_aliases, existing)?;
+    Ok(Plan {
+        targets,
+        instances,
+        skipped,
+        bazarr_missing,
+        indexers,
+        indexers_skipped,
+        links_skipped,
+        sync_left_off,
+        title_aliases,
+        title_aliases_no_instance,
+    })
+}
+
+/// Validate the backed-up aliases and attach each to the instance it names (the others are counted).
+fn plan_title_aliases(
+    list: Vec<BackupTitleAlias>,
+    existing: &[db::InstanceRow],
+) -> Result<(Vec<(i64, BackupTitleAlias)>, usize), ApiError> {
+    if list.len() > MAX_TITLE_ALIASES {
+        return Err(ApiError::invalid("The backup holds too many title aliases."));
+    }
+    let (mut planned, mut no_instance) = (Vec::new(), 0);
+    for mut a in list {
+        let alias =
+            clean_title(&a.alias).ok_or_else(|| ApiError::invalid("A title alias in the backup is not valid."))?;
+        let usable = normalize::normalize(&alias).is_some_and(|n| normalize::usable(&n));
+        if (!usable && !a.blocked) || !["movie", "series"].contains(&a.media_kind.as_str()) {
+            return Err(ApiError::invalid("A title alias in the backup is not valid."));
+        }
+        a.alias = alias;
+        let wanted = a.instance.trim().to_lowercase();
+        match existing
+            .iter()
+            .find(|r| r.name.to_lowercase() == wanted && ArrKind::parse(&r.kind) == Some(a.instance_kind))
+        {
+            Some(row) => planned.push((row.id, a)),
+            None => no_instance += 1,
+        }
+    }
+    Ok((planned, no_instance))
 }
 
 fn plan_indexers(
@@ -530,6 +621,8 @@ pub async fn restore_config(
         indexers_skipped: plan.indexers_skipped.clone(),
         links_skipped: plan.links_skipped,
         indexer_sync_left_off: plan.sync_left_off.clone(),
+        title_aliases_restored: 0,
+        title_aliases_skipped: plan.title_aliases_no_instance,
     };
     for (name, _) in &plan.targets {
         if current.contains_key(&name.to_lowercase()) {
@@ -626,6 +719,17 @@ pub async fn restore_config(
             idb::put_link(&st.db, row.id, *instance_id, &settings, now).await?;
         }
     }
+    for (instance_id, a) in &plan.title_aliases {
+        let ids = (a.tvdb_id, a.tmdb_id, a.imdb_id);
+        let found = tdb::find_media(&st.db, *instance_id, &a.media_kind, ids, &a.item_title).await?;
+        match found {
+            Some(media) if tdb::put_manual(&st.db, media, &a.alias, a.blocked, now).await? => {
+                report.title_aliases_restored += 1;
+            }
+            _ => report.title_aliases_skipped += 1,
+        }
+    }
+    crate::titles::changed();
     if let Some(next) = &settings {
         disc_db::put_settings(&st.db, &serde_json::to_string(next).map_err(ApiError::internal)?).await?;
         st.discover.emit("settings", None);

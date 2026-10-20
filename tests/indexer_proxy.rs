@@ -225,6 +225,8 @@ fn expire(s: &Setup, kind: &str, by_secs: i64) -> impl std::future::Future<Outpu
             .execute(&db)
             .await
             .unwrap();
+        // Time passing: the in-memory copies must forget what the database now calls old.
+        predatarr::indexers::service::cache_changed();
     }
 }
 
@@ -584,4 +586,22 @@ async fn a_purge_that_cannot_look_the_item_up_changes_nothing() {
     // Movie 6 does not exist in the mock *arr.
     assert_eq!(predatarr::indexers::purge::purge_for_search(&s.app.state.db, &client, s.instance, &[6], &[]).await, 0);
     assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+}
+
+#[tokio::test]
+async fn a_purge_reaches_the_in_memory_copy_too() {
+    let s = setup().await;
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "miss");
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+    // A hunt's purge by item id.
+    let purged = predatarr::db::indexers::cache_purge_terms(&s.app.state.db, &[s.indexer], &["tmdb:603".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(purged, 1);
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "miss", "not served from memory after a hunt purge");
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+    // The user's purge.
+    let r = s.app.send(post("/api/v1/cache/purge", serde_json::json!({})).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "miss");
 }

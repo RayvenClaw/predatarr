@@ -73,7 +73,7 @@ impl AppState {
         let hunt = Supervisor::new(deps.clone());
         let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
-        let titles = crate::titles::Titles::new(db.clone());
+        let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -183,6 +183,15 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::rotate_proxy_key))
         .routes(routes!(routes::indexers::cache_stats))
         .routes(routes!(routes::indexers::purge_cache))
+        .routes(routes!(routes::titles::list_titles))
+        .routes(routes!(routes::titles::title_sources))
+        .routes(routes!(routes::titles::title_stats))
+        .routes(routes!(routes::titles::title_renames))
+        .routes(routes!(routes::titles::match_release))
+        .routes(routes!(routes::titles::refresh_titles))
+        .routes(routes!(routes::titles::get_title))
+        .routes(routes!(routes::titles::add_alias))
+        .routes(routes!(routes::titles::remove_alias))
         .routes(routes!(routes::targets::list_targets, routes::targets::create_target))
         .routes(routes!(routes::targets::get_target, routes::targets::update_target, routes::targets::delete_target))
         .routes(routes!(routes::targets::preview_target))

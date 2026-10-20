@@ -1,0 +1,132 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { api, unwrap } from "../../api/client";
+import {
+  Button,
+  Chip,
+  Confirm,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  Modal,
+} from "../../components/ui";
+import { ui } from "../../components/ui";
+import { ALIAS_SOURCE, titleKeys, useTitle, type TitleItem } from "./queries";
+import s from "../indexers/Indexers.module.css";
+
+/** One item's alternative titles: what the sources found, and the user's own and blocks. */
+export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () => void }) {
+  const qc = useQueryClient();
+  const detail = useTitle(item.id);
+  const [text, setText] = useState("");
+  const refresh = () => void qc.invalidateQueries({ queryKey: titleKeys.all });
+  const add = useMutation({
+    mutationFn: (title: string) =>
+      unwrap(
+        api.POST("/api/v1/titles/{id}/aliases", {
+          params: { path: { id: item.id } },
+          body: { title },
+        }),
+      ),
+    onSuccess: () => {
+      setText("");
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (aliasId: number) =>
+      unwrap(
+        api.DELETE("/api/v1/titles/{id}/aliases/{alias_id}", {
+          params: { path: { id: item.id, alias_id: aliasId } },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (text.trim()) add.mutate(text.trim());
+  };
+  return (
+    <Modal
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={`Titles of ${item.title}`}
+      description="Releases named by any of these are matched to this item. Remove one that matches wrongly: it is blocked, so a refresh does not bring it back."
+    >
+      {detail.isPending && <Loading />}
+      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
+      {detail.data && (
+        <ul className={s.list} aria-label="Titles">
+          {detail.data.aliases.length === 0 && <li>No alternative titles yet.</li>}
+          {detail.data.aliases.map((a) => (
+            <li key={a.id} className={s.row}>
+              <span className={s.rowMain}>
+                <span
+                  className={s.rowTitle}
+                  style={a.blocked ? { textDecoration: "line-through" } : undefined}
+                >
+                  {a.title}
+                </span>
+                <span className={s.rowMeta}>
+                  <Chip tone="outline">{ALIAS_SOURCE[a.source] ?? a.source}</Chip>
+                  {a.role === "original" && <Chip tone="neutral">Original title</Chip>}
+                  {a.region && <Chip tone="neutral">{a.region}</Chip>}
+                  {a.blocked && <Chip tone="warn">Blocked</Chip>}
+                </span>
+              </span>
+              <Confirm
+                trigger={
+                  <Button
+                    size="sm"
+                    aria-label={`${a.blocked || a.source === "manual" ? "Delete" : "Block"} ${a.title}`}
+                  >
+                    {a.blocked ? "Lift block" : a.source === "manual" ? "Delete" : "Block"}
+                  </Button>
+                }
+                title={
+                  a.blocked
+                    ? "Lift this block?"
+                    : a.source === "manual"
+                      ? "Delete this title?"
+                      : "Block this title?"
+                }
+                description={
+                  a.blocked
+                    ? "The title is used again."
+                    : a.source === "manual"
+                      ? "It is no longer used."
+                      : "No release is matched by it for this item, whichever source has it."
+                }
+                confirmLabel={a.blocked ? "Lift block" : a.source === "manual" ? "Delete" : "Block"}
+                onConfirm={() => remove.mutateAsync(a.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={submit} className={s.stack}>
+        <Field
+          label="Add a title"
+          hint="As a release would carry it, for example the German title."
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              value={text}
+              maxLength={200}
+              onChange={(e) => setText(e.target.value)}
+            />
+          )}
+        </Field>
+        <ErrorText error={add.error} />
+        <div className={s.actions}>
+          <Button type="submit" variant="primary" busy={add.isPending} disabled={!text.trim()}>
+            Add title
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

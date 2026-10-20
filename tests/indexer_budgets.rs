@@ -56,6 +56,7 @@ async fn the_daily_query_limit_stops_upstream_calls_and_serves_what_is_cached() 
         .execute(&s.app.state.db)
         .await
         .unwrap();
+    predatarr::indexers::service::cache_changed();
     let stale = s.api(&q(1)).await;
     assert_eq!((stale.status, stale.headers["x-predatarr-cache"].to_str().unwrap()), (StatusCode::OK, "stale"));
     // The numbers are visible, per indexer and per day.

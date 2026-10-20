@@ -162,7 +162,11 @@ pub async fn update(
         .await?;
         sqlx::query("DELETE FROM cache_entry WHERE indexer_id = ?").bind(id).execute(&mut *tx).await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    if connection_changed {
+        crate::indexers::service::cache_changed();
+    }
+    Ok(())
 }
 
 pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
@@ -498,12 +502,14 @@ pub async fn cache_stats(db: &SqlitePool) -> Result<CacheStats, sqlx::Error> {
 
 /// Delete the entries matching the filters (all `None` = everything). Returns how many.
 pub async fn cache_purge(db: &SqlitePool, indexer_id: Option<i64>, kind: Option<&str>) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query("DELETE FROM cache_entry WHERE (?1 IS NULL OR indexer_id = ?1) AND (?2 IS NULL OR kind = ?2)")
+    let n = sqlx::query("DELETE FROM cache_entry WHERE (?1 IS NULL OR indexer_id = ?1) AND (?2 IS NULL OR kind = ?2)")
         .bind(indexer_id)
         .bind(kind)
         .execute(db)
         .await?
-        .rows_affected())
+        .rows_affected();
+    crate::indexers::service::cache_changed();
+    Ok(n)
 }
 
 /// Search entries (not RSS, not caps) on `indexer_ids` whose request names one of `terms`.
@@ -523,6 +529,7 @@ pub async fn cache_purge_terms(db: &SqlitePool, indexer_ids: &[i64], terms: &[St
             .rows_affected();
         }
     }
+    crate::indexers::service::cache_changed();
     Ok(n)
 }
 

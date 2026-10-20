@@ -218,11 +218,12 @@ pub struct SourceState {
     pub status: String,
     pub last_error: Option<String>,
     pub rows_kept: i64,
+    pub wanted_hash: Option<String>,
 }
 
 pub async fn source_state(db: &SqlitePool, source: &str) -> Result<SourceState, sqlx::Error> {
     let row: Option<SourceState> = sqlx::query_as(
-        "SELECT source, etag, last_modified, last_pass_at, last_ok_at, status, last_error, rows_kept
+        "SELECT source, etag, last_modified, last_pass_at, last_ok_at, status, last_error, rows_kept, wanted_hash
          FROM title_source_state WHERE source = ?",
     )
     .bind(source)
@@ -233,11 +234,11 @@ pub async fn source_state(db: &SqlitePool, source: &str) -> Result<SourceState, 
 
 pub async fn put_source_state(db: &SqlitePool, s: &SourceState) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO title_source_state (source, etag, last_modified, last_pass_at, last_ok_at, status, last_error, rows_kept)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO title_source_state (source, etag, last_modified, last_pass_at, last_ok_at, status, last_error, rows_kept, wanted_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (source) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified,
             last_pass_at = excluded.last_pass_at, last_ok_at = excluded.last_ok_at, status = excluded.status,
-            last_error = excluded.last_error, rows_kept = excluded.rows_kept",
+            last_error = excluded.last_error, rows_kept = excluded.rows_kept, wanted_hash = excluded.wanted_hash",
     )
     .bind(&s.source)
     .bind(&s.etag)
@@ -247,36 +248,49 @@ pub async fn put_source_state(db: &SqlitePool, s: &SourceState) -> Result<(), sq
     .bind(&s.status)
     .bind(&s.last_error)
     .bind(s.rows_kept)
+    .bind(&s.wanted_hash)
     .execute(db)
     .await?;
     Ok(())
 }
 
-/// Items that no source has asked about recently, for the Wikidata pass: have an id, no alias
-/// besides the *arr's own, and no gap newer than `since`.
+/// Items a Wikidata pass should ask about: they have a public id and no German title from the IMDb
+/// data or the user, and were not asked lately (30 days after "nothing", 7 after an error).
 pub async fn wikidata_candidates(
     db: &SqlitePool,
     instances: &[i64],
-    since: i64,
-    limit: i64,
-) -> Result<Vec<(i64, Option<i64>, Option<i64>, Option<i64>)>, sqlx::Error> {
+    now: i64,
+    limit: usize,
+) -> Result<Vec<crate::titles::sources::wikidata::Candidate>, sqlx::Error> {
     let wanted: HashSet<i64> = instances.iter().copied().collect();
     let rows = sqlx::query(
-        "SELECT m.id, m.instance_id, m.imdb_id, m.tvdb_id, m.tmdb_id, m.kind FROM media_title m
+        "SELECT m.id, m.instance_id, m.kind, m.imdb_id, m.tvdb_id, m.tmdb_id FROM media_title m
          WHERE (m.imdb_id IS NOT NULL OR m.tvdb_id IS NOT NULL OR m.tmdb_id IS NOT NULL)
-           AND NOT EXISTS (SELECT 1 FROM title_alias a WHERE a.media_id = m.id AND a.source IN ('imdb', 'wikidata', 'manual'))
-           AND NOT EXISTS (SELECT 1 FROM title_gap g WHERE g.media_id = m.id AND g.source = 'wikidata' AND g.checked_at > ?)
-         ORDER BY m.id LIMIT ?",
+           AND NOT EXISTS (SELECT 1 FROM title_alias a WHERE a.media_id = m.id AND a.blocked = 0
+                           AND a.source IN ('imdb', 'wikidata', 'manual') AND a.role != 'original')
+           AND NOT EXISTS (SELECT 1 FROM title_gap g WHERE g.media_id = m.id AND g.source = 'wikidata'
+                           AND g.checked_at > CASE g.result WHEN 'none' THEN ?1 - 2592000 ELSE ?1 - 604800 END)
+         ORDER BY m.id",
     )
-    .bind(since)
-    .bind(limit.saturating_mul(4))
+    .bind(now)
     .fetch_all(db)
     .await?;
+    let id = |r: &sqlx::sqlite::SqliteRow, i: usize| r.get::<Option<i64>, _>(i).and_then(|n| u64::try_from(n).ok());
     let mut out = Vec::new();
     for r in rows {
-        if wanted.contains(&r.get::<i64, _>(1)) && out.len() < limit as usize {
-            // movies are looked up by TMDB movie id, series by TVDB or TMDB TV id
-            out.push((r.get(0), r.get(2), r.get(3), r.get(4)));
+        if !wanted.contains(&r.get::<i64, _>(1)) {
+            continue;
+        }
+        let Some(kind) = MediaKind::parse(r.get::<&str, _>(2)) else { continue };
+        out.push(crate::titles::sources::wikidata::Candidate {
+            media_id: r.get(0),
+            kind,
+            imdb: id(&r, 3),
+            tvdb: id(&r, 4),
+            tmdb: id(&r, 5),
+        });
+        if out.len() >= limit {
+            break;
         }
     }
     Ok(out)
@@ -303,4 +317,352 @@ pub async fn put_gaps(
         .await?;
     }
     tx.commit().await
+}
+
+// ---- the API's reads and writes -----------------------------------------------------------------
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MediaListRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub kind: String,
+    pub title: String,
+    pub year: Option<i64>,
+    pub tvdb_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
+    pub imdb_id: Option<i64>,
+    pub alias_count: i64,
+    pub best: Option<String>,
+}
+
+const BEST: &str =
+    "(SELECT a.title FROM title_alias a WHERE a.media_id = m.id AND a.blocked = 0 AND a.role != 'original'
+        ORDER BY (a.source = 'manual') DESC, CASE a.role WHEN 'official' THEN 0 ELSE 1 END,
+        CASE a.region WHEN 'DE' THEN 0 WHEN 'AT' THEN 1 WHEN 'CH' THEN 2 ELSE 3 END, a.id LIMIT 1)";
+
+fn like(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('%');
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o.push('%');
+    o
+}
+
+/// Items for the Titles page. `status` is `resolved` (has an alias) or `gap` (has none).
+pub async fn list_media(
+    db: &SqlitePool,
+    instance_id: Option<i64>,
+    q: Option<&str>,
+    status: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<MediaListRow>, i64), sqlx::Error> {
+    let filter = "(?1 IS NULL OR m.instance_id = ?1)
+        AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))
+        AND (?3 IS NULL OR (?3 = 'resolved') = EXISTS (SELECT 1 FROM title_alias y WHERE y.media_id = m.id AND y.blocked = 0 AND y.role != 'original'))";
+    let pattern = q.map(like);
+    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM media_title m WHERE {filter}"))
+        .bind(instance_id)
+        .bind(&pattern)
+        .bind(status)
+        .fetch_one(db)
+        .await?;
+    let rows = sqlx::query_as(&format!(
+        "SELECT m.id, m.instance_id, m.kind, m.title, m.year, m.tvdb_id, m.tmdb_id, m.imdb_id,
+            (SELECT COUNT(*) FROM title_alias c WHERE c.media_id = m.id AND c.blocked = 0 AND c.role != 'original') AS alias_count,
+            {BEST} AS best
+         FROM media_title m WHERE {filter} ORDER BY m.title COLLATE NOCASE, m.id LIMIT ?4 OFFSET ?5"
+    ))
+    .bind(instance_id)
+    .bind(&pattern)
+    .bind(status)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(db)
+    .await?;
+    Ok((rows, total))
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AliasRow {
+    pub id: i64,
+    pub title: String,
+    pub source: String,
+    pub role: String,
+    pub region: Option<String>,
+    pub blocked: bool,
+}
+
+pub async fn get_media(db: &SqlitePool, id: i64) -> Result<Option<MediaListRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT m.id, m.instance_id, m.kind, m.title, m.year, m.tvdb_id, m.tmdb_id, m.imdb_id,
+            (SELECT COUNT(*) FROM title_alias c WHERE c.media_id = m.id AND c.blocked = 0 AND c.role != 'original') AS alias_count,
+            {BEST} AS best
+         FROM media_title m WHERE m.id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn aliases_of(db: &SqlitePool, media_id: i64) -> Result<Vec<AliasRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, title, source, role, region, blocked FROM title_alias WHERE media_id = ?
+         ORDER BY blocked DESC, (source = 'manual') DESC, CASE role WHEN 'official' THEN 0 WHEN 'alternative' THEN 1 ELSE 2 END, id",
+    )
+    .bind(media_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The most manual aliases and blocks an item may carry.
+pub const MAX_MANUAL: i64 = 64;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Added {
+    Created(i64),
+    /// The same title was a block; it is an alias now.
+    Replaced(i64),
+    TooMany,
+}
+
+/// Add the user's own alias. A manual block of the same title is replaced by it.
+pub async fn add_manual_alias(db: &SqlitePool, media_id: i64, title: &str, now: i64) -> Result<Added, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
+        .bind(media_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let existing: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT id, blocked FROM title_alias WHERE media_id = ? AND source = 'manual' AND lower(title) = lower(?)",
+    )
+    .bind(media_id)
+    .bind(title)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let out = match existing {
+        Some((id, true)) => {
+            sqlx::query("UPDATE title_alias SET blocked = 0, role = 'official', fetched_at = ? WHERE id = ?")
+                .bind(now)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            Added::Replaced(id)
+        }
+        Some((id, false)) => Added::Created(id),
+        None if n >= MAX_MANUAL => Added::TooMany,
+        None => {
+            let id = sqlx::query_scalar(
+                "INSERT INTO title_alias (media_id, title, source, role, blocked, fetched_at)
+                 VALUES (?, ?, 'manual', 'official', 0, ?) RETURNING id",
+            )
+            .bind(media_id)
+            .bind(title)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?;
+            Added::Created(id)
+        }
+    };
+    tx.commit().await?;
+    Ok(out)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removed {
+    /// A manual alias or a manual block was deleted.
+    Deleted,
+    /// A fetched alias is now blocked.
+    Blocked,
+    NotFound,
+    TooMany,
+}
+
+/// Remove an alias for the user: their own is deleted (a block of theirs is lifted); one a source
+/// found is blocked, since a refresh would bring it back.
+pub async fn remove_alias(db: &SqlitePool, media_id: i64, alias_id: i64, now: i64) -> Result<Removed, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT title, source FROM title_alias WHERE id = ? AND media_id = ?")
+            .bind(alias_id)
+            .bind(media_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((title, source)) = row else { return Ok(Removed::NotFound) };
+    let out = if source == "manual" {
+        sqlx::query("DELETE FROM title_alias WHERE id = ?").bind(alias_id).execute(&mut *tx).await?;
+        Removed::Deleted
+    } else {
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
+            .bind(media_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if n >= MAX_MANUAL {
+            return Ok(Removed::TooMany);
+        }
+        sqlx::query(
+            "INSERT INTO title_alias (media_id, title, source, role, blocked, fetched_at)
+             VALUES (?, ?, 'manual', 'alternative', 1, ?)
+             ON CONFLICT (media_id, lower(title), source) DO UPDATE SET blocked = 1",
+        )
+        .bind(media_id)
+        .bind(&title)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        Removed::Blocked
+    };
+    tx.commit().await?;
+    Ok(out)
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct StatRow {
+    pub day: i64,
+    pub instance_id: i64,
+    pub expanded: i64,
+    pub extra_queries: i64,
+    pub renamed: i64,
+    pub would_rename: i64,
+    pub ambiguous: i64,
+}
+
+pub async fn stats(db: &SqlitePool, from_day: i64, instance_id: Option<i64>) -> Result<Vec<StatRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT day, instance_id, SUM(expanded) AS expanded, SUM(extra_queries) AS extra_queries,
+            SUM(renamed) AS renamed, SUM(would_rename) AS would_rename, SUM(ambiguous) AS ambiguous
+         FROM title_stat WHERE day >= ? AND (? IS NULL OR instance_id = ?)
+         GROUP BY day, instance_id ORDER BY day, instance_id",
+    )
+    .bind(from_day)
+    .bind(instance_id)
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct LogRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub media_id: Option<i64>,
+    pub at: i64,
+    pub applied: bool,
+    pub original: String,
+    pub renamed: String,
+}
+
+pub async fn rename_log(db: &SqlitePool, instance_id: Option<i64>, limit: i64) -> Result<Vec<LogRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, instance_id, media_id, at, applied, original, renamed FROM title_rename_log
+         WHERE (? IS NULL OR instance_id = ?) ORDER BY id DESC LIMIT ?",
+    )
+    .bind(instance_id)
+    .bind(instance_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// (items, items with an alias, items with none) over the given instances (all when empty).
+pub async fn coverage(db: &SqlitePool, instance_id: Option<i64>) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(EXISTS (SELECT 1 FROM title_alias a WHERE a.media_id = m.id AND a.blocked = 0
+            AND a.role != 'original')), 0) FROM media_title m WHERE (? IS NULL OR m.instance_id = ?)",
+    )
+    .bind(instance_id)
+    .bind(instance_id)
+    .fetch_one(db)
+    .await
+}
+
+// ---- backup ---------------------------------------------------------------------------------------
+
+/// A manual alias or block with the item it belongs to, identified by what survives a reinstall.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ManualExport {
+    pub instance_id: i64,
+    pub kind: String,
+    pub tvdb_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
+    pub imdb_id: Option<i64>,
+    pub item_title: String,
+    pub alias: String,
+    pub blocked: bool,
+}
+
+pub async fn export_manual(db: &SqlitePool) -> Result<Vec<ManualExport>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT m.instance_id, m.kind, m.tvdb_id, m.tmdb_id, m.imdb_id, m.title AS item_title, a.title AS alias, a.blocked
+         FROM title_alias a JOIN media_title m ON m.id = a.media_id WHERE a.source = 'manual' ORDER BY m.id, a.id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The stored item that a backed-up one means: by an external id, else by exact title.
+pub async fn find_media(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: &str,
+    ids: (Option<i64>, Option<i64>, Option<i64>),
+    title: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM media_title WHERE instance_id = ?1 AND kind = ?2
+           AND ((?3 IS NOT NULL AND tvdb_id = ?3) OR (?4 IS NOT NULL AND tmdb_id = ?4) OR (?5 IS NOT NULL AND imdb_id = ?5)
+                OR title = ?6 COLLATE NOCASE)
+         ORDER BY (tvdb_id = ?3) DESC, (tmdb_id = ?4) DESC, (imdb_id = ?5) DESC, id LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(kind)
+    .bind(ids.0)
+    .bind(ids.1)
+    .bind(ids.2)
+    .bind(title)
+    .fetch_optional(db)
+    .await
+}
+
+/// Put a backed-up manual alias or block back. Returns false when the item has too many already.
+pub async fn put_manual(
+    db: &SqlitePool,
+    media_id: i64,
+    title: &str,
+    blocked: bool,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    if !blocked {
+        return Ok(add_manual_alias(db, media_id, title, now).await? != Added::TooMany);
+    }
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
+        .bind(media_id)
+        .fetch_one(db)
+        .await?;
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual' AND lower(title) = lower(?)",
+    )
+    .bind(media_id)
+    .bind(title)
+    .fetch_one(db)
+    .await?;
+    if exists == 0 && n >= MAX_MANUAL {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO title_alias (media_id, title, source, role, blocked, fetched_at)
+         VALUES (?, ?, 'manual', 'alternative', 1, ?)
+         ON CONFLICT (media_id, lower(title), source) DO UPDATE SET blocked = 1",
+    )
+    .bind(media_id)
+    .bind(title)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(true)
 }

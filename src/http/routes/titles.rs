@@ -1,0 +1,458 @@
+//! `/titles`: the library's German titles, the user's own aliases and blocks, the sources' state
+//! and the renaming report (docs/specs/language-titles.md §8).
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::{IntoParams, ToSchema};
+
+use super::valid_id;
+use crate::db::titles as db;
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::titles::index::{Ctx, Verdict, Why};
+use crate::titles::library::clean_title;
+use crate::titles::normalize::{self, Scratch};
+
+const MAX_RELEASE_TITLE: usize = 512;
+const MAX_QUERY: usize = 100;
+
+#[derive(Serialize, ToSchema)]
+pub struct TitleItem {
+    pub id: i64,
+    pub instance_id: i64,
+    /// `movie` or `series`.
+    pub kind: String,
+    pub title: String,
+    pub year: Option<i64>,
+    pub tvdb_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
+    pub imdb_id: Option<i64>,
+    /// How many alternative titles are known (the original-language title is not counted).
+    pub alias_count: i64,
+    /// The best alternative title: the user's own, else an official German one.
+    pub best_title: Option<String>,
+    /// `resolved` (has an alternative title) or `gap`.
+    pub status: &'static str,
+}
+
+impl From<db::MediaListRow> for TitleItem {
+    fn from(r: db::MediaListRow) -> Self {
+        Self {
+            status: if r.alias_count > 0 { "resolved" } else { "gap" },
+            id: r.id,
+            instance_id: r.instance_id,
+            kind: r.kind,
+            title: r.title,
+            year: r.year,
+            tvdb_id: r.tvdb_id,
+            tmdb_id: r.tmdb_id,
+            imdb_id: r.imdb_id,
+            alias_count: r.alias_count,
+            best_title: r.best,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TitleList {
+    pub total: i64,
+    pub items: Vec<TitleItem>,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ListQuery {
+    pub instance_id: Option<i64>,
+    /// Matches the title or any alias.
+    pub q: Option<String>,
+    /// `resolved` or `gap`.
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/titles", tag = "titles", params(ListQuery),
+    responses((status = 200, body = TitleList), (status = 400, body = ErrorBody)),
+)]
+pub async fn list_titles(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<TitleList>, ApiError> {
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if text.is_some_and(|t| t.chars().count() > MAX_QUERY || t.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("The search text is too long."));
+    }
+    if q.status.as_deref().is_some_and(|s| !["resolved", "gap"].contains(&s)) {
+        return Err(ApiError::invalid("The status must be resolved or gap."));
+    }
+    let limit = q.limit.unwrap_or(50);
+    let offset = q.offset.unwrap_or(0);
+    if !(1..=200).contains(&limit) || !(0..=1_000_000).contains(&offset) {
+        return Err(ApiError::invalid("The limit must be 1 – 200 and the offset 0 or more."));
+    }
+    let (rows, total) = db::list_media(&st.db, q.instance_id, text, q.status.as_deref(), limit, offset).await?;
+    Ok(Json(TitleList { total, items: rows.into_iter().map(Into::into).collect() }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AliasOut {
+    pub id: i64,
+    pub title: String,
+    /// `arr`, `imdb`, `wikidata` or `manual`.
+    pub source: String,
+    /// `official`, `alternative` or `original`.
+    pub role: String,
+    pub region: Option<String>,
+    /// A block the user set: this title is not used, whichever source has it.
+    pub blocked: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TitleDetail {
+    #[serde(flatten)]
+    pub item: TitleItem,
+    pub aliases: Vec<AliasOut>,
+}
+
+async fn detail(st: &AppState, id: i64) -> Result<TitleDetail, ApiError> {
+    let row = db::get_media(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let aliases = db::aliases_of(&st.db, row.id)
+        .await?
+        .into_iter()
+        .map(|a| AliasOut {
+            id: a.id,
+            title: a.title,
+            source: a.source,
+            role: a.role,
+            region: a.region,
+            blocked: a.blocked,
+        })
+        .collect();
+    Ok(TitleDetail { item: row.into(), aliases })
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/titles/{id}", tag = "titles", params(("id" = i64, Path)),
+    responses((status = 200, body = TitleDetail), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_title(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<TitleDetail>, ApiError> {
+    Ok(Json(detail(&st, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AliasIn {
+    pub title: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/titles/{id}/aliases", tag = "titles", params(("id" = i64, Path)), request_body = AliasIn,
+    responses((status = 200, body = TitleDetail), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn add_alias(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<AliasIn>,
+) -> Result<Json<TitleDetail>, ApiError> {
+    let id = valid_id(id)?;
+    db::get_media(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let title = clean_title(&req.title).ok_or_else(|| ApiError::invalid("The title must be 1 – 200 characters."))?;
+    if !normalize::normalize(&title).is_some_and(|n| normalize::usable(&n)) {
+        return Err(ApiError::invalid("The title is too short or too generic to match releases safely."));
+    }
+    if db::add_manual_alias(&st.db, id, &title, crate::now()).await? == db::Added::TooMany {
+        return Err(ApiError::invalid("An item may have at most 64 aliases and blocks of its own."));
+    }
+    crate::db::auth::audit(&st.db, crate::now(), &principal.actor(), "title_alias_added", None, json!({ "media": id }))
+        .await?;
+    crate::titles::changed();
+    Ok(Json(detail(&st, id).await?))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/titles/{id}/aliases/{alias_id}", tag = "titles",
+    params(("id" = i64, Path), ("alias_id" = i64, Path)),
+    responses((status = 200, body = TitleDetail), (status = 404, body = ErrorBody)),
+)]
+pub async fn remove_alias(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path((id, alias_id)): Path<(i64, i64)>,
+) -> Result<Json<TitleDetail>, ApiError> {
+    let (id, alias_id) = (valid_id(id)?, valid_id(alias_id)?);
+    match db::remove_alias(&st.db, id, alias_id, crate::now()).await? {
+        db::Removed::NotFound => return Err(ApiError::NOT_FOUND),
+        db::Removed::TooMany => {
+            return Err(ApiError::invalid("An item may have at most 64 aliases and blocks of its own."));
+        }
+        db::Removed::Deleted | db::Removed::Blocked => {}
+    }
+    crate::db::auth::audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "title_alias_removed",
+        None,
+        json!({ "media": id, "alias": alias_id }),
+    )
+    .await?;
+    crate::titles::changed();
+    Ok(Json(detail(&st, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatchIn {
+    pub instance_id: i64,
+    pub release_title: String,
+    /// Match as an id search for this item would (only it may be renamed to).
+    pub media_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MatchOut {
+    /// `none`, `own` (already the title the *arr expects), `rename` or `skipped`.
+    pub result: &'static str,
+    pub media_id: Option<i64>,
+    pub item_title: Option<String>,
+    /// The key the release matched under.
+    pub key: Option<String>,
+    pub renamed: Option<String>,
+    /// Why a match was refused: `ambiguous`, `other_item` or `year_mismatch`.
+    pub reason: Option<&'static str>,
+    /// What the proxy would do with this instance's current setting.
+    pub rewrite: crate::settings::TitleRewrite,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/titles/match", tag = "titles", request_body = MatchIn,
+    responses((status = 200, body = MatchOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn match_release(
+    State(st): State<AppState>,
+    _: Principal,
+    ApiJson(req): ApiJson<MatchIn>,
+) -> Result<Json<MatchOut>, ApiError> {
+    let name = req.release_title.trim();
+    if name.is_empty() || name.chars().count() > MAX_RELEASE_TITLE || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("The release title must be 1 – 512 characters."));
+    }
+    let snap = st.titles.snapshot();
+    let inst = snap.instances.get(&req.instance_id).ok_or_else(|| {
+        ApiError::new(StatusCode::CONFLICT, "titles_disabled", "Language titles are off for this instance.")
+    })?;
+    let searched = match req.media_id {
+        Some(m) => Some(
+            snap.index
+                .by_media_id(valid_id(m)?)
+                .ok_or_else(|| ApiError::invalid("That item is not in this instance's title index."))?,
+        ),
+        None => None,
+    };
+    let mut sc = Scratch::default();
+    let verdict = snap.index.find(req.instance_id, name, Ctx { searched }, &mut sc);
+    let out = |result, item: Option<u32>, key: Option<String>, renamed, reason: Option<Why>| {
+        let data = item.map(|i| snap.index.item(i));
+        MatchOut {
+            result,
+            media_id: data.map(|d| d.media_id),
+            item_title: data.map(|d| d.expected.clone()),
+            key,
+            renamed,
+            reason: reason.map(Why::as_str),
+            rewrite: inst.rewrite,
+        }
+    };
+    Ok(Json(match verdict {
+        Verdict::NoMatch => out("none", None, None, None, None),
+        Verdict::Own { item } => out("own", Some(item), None, None, None),
+        Verdict::Rename { item, orig_end, key } => {
+            let renamed = snap.index.renamed(name, item, orig_end);
+            out("rename", Some(item), Some(key), Some(renamed), None)
+        }
+        Verdict::Skip { item, why } => out("skipped", item, None, None, Some(why)),
+    }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SourceOut {
+    /// `imdb` or `wikidata`.
+    pub source: String,
+    /// `never`, `ok` or `error`.
+    pub status: String,
+    pub last_pass_at: Option<i64>,
+    pub last_ok_at: Option<i64>,
+    /// A stable code, never a URL or a response body.
+    pub last_error: Option<String>,
+    pub rows_kept: i64,
+    pub running: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SourcesOut {
+    pub sources: Vec<SourceOut>,
+    /// Items stored, and how many have an alternative title.
+    pub items: i64,
+    pub resolved: i64,
+    /// Items in the live index (instances that switched titles on).
+    pub indexed: i64,
+}
+
+#[utoipa::path(get, path = "/api/v1/titles/sources", tag = "titles", responses((status = 200, body = SourcesOut)))]
+pub async fn title_sources(State(st): State<AppState>, _: Principal) -> Result<Json<SourcesOut>, ApiError> {
+    let mut sources = Vec::new();
+    for name in ["imdb", "wikidata"] {
+        let s = db::source_state(&st.db, name).await?;
+        sources.push(SourceOut {
+            running: st.titles.pass_running(name == "wikidata"),
+            source: s.source,
+            status: s.status,
+            last_pass_at: s.last_pass_at,
+            last_ok_at: s.last_ok_at,
+            last_error: s.last_error,
+            rows_kept: s.rows_kept,
+        });
+    }
+    let (items, resolved) = db::coverage(&st.db, None).await?;
+    Ok(Json(SourcesOut { sources, items, resolved, indexed: st.titles.snapshot().index.len() as i64 }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshIn {
+    /// `imdb` or `wikidata`.
+    pub source: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/titles/refresh", tag = "titles", request_body = RefreshIn,
+    responses((status = 202), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn refresh_titles(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<RefreshIn>,
+) -> Result<StatusCode, ApiError> {
+    if !["imdb", "wikidata"].contains(&req.source.as_str()) {
+        return Err(ApiError::invalid("The source must be imdb or wikidata."));
+    }
+    let wikidata = req.source == "wikidata";
+    if st.titles.pass_running(wikidata) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "running", "A pass is already running."));
+    }
+    crate::db::auth::audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "titles_refresh",
+        None,
+        json!({ "source": "imdb" }),
+    )
+    .await?;
+    let titles = st.titles.clone();
+    tokio::spawn(async move { if wikidata { titles.refresh_wikidata().await } else { titles.refresh_imdb().await } });
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct StatsQuery {
+    pub instance_id: Option<i64>,
+    /// 1 – 365, default 30.
+    pub days: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StatDay {
+    /// Days since 1970-01-01 (UTC).
+    pub day: i64,
+    pub instance_id: i64,
+    /// Searches that also ran text searches.
+    pub expanded: i64,
+    pub extra_queries: i64,
+    pub renamed: i64,
+    /// Renames `log` mode only counted.
+    pub would_rename: i64,
+    /// Releases a title matched but two library items share it.
+    pub ambiguous: i64,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/titles/stats", tag = "titles", params(StatsQuery),
+    responses((status = 200, body = Vec<StatDay>), (status = 400, body = ErrorBody)),
+)]
+pub async fn title_stats(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<StatsQuery>,
+) -> Result<Json<Vec<StatDay>>, ApiError> {
+    let days = q.days.unwrap_or(30);
+    if !(1..=365).contains(&days) {
+        return Err(ApiError::invalid("The days must be 1 – 365."));
+    }
+    st.titles.flush().await;
+    let from = crate::db::indexers::day_of(crate::now()) - days + 1;
+    let rows = db::stats(&st.db, from, q.instance_id).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| StatDay {
+                day: r.day,
+                instance_id: r.instance_id,
+                expanded: r.expanded,
+                extra_queries: r.extra_queries,
+                renamed: r.renamed,
+                would_rename: r.would_rename,
+                ambiguous: r.ambiguous,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct LogQuery {
+    pub instance_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RenameOut {
+    pub at: i64,
+    pub instance_id: i64,
+    pub media_id: Option<i64>,
+    /// False for `log` mode: nothing was changed.
+    pub applied: bool,
+    pub original: String,
+    pub renamed: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/titles/renames", tag = "titles", params(LogQuery),
+    responses((status = 200, body = Vec<RenameOut>)),
+)]
+pub async fn title_renames(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<LogQuery>,
+) -> Result<Json<Vec<RenameOut>>, ApiError> {
+    st.titles.flush().await;
+    let rows = db::rename_log(&st.db, q.instance_id, 200).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| RenameOut {
+                at: r.at,
+                instance_id: r.instance_id,
+                media_id: r.media_id,
+                applied: r.applied,
+                original: r.original,
+                renamed: r.renamed,
+            })
+            .collect(),
+    ))
+}

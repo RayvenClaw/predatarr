@@ -282,6 +282,7 @@ pub async fn create_instance(
             .ok_or(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."))?;
     audit(&st, &principal, "instance_created", id, json!({ "kind": req.kind, "name": name })).await?;
     st.hunt.start(id);
+    crate::titles::changed();
     let row = load(&st, id).await?;
     Ok((StatusCode::CREATED, Json(to_out(&st, row).await?)))
 }
@@ -358,6 +359,7 @@ pub async fn update_instance(
         return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."));
     }
     audit(&st, &principal, "instance_updated", row.id, json!({ "fields": changed })).await?;
+    crate::titles::changed();
     st.hunt.start(row.id);
     st.hunt.send(row.id, Control::Reload);
     if settings_changed {
@@ -383,6 +385,7 @@ pub async fn delete_instance(
     let _guard = lock.lock().await;
     db::delete_instance(&st.db, row.id).await?;
     audit(&st, &principal, "instance_deleted", row.id, json!({ "name": row.name })).await?;
+    crate::titles::changed();
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -27,6 +27,40 @@ const JANITOR_SECS: u64 = 300;
 /// Most releases in an answer merged from several searches (the parser's page limit).
 const MAX_MERGED: usize = 500;
 
+/// Bumped whenever cached answers are removed on purpose (a hunt purge, a user purge, a changed
+/// connection), so the in-memory copies below stop being served at once.
+static CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Forget every in-memory copy of a cached answer. Called by the code that deletes cache rows.
+pub fn cache_changed() {
+    CACHE_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Most decoded answers kept in memory, and their estimated total size (spec language-titles §7.4:
+/// a hit must not cost a database read and a JSON decode, and an expanded search makes several).
+const L1_MAX_ENTRIES: usize = 512;
+const L1_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+struct L1Entry {
+    stored: Arc<Stored>,
+    fresh_until: i64,
+    epoch: u64,
+    at: Instant,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct L1 {
+    map: HashMap<[u8; 32], L1Entry>,
+    bytes: usize,
+}
+
+fn estimate(s: &Stored) -> usize {
+    match s {
+        Stored::Caps(_) => 4096,
+        Stored::Page(p) => 600 + p.releases.len() * 1000,
+    }
+}
 /// What is kept in the cache. Release links are encrypted (`link` holds hex of the ciphertext).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", content = "v")]
@@ -100,6 +134,8 @@ pub struct Indexers {
     /// What a `/torznab` request needs to know to be let in, kept a few seconds (spec §13: a hit
     /// must stay cheap). Any change made through predatarr clears it.
     auth: Mutex<AuthCache>,
+    /// Decoded fresh answers, so a hit costs no database read.
+    l1: std::sync::RwLock<L1>,
 }
 
 type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
@@ -166,7 +202,38 @@ impl Indexers {
             pending: Mutex::new(Pending::default()),
             key_touched: Mutex::new(HashMap::new()),
             auth: Mutex::new(HashMap::new()),
+            l1: std::sync::RwLock::default(),
         })
+    }
+
+    fn l1_get(&self, key: &[u8; 32], now: i64) -> Option<Arc<Stored>> {
+        let l1 = self.l1.read().unwrap_or_else(|e| e.into_inner());
+        let e = l1.map.get(key)?;
+        (now < e.fresh_until && e.epoch == CACHE_EPOCH.load(Ordering::Relaxed)).then(|| e.stored.clone())
+    }
+
+    /// Keep a fresh answer in memory. `epoch` is the value read before the answer was looked up, so
+    /// a purge that ran in between wins.
+    fn l1_put(&self, key: [u8; 32], stored: Arc<Stored>, fresh_until: i64, epoch: u64) {
+        let bytes = estimate(&stored);
+        if bytes > L1_MAX_BYTES / 8 {
+            return;
+        }
+        let mut l1 = self.l1.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = l1.map.insert(key, L1Entry { stored, fresh_until, epoch, at: Instant::now(), bytes }) {
+            l1.bytes -= old.bytes;
+        }
+        l1.bytes += bytes;
+        if l1.map.len() > L1_MAX_ENTRIES || l1.bytes > L1_MAX_BYTES {
+            // drop the oldest quarter
+            let mut order: Vec<([u8; 32], Instant)> = l1.map.iter().map(|(k, e)| (*k, e.at)).collect();
+            order.sort_by_key(|(_, at)| *at);
+            for (k, _) in order.into_iter().take(l1.map.len() / 4 + 1) {
+                if let Some(e) = l1.map.remove(&k) {
+                    l1.bytes -= e.bytes;
+                }
+            }
+        }
     }
 
     /// Trim the cache now and then (expired first, then least recently hit).
@@ -331,13 +398,21 @@ impl Indexers {
     ) -> Result<(Arc<Stored>, Origin), ProxyError> {
         let key = query.cache_key(ix.id);
         let now = crate::now();
+        if let Some(stored) = self.l1_get(&key, now) {
+            self.note_hit(&key, now);
+            self.count(ix.id, "cache_hits");
+            return Ok((stored, Origin::Hit));
+        }
+        let epoch = CACHE_EPOCH.load(Ordering::Relaxed);
         let hit = db::cache_get(&self.db, &key, now).await?;
         let decoded = hit.as_ref().and_then(|r| serde_json::from_slice::<Stored>(&r.body).ok());
         if let (Some(row), Some(stored)) = (&hit, &decoded) {
             if now < row.fresh_until {
                 self.note_hit(&key, now);
                 self.count(ix.id, "cache_hits");
-                return Ok((Arc::new(stored.clone()), Origin::Hit));
+                let shared = Arc::new(stored.clone());
+                self.l1_put(key, shared.clone(), row.fresh_until, epoch);
+                return Ok((shared, Origin::Hit));
             }
             // RSS is polled on a timer: answer at once and refresh behind the scenes.
             if kind == Kind::Rss && now < row.fresh_until + (row.fresh_until - row.created_at) {
@@ -376,11 +451,20 @@ impl Indexers {
         let result = cell
             .get_or_init(|| async {
                 mine.store(true, Ordering::Relaxed);
+                let epoch = CACHE_EPOCH.load(Ordering::Relaxed);
                 let stored = self.upstream_call(job).await?;
-                if let Err(e) = self.store(&key, job, &stored).await {
-                    tracing::warn!(error = %e, "storing an indexer answer in the cache failed");
+                match self.store(&key, job, &stored).await {
+                    Ok(()) => {
+                        let empty = matches!(&stored, Stored::Page(p) if p.releases.is_empty());
+                        let shared = Arc::new(stored);
+                        self.l1_put(key, shared.clone(), crate::now() + ttl(job.kind, empty).0, epoch);
+                        Ok(shared)
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "storing an indexer answer in the cache failed");
+                        Ok(Arc::new(stored))
+                    }
                 }
-                Ok(Arc::new(stored))
             })
             .await
             .clone();

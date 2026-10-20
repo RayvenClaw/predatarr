@@ -42,6 +42,8 @@ pub struct Config {
     pub extra_ca_file: Option<PathBuf>,
     pub log_filter: String,
     pub log_format: LogFormat,
+    /// Contact (an address or URL) put into the User-Agent of requests to Wikimedia, as its policy asks.
+    pub contact: Option<String>,
 }
 
 /// Plain http on the https port, for the indexer proxy only (docs/specs/indexer-proxy.md §9.4).
@@ -249,6 +251,16 @@ impl Config {
         }
         let plain_http =
             PlainHttp::from_env(get("PREDATARR_PLAIN_HTTP").as_deref(), get("PREDATARR_PLAIN_HTTP_NETS").as_deref())?;
+        let contact = get("PREDATARR_CONTACT").map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+        if contact
+            .as_deref()
+            .is_some_and(|c| c.chars().count() > 128 || c.chars().any(|ch| ch.is_control() || ch == ')' || ch == '('))
+        {
+            return Err(err(
+                "PREDATARR_CONTACT",
+                "must be at most 128 characters without parentheses or control characters",
+            ));
+        }
         let log_format = match get("PREDATARR_LOG_FORMAT").as_deref() {
             None | Some("json") => LogFormat::Json,
             Some("pretty") => LogFormat::Pretty,
@@ -271,6 +283,7 @@ impl Config {
             extra_ca_file,
             log_filter,
             log_format,
+            contact,
         })
     }
 
