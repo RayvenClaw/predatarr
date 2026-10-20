@@ -8,28 +8,34 @@ import { jumpsFor, type Jump } from "./QuickJump";
 const ME = { kind: "user", name: "admin" };
 
 describe("quick jump", () => {
-  it("offers a findings search first, then names that contain the query, prefixes first", () => {
+  it("offers names that start with the query, then a findings search, then other matches", () => {
     const named: Jump[] = [
       { key: "i:1", label: "Movies 4K", kind: "Instance", to: "/instances/1" },
       { key: "t:1", label: "German household", kind: "Target", to: "/targets/1" },
     ];
-    expect(jumpsFor("", named).map((j) => j.label)[0]).toBe("Dashboard");
-    const hits = jumpsFor("ho", named);
-    expect(hits[0]?.to).toBe("/findings?q=ho");
-    expect(hits.map((j) => j.label)).toEqual([
+    // Nothing typed: every page and action, Settings included.
+    const all = jumpsFor("", named).map((j) => j.label);
+    expect(all[0]).toBe("Dashboard");
+    expect(all).toContain("Settings");
+    expect(all).toContain("Add an instance");
+    expect(all).not.toContain("Movies 4K");
+    // No label starts with "ho": the search comes first.
+    expect(jumpsFor("ho", named).map((j) => j.label)).toEqual([
       "Search findings for “ho”",
-      // No label starts with "ho"; both contain it.
       "German household",
     ]);
+    expect(jumpsFor("ho", named)[0]?.to).toBe("/findings?q=ho");
+    // A page name wins over a findings search, so "set" + Enter opens Settings.
+    expect(jumpsFor("set", named)[0]?.to).toBe("/settings");
     expect(jumpsFor("mov", named).map((j) => j.label)).toEqual([
-      "Search findings for “mov”",
       "Movies 4K",
+      "Search findings for “mov”",
     ]);
     expect(
       jumpsFor("in", named)
         .map((j) => j.label)
-        .slice(1, 4),
-    ).toEqual(["Indexers", "Index sync", "Instances"]);
+        .slice(0, 4),
+    ).toEqual(["Indexers", "Index sync", "Instances", "Search findings for “in”"]);
   });
 
   it("opens with Ctrl+K and goes where Enter points, by keyboard alone", async () => {
@@ -49,11 +55,13 @@ describe("quick jump", () => {
     const box = await screen.findByRole("combobox", { name: "Go to" });
     fireEvent.change(box, { target: { value: "fil" } });
     const results = screen.getByRole("listbox", { name: "Results" });
-    // The search comes first; Down moves to the instance.
+    // The instance whose name starts with it comes first; Down moves to the search.
     await within(results).findByRole("option", { name: /Films/ });
-    fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(within(results).getByRole("option", { selected: true }).textContent).toContain("Films");
-    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(within(results).getByRole("option", { selected: true }).textContent).toContain(
+      "Search findings",
+    );
     fireEvent.change(box, { target: { value: "matrix" } });
     fireEvent.keyDown(box, { key: "Enter" });
 

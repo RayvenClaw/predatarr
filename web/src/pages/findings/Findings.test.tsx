@@ -407,6 +407,37 @@ describe("group by series", () => {
     expect(collapsed).toEqual(["series", "series", "season", "item", "item"]);
   });
 
+  it("keeps a shift-click range out of a collapsed series", async () => {
+    const ep = (id: number, series: number) =>
+      item(id, {
+        media: "episode",
+        title: `Show ${series}`,
+        series_arr_id: series,
+        season: 1,
+        episode: id,
+      });
+    mockApi({
+      "GET /items": {
+        status: 200,
+        body: { items: [ep(1, 1), ep(2, 2), ep(3, 2), ep(4, 3)], next_cursor: null },
+      },
+      "GET /items/facets": { status: 200, body: FACETS },
+      "GET /instances": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+    });
+    renderFindings("/findings?group=series");
+    const table = await grid();
+    const show2 = within(table)
+      .getAllByRole("row")
+      .find((r) => r.getAttribute("aria-level") === "1" && r.textContent?.includes("Show 2"));
+    if (!show2) throw new Error("no Show 2 header");
+    fireEvent.click(show2);
+    expect(show2.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByLabelText(/^Select Show 1/));
+    fireEvent.click(screen.getByLabelText(/^Select Show 3/), { shiftKey: true });
+    expect(screen.getByText("2 selected")).toBeTruthy();
+  });
+
   it("shows each series and season once when the sort interleaves their episodes", () => {
     const ep = (id: number, series: number, season: number) =>
       item(id, { media: "episode", title: `Show ${series}`, series_arr_id: series, season });

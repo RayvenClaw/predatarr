@@ -30,6 +30,12 @@ import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../li
 import s from "./Dashboard.module.css";
 import { DiscoveryCard } from "./DiscoveryCard";
 
+/**
+ * The statuses the kind tiles count (and Blocked counts violations only): their links filter the
+ * same way, or an ignored item with the kind would show up in a list the tile did not count.
+ */
+const ACTIONABLE = "violation,missing";
+
 function findingsLink(instanceId: number, extra: Record<string, string>) {
   const p = new URLSearchParams({ instance: String(instanceId), ...extra });
   return `/findings?${p.toString()}`;
@@ -66,7 +72,7 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
                       className={cx(s.count, !stats.statuses[st] && s.zero)}
                       to={findingsLink(inst.id, { status: st })}
                     >
-                      <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>
+                      <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>{" "}
                       <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
                     </Link>
                   </li>
@@ -80,9 +86,9 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
                   <li key={k}>
                     <Link
                       className={cx(s.count, !stats.kinds[k] && s.zero)}
-                      to={findingsLink(inst.id, { kind: k })}
+                      to={findingsLink(inst.id, { status: ACTIONABLE, kind: k })}
                     >
-                      <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>
+                      <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>{" "}
                       <span className={s.countLabel}>{KIND_LABEL[k]}</span>
                     </Link>
                   </li>
@@ -90,9 +96,9 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
                 <li>
                   <Link
                     className={cx(s.count, !stats.blocked && s.zero)}
-                    to={findingsLink(inst.id, { blocked: "true" })}
+                    to={findingsLink(inst.id, { status: "violation", blocked: "true" })}
                   >
-                    <span className={s.countValue}>{formatCount(stats.blocked)}</span>
+                    <span className={s.countValue}>{formatCount(stats.blocked)}</span>{" "}
                     <span className={s.countLabel}>Blocked</span>
                   </Link>
                 </li>

@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
-import { api, NO_BODY, unwrap } from "../../api/client";
+import { api, errorMessage, NO_BODY, unwrap } from "../../api/client";
 import {
   keys,
   useInstances,
@@ -16,6 +16,7 @@ import {
   type QueueEntry,
 } from "../../api/queries";
 import {
+  Alert,
   Button,
   Card,
   Chip,
@@ -24,6 +25,7 @@ import {
   ErrorState,
   ErrorText,
   PageHeader,
+  RequestId,
   Select,
   Skeleton,
   ui,
@@ -47,6 +49,10 @@ import { readEvidence, type FileEvidence } from "./model";
 
 const PAGE = 50;
 const HISTORY = "approved,executing,done,failed,dismissed,expired";
+/** The most proposals one request returns (the API's limit). */
+const PROPOSED_CAP = 200;
+/** The most waiting downloads the page lists at once. */
+const QUEUE_CAP = 100;
 
 const STATE_TONE: Record<string, Tone> = {
   proposed: "warn",
@@ -115,6 +121,16 @@ function Files({ files }: { files: FileEvidence[] }) {
   );
 }
 
+/** The instance a row belongs to, linked to its page. A deleted instance has no name. */
+function InstanceName({ id, name }: { id: number; name: string }) {
+  if (!name) return null;
+  return (
+    <span className={ui.hint}>
+      <Link to={`/instances/${id}`}>{name}</Link>
+    </span>
+  );
+}
+
 function approvalText(a: QueueAction, inst: Instance | undefined) {
   if (a.action === "import") {
     return `${a.instance_name} imports the selected files. As with any upgrade it replaces the file the item has now, following its own recycle bin setting. predatarr checks once more right before it asks.`;
@@ -148,13 +164,17 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
     onSettled: () => void qc.invalidateQueries({ queryKey: keys.queue }),
   });
   const open = a.state === "proposed";
+  // A decision in flight, or made but not yet refetched, leaves nothing else to decide:
+  // a second one would only earn a 409 "Only a proposed action can be …".
+  const decided = decide.isPending || decide.isSuccess;
+  const busy = (what: "approve" | "dismiss") => decide.isPending && decide.variables === what;
   return (
     <li className={s.row}>
       <div className={s.head}>
         <Chip tone={STATE_TONE[a.state] ?? "neutral"}>{label(QUEUE_STATE_LABEL, a.state)}</Chip>
         <strong>{label(QUEUE_REASON_LABEL, a.reason)}</strong>
         <Chip tone="outline">{a.trigger === "manual" ? "Approved by you" : "Automatic"}</Chip>
-        <span className={ui.hint}>{a.instance_name}</span>
+        <InstanceName id={a.instance_id} name={a.instance_name} />
         <span className={s.when} title={formatDateTime(a.updated_at)}>
           {formatRelative(a.updated_at)}
         </span>
@@ -193,15 +213,27 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
       {open && (
         <div className={s.buttons}>
           <Confirm
-            trigger={<Button variant="primary">Approve</Button>}
+            trigger={
+              <Button variant="primary" busy={busy("approve")} disabled={decided}>
+                Approve
+              </Button>
+            }
             title={a.action === "import" ? "Import this download?" : "Remove this download?"}
             description={approvalText(a, inst)}
             confirmLabel={a.action === "import" ? "Import" : "Remove"}
             onConfirm={() => decide.mutateAsync("approve")}
           />
-          <Button busy={decide.isPending} onClick={() => decide.mutate("dismiss")}>
-            Dismiss
-          </Button>
+          <Confirm
+            trigger={
+              <Button busy={busy("dismiss")} disabled={decided}>
+                Dismiss
+              </Button>
+            }
+            title="Dismiss this proposal?"
+            description="The download stays as it is, and predatarr won't propose this download again. This can't be undone."
+            confirmLabel="Dismiss"
+            onConfirm={() => decide.mutateAsync("dismiss")}
+          />
         </div>
       )}
       {decide.isError && <ErrorText error={decide.error} />}
@@ -215,7 +247,7 @@ function EntryRow({ e }: { e: QueueEntry }) {
       <div className={s.head}>
         <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
         <strong className={s.title}>{e.title}</strong>
-        <span className={ui.hint}>{e.instance_name}</span>
+        <InstanceName id={e.instance_id} name={e.instance_name} />
         <span className={s.when} title={formatDateTime(e.first_seen_at)}>
           seen {formatRelative(e.first_seen_at)}
         </span>
@@ -225,31 +257,70 @@ function EntryRow({ e }: { e: QueueEntry }) {
   );
 }
 
+const queueOn = (i: Instance) => i.settings.queue_mode !== "off";
+
+/** Queue automation is off for every instance in view: say where to switch it on. */
+function QueueOff({ insts, chosen }: { insts: Instance[]; chosen: boolean }) {
+  const only = insts.length === 1 ? insts[0] : undefined;
+  return (
+    <Card>
+      <EmptyState
+        title={
+          chosen && only ? `Queue automation is off for ${only.name}` : "Queue automation is off"
+        }
+      >
+        {only ? (
+          <>
+            Turn it on in the{" "}
+            <Link to={`/instances/${only.id}?tab=settings`}>settings of {only.name}</Link>, under
+            Download queue.
+          </>
+        ) : (
+          <>
+            Turn it on per instance under <Link to="/instances">Instances</Link> → Settings →
+            Download queue.
+          </>
+        )}{" "}
+        Start with “Propose”: nothing happens until you approve it here.
+      </EmptyState>
+    </Card>
+  );
+}
+
+type ScanOutcome = { inst: Instance; ok: true } | { inst: Instance; ok: false; error: unknown };
+
+const nameList = new Intl.ListFormat("en", { type: "conjunction" });
+const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name));
+
 export function DownloadsPage() {
   const qc = useQueryClient();
   const [instance, setInstance] = useInstanceFilter();
   const instances = useInstances();
-  // Paused instances answer 409; they are left out rather than failing the click.
-  const scannable = (instances.data ?? []).filter(
-    (i) =>
-      i.settings.queue_mode !== "off" &&
-      !i.paused_reason &&
-      (instance === null || i.id === instance),
-  );
+  // The instance filter narrows everything on the page, whether automation is on included.
+  const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);
+  const anyOn = inScope.some(queueOn);
+  // Paused and disabled instances answer 409; they are left out rather than failing the click.
+  const scannable = inScope.filter((i) => queueOn(i) && i.enabled && !i.paused_reason);
+  // One instance refusing must not hide that the others started, so each scan settles alone.
   const scan = useMutation({
     mutationFn: () =>
       Promise.all(
-        scannable.map((i) =>
+        scannable.map((inst) =>
           unwrap(
             api.POST("/api/v1/instances/{id}/queue/scan", {
-              params: { path: { id: i.id } },
+              params: { path: { id: inst.id } },
               ...NO_BODY,
             }),
+          ).then(
+            (): ScanOutcome => ({ inst, ok: true }),
+            (error: unknown): ScanOutcome => ({ inst, ok: false, error }),
           ),
         ),
       ),
     onSettled: () => void qc.invalidateQueries({ queryKey: keys.queue }),
   });
+  const scanStarted = (scan.data ?? []).filter((r) => r.ok).map((r) => r.inst);
+  const scanFailed = (scan.data ?? []).flatMap((r) => (r.ok ? [] : [r]));
   const byId = useMemo(
     () => new Map((instances.data ?? []).map((i) => [i.id, i] as const)),
     [instances.data],
@@ -261,7 +332,7 @@ export function DownloadsPage() {
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/queue/actions", {
-          params: { query: { ...scope, state: "proposed", limit: 200 } },
+          params: { query: { ...scope, state: "proposed", limit: PROPOSED_CAP } },
         }),
       ),
     placeholderData: keepPreviousData,
@@ -296,10 +367,14 @@ export function DownloadsPage() {
     .filter((e) => e.class !== "healthy")
     .sort((a, b) => a.first_seen_at - b.first_seen_at);
   const healthy = (entries.data ?? []).length - waiting.length;
-  const anyOn = (instances.data ?? []).some((i) => i.settings.queue_mode !== "off");
   // Healthy downloads need nothing from the user, so they do not count as something to show.
+  // A list that failed or is still loading is not known to be empty.
   const nothing =
-    proposed.data?.length === 0 && past.length === 0 && !!entries.data && waiting.length === 0;
+    proposed.data?.length === 0 &&
+    !!history.data &&
+    past.length === 0 &&
+    !!entries.data &&
+    waiting.length === 0;
 
   return (
     <>
@@ -330,21 +405,22 @@ export function DownloadsPage() {
           Scan now
         </Button>
       </div>
-      {scan.isError && <ErrorText error={scan.error} />}
-      {scan.isSuccess && (
+      {scanStarted.length > 0 && (
         <span className={ui.hint} role="status">
-          Scan started. Results appear here in a moment.
+          Scan started for {listNames(scanStarted)}. Results appear here in a moment.
         </span>
       )}
+      {scanFailed.map(({ inst, error }) => (
+        <Alert key={inst.id} tone="danger" icon="✕" role="alert">
+          <strong>
+            Could not scan <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
+          </strong>
+          <span>{errorMessage(error)}</span>
+          <RequestId error={error} />
+        </Alert>
+      ))}
 
-      {instances.data && !anyOn && (
-        <Card>
-          <EmptyState title="Queue automation is off">
-            Turn it on per instance under <Link to="/instances">Instances</Link> → Settings →
-            Download queue. Start with “Propose”: nothing happens until you approve it here.
-          </EmptyState>
-        </Card>
-      )}
+      {instances.data && !anyOn && <QueueOff insts={inScope} chosen={instance !== null} />}
 
       {proposed.isPending && <Skeleton height="6rem" />}
       {proposed.isError && (
@@ -358,19 +434,45 @@ export function DownloadsPage() {
               <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} />
             ))}
           </ol>
+          {proposed.data.length >= PROPOSED_CAP && (
+            <span className={ui.hint}>
+              Showing the newest {PROPOSED_CAP} proposals; any older ones appear as you decide on
+              these.
+            </span>
+          )}
         </section>
       )}
 
+      {entries.isError && (
+        <ErrorState
+          title="Could not load the queue"
+          error={entries.error}
+          onRetry={() => void entries.refetch()}
+        />
+      )}
       {waiting.length > 0 && (
         <section className={s.section} aria-labelledby="dl-queue">
           <h2 id="dl-queue">In the queue</h2>
           <ol className={s.list} aria-label="Queue entries">
-            {waiting.slice(0, 100).map((e) => (
+            {waiting.slice(0, QUEUE_CAP).map((e) => (
               <EntryRow key={`${e.instance_id}-${e.queue_id}`} e={e} />
             ))}
           </ol>
+          {waiting.length > QUEUE_CAP && (
+            <span className={ui.hint}>
+              Showing the {QUEUE_CAP} that have waited longest, of {waiting.length}.
+            </span>
+          )}
           {healthy > 0 && <span className={ui.hint}>{healthy} more downloading normally.</span>}
         </section>
+      )}
+
+      {history.isError && !history.isFetchNextPageError && (
+        <ErrorState
+          title="Could not load the history"
+          error={history.error}
+          onRetry={() => void history.refetch()}
+        />
       )}
 
       {past.length > 0 && (
@@ -391,6 +493,7 @@ export function DownloadsPage() {
               </Button>
             </div>
           )}
+          {history.isFetchNextPageError && <ErrorText error={history.error} />}
         </section>
       )}
 

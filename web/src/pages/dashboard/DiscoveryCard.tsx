@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Alert, buttonClass, Card, Chip, cx, ui } from "../../components/ui";
 import { formatCount, formatRelative } from "../../lib/format";
+import { VIEWS, type ViewKey } from "../discovery/model";
 import { useDiscoveryStatus, useRules } from "../discovery/queries";
 import s from "./Dashboard.module.css";
 
@@ -23,6 +24,8 @@ function failingSources(sources: Record<string, unknown>): string[] {
     .map(([, name]) => name);
 }
 
+const TILE_VIEWS: ViewKey[] = ["proposed", "done", "waiting", "rejected"];
+
 const sum = (counts: Record<string, number>, states: string[]) =>
   states.reduce((n, st) => n + (counts[st] ?? 0), 0);
 
@@ -33,17 +36,12 @@ export function DiscoveryCard() {
   const st = status.data;
   if (!st || !rules.data) return null;
 
-  const counts = st.counts;
-  const tiles = [
-    { label: "To review", value: sum(counts, ["proposed"]), view: "" },
-    {
-      label: "Added",
-      value: sum(counts, ["approved", "adding", "added", "season_monitored"]),
-      view: "done",
-    },
-    { label: "Waiting for TVDB", value: sum(counts, ["unmapped", "pending"]), view: "waiting" },
-    { label: "Failed", value: sum(counts, ["failed"]), view: "rejected" },
-  ];
+  // The Upcoming tabs' own states, so each tile counts exactly the list it opens.
+  const tiles = VIEWS.filter((v) => TILE_VIEWS.includes(v.key)).map((v) => ({
+    label: v.label,
+    value: sum(st.counts, [...v.states]),
+    view: v.key === "proposed" ? "" : v.key,
+  }));
   const failing = failingSources(st.sources as unknown as Record<string, unknown>);
   const noRules = rules.data.length === 0;
 
@@ -82,7 +80,7 @@ export function DiscoveryCard() {
               {tiles.map((t) => (
                 <li key={t.label}>
                   <Link className={s.count} to={t.view ? `/upcoming?view=${t.view}` : "/upcoming"}>
-                    <span className={s.countValue}>{formatCount(t.value)}</span>
+                    <span className={s.countValue}>{formatCount(t.value)}</span>{" "}
                     <span className={s.countLabel}>{t.label}</span>
                   </Link>
                 </li>

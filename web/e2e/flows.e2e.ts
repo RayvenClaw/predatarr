@@ -114,7 +114,7 @@ test("downloads: Scan now runs against the real *arr", async ({ page }) => {
   await signIn(page);
   await page.goto("/downloads");
   await page.getByRole("button", { name: "Scan now" }).click();
-  await expect(page.getByText("Scan started.")).toBeVisible();
+  await expect(page.getByText(/^Scan started for /)).toBeVisible();
 });
 
 test("findings: search, open an item by keyboard, and the URL round-trips", async ({ page }) => {
@@ -183,7 +183,13 @@ test("findings: Back after closing a drawer returns to the page that opened it",
 }) => {
   await signIn(page);
   await page.goto("/activity");
-  await page.getByRole("list", { name: "Hunts" }).getByRole("link").first().click();
+  // An item of the newest hunt (each hunt also links its instance).
+  await page
+    .getByRole("list", { name: "Hunts" })
+    .getByRole("list", { name: "Items" })
+    .getByRole("link")
+    .first()
+    .click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);

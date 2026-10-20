@@ -20,7 +20,7 @@ const STATUS = {
   lists: [],
   writes_last_24h: 3,
   max_adds_per_day: 25,
-  counts: { proposed: 4, added: 2, season_monitored: 1, unmapped: 5, failed: 1 },
+  counts: { proposed: 4, added: 2, season_monitored: 1, unmapped: 5, failed: 1, rejected: 6 },
 };
 
 function server(rules: unknown[], status: Reply = { status: 200, body: STATUS }) {
@@ -44,6 +44,10 @@ describe("dashboard discovery card", () => {
     );
     expect(screen.getByRole("link", { name: /5\s*Waiting for TVDB/ }).getAttribute("href")).toBe(
       "/upcoming?view=waiting",
+    );
+    // Counts what the tab lists: rejected and failed alike.
+    expect(screen.getByRole("link", { name: /7\s*Rejected \/ failed/ }).getAttribute("href")).toBe(
+      "/upcoming?view=rejected",
     );
     expect(
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),

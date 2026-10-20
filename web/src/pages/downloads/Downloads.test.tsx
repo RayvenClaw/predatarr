@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { QueueAction, QueueEntry } from "../../api/queries";
 import { instance, SETTINGS } from "../../test/fixtures";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { DownloadsPage } from "./DownloadsPage";
 
@@ -86,6 +86,22 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
 const renderDownloads = (path = "/downloads") =>
   renderPage(<DownloadsPage />, { path, route: "/downloads" });
 
+/** Holds `method path` requests until the returned function is called. */
+function hold(api: ReturnType<typeof mockApi>, method: string, path: string) {
+  let release = () => {};
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const answer = api.fetch.getMockImplementation();
+  if (!answer) throw new Error("mockApi has no fetch implementation");
+  api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (req.method === method && new URL(req.url).pathname.endsWith(`/api/v1${path}`)) await gate;
+    return answer(req);
+  });
+  return () => release();
+}
+
 describe("downloads page", () => {
   it("shows a proposed import with its evidence and approves it after confirmation", async () => {
     const api = mockApi({
@@ -164,8 +180,70 @@ describe("downloads page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    const dismiss = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dismiss).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(api.find("POST", "/queue/actions/7/dismiss")).toHaveLength(1));
     expect(api.find("POST", "/queue/actions/7/approve")).toHaveLength(0);
+  });
+
+  it("asks before dismissing, since predatarr never proposes that download again", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    renderDownloads();
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    expect(dialog.textContent).toContain("won't propose this download again");
+    expect(dialog.textContent).toContain("can't be undone");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(0);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    const again = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(again).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1));
+  });
+
+  it("locks the row's actions while a decision is in flight and once it is made", async () => {
+    // The proposal stays in the list until the refetch after the decision lands; here the
+    // server keeps answering with it, so the row must not offer Approve again.
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    const release = hold(api, "POST", "/queue/actions/5/dismiss");
+    renderDownloads();
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+    const approve = within(card).getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+    const dismiss = within(card).getByRole("button", { name: "Dismiss" }) as HTMLButtonElement;
+
+    fireEvent.click(dismiss);
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    expect(dismiss.disabled).toBe(true);
+
+    const fetched = api.find("GET", "/queue/actions").length;
+    release();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(api.find("GET", "/queue/actions").length).toBeGreaterThan(fetched));
+    expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1);
+    expect(approve.disabled).toBe(true);
+    expect(dismiss.disabled).toBe(true);
   });
 
   it("lists what waits in the queue and the history, and filters by instance", async () => {
@@ -225,6 +303,81 @@ describe("downloads page", () => {
     expect(screen.queryByText("Nothing to do")).toBeNull();
   });
 
+  it("links the off notice to the settings of the only instance, else to Instances", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    const one = renderDownloads();
+    const link = await screen.findByRole("link", { name: "settings of Radarr" });
+    expect(link.getAttribute("href")).toBe("/instances/1?tab=settings");
+    one.unmount();
+
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance(), instance({ id: 2, kind: "sonarr", name: "Sonarr" })],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    await screen.findByText("Queue automation is off");
+    expect(screen.getByRole("link", { name: "Instances" }).getAttribute("href")).toBe("/instances");
+  });
+
+  it("says automation is off for the chosen instance even when another has it on", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [on(), instance({ id: 2, kind: "sonarr", name: "Sonarr" })],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads("/downloads?instance=2");
+    expect(await screen.findByText("Queue automation is off for Sonarr")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "settings of Sonarr" }).getAttribute("href")).toBe(
+      "/instances/2?tab=settings",
+    );
+    expect(screen.queryByText("Nothing to do")).toBeNull();
+    expect(screen.queryByText(/checks each queue/)).toBeNull();
+  });
+
+  it("links each instance name to its page", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [on(), { ...on(), id: 2, kind: "sonarr", name: "Sonarr" }],
+      },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? [action(5)]
+            : [action(4, { state: "done", instance_id: 2, instance_name: "Sonarr" })],
+      }),
+      "GET /queue/entries": {
+        status: 200,
+        body: [entry(1, { instance_id: 2, instance_name: "Sonarr" })],
+      },
+    });
+    renderDownloads();
+    const proposed = await screen.findByRole("list", { name: "Proposed actions" });
+    expect(within(proposed).getByRole("link", { name: "Radarr" }).getAttribute("href")).toBe(
+      "/instances/1",
+    );
+    const queue = await screen.findByRole("list", { name: "Queue entries" });
+    expect(within(queue).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
+      "/instances/2",
+    );
+    const past = await screen.findByRole("list", { name: "Past actions" });
+    expect(within(past).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
+      "/instances/2",
+    );
+  });
+
   it("shows an empty state once automation is on but nothing happened", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [on()] },
@@ -277,6 +430,60 @@ describe("downloads page", () => {
     expect(api.find("POST", "/instances/3/queue/scan")).toHaveLength(0);
   });
 
+  it("leaves disabled instances out of Scan now", async () => {
+    const api = mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [on(), { ...on(), id: 2, name: "Sonarr", enabled: false }],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /instances/1/queue/scan": { status: 202, body: null },
+      "POST /instances/2/queue/scan": {
+        status: 409,
+        body: apiError("instance_paused", "Resume or enable the instance first."),
+      },
+    });
+    renderDownloads();
+    const button = await screen.findByRole("button", { name: "Scan now" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect((await screen.findByRole("status")).textContent).toContain("Scan started for Radarr.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.find("POST", "/instances/1/queue/scan")).toHaveLength(1);
+    expect(api.find("POST", "/instances/2/queue/scan")).toHaveLength(0);
+  });
+
+  it("names the instance whose scan failed and the ones that started", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [on(), { ...on(), id: 2, name: "Sonarr" }, { ...on(), id: 3, name: "Anime" }],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /instances/1/queue/scan": { status: 202, body: null },
+      "POST /instances/2/queue/scan": {
+        status: 409,
+        body: apiError("instance_paused", "Resume or enable the instance first."),
+      },
+      "POST /instances/3/queue/scan": { status: 202, body: null },
+    });
+    renderDownloads();
+    const button = await screen.findByRole("button", { name: "Scan now" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "Scan started for Radarr and Anime.",
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Could not scan Sonarr");
+    expect(alert.textContent).toContain("Resume or enable the instance first.");
+    expect(within(alert).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
+      "/instances/2",
+    );
+  });
+
   it("disables Scan now while automation is off", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [instance()] },
@@ -286,5 +493,114 @@ describe("downloads page", () => {
     renderDownloads();
     const button = await screen.findByRole("button", { name: "Scan now" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // 200 cards take a few seconds in jsdom, so this test gets more than the default 5 s.
+  it("says when only the newest 200 proposals are shown", { timeout: 20_000 }, async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? Array.from({ length: 200 }, (_, i) =>
+                action(200 - i, { item_ids: [], detail: detail({}) }),
+              )
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    const note = await screen.findByText(
+      /Showing the newest 200 proposals/,
+      {},
+      { timeout: 10_000 },
+    );
+    expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("dl-proposed");
+    const proposedCall = api
+      .find("GET", "/queue/actions")
+      .find((c) => c.url.searchParams.get("state") === "proposed");
+    expect(proposedCall?.url.searchParams.get("limit")).toBe("200");
+  });
+
+  it("says when only the first 100 waiting downloads are shown", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: Array.from({ length: 101 }, (_, i) =>
+          entry(i + 1, { first_seen_at: 1_700_000_000 + i }),
+        ),
+      },
+    });
+    renderDownloads();
+    const queue = await screen.findByRole("list", { name: "Queue entries" });
+    expect(within(queue).getAllByRole("listitem")).toHaveLength(100);
+    expect(within(queue).queryByText("Release 101")).toBeNull();
+    expect(screen.getByText("Showing the 100 that have waited longest, of 101.")).toBeTruthy();
+  });
+
+  it("shows when the queue could not be loaded, with a retry", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 500,
+        body: apiError("internal", "Something went wrong.", "req-q"),
+      },
+    });
+    renderDownloads();
+    const alert = (await screen.findByText("Could not load the queue")).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(within(alert).getByText("Request ID: req-q")).toBeTruthy();
+    const before = api.find("GET", "/queue/entries").length;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(api.find("GET", "/queue/entries").length).toBe(before + 1));
+  });
+
+  it("shows when the history could not be loaded instead of claiming nothing happened", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) =>
+        c.url.searchParams.get("state") === "proposed"
+          ? { status: 200, body: [] }
+          : { status: 500, body: apiError("internal", "Something went wrong.", "req-h") },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    const alert = (await screen.findByText("Could not load the history")).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(within(alert).getByText("Request ID: req-h")).toBeTruthy();
+    expect(screen.queryByText("Nothing to do")).toBeNull();
+  });
+
+  it("shows when loading more history fails and keeps what is shown", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => {
+        const q = c.url.searchParams;
+        if (q.get("state") === "proposed") return { status: 200, body: [] };
+        if (q.get("before"))
+          return { status: 500, body: apiError("internal", "Something went wrong.", "req-more") };
+        return {
+          status: 200,
+          body: Array.from({ length: 50 }, (_, i) => action(100 - i, { state: "done" })),
+        };
+      },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const section = screen
+      .getByRole("list", { name: "Past actions" })
+      .closest("section") as HTMLElement;
+    expect((await within(section).findByRole("alert")).textContent).toContain(
+      "Request ID: req-more",
+    );
+    expect(screen.queryByText("Could not load the history")).toBeNull();
+    expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
   });
 });

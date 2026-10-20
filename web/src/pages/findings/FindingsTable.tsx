@@ -267,7 +267,8 @@ export function FindingsTable({
 
   function toggle(item: ItemSummary, range: boolean) {
     const next = new Set(selected);
-    const ordered = groupOrder(items, group);
+    // The rows on screen: a range never reaches into a collapsed series or season.
+    const ordered = entries.flatMap((e) => (e.type === "item" ? [e.item] : []));
     const from = range ? ordered.findIndex((it) => it.id === anchor.current) : -1;
     if (from >= 0) {
       const to = ordered.findIndex((it) => it.id === item.id);

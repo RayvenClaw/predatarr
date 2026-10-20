@@ -22,31 +22,28 @@ const ACTIONS: Jump[] = [
 ];
 
 /**
- * What the palette offers for `query`: a title search in Findings first when something is
- * typed, then pages, actions, instances and targets whose name contains it (prefix matches
- * first).
+ * What the palette offers for `query`. With nothing typed: every page and action. Otherwise names
+ * (pages, actions, instances, targets) that start with it, then a title search in Findings, then
+ * names that merely contain it, so "set" + Enter opens Settings and "matrix" + Enter searches.
  */
 export function jumpsFor(query: string, named: Jump[]): Jump[] {
   const q = query.trim().toLowerCase();
   const pages: Jump[] = NAV_GROUPS.flatMap((g) =>
     g.items.map((n) => ({ key: `p:${n.to}`, label: n.label, kind: g.label, to: n.to })),
   );
+  if (!q) return [...pages, ...ACTIONS];
   const all = [...pages, ...ACTIONS, ...named];
-  if (!q) return all.slice(0, MAX_RESULTS);
-  const hits = all
-    .filter((j) => j.label.toLowerCase().includes(q))
-    .sort((a, b) => {
-      const pa = a.label.toLowerCase().startsWith(q) ? 0 : 1;
-      const pb = b.label.toLowerCase().startsWith(q) ? 0 : 1;
-      return pa - pb;
-    });
+  const starts = all.filter((j) => j.label.toLowerCase().startsWith(q));
+  const contains = all.filter(
+    (j) => !j.label.toLowerCase().startsWith(q) && j.label.toLowerCase().includes(q),
+  );
   const search: Jump = {
     key: "s:findings",
     label: `Search findings for “${query.trim()}”`,
     kind: "Findings",
     to: `/findings?${new URLSearchParams({ q: query.trim().slice(0, 200) }).toString()}`,
   };
-  return [search, ...hits].slice(0, MAX_RESULTS);
+  return [...starts, search, ...contains].slice(0, MAX_RESULTS);
 }
 
 /** Ctrl+K (⌘K on a Mac) opens the palette from anywhere. */
