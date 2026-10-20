@@ -442,6 +442,7 @@ export function SyncPage() {
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Index sync"
         description="Puts the linked indexers into Radarr and Sonarr as entries that point at predatarr. predatarr only changes the entries it made."
       />

@@ -129,6 +129,12 @@ export function InstanceForm({
       );
     },
     onSuccess: (inst) => {
+      // The detail page reads this list: a new instance goes in before anyone navigates to it,
+      // or the page says "Instance not found" until the refetch lands.
+      if (!instance)
+        qc.setQueryData<Instance[]>(keys.instances, (list) =>
+          list?.some((i) => i.id === inst.id) ? list : [...(list ?? []), inst],
+        );
       void qc.invalidateQueries({ queryKey: keys.instances });
       void qc.invalidateQueries({ queryKey: keys.stats });
       setDraft((d) => ({ ...d, api_key: "" }));

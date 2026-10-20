@@ -99,3 +99,44 @@ for (const [name, viewport] of [
     expect(problems).toEqual([]);
   });
 }
+
+test("every sub-page leads back up through its breadcrumb", async ({ page }) => {
+  await signIn(page);
+  for (const [path, parent, parentPath] of [
+    ["/indexers/sync", "Indexers", "/indexers"],
+    ["/indexers/import", "Indexers", "/indexers"],
+    ["/indexers/cache", "Indexers", "/indexers"],
+    ["/titles", "Indexers", "/indexers"],
+    ["/discovery", "Upcoming anime", "/upcoming"],
+    ["/targets/new", "Targets", "/targets"],
+    ["/instances/1", "Instances", "/instances"],
+    ["/instances/1?tab=settings", "Instances", "/instances"],
+    ["/instances/999", "Instances", "/instances"],
+  ] as const) {
+    await page.goto(path);
+    const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+    const current = await trail.locator('[aria-current="page"]').textContent();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(current ?? "");
+    await trail.getByRole("link", { name: parent }).click();
+    await expect(page).toHaveURL(new RegExp(`${parentPath}$`));
+  }
+  // Top-level pages need none: the sidebar marks them.
+  await page.goto("/findings");
+  await expect(page.getByRole("heading", { level: 1, name: "Findings" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+});
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 1366, height: 768 },
+]) {
+  test(`the whole sidebar fits a ${viewport.width}x${viewport.height} screen`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await signIn(page);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const name of ["Dashboard", "Language titles", "Settings"]) {
+      await expect(nav.getByRole("link", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+  });
+}

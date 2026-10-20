@@ -62,6 +62,10 @@
   border: 1px solid var(--accent);
 }
 
+.bulkNote:empty {
+  display: none;
+}
+
 .tableCard {
   flex: 1;
   min-height: 18rem;

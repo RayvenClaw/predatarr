@@ -62,7 +62,11 @@ describe("activity page", () => {
     expect(within(first).getByText("Season search · season 3")).toBeTruthy();
     expect(within(first).getByText("Manual")).toBeTruthy();
     expect(within(first).getByText("+29 more")).toBeTruthy();
-    expect(within(first).getByText("error: instance_unreachable")).toBeTruthy();
+    // The error code in words, not "error: instance_unreachable".
+    expect(within(first).getByText("Could not reach the instance")).toBeTruthy();
+    expect(within(first).getByRole("link", { name: "Radarr" }).getAttribute("href")).toBe(
+      "/instances/1",
+    );
     const link = within(first).getByRole("link", { name: "The Show S03E01" });
     expect(link.getAttribute("href")).toBe("/findings?item=5");
     const second = rows[1] as HTMLElement;

@@ -1,7 +1,9 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../test/mockApi";
 import { renderApp } from "../test/render";
+import { PageBoundary } from "./App";
 
 const ME = { kind: "user", name: "admin" };
 
@@ -128,5 +130,96 @@ describe("shell", () => {
     // Nothing to review: no badge.
     expect(within(nav).getByRole("link", { name: "Upcoming" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Dashboard · predatarr"));
+  });
+});
+
+describe("skip link", () => {
+  it("moves focus to the page instead of loading the root address", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    // jsdom does not follow links, so a click the app left alone stays not "default prevented".
+    const followed = fireEvent.click(skip);
+    expect(followed).toBe(false);
+    expect(document.activeElement?.id).toBe("main");
+  });
+});
+
+describe("page errors", () => {
+  function Broken(): never {
+    throw new Error("boom");
+  }
+
+  function Pages() {
+    const location = useLocation();
+    return (
+      <>
+        <Link to="/ok">Other page</Link>
+        <PageBoundary resetKey={location.key}>
+          <Routes>
+            <Route path="/broken" element={<Broken />} />
+            <Route path="/ok" element={<p>Still works</p>} />
+          </Routes>
+        </PageBoundary>
+      </>
+    );
+  }
+
+  it("keeps the app usable after a page throws, and recovers on navigation", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <MemoryRouter initialEntries={["/broken"]}>
+        <Pages />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Something went wrong on this page")).toBeTruthy();
+    // Not the "new version" message: nothing was updated.
+    expect(screen.queryByText(/may have been updated/)).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Other page" }));
+    expect(await screen.findByText("Still works")).toBeTruthy();
+    quiet.mockRestore();
+  });
+});
+
+describe("breadcrumbs", () => {
+  const shell = () =>
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+
+  it.each([
+    ["/indexers/sync", "/indexers", "Indexers", "Index sync"],
+    ["/indexers/import", "/indexers", "Indexers", "Prowlarr import"],
+    ["/indexers/cache", "/indexers", "Indexers", "Cache and health"],
+    ["/titles", "/indexers", "Indexers", "Language titles"],
+    ["/discovery", "/upcoming", "Upcoming anime", "Discovery"],
+    ["/targets/new", "/targets", "Targets", "New target"],
+    // Unknown ids keep the trail, so there is always a way back up.
+    ["/targets/99", "/targets", "Targets", "Target not found"],
+    ["/instances/9", "/instances", "Instances", "Instance not found"],
+  ])("puts %s below %s", async (path, parentPath, parent, current) => {
+    shell();
+    renderApp(path);
+    const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    const up = within(trail).getByRole("link", { name: parent });
+    expect(up.getAttribute("href")).toBe(parentPath);
+    expect(trail.querySelector('[aria-current="page"]')?.textContent).toBe(current);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(current);
+    fireEvent.click(up);
+    expect(await screen.findByRole("heading", { level: 1, name: parent })).toBeTruthy();
+  });
+
+  it("gives top-level pages no trail", async () => {
+    shell();
+    renderApp("/targets");
+    expect(await screen.findByRole("heading", { level: 1, name: "Targets" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
   });
 });

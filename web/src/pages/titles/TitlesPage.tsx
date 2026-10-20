@@ -359,6 +359,7 @@ export function TitlesPage() {
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Language titles"
         description="German and other titles of your library, so releases named by them are found and recognised."
       />

@@ -274,6 +274,9 @@ describe("outcomes", () => {
     const targets = screen.getByRole("table", { name: "Searches spent per target" });
     const rows = within(targets).getAllByRole("row");
     expect(one(rows, 1).textContent).toContain("German household");
+    expect(
+      within(one(rows, 1)).getByRole("link", { name: "German household" }).getAttribute("href"),
+    ).toBe("/targets/1");
     expect(one(rows, 1).textContent).toContain("31");
     expect(one(rows, 2).textContent).toContain("Deleted target");
 

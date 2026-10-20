@@ -1,4 +1,11 @@
-import { formatDateTime, HUNT_RECORD_LABEL, HUNT_STATE_LABEL, label } from "../lib/format";
+import {
+  formatDateTime,
+  HUNT_NOTE_LABEL,
+  HUNT_RECORD_LABEL,
+  HUNT_STATE_LABEL,
+  label,
+  SYNC_ERROR_LABEL,
+} from "../lib/format";
 import { Chip, type Tone } from "./ui";
 
 const ITEM_STYLE: Record<string, [Tone, string]> = {
@@ -64,7 +71,10 @@ export function outcomeText(outcome: unknown): string {
     parts.push(`${o.items} ${o.items === 1 ? "item" : "items"} checked`);
   if (typeof o.still_violating === "number")
     parts.push(o.still_violating === 0 ? "all fixed" : `${o.still_violating} still violating`);
-  if (typeof o.error === "string") parts.push(`error: ${o.error}`);
+  if (typeof o.error === "string") {
+    const text = SYNC_ERROR_LABEL[o.error] ?? HUNT_NOTE_LABEL[o.error];
+    parts.push(text ? text.replace(/\.$/, "") : `error: ${o.error}`);
+  }
   for (const [k, v] of Object.entries(o)) {
     if (["items", "still_violating", "error"].includes(k)) continue;
     if (typeof v === "string" || typeof v === "number" || typeof v === "boolean")

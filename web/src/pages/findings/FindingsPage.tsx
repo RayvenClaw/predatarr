@@ -1,13 +1,15 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
 import {
   Button,
+  buttonClass,
   Card,
+  cx,
   EmptyState,
   ErrorState,
   ErrorText,
@@ -20,7 +22,7 @@ import {
 } from "../../components/ui";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
 import { useDebounced, useMediaQuery } from "../../lib/hooks";
-import { HUNT_CONFIRM_OVER, useItemAction, type ItemActionName } from "./actions";
+import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
   activeFilterCount,
   EMPTY_FILTERS,
@@ -335,15 +337,19 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   const [confirmHunt, setConfirmHunt] = useState(false);
   const [running, setRunning] = useState<ItemActionName | null>(null);
   const [note, setNote] = useState("");
-  const done = (verb: string) => (affected: number) => {
-    setNote(`${verb} ${formatCount(affected)} ${affected === 1 ? "item" : "items"}.`);
+  const done = (name: ItemActionName, verb: string) => (affected: number) => {
+    const skipped = skippedText(name, ids.length - affected);
+    setNote(
+      `${verb} ${formatCount(affected)} ${affected === 1 ? "item" : "items"}.${skipped ? ` ${skipped}` : ""}`,
+    );
     setIgnoring(false);
     setConfirmHunt(false);
     onClear();
   };
   const run = (name: ItemActionName, verb: string) => {
     setRunning(name);
-    action.mutate({ action: name, ids }, { onSuccess: done(verb) });
+    setNote("");
+    action.mutate({ action: name, ids }, { onSuccess: done(name, verb) });
   };
   const hunt = () => run("hunt", "Queued a hunt for");
   return (
@@ -356,6 +362,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               size="sm"
               variant="primary"
               busy={action.isPending && running === "hunt" && !confirmHunt}
+              disabled={action.isPending}
               title="Manual hunts still obey the search caps."
               onClick={() => (ids.length > HUNT_CONFIRM_OVER ? setConfirmHunt(true) : hunt())}
             >
@@ -364,6 +371,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             <Button
               size="sm"
               busy={action.isPending && running === "rescan"}
+              disabled={action.isPending}
               onClick={() => run("rescan", "Requested a rescan of")}
             >
               Rescan
@@ -371,17 +379,19 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             <Button
               size="sm"
               busy={action.isPending && running === "reset"}
+              disabled={action.isPending}
               title="Clears attempts, cooldown and exhausted state."
               onClick={() => run("reset", "Reset")}
             >
               Reset
             </Button>
-            <Button size="sm" onClick={() => setIgnoring(true)}>
+            <Button size="sm" disabled={action.isPending} onClick={() => setIgnoring(true)}>
               Ignore…
             </Button>
             <Button
               size="sm"
               busy={action.isPending && running === "unignore"}
+              disabled={action.isPending}
               onClick={() => run("unignore", "Unignored")}
             >
               Unignore
@@ -394,8 +404,9 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
           {!ignoring && !confirmHunt && <ErrorText error={action.error} />}
         </div>
       )}
-      <p className="visually-hidden" role="status">
-        {note}
+      {/* Visible where the bar was: the selection, and with it the bar, is gone after an action. */}
+      <p className={cx(ui.hint, s.bulkNote)} role="status">
+        {ids.length === 0 ? note : ""}
       </p>
       {confirmHunt && (
         <Modal
@@ -430,7 +441,10 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
           error={action.error}
           onConfirm={(options) => {
             setRunning("ignore");
-            action.mutate({ action: "ignore", ids, options }, { onSuccess: done("Ignored") });
+            action.mutate(
+              { action: "ignore", ids, options },
+              { onSuccess: done("ignore", "Ignored") },
+            );
           }}
         />
       )}
@@ -497,21 +511,40 @@ export function FindingsPage() {
     },
     [params],
   );
+  // Opening from the list adds one history entry, so Back closes the drawer. Closing removes
+  // that entry again, so Back afterwards leaves Findings instead of reopening the item. A drawer
+  // reached through a link (?item= from another page) is closed by replacing its entry.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openedHere = (location.state as { drawer?: boolean } | null)?.drawer === true;
   const openDrawer = useCallback(
-    (id: number) =>
-      setParams((p) => {
-        const next = new URLSearchParams(p);
-        next.set("item", String(id));
-        return next;
-      }),
-    [setParams],
+    (id: number) => {
+      const switching = params.has("item");
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.set("item", String(id));
+          return next;
+        },
+        { replace: switching, state: switching ? location.state : { drawer: true } },
+      );
+    },
+    [params, setParams, location.state],
   );
-  const closeDrawer = () =>
-    setParams((p) => {
-      const next = new URLSearchParams(p);
-      next.delete("item");
-      return next;
-    });
+  const closeDrawer = () => {
+    if (openedHere) {
+      void navigate(-1);
+      return;
+    }
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("item");
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = items;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
@@ -531,8 +564,15 @@ export function FindingsPage() {
     content = <ErrorState error={items.error} onRetry={() => void items.refetch()} />;
   } else if (rows.length === 0) {
     content = noInstances ? (
-      <EmptyState title="No instances yet">
-        Add a Radarr or Sonarr on the Instances page.
+      <EmptyState
+        title="No instances yet"
+        action={
+          <Link className={buttonClass("primary")} to="/instances?add=1">
+            Add an instance
+          </Link>
+        }
+      >
+        Connect a Radarr or Sonarr to see its findings.
       </EmptyState>
     ) : (
       <EmptyState

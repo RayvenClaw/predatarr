@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Button, cx } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
@@ -180,6 +180,18 @@ function UserBox({ me }: { me: Me }) {
   );
 }
 
+/**
+ * `<base href>` turns "#main" into the app's root address, so following the link would load
+ * the dashboard. Focus the page's main region instead.
+ */
+function skipToMain(e: MouseEvent<HTMLAnchorElement>) {
+  const main = document.getElementById("main");
+  if (!main) return;
+  e.preventDefault();
+  main.focus();
+  main.scrollIntoView();
+}
+
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -197,7 +209,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
 
   return (
     <div className={s.shell}>
-      <a className={s.skip} href="#main">
+      <a className={s.skip} href="#main" onClick={skipToMain}>
         Skip to content
       </a>
       <aside className={s.sidebar}>

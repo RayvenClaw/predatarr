@@ -62,6 +62,14 @@ function Editor({
 }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Assignments>(initial);
+  // Assignments changed elsewhere replace the form, unless it has unsaved edits. Compared by
+  // value: every refetch is a new object. (Remounting on new data would wipe the note below.)
+  const [base, setBase] = useState(initial);
+  if (JSON.stringify(initial) !== JSON.stringify(base)) {
+    const untouched = JSON.stringify(draft) === JSON.stringify(base);
+    setBase(initial);
+    if (untouched) setDraft(initial);
+  }
   const [note, setNote] = useState("");
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const usedTags = new Set(draft.overrides.map((o) => o.tag_id));
@@ -77,6 +85,7 @@ function Editor({
         }),
       ),
     onSuccess: (out) => {
+      setDraft(out);
       qc.setQueryData(["assignments", inst.id], out);
       void qc.invalidateQueries({ queryKey: keys.targets });
       void qc.invalidateQueries({ queryKey: keys.stats });
@@ -284,7 +293,7 @@ export function AssignmentsTab({ inst }: { inst: Instance }) {
   if (!assignments.data || !tags.data || !targets.data) return <Loading />;
   return (
     <Editor
-      key={JSON.stringify(assignments.data)}
+      key={inst.id}
       inst={inst}
       initial={assignments.data}
       targets={targets.data}

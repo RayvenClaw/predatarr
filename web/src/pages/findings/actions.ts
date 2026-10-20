@@ -7,6 +7,15 @@ export const REASON_MAX = 200;
 
 export type ItemActionName = "ignore" | "unignore" | "hunt" | "reset" | "rescan";
 
+/** Why the server left items out: hunt and reset skip items whose search is still running. */
+export function skippedText(action: ItemActionName, skipped: number): string {
+  if (skipped <= 0) return "";
+  const what = skipped === 1 ? "1 item" : `${skipped.toLocaleString()} items`;
+  return action === "hunt" || action === "reset"
+    ? `${what} skipped: a search for ${skipped === 1 ? "it" : "them"} is still running.`
+    : `${what} already had this state.`;
+}
+
 /** Above this many items a manual hunt asks for confirmation. */
 export const HUNT_CONFIRM_OVER = 50;
 

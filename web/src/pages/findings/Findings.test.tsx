@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useNavigate } from "react-router";
 import { describe, expect, it } from "vitest";
 import { item } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
@@ -25,8 +26,33 @@ function server(extra = {}) {
   });
 }
 
-const renderFindings = (path = "/findings") =>
-  renderPage(<FindingsPage />, { path, route: "/findings" });
+const renderFindings = (path = "/findings", before: string[] = []) =>
+  renderPage(
+    <>
+      <BackButton />
+      <FindingsPage />
+    </>,
+    { path, route: "/findings", before },
+  );
+
+/** The browser's Back button. */
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+const DETAIL = {
+  item: item(1),
+  original_language: { code: "eng", name: "English", raw: "English" },
+  target: { id: 1, name: "German household" },
+  fix: null,
+  warnings: [],
+  tags: [],
+  hunt: { state: "idle", attempts: 0 },
+  release_check: { running: false, error: null, last: null },
+  file: null,
+  trace: { accept: "fail", alternatives: [] },
+};
 
 async function grid() {
   return screen.findByRole("grid", { name: "Findings" });
@@ -98,6 +124,23 @@ describe("findings table actions", () => {
     await waitFor(() => expect(screen.queryByLabelText("Select Movie 1 (2020)")).toBeNull());
     fireEvent.click(screen.getByLabelText("Select Movie 4 (2020)"), { shiftKey: true });
     expect(screen.getByText("1 selected")).toBeTruthy();
+  });
+
+  it("says visibly what a bulk action did, skipped items included, and blocks a second one", async () => {
+    server({ "POST /items/actions": { status: 200, body: { affected: 1 } } });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Hunt" }));
+    // While it runs, no other action can start.
+    expect(within(bar).getByRole("button", { name: "Reset" })).toHaveProperty("disabled", true);
+    const note = await screen.findByText(
+      "Queued a hunt for 1 item. 1 item skipped: a search for it is still running.",
+    );
+    expect(note.closest(".visually-hidden")).toBeNull();
+    expect(note.getAttribute("role")).toBe("status");
   });
 
   it("shows the server's error and request id when an action fails", async () => {
@@ -216,15 +259,96 @@ describe("item drawer", () => {
     expect(within(dialog).getByText("undetermined")).toBeTruthy();
     expect(within(dialog).getByText("forced")).toBeTruthy();
     expect(within(dialog).getByText("Turn on Import Extra Files.")).toBeTruthy();
+    // Where the item lives and what it is judged against are one click away.
+    const target = within(dialog).getByRole("link", { name: "German household" });
+    expect(target.getAttribute("href")).toBe("/targets/1");
+    const inst = within(dialog).getByRole("link", { name: item(1).instance_name });
+    expect(inst.getAttribute("href")).toBe(`/instances/${item(1).instance_id}`);
     const poster = within(dialog).getByRole("img", { name: "Poster for Movie 1 (2020)" });
     fireEvent.error(poster);
     expect(within(dialog).getByRole("img", { name: "No poster for Movie 1 (2020)" })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
     await waitFor(() => expect(currentLocation()).toBe("/findings"));
   });
+  it("leaves no history entry behind when the drawer opened from the list closes", async () => {
+    server({ "GET /items/{id}": { status: 200, body: DETAIL } });
+    renderFindings("/findings", ["/activity"]);
+    await grid();
+    fireEvent.click(screen.getByRole("link", { name: "Movie 1 (2020)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/activity"));
+  });
+
+  it("returns to the linking page on Back after closing a linked drawer", async () => {
+    server({ "GET /items/{id}": { status: 200, body: DETAIL } });
+    renderFindings("/findings?item=1", ["/activity"]);
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/activity"));
+  });
+
+  it("does not claim a hunt was queued when the server skipped the item", async () => {
+    server({
+      "GET /items/{id}": { status: 200, body: DETAIL },
+      "POST /items/actions": { status: 200, body: { affected: 0 } },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt now" }));
+    expect(
+      await within(dialog).findByText("1 item skipped: a search for it is still running."),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/Hunt queued/)).toBeNull();
+  });
+
+  it("shows an item ignored forever as such instead of crashing", async () => {
+    server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          item: item(1, { status: "ignored" }),
+          original_language: { code: "eng", name: "English", raw: "English" },
+          target: { id: 1, name: "German household" },
+          fix: null,
+          warnings: [],
+          tags: [],
+          // The server's "forever": i64::MAX / 2 seconds, far past what a Date holds.
+          hunt: { state: "idle", attempts: 0, ignored_until: 4.611686018427388e18 },
+          release_check: { running: false, error: null, last: null },
+          file: null,
+          trace: { accept: "fail", alternatives: [] },
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const until = await within(dialog).findByText("Ignored until");
+    expect(until.nextElementSibling?.textContent).toBe("forever");
+  });
 });
 
 describe("findings filters", () => {
+  it("offers to add an instance when there is none", async () => {
+    mockApi({
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /items/facets": {
+        status: 200,
+        body: { total: 0, status: {}, kind: {}, instance: {}, blocked: 0 },
+      },
+      "GET /instances": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+    });
+    renderFindings();
+    const add = await screen.findByRole("link", { name: "Add an instance" });
+    expect(add.getAttribute("href")).toBe("/instances?add=1");
+  });
+
   it("sends the URL filters to /items and /items/facets", async () => {
     const api = server();
     renderFindings("/findings?status=violation&kind=audio,subtitle&audio_lacks=deu&sort=-added");

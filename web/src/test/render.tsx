@@ -32,11 +32,14 @@ function LocationSpy() {
 /** The current router location of the last `renderPage`. */
 export const currentLocation = () => lastLocation;
 
-/** One page with providers, without the auth gate. */
-export function renderPage(node: ReactNode, { path = "/", route = "*" } = {}) {
+/** One page with providers, without the auth gate; `before` are earlier history entries. */
+export function renderPage(
+  node: ReactNode,
+  { path = "/", route = "*", before = [] as string[] } = {},
+) {
   return render(
     <QueryClientProvider client={testClient()}>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[...before, path]} initialIndex={before.length}>
         <LocationSpy />
         <Routes>
           <Route path={route} element={node} />

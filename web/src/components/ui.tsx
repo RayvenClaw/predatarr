@@ -10,6 +10,7 @@ import {
   type Ref,
   type SelectHTMLAttributes,
 } from "react";
+import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import s from "./ui.module.css";
 
@@ -116,23 +117,52 @@ export function useDocumentTitle(title: string | undefined) {
   }, [title]);
 }
 
+/** A page above the current one in the breadcrumb trail. */
+export interface Crumb {
+  label: string;
+  to: string;
+}
+
+/** Where the page sits: its parent pages as links, ending with the page itself. */
+function Breadcrumbs({ crumbs, current }: { crumbs: Crumb[]; current: ReactNode }) {
+  return (
+    <nav aria-label="Breadcrumb" className={s.crumbs}>
+      <ol>
+        {crumbs.map((c) => (
+          <li key={c.to}>
+            <Link to={c.to}>{c.label}</Link>
+            <span className={s.crumbSep} aria-hidden="true">
+              /
+            </span>
+          </li>
+        ))}
+        <li>
+          <span aria-current="page" className={s.crumbCurrent}>
+            {current}
+          </span>
+        </li>
+      </ol>
+    </nav>
+  );
+}
+
 export function PageHeader({
   title,
   description,
   actions,
-  crumb,
+  crumbs,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
-  /** A link back to the parent page, shown above the title. */
-  crumb?: ReactNode;
+  /** The pages above this one, outermost first. Top-level pages have none. */
+  crumbs?: Crumb[];
 }) {
   useDocumentTitle(typeof title === "string" ? title : undefined);
   return (
     <header className={s.pageHeader}>
       <div>
-        {crumb && <p className={s.crumb}>{crumb}</p>}
+        {crumbs && crumbs.length > 0 && <Breadcrumbs crumbs={crumbs} current={title} />}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useInstances } from "../../api/queries";
 import { InstanceState } from "../../components/InstanceControls";
@@ -17,13 +16,20 @@ import { InstanceForm } from "./InstanceForm";
 export function InstancesPage() {
   const instances = useInstances({ poll: true });
   const [params, setParams] = useSearchParams();
-  const [adding, setAdding] = useState(params.get("add") === "1");
+  // The URL holds the dialog, so the quick-jump "Add an instance" opens it on this page too.
+  const adding = params.get("add") === "1";
   const navigate = useNavigate();
 
-  const setOpen = (open: boolean) => {
-    setAdding(open);
-    if (!open && params.has("add")) setParams({}, { replace: true });
-  };
+  const setOpen = (open: boolean) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (open) next.set("add", "1");
+        else next.delete("add");
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <>

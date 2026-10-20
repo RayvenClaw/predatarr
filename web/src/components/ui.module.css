@@ -353,23 +353,47 @@ textarea.input {
   margin-top: var(--sp-1);
 }
 
-.crumb {
+.crumbs ol {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
   margin: 0 0 var(--sp-1);
+  padding: 0;
+  list-style: none;
   font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 
-.crumb a {
+.crumbs li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.crumbs a {
   color: var(--text-muted);
   text-decoration: none;
 }
 
-.crumb a:hover {
+.crumbs a:hover {
   color: var(--text);
   text-decoration: underline;
+}
+
+.crumbSep {
+  opacity: 0.6;
+}
+
+/* The page's own name; long instance or target names are cut, the h1 below has them whole. */
+.crumbCurrent {
+  display: block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
 }
 
 .actions {

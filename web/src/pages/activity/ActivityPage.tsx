@@ -68,7 +68,9 @@ function HuntRow({ h }: { h: Hunt }) {
           {h.season != null && ` · season ${h.season}`}
         </strong>
         <Chip tone="outline">{h.trigger === "manual" ? "Manual" : "Automatic"}</Chip>
-        <span className={ui.hint}>{h.instance_name}</span>
+        <Link className={ui.hint} to={`/instances/${h.instance_id}`}>
+          {h.instance_name}
+        </Link>
         <span className={s.when} title={formatDateTime(h.created_at)}>
           {formatRelative(h.created_at)}
         </span>

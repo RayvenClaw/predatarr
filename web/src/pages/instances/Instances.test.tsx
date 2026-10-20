@@ -2,7 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
-import { renderPage } from "../../test/render";
+import { Link, Route, Routes, useNavigate } from "react-router";
+import { currentLocation, renderPage } from "../../test/render";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { InstanceForm } from "./InstanceForm";
 import { InstancesPage } from "./InstancesPage";
@@ -17,6 +18,12 @@ import {
 } from "./settingsSpec";
 
 const INST = instance({ id: 7, name: "Movies" });
+
+/** The browser's Back button. */
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
 
 describe("instance form", () => {
   it("never pre-fills the API key and tests with the stored key via instance_id", async () => {
@@ -125,6 +132,116 @@ describe("instances pages", () => {
     mockApi({ "GET /instances": { status: 200, body: [] } });
     renderPage(<InstancesPage />, { path: "/instances?add=1" });
     expect(await screen.findByRole("dialog", { name: "Add an instance" })).toBeTruthy();
+  });
+
+  it("opens the add dialog when ?add=1 arrives on the open page, and clears it on close", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [] } });
+    renderPage(
+      <>
+        <Link to="/instances?add=1">Add an instance (palette)</Link>
+        <InstancesPage />
+      </>,
+      { path: "/instances" },
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Add an instance (palette)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an instance" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens the connection dialog from an ?edit=1 link on the open page", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    renderPage(
+      <>
+        <Link to="/instances/7?edit=1">Update the API key</Link>
+        <InstanceDetailPage />
+      </>,
+      { path: "/instances/7", route: "/instances/:id" },
+    );
+    await screen.findByRole("heading", { level: 1, name: "Movies" });
+    fireEvent.click(screen.getByRole("link", { name: "Update the API key" }));
+    expect(await screen.findByRole("dialog", { name: "Edit Movies" })).toBeTruthy();
+  });
+
+  it("does not carry one instance's unsaved settings over to another", async () => {
+    const other = instance({ id: 8, name: "Shows" });
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST, other] },
+      "PATCH /instances/{id}": { status: 200, body: other },
+    });
+    renderPage(
+      <>
+        <Link to="/instances/8?tab=settings">Shows</Link>
+        <InstanceDetailPage />
+      </>,
+      { path: "/instances/7?tab=settings", route: "/instances/:id" },
+    );
+    const perHour = await screen.findByLabelText("Searches per hour");
+    const original = (perHour as HTMLInputElement).value;
+    fireEvent.change(perHour, { target: { value: "33" } });
+    expect(screen.getByText("1 unsaved change")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Shows" }));
+    await screen.findByRole("heading", { level: 1, name: "Shows" });
+    expect((screen.getByLabelText("Searches per hour") as HTMLInputElement).value).toBe(original);
+    expect(screen.queryByText("1 unsaved change")).toBeNull();
+    expect(api.find("PATCH", "/instances/8")).toHaveLength(0);
+  });
+
+  it("opens a new instance's page at once, without a 'not found' first", async () => {
+    let lists = 0;
+    mockApi({
+      // The refetch after the save fails: only what the save put in the cache can show it.
+      "GET /instances": () =>
+        ++lists === 1 ? { status: 200, body: [] } : { status: 503, body: apiError("internal") },
+      "POST /instances": { status: 201, body: INST },
+    });
+    renderPage(
+      <Routes>
+        <Route path="/instances" element={<InstancesPage />} />
+        <Route path="/instances/:id" element={<InstanceDetailPage />} />
+      </Routes>,
+      { path: "/instances?add=1" },
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add an instance" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Movies" } });
+    fireEvent.change(within(dialog).getByLabelText("Base URL"), {
+      target: { value: "https://radarr.example.com" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add instance" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances/7"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Movies" })).toBeTruthy();
+    await waitFor(() => expect(lists).toBeGreaterThan(1));
+    // The failed refresh keeps the page instead of replacing it with an error.
+    expect(screen.getByRole("heading", { level: 1, name: "Movies" })).toBeTruthy();
+    expect(screen.queryByText("Instance not found")).toBeNull();
+  });
+
+  it("deletes an instance without leaving its address in the history", async () => {
+    let deleted = false;
+    mockApi({
+      "GET /instances": () => ({ status: 200, body: deleted ? [] : [INST] }),
+      "DELETE /instances/{id}": () => {
+        deleted = true;
+        return { status: 204 };
+      },
+    });
+    renderPage(
+      <>
+        <BackButton />
+        <Routes>
+          <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/instances/:id" element={<InstanceDetailPage />} />
+        </Routes>
+      </>,
+      { path: "/instances/7", before: ["/"] },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete instance" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/"));
   });
 
   it("PATCHes only changed settings, in seconds", async () => {
@@ -413,5 +530,36 @@ describe("Bazarr connection", () => {
     const choice = await screen.findByLabelText("Subtitle-only findings");
     const option = within(choice).getByRole("option", { name: /Bazarr/ }) as HTMLOptionElement;
     expect(option.disabled).toBe(false);
+  });
+});
+
+describe("assignments", () => {
+  it("keeps the saved note after the save refreshes the assignments", async () => {
+    const target = { id: 1, name: "German household" };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [{ ...target, definition: {}, used_by: 0 }] },
+      "PUT /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: 1, overrides: [] },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Default target"), { target: { value: "1" } });
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    await waitFor(() => expect(api.find("PUT", "/instances/7/assignments")).toHaveLength(1));
+    expect(await screen.findByText("Assignments saved. Findings are re-evaluated.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText("Assignments saved. Findings are re-evaluated.")).toBeTruthy();
+    expect((screen.getByLabelText("Default target") as HTMLSelectElement).value).toBe("1");
   });
 });

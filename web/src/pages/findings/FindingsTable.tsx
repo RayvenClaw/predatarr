@@ -23,6 +23,9 @@ import { HuntStateChip } from "../../components/HuntChips";
 import { formatRelative, itemTitle } from "../../lib/format";
 import s from "./Findings.module.css";
 
+/** Marks a drawer opened from this list, so closing it can step back instead of adding an entry. */
+const DRAWER_STATE = { drawer: true };
+
 type Entry =
   | { type: "item"; key: string; item: ItemSummary }
   | { type: "series"; key: string; title: string; instance: string; count: number }
@@ -367,6 +370,7 @@ export function FindingsTable({
           <div role="gridcell" key={cell.id} className={s.cellTitle}>
             <Link
               to={{ search: itemLink(item.id) }}
+              state={DRAWER_STATE}
               tabIndex={-1}
               className={s.titleLink}
               title={title}
@@ -401,7 +405,12 @@ export function FindingsTable({
               toggle(item, e.shiftKey);
             }}
           />
-          <Link to={{ search: itemLink(item.id) }} tabIndex={-1} className={s.cardTitle}>
+          <Link
+            to={{ search: itemLink(item.id) }}
+            state={DRAWER_STATE}
+            tabIndex={-1}
+            className={s.cardTitle}
+          >
             {title}
           </Link>
         </div>

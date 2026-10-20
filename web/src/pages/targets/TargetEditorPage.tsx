@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { api, unwrap } from "../../api/client";
+import { api, ApiError, unwrap } from "../../api/client";
 import { keys, useLanguages, type Target } from "../../api/queries";
 import {
   Button,
@@ -17,6 +17,7 @@ import {
   Select,
   ui,
   buttonClass,
+  type Crumb,
 } from "../../components/ui";
 import { AlternativeEditor } from "./AlternativeEditor";
 import {
@@ -34,6 +35,28 @@ import {
 } from "./model";
 import { PreviewPanel } from "./PreviewPanel";
 import s from "./Targets.module.css";
+
+const CRUMBS: Crumb[] = [{ label: "Targets", to: "/targets" }];
+
+function Missing() {
+  return (
+    <>
+      <PageHeader crumbs={CRUMBS} title="Target not found" />
+      <Card>
+        <EmptyState
+          title="No target has this address"
+          action={
+            <Link className={buttonClass()} to="/targets">
+              All targets
+            </Link>
+          }
+        >
+          It may have been deleted.
+        </EmptyState>
+      </Card>
+    </>
+  );
+}
 
 function Editor({ target }: { target?: Target }) {
   const qc = useQueryClient();
@@ -85,7 +108,7 @@ function Editor({ target }: { target?: Target }) {
   return (
     <>
       <PageHeader
-        crumb={<Link to="/targets">← Targets</Link>}
+        crumbs={CRUMBS}
         title={target ? target.name : "New target"}
         description="A file meets the target if any alternative passes."
         actions={
@@ -100,7 +123,8 @@ function Editor({ target }: { target?: Target }) {
                   api.DELETE("/api/v1/targets/{id}", { params: { path: { id: target.id } } }),
                 );
                 await qc.invalidateQueries({ queryKey: keys.targets });
-                void navigate("/targets");
+                // Replace: Back must not return to the deleted target's address.
+                void navigate("/targets", { replace: true });
               }}
             />
           )
@@ -259,21 +283,16 @@ export function TargetEditorPage() {
   });
 
   if (isNew) return <Editor />;
-  if (!Number.isInteger(numeric) || numeric <= 0)
-    return (
-      <Card>
-        <EmptyState
-          title="Target not found"
-          action={
-            <Link className={buttonClass()} to="/targets">
-              All targets
-            </Link>
-          }
-        />
-      </Card>
-    );
+  if (!Number.isInteger(numeric) || numeric <= 0) return <Missing />;
   if (target.isPending) return <Loading />;
-  if (target.isError)
-    return <ErrorState error={target.error} onRetry={() => void target.refetch()} />;
+  if (target.isError) {
+    if (target.error instanceof ApiError && target.error.status === 404) return <Missing />;
+    return (
+      <>
+        <PageHeader crumbs={CRUMBS} title="Target" />
+        <ErrorState error={target.error} onRetry={() => void target.refetch()} />
+      </>
+    );
+  }
   return <Editor key={target.data.id} target={target.data} />;
 }

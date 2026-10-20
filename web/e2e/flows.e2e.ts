@@ -6,6 +6,9 @@ const password = readFileSync(
   "utf8",
 ).trim();
 
+/** The sidebar; a breadcrumb can name the same page. */
+const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
+
 async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
@@ -83,6 +86,9 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete target" }).click();
   await expect(page).toHaveURL(/\/targets$/);
   await expect(page.getByText(name)).toHaveCount(0);
+  // The deleted target's address is gone from the history too.
+  await page.goBack();
+  await expect(page).not.toHaveURL(/\/targets\/\d+/);
 });
 
 test("instance settings reject out-of-range values and save valid ones", async ({ page }) => {
@@ -148,6 +154,54 @@ test("instance: the Bazarr form validates before it sends, and Bazarr needs a co
   ).toBeDisabled();
 });
 
+test("findings: ignoring an item forever shows it as such, and unignoring restores it", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await signIn(page);
+  await page.goto("/findings?q=matrix");
+  const grid = page.getByRole("grid", { name: "Findings" });
+  await grid.getByRole("link", { name: /The Matrix/ }).click();
+  const drawer = page.getByRole("dialog", { name: /The Matrix/ });
+  await drawer.getByRole("button", { name: "Ignore…" }).click();
+  // "Forever" is the default.
+  await page
+    .getByRole("dialog", { name: "Ignore 1 item" })
+    .getByRole("button", { name: "Ignore" })
+    .click();
+  await expect(drawer.getByText("Ignored until")).toBeVisible();
+  await expect(drawer.getByText("forever", { exact: true })).toBeVisible();
+  await drawer.getByRole("button", { name: "Unignore" }).click();
+  await expect(drawer.getByRole("button", { name: "Ignore…" })).toBeVisible();
+  await expect(drawer.getByText("Ignored until")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("findings: Back after closing a drawer returns to the page that opened it", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/activity");
+  await page.getByRole("list", { name: "Hunts" }).getByRole("link").first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/activity$/);
+
+  // Opened from the list: Back closes it, and closing leaves nothing to come back to.
+  await page.goto("/findings?q=matrix");
+  await page
+    .getByRole("grid", { name: "Findings" })
+    .getByRole("link", { name: /The Matrix/ })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/findings\?q=matrix$/);
+});
+
 test("findings: a release check runs against the real *arr", async ({ page }) => {
   await signIn(page);
   await page.goto("/findings?q=godfather");
@@ -173,7 +227,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
     return ((await r.json()) as { name: string }[]).map((e) => e.name);
   };
   await signIn(page);
-  await page.getByRole("link", { name: "Indexers", exact: true }).click();
+  await nav(page).getByRole("link", { name: "Indexers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Indexers" })).toBeVisible();
   await page.getByRole("button", { name: "Add indexer" }).first().click();
   const dialog = page.getByRole("dialog");
@@ -196,7 +250,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect(page.getByRole("dialog").getByRole("button", { name: "Edit radarr" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("link", { name: "Index sync" }).click();
+  await nav(page).getByRole("link", { name: "Index sync" }).click();
   const card = page.getByLabel("Index sync for radarr");
   await card.getByLabel("Sync level").selectOption("full");
   await card.getByLabel(/Address of predatarr/).fill("http://predatarr:9797");
@@ -219,11 +273,11 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect(card.getByText("New key (shown once)")).toBeVisible();
 
   // Cleaning up: deleting the indexer and syncing removes only its entry.
-  await page.getByRole("link", { name: "Indexers", exact: true }).click();
+  await nav(page).getByRole("link", { name: "Indexers", exact: true }).click();
   await page.getByRole("button", { name: "Delete ui indexer" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete indexer" }).click();
   await expect(page.getByRole("list", { name: "Indexer list" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Index sync" }).click();
+  await nav(page).getByRole("link", { name: "Index sync" }).click();
   await page.getByRole("button", { name: "Sync radarr now" }).click();
   await expect.poll(radarrEntries, { timeout: 60_000 }).not.toContain("ui indexer (predatarr)");
 });

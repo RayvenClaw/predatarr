@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, languageName, useLanguages, type ItemDetail } from "../../api/queries";
 import { StatusChips } from "../../components/StatusChips";
@@ -20,11 +21,12 @@ import {
   formatBytes,
   formatDateTime,
   formatRelative,
+  isForever,
   itemTitle,
   label,
   WARNING_LABEL,
 } from "../../lib/format";
-import { useItemAction, type ItemActionName } from "./actions";
+import { skippedText, useItemAction, type ItemActionName } from "./actions";
 import { HuntTimeline } from "./HuntTimeline";
 import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
@@ -187,7 +189,10 @@ function Body({ detail }: { detail: ItemDetail }) {
   const run = (name: ItemActionName, done: string) => {
     setRunning(name);
     setNote("");
-    action.mutate({ action: name, ids: [item.id] }, { onSuccess: () => setNote(done) });
+    action.mutate(
+      { action: name, ids: [item.id] },
+      { onSuccess: (affected) => setNote(affected > 0 ? done : skippedText(name, 1)) },
+    );
   };
 
   return (
@@ -196,7 +201,8 @@ function Body({ detail }: { detail: ItemDetail }) {
         <Poster id={item.id} has={item.has_poster} title={title} />
         <div className={s.heroText}>
           <p className={ui.muted}>
-            {item.instance_name} · {item.media === "episode" ? "Episode" : "Movie"}
+            <Link to={`/instances/${item.instance_id}`}>{item.instance_name}</Link> ·{" "}
+            {item.media === "episode" ? "Episode" : "Movie"}
           </p>
           <span className={s.chips}>
             <StatusChips
@@ -207,7 +213,14 @@ function Body({ detail }: { detail: ItemDetail }) {
             />
           </span>
           <p>
-            Target: <strong>{detail.target?.name ?? "none (excluded)"}</strong>
+            Target:{" "}
+            <strong>
+              {detail.target ? (
+                <Link to={`/targets/${detail.target.id}`}>{detail.target.name}</Link>
+              ) : (
+                "none (excluded)"
+              )}
+            </strong>
           </p>
           <p>
             Original language:{" "}
@@ -231,7 +244,7 @@ function Body({ detail }: { detail: ItemDetail }) {
               size="sm"
               variant="primary"
               busy={action.isPending && running === "hunt"}
-              disabled={ignored}
+              disabled={ignored || action.isPending}
               title="Manual hunts still obey the search caps."
               onClick={() => run("hunt", "Hunt queued. It still obeys the search caps.")}
             >
@@ -240,6 +253,7 @@ function Body({ detail }: { detail: ItemDetail }) {
             <Button
               size="sm"
               busy={action.isPending && running === "rescan"}
+              disabled={action.isPending}
               onClick={() => run("rescan", "Rescan requested.")}
             >
               Rescan
@@ -247,6 +261,7 @@ function Body({ detail }: { detail: ItemDetail }) {
             <Button
               size="sm"
               busy={action.isPending && running === "reset"}
+              disabled={action.isPending}
               title="Clears attempts, cooldown and exhausted state."
               onClick={() => run("reset", "Hunt state reset.")}
             >
@@ -256,12 +271,13 @@ function Body({ detail }: { detail: ItemDetail }) {
               <Button
                 size="sm"
                 busy={action.isPending && running === "unignore"}
+                disabled={action.isPending}
                 onClick={() => run("unignore", "Item unignored.")}
               >
                 Unignore
               </Button>
             ) : (
-              <Button size="sm" onClick={() => setIgnoring(true)}>
+              <Button size="sm" disabled={action.isPending} onClick={() => setIgnoring(true)}>
                 Ignore…
               </Button>
             )}
@@ -420,7 +436,11 @@ function Body({ detail }: { detail: ItemDetail }) {
           {ignored && (
             <>
               <dt>Ignored until</dt>
-              <dd>{hunt.ignored_until ? formatDateTime(hunt.ignored_until) : "forever"}</dd>
+              <dd>
+                {hunt.ignored_until && !isForever(hunt.ignored_until)
+                  ? formatDateTime(hunt.ignored_until)
+                  : "forever"}
+              </dd>
               {hunt.ignore_reason && (
                 <>
                   <dt>Reason</dt>
@@ -505,7 +525,8 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
           {detail.isError && (
             <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
           )}
-          {detail.data && <Body detail={detail.data} />}
+          {/* Keyed: a note or error about one item must not show on the next. */}
+          {detail.data && <Body key={detail.data.item.id} detail={detail.data} />}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, type Outcomes } from "../../api/queries";
 import { cx, EmptyState, ErrorText, Skeleton, Tile, Tiles, ui } from "../../components/ui";
@@ -101,7 +102,13 @@ function Targets({ o }: { o: Outcomes }) {
         <tbody>
           {o.targets.map((t) => (
             <tr key={t.target_id ?? "none"}>
-              <th scope="row">{t.name ?? "Deleted target"}</th>
+              <th scope="row">
+                {t.target_id != null && t.name != null ? (
+                  <Link to={`/targets/${t.target_id}`}>{t.name}</Link>
+                ) : (
+                  (t.name ?? "Deleted target")
+                )}
+              </th>
               <td>{n(t.open)}</td>
               <td>{n(t.fixed)}</td>
               <td>{n(t.searches)}</td>

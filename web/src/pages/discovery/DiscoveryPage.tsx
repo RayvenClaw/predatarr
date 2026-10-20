@@ -269,6 +269,7 @@ export function DiscoveryPage() {
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Upcoming anime", to: "/upcoming" }]}
         title="Discovery"
         description="Rules that find upcoming anime on AniList and send them to Sonarr."
         actions={

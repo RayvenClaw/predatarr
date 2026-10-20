@@ -57,6 +57,7 @@ export function ImportPage() {
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Prowlarr import"
         description="See which of Prowlarr's indexers predatarr can take over. Prowlarr keeps the indexers' own keys to itself, so you enter each key when you add the indexer."
       />

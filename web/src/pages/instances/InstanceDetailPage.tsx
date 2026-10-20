@@ -1,6 +1,5 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, NO_BODY, unwrap } from "../../api/client";
 import { keys, useInstances, type Instance } from "../../api/queries";
@@ -23,6 +22,7 @@ import {
   PageHeader,
   ui,
   buttonClass,
+  type Crumb,
 } from "../../components/ui";
 import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
@@ -35,6 +35,7 @@ import { PreflightTab } from "./PreflightTab";
 import { SettingsTab } from "./SettingsTab";
 
 const TABS = ["overview", "assignments", "settings", "preflight"] as const;
+const CRUMBS: Crumb[] = [{ label: "Instances", to: "/instances" }];
 type Tab = (typeof TABS)[number];
 
 function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
@@ -156,8 +157,13 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
                   api.DELETE("/api/v1/instances/{id}", { params: { path: { id: inst.id } } }),
                 );
                 qc.removeQueries({ queryKey: keys.items });
+                // Its findings leave the nav badge, the dashboard and the targets' usage.
+                void qc.invalidateQueries({ queryKey: keys.stats });
+                void qc.invalidateQueries({ queryKey: keys.facets });
+                void qc.invalidateQueries({ queryKey: keys.targets });
                 await qc.invalidateQueries({ queryKey: keys.instances });
-                void navigate("/instances");
+                // Replace: Back must not return to the deleted instance's address.
+                void navigate("/instances", { replace: true });
               }}
             />
           </div>
@@ -183,44 +189,60 @@ export function InstanceDetailPage() {
   const [params, setParams] = useSearchParams();
   const instances = useInstances({ poll: true });
   const inst = instances.data?.find((i) => String(i.id) === id);
-  const [editOpen, setEditOpen] = useState(params.get("edit") === "1");
+  // The URL holds the dialog, so "Update the API key" links open it on this page too.
+  const editOpen = params.get("edit") === "1";
   const tab: Tab = TABS.find((t) => t === params.get("tab")) ?? "overview";
 
   if (instances.isPending) return <Loading />;
-  if (instances.isError)
-    return <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />;
+  // A failed background poll keeps the page; only a first load that failed has nothing to show.
+  if (instances.isError && !instances.data)
+    return (
+      <>
+        <PageHeader crumbs={CRUMBS} title="Instance" />
+        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      </>
+    );
   if (!inst)
     return (
-      <Card>
-        <EmptyState
-          title="Instance not found"
-          action={
-            <Link className={buttonClass()} to="/instances">
-              All instances
-            </Link>
-          }
-        />
-      </Card>
+      <>
+        <PageHeader crumbs={CRUMBS} title="Instance not found" />
+        <Card>
+          <EmptyState
+            title="No instance has this address"
+            action={
+              <Link className={buttonClass()} to="/instances">
+                All instances
+              </Link>
+            }
+          >
+            It may have been deleted.
+          </EmptyState>
+        </Card>
+      </>
     );
 
-  const closeEdit = (open: boolean) => {
-    setEditOpen(open);
-    if (!open && params.has("edit")) {
-      const next = new URLSearchParams(params);
-      next.delete("edit");
-      setParams(next, { replace: true });
-    }
-  };
+  const setEditOpen = (open: boolean) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (open) next.set("edit", "1");
+        else next.delete("edit");
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <>
       <PageHeader
-        crumb={<Link to="/instances">← Instances</Link>}
+        crumbs={CRUMBS}
         title={inst.name}
         description={`${inst.kind === "radarr" ? "Radarr" : "Sonarr"} · ${inst.base_url}`}
         actions={<InstanceState inst={inst} />}
       />
+      {/* One instance's drafts and results must not carry over to the next one. */}
       <Tabs.Root
+        key={inst.id}
         value={tab}
         onValueChange={(v) => {
           const next = new URLSearchParams(params);
@@ -256,7 +278,7 @@ export function InstanceDetailPage() {
           <PreflightTab inst={inst} />
         </Tabs.Content>
       </Tabs.Root>
-      {editOpen && <InstanceForm instance={inst} open={editOpen} onOpenChange={closeEdit} />}
+      {editOpen && <InstanceForm instance={inst} open={editOpen} onOpenChange={setEditOpen} />}
     </>
   );
 }

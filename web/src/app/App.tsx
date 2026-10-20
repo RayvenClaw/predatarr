@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
-import { Link, Route, Routes } from "react-router";
+import { Link, Route, Routes, useLocation } from "react-router";
 import { ApiError, onUnauthorized } from "../api/client";
 import { Button, buttonClass, Card, EmptyState, Loading, useDocumentTitle } from "../components/ui";
 import { signedOut, useMe } from "./auth";
@@ -79,21 +79,58 @@ export function makeQueryClient() {
   });
 }
 
-class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
+/** A failed `import()` of a route's code: the server was updated since this page loaded. */
+const isChunkError = (e: unknown) =>
+  e instanceof Error &&
+  /dynamically imported module|Importing a module script failed|error loading dynamically/i.test(
+    e.message,
+  );
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+/**
+ * Catches what a page throws so the shell and the navigation stay usable. Any navigation (a new
+ * `resetKey`) tries again, so one broken page does not take every other page with it.
+ */
+interface BoundaryState {
+  failed: "chunk" | "error" | null;
+  key: string;
+}
+
+export class PageBoundary extends Component<
+  { resetKey: string; children: ReactNode },
+  BoundaryState
+> {
+  state: BoundaryState = { failed: null, key: this.props.resetKey };
+
+  static getDerivedStateFromError(e: unknown): Partial<BoundaryState> {
+    return { failed: isChunkError(e) ? "chunk" : "error" };
+  }
+
+  static getDerivedStateFromProps(props: { resetKey: string }, state: BoundaryState) {
+    return props.resetKey === state.key ? null : { failed: null, key: props.resetKey };
   }
 
   render() {
-    if (this.state.failed) {
+    if (this.state.failed === "chunk") {
       return (
         <EmptyState
           title="This page failed to load"
           action={<Button onClick={() => window.location.reload()}>Reload</Button>}
         >
           predatarr may have been updated. Reload to fetch the new version.
+        </EmptyState>
+      );
+    }
+    if (this.state.failed === "error") {
+      return (
+        <EmptyState
+          title="Something went wrong on this page"
+          action={
+            <Link className={buttonClass()} to="/">
+              Go to the dashboard
+            </Link>
+          }
+        >
+          The other pages still work. The browser console has the details.
         </EmptyState>
       );
     }
@@ -121,6 +158,8 @@ function NotFound() {
 
 function AuthGate() {
   const qc = useQueryClient();
+  // A new history entry, even to the same address, retries a page that failed.
+  const location = useLocation();
   const me = useMe();
 
   // Any 401 after sign-in means the session expired or was revoked.
@@ -136,7 +175,7 @@ function AuthGate() {
   return (
     <Shell me={me.data}>
       <LiveEvents />
-      <ChunkBoundary>
+      <PageBoundary resetKey={location.key}>
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route index element={<DashboardPage />} />
@@ -160,7 +199,7 @@ function AuthGate() {
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
-      </ChunkBoundary>
+      </PageBoundary>
     </Shell>
   );
 }

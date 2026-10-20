@@ -4,12 +4,24 @@ const dateTimeFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", ti
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const relFmt = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
+/** The latest second a JavaScript `Date` holds; `Intl` throws on anything past it. */
+const MAX_DATE_SECONDS = 8.64e12;
+
+/**
+ * The server stores "ignore forever" as a far-future second (i64::MAX / 2). Anything past the
+ * year 9999 is that sentinel, not a date.
+ */
+export const isForever = (unix: number) => unix >= 253_402_300_800;
+
+const datable = (unix: number | null | undefined): unix is number =>
+  !!unix && Math.abs(unix) <= MAX_DATE_SECONDS;
+
 export function formatDateTime(unix: number | null | undefined): string {
-  return unix ? dateTimeFmt.format(new Date(unix * 1000)) : "—";
+  return datable(unix) ? dateTimeFmt.format(new Date(unix * 1000)) : "—";
 }
 
 export function formatDate(unix: number | null | undefined): string {
-  return unix ? dateFmt.format(new Date(unix * 1000)) : "—";
+  return datable(unix) ? dateFmt.format(new Date(unix * 1000)) : "—";
 }
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
