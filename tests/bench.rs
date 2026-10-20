@@ -143,7 +143,7 @@ fn p99(mut v: Vec<Duration>) -> Duration {
 #[ignore = "release-mode benchmark; see the module docs"]
 async fn the_indexer_cache_answers_hits_within_the_budget() {
     use std::sync::Arc;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = predatarr::testutil::tempdir().unwrap();
     let s = Arc::new(common::indexer::setup_on_disk(dir.path()).await);
     let now = predatarr::now();
     sqlx::query(

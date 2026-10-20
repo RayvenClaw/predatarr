@@ -3,6 +3,7 @@
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 
+use crate::hex;
 use crate::secrets::random_bytes;
 
 pub const USERNAME_MAX: usize = 64;

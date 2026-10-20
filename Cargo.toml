@@ -8,22 +8,18 @@ description = "Language-aware hunting for Radarr and Sonarr"
 license = "GPL-3.0-only"
 
 [dependencies]
-anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
 chacha20poly1305 = "0.10"
-clap = { version = "4", features = ["derive"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"
-hex = "0.4"
 ipnet = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "socks"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -41,10 +37,10 @@ url = "2"
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-axum = "0.3"
 quick-xml = "0.42"
+zeroize = "1.9"
 
 [dev-dependencies]
 http-body-util = "0.1"
-tempfile = "3"
 wiremock = "0.6"
 
 # Password hashing is far too slow unoptimised; tests hash dozens of times.

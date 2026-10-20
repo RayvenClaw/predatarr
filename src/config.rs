@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use axum::http::HeaderName;
 use ipnet::IpNet;
-use secrecy::{ExposeSecret, SecretString};
+
+use crate::secrets::SecretString;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -563,7 +564,7 @@ mod tests {
 
     #[test]
     fn data_dir_must_be_writable() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::testutil::tempdir().unwrap();
         assert!(check_data_dir(dir.path()).is_ok());
         assert!(check_data_dir(&dir.path().join("missing")).is_err());
     }

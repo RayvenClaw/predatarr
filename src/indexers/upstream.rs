@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
 
 use crate::arr::HttpClient;
+use crate::secrets::SecretString;
 
 pub const PAGE_CAP: usize = 5 * 1024 * 1024;
 pub const CAPS_CAP: usize = 1024 * 1024;

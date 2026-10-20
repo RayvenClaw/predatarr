@@ -24,6 +24,7 @@ use super::rules::{self, RuleDef};
 use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
 use super::{fallback, window};
+use crate::BoxError;
 use crate::arr::{ArrClient, ArrKind};
 use crate::db::auth::audit;
 use crate::db::discover::{self as db, DecisionRow, MappingRow};
@@ -390,7 +391,7 @@ impl Discovery {
         }
     }
 
-    fn log_outcome(&self, r: anyhow::Result<RunReport>) {
+    fn log_outcome(&self, r: Result<RunReport, BoxError>) {
         match r {
             Ok(r) => tracing::info!(
                 outcome = %r.outcome, fetched = r.fetched, proposed = r.proposed, added = r.added,
@@ -401,7 +402,7 @@ impl Discovery {
     }
 
     /// Fetch, map, decide, act. Runs never overlap.
-    pub async fn run_once(&self) -> anyhow::Result<RunReport> {
+    pub async fn run_once(&self) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         self.running.store(true, Ordering::Relaxed);
         self.emit("run_started", None);
@@ -435,7 +436,7 @@ impl Discovery {
         Ok(report)
     }
 
-    async fn run_inner(&self, now: i64) -> anyhow::Result<RunReport> {
+    async fn run_inner(&self, now: i64) -> Result<RunReport, BoxError> {
         let s = self.settings().await?;
         let e = self.endpoints();
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
@@ -455,7 +456,7 @@ impl Discovery {
     }
 
     /// Decide and act on the stored candidates of the current window.
-    pub async fn reevaluate(&self) -> anyhow::Result<RunReport> {
+    pub async fn reevaluate(&self) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         let started = Instant::now();
         let now = crate::now();
@@ -472,7 +473,7 @@ impl Discovery {
     }
 
     /// Act on approved decisions only.
-    pub async fn act(&self) -> anyhow::Result<RunReport> {
+    pub async fn act(&self) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         let started = Instant::now();
         let s = self.settings().await?;
@@ -545,7 +546,7 @@ impl Discovery {
                 list.entries
             )));
         }
-        let sha = hex::encode(crate::secrets::sha256(&body));
+        let sha = crate::hex::encode(crate::secrets::sha256(&body));
         let data_dir = self.data_dir.clone();
         let stored = tokio::task::spawn_blocking(move || idlists::store(&data_dir, name, &body)).await;
         if let Ok(Err(err)) | Err(err) = stored.map_err(std::io::Error::other) {
@@ -581,7 +582,7 @@ impl Discovery {
         to: i64,
         now: i64,
         report: &mut RunReport,
-    ) -> anyhow::Result<Vec<Candidate>> {
+    ) -> Result<Vec<Candidate>, BoxError> {
         match anilist.fetch_window(from, to, s.max_pages).await {
             Ok(f) => {
                 self.ok("anilist");
@@ -640,7 +641,7 @@ impl Discovery {
         e: &Endpoints,
         items: Vec<fallback::Partial>,
         report: &mut RunReport,
-    ) -> anyhow::Result<Vec<Candidate>> {
+    ) -> Result<Vec<Candidate>, BoxError> {
         let arm = Arm::new(&self.deps.http, e);
         let mut out = Vec::new();
         let (kitsu, jikan): (Vec<_>, Vec<_>) = items.into_iter().partition(|p| p.candidate.kitsu_id.is_some());
@@ -694,7 +695,7 @@ impl Discovery {
     }
 
     /// Recompute mappings from stored evidence + manual overrides (no network).
-    async fn map_offline(&self, candidates: &[Candidate], now: i64) -> anyhow::Result<()> {
+    async fn map_offline(&self, candidates: &[Candidate], now: i64) -> Result<(), BoxError> {
         let stored = db::mappings(&self.deps.db).await?;
         let manual = db::manual_mappings(&self.deps.db).await?;
         for c in candidates {
@@ -715,7 +716,7 @@ impl Discovery {
         candidates: &[Candidate],
         now: i64,
         report: &mut RunReport,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), BoxError> {
         let stored = db::mappings(&self.deps.db).await?;
         let manual = db::manual_mappings(&self.deps.db).await?;
         let today = today();
@@ -782,7 +783,7 @@ impl Discovery {
         arm_ok: &mut bool,
         now: i64,
         report: &mut RunReport,
-    ) -> anyhow::Result<Option<(i64, Answer)>> {
+    ) -> Result<Option<(i64, Answer)>, BoxError> {
         let mut visited: HashSet<i64> = HashSet::new();
         let mut frontier: Vec<i64> = start.to_vec();
         for _ in 0..WALK_MAX_HOPS {
@@ -880,7 +881,7 @@ impl Discovery {
         candidates: &[Candidate],
         now: i64,
         report: &mut RunReport,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), BoxError> {
         let rules: Vec<(db::RuleRow, RuleDef)> =
             parse_rules(db::list_rules(&self.deps.db).await?).into_iter().filter(|(_, d)| d.enabled).collect();
         let existing = db::decisions(&self.deps.db).await?;
@@ -974,7 +975,7 @@ impl Discovery {
 
     // ---- act ---------------------------------------------------------------
 
-    async fn act_inner(&self, s: &DiscoverySettings, now: i64, report: &mut RunReport) -> anyhow::Result<()> {
+    async fn act_inner(&self, s: &DiscoverySettings, now: i64, report: &mut RunReport) -> Result<(), BoxError> {
         let mut targets: HashMap<i64, Option<Target>> = HashMap::new();
         // A crash or timeout mid-POST left `adding`: settle it by lookup, never by re-sending.
         for mut d in db::decisions_in_state(&self.deps.db, State::Adding.as_str()).await? {
@@ -1111,7 +1112,7 @@ impl Discovery {
         reason: Option<&str>,
         now: i64,
         report: &mut RunReport,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), BoxError> {
         if state == State::Failed {
             report.failed += 1;
         }

@@ -8,7 +8,6 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
@@ -18,7 +17,8 @@ use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
 use crate::arr::{HttpClient, validate_base_url};
 use crate::db::indexers::{self as db, CachePut, IndexerRow};
-use crate::secrets::SecretKey;
+use crate::hex;
+use crate::secrets::{SecretKey, SecretString};
 
 pub const MAX_CACHE_BYTES: i64 = 1024 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 5 * 1024 * 1024;
@@ -142,7 +142,7 @@ type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
 
 /// The proxy key of an instance and the indexer row and link it asks for.
 pub struct AuthEntry {
-    pub key: secrecy::zeroize::Zeroizing<Vec<u8>>,
+    pub key: zeroize::Zeroizing<Vec<u8>>,
     pub pair: Option<(IndexerRow, db::LinkRow)>,
 }
 
@@ -709,7 +709,7 @@ impl Indexers {
 
     /// A proxy link for one cached release, bound to an instance and an indexer, valid for 24 h.
     pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str) -> Option<String> {
-        let blob = hex::decode(stored_link).ok()?;
+        let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
         let payload = serde_json::to_vec(&LinkPayload {
             u: String::from_utf8(url.to_vec()).ok()?,
@@ -724,7 +724,7 @@ impl Indexers {
         if token.len() > 8192 {
             return None;
         }
-        let blob = hex::decode(token).ok()?;
+        let blob = hex::decode(token)?;
         let plain = self.key.decrypt(&blob, &dl_aad(instance_id, indexer_id)).ok()?;
         let p: LinkPayload = serde_json::from_slice(&plain).ok()?;
         (p.e > crate::now()).then_some(p.u)

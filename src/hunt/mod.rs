@@ -11,6 +11,7 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, mpsc};
 use utoipa::ToSchema;
 
+use crate::BoxError;
 use crate::arr::{ArrError, HttpClient};
 use crate::db::hunts;
 use crate::db::library as db;
@@ -328,7 +329,7 @@ impl Supervisor {
     }
 
     /// Re-evaluate an instance's findings (after target, assignment or settings changes).
-    pub async fn evaluate(&self, id: i64) -> anyhow::Result<usize> {
+    pub async fn evaluate(&self, id: i64) -> Result<usize, BoxError> {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let n = evaluate::instance(&self.deps, id).await?;

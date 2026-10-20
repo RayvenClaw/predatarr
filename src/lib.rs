@@ -5,6 +5,7 @@ pub mod bazarr;
 pub mod config;
 pub mod db;
 pub mod discover;
+pub mod hex;
 pub mod http;
 pub mod hunt;
 pub mod indexers;
@@ -15,9 +16,15 @@ pub mod queue;
 pub mod rules;
 pub mod secrets;
 pub mod settings;
+#[doc(hidden)]
+pub mod testutil;
 pub mod titles;
 pub mod tls;
 pub mod users;
+
+/// The error of work whose failure is only logged or reported as a 500. `?` converts any error
+/// type, and a `String` or `&str` message, into it.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Current time as Unix seconds.
 pub fn now() -> i64 {

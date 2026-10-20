@@ -4,7 +4,6 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
@@ -20,6 +19,7 @@ use crate::indexers::sync::{Action, Level};
 use crate::indexers::syncer::{SyncError, valid_proxy_url};
 use crate::indexers::upstream::{FetchError, Target};
 use crate::indexers::xml::Caps;
+use crate::secrets::SecretString;
 
 const NAME_MAX: usize = 64;
 const MAX_LINK_CATEGORIES: usize = 64;

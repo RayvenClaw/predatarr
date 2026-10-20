@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::arr::HttpClient;
+use crate::secrets::SecretString;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_CAP: usize = 4 * 1024 * 1024;

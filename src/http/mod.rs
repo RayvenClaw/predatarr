@@ -290,8 +290,7 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         Router::new().nest(base, app).route_service(&format!("{base}/"), root)
     };
 
-    // `if_not_present`: the GUI page sets its own, nonce-carrying policy.
-    app.layer(SetResponseHeaderLayer::if_not_present(
+    app.layer(SetResponseHeaderLayer::overriding(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(CSP),
     ))
@@ -346,7 +345,7 @@ async fn timeout_except_streams(req: Request, next: Next) -> Response {
 /// Outermost layer: assigns a request id, logs the request (method, path,
 /// status; never headers or query), and wraps every error in the envelope.
 async fn request_context(mut req: Request, next: Next) -> Response {
-    let request_id = hex::encode(crate::secrets::random_bytes::<8>());
+    let request_id = crate::hex::encode(crate::secrets::random_bytes::<8>());
     // A client-supplied id would let callers forge log correlation.
     req.headers_mut().remove("x-request-id");
     let span = tracing::info_span!("request", request_id = %request_id, method = %req.method(), path = %loggable_path(req.uri().path()));

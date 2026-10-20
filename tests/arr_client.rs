@@ -2,7 +2,7 @@
 
 use predatarr::arr::models::SystemStatus;
 use predatarr::arr::{ArrClient, ArrError, ArrKind, HttpClient, validate_base_url};
-use secrecy::SecretString;
+use predatarr::secrets::SecretString;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

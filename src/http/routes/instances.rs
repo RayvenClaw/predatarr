@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -25,6 +24,7 @@ use crate::hunt::preflight::{Preflight, PreflightReport};
 use crate::hunt::sync::{Meta, SyncReport, check_status};
 use crate::hunt::{Control, Resolver, RunState};
 use crate::lang::Lang;
+use crate::secrets::SecretString;
 use crate::settings::{InstanceSettings, SubtitleFix};
 
 const NAME_MAX: usize = 64;

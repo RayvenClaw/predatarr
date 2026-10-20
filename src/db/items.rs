@@ -3,6 +3,7 @@
 
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
+use crate::hex;
 use crate::lang::Lang;
 
 pub const STATUSES: &[&str] = &["excluded", "ignored", "missing", "violation", "unknown", "ok"];
@@ -79,7 +80,7 @@ impl Cursor {
         if raw.len() > 2048 {
             return None;
         }
-        serde_json::from_slice(&hex::decode(raw).ok()?).ok()
+        serde_json::from_slice(&hex::decode(raw)?).ok()
     }
 }
 

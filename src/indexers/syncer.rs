@@ -15,6 +15,7 @@ use super::sync::{self, Action, Existing, Level, Plan, Spec};
 use crate::arr::{ArrClient, ArrError, ArrKind, validate_base_url};
 use crate::db::indexers as db;
 use crate::db::library::{self as lib, InstanceRow};
+use crate::hex;
 
 const DEBOUNCE: Duration = Duration::from_secs(5);
 const LOOP_TICK: Duration = Duration::from_secs(600);

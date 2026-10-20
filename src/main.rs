@@ -1,71 +1,154 @@
-//! CLI: serve | healthcheck | user add <name> | user passwd <name> | gen-key
+//! CLI: serve | healthcheck | user add|passwd <name> | gen-key | gen-cert --out <dir> <host>... | openapi
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
+use predatarr::BoxError;
 use predatarr::arr::HttpClient;
 use predatarr::config::{self, Config, LogFormat, SecretSource, TlsMode};
 use predatarr::db::{self, auth as db_auth};
 use predatarr::http::{self, AppState};
 use predatarr::secrets::{self, SecretKey};
 use predatarr::users;
-use secrecy::zeroize::Zeroizing;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use zeroize::Zeroizing;
 
 /// The image ships the GUI here (SPEC §10).
 const WEB_DIR: &str = "/web";
 const MAX_PASSWORD_FILE: u64 = 1024;
 
-#[derive(Parser)]
-#[command(name = "predatarr", version, about = "Language-aware hunting for Radarr and Sonarr")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
+const HELP: &str = "\
+Language-aware hunting for Radarr and Sonarr
 
-#[derive(Subcommand)]
+Usage: predatarr <COMMAND>
+
+Commands:
+  serve               Run the server.
+  healthcheck         Exit 0 if the local server answers /api/v1/health (container HEALTHCHECK).
+  user add <NAME>     Create a user. The password is read from stdin (no echo on a terminal).
+  user passwd <NAME>  Set a user's password and revoke all their sessions.
+  gen-key             Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
+  gen-cert --out <DIR> <HOST>...
+                      Write a self-signed cert.pem and key.pem (key mode 0600) for PREDATARR_TLS_CERT_FILE/_KEY_FILE.
+                      <DIR>: directory to write into; it must exist and must not already hold cert.pem or key.pem.
+                      <HOST>: DNS names or IP addresses the certificate is valid for (1–16).
+  openapi             Print the HTTP API's OpenAPI document (the web GUI's types come from it).
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+";
+const USAGE: &str = "\
+Usage: predatarr serve | healthcheck | gen-key | openapi
+       predatarr user add|passwd <NAME>
+       predatarr gen-cert --out <DIR> <HOST>...
+Try `predatarr --help` for more information.";
+
+#[derive(Debug, PartialEq)]
 enum Command {
-    /// Run the server.
+    Help,
+    Version,
     Serve,
-    /// Exit 0 if the local server answers /api/v1/health (container HEALTHCHECK).
     Healthcheck,
-    /// Manage local users.
-    User {
-        #[command(subcommand)]
-        command: UserCommand,
-    },
-    /// Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
+    User(UserCommand),
     GenKey,
-    /// Write a self-signed cert.pem and key.pem (key mode 0600) for PREDATARR_TLS_CERT_FILE/_KEY_FILE.
-    GenCert {
-        /// Directory to write into; it must exist and must not already hold cert.pem or key.pem.
-        #[arg(long)]
-        out: std::path::PathBuf,
-        /// DNS names or IP addresses the certificate is valid for (1–16).
-        #[arg(required = true)]
-        hosts: Vec<String>,
-    },
-    /// Print the HTTP API's OpenAPI document (the web GUI's types come from it).
+    GenCert { out: PathBuf, hosts: Vec<String> },
     Openapi,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, PartialEq)]
 enum UserCommand {
-    /// Create a user. The password is read from stdin (no echo on a terminal).
     Add { name: String },
-    /// Set a user's password and revoke all their sessions.
     Passwd { name: String },
 }
 
+/// Parse the arguments after the program name. `Err` is a usage error for stderr (exit 2).
+/// Arguments are quoted with `{:?}` in errors so control characters and non-UTF-8 bytes show escaped.
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
+    let args: Vec<OsString> = args.into_iter().collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        return Ok(Command::Help);
+    }
+    let mut args = args.into_iter();
+    let first = args.next().ok_or("a command is required")?;
+    let command = match first.to_str() {
+        Some("help") => Command::Help,
+        Some("-V" | "--version") => Command::Version,
+        Some("serve") => Command::Serve,
+        Some("healthcheck") => Command::Healthcheck,
+        Some("gen-key") => Command::GenKey,
+        Some("openapi") => Command::Openapi,
+        Some("user") => {
+            let action = args.next().ok_or("`user` needs `add` or `passwd`")?;
+            if action != "add" && action != "passwd" {
+                return Err(format!("unrecognized user command {action:?}"));
+            }
+            let name = positional(args.next(), "<NAME>")?;
+            Command::User(if action == "add" { UserCommand::Add { name } } else { UserCommand::Passwd { name } })
+        }
+        Some("gen-cert") => {
+            let mut out = None;
+            let mut hosts = Vec::new();
+            while let Some(arg) = args.next() {
+                let dir = if arg == "--out" {
+                    args.next().filter(|d| !d.as_bytes().starts_with(b"-"))
+                } else if let Some(dir) = arg.as_bytes().strip_prefix(b"--out=") {
+                    Some(OsStr::from_bytes(dir).to_owned())
+                } else {
+                    hosts.push(positional(Some(arg), "<HOST>")?);
+                    continue;
+                };
+                let dir = dir.filter(|d| !d.is_empty()).ok_or("--out needs a <DIR>")?;
+                if out.replace(PathBuf::from(dir)).is_some() {
+                    return Err("--out given more than once".into());
+                }
+            }
+            let out = out.ok_or("gen-cert needs --out <DIR>")?;
+            if hosts.is_empty() {
+                return Err("gen-cert needs at least one <HOST>".into());
+            }
+            Command::GenCert { out, hosts }
+        }
+        _ => return Err(format!("unrecognized command {first:?}")),
+    };
+    match args.next() {
+        None => Ok(command),
+        Some(extra) => Err(format!("unexpected argument {extra:?}")),
+    }
+}
+
+/// A required positional value: present, not a flag, and UTF-8.
+fn positional(arg: Option<OsString>, what: &str) -> Result<String, String> {
+    let arg = arg.ok_or_else(|| format!("missing {what}"))?;
+    if arg.as_bytes().starts_with(b"-") {
+        return Err(format!("unexpected argument {arg:?}"));
+    }
+    arg.into_string().map_err(|arg| format!("{what} {arg:?} is not valid UTF-8"))
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
+    let command = match parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(e) => {
+            eprintln!("predatarr: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match command {
+        Command::Help => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Command::Version => {
+            println!("predatarr {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Command::GenKey => {
             println!("{}", secrets::generate_key_hex());
             Ok(())
@@ -79,19 +162,54 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Healthcheck => healthcheck(),
-        Command::User { command } => runtime().and_then(|rt| rt.block_on(user_command(command))),
+        Command::User(command) => runtime().and_then(|rt| rt.block_on(user_command(command))),
         Command::Serve => runtime().and_then(|rt| rt.block_on(serve())),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("predatarr: {e:#}");
+            eprintln!("predatarr: {}", chain(&e));
             ExitCode::FAILURE
         }
     }
 }
 
-fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+type Result<T, E = BoxError> = std::result::Result<T, E>;
+
+/// The error and its causes, outermost first: `PREDATARR_SECRET_KEY_FILE: the key file must …`.
+fn chain(e: &BoxError) -> String {
+    let mut line = e.to_string();
+    for cause in std::iter::successors(e.source(), |c| c.source()) {
+        line.push_str(&format!(": {cause}"));
+    }
+    line
+}
+
+/// Put a message in front of an error, or turn a `None` into one.
+trait Context<T> {
+    fn context(self, msg: impl Into<String>) -> Result<T>;
+}
+
+impl<T, E: Into<BoxError>> Context<T> for Result<T, E> {
+    fn context(self, msg: impl Into<String>) -> Result<T> {
+        self.map_err(|e| Box::new(Wrapped { msg: msg.into(), source: e.into() }) as BoxError)
+    }
+}
+
+impl<T> Context<T> for Option<T> {
+    fn context(self, msg: impl Into<String>) -> Result<T> {
+        self.ok_or_else(|| msg.into().into())
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{msg}")]
+struct Wrapped {
+    msg: String,
+    source: BoxError,
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread().enable_all().build()?)
 }
 
@@ -115,17 +233,17 @@ fn init_tracing(cfg: &Config) {
     tracing_subscriber::registry().with(filter).with(output).with(predatarr::logs::BufferLayer).init();
 }
 
-fn gen_cert(out: &Path, hosts: &[String]) -> anyhow::Result<()> {
+fn gen_cert(out: &Path, hosts: &[String]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
-    let (cert, key) = predatarr::tls::generate(hosts).map_err(anyhow::Error::msg)?;
-    let write = |name: &str, mode: u32, contents: &str| -> anyhow::Result<()> {
+    let (cert, key) = predatarr::tls::generate(hosts)?;
+    let write = |name: &str, mode: u32, contents: &str| -> Result<()> {
         let path = out.join(name);
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(mode)
             .open(&path)
-            .with_context(|| format!("creating {}", path.display()))?;
+            .context(format!("creating {}", path.display()))?;
         file.write_all(contents.as_bytes())?;
         Ok(())
     };
@@ -135,7 +253,7 @@ fn gen_cert(out: &Path, hosts: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve() -> anyhow::Result<()> {
+async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     init_tracing(&cfg);
     cfg.check_data_dir()?;
@@ -150,7 +268,7 @@ async fn serve() -> anyhow::Result<()> {
         Some(path) => Some(read_small_file(path, 4 * 1024 * 1024).context("PREDATARR_EXTRA_CA_FILE")?),
         None => None,
     };
-    let http_client = HttpClient::new(extra_ca.as_deref()).map_err(anyhow::Error::msg)?;
+    let http_client = HttpClient::new(extra_ca.as_deref())?;
 
     let bind = cfg.bind;
     let tls = match &cfg.tls {
@@ -159,7 +277,7 @@ async fn serve() -> anyhow::Result<()> {
         TlsMode::Auto { hosts } => {
             let dir = cfg.data_dir.join("tls");
             let paths = predatarr::tls::ensure_generated(&dir, hosts)
-                .with_context(|| format!("generating a self-signed certificate in {}", dir.display()))?;
+                .context(format!("generating a self-signed certificate in {}", dir.display()))?;
             tracing::info!(dir = %dir.display(), "serving https with a self-signed certificate; set PREDATARR_TLS_CERT_FILE/_KEY_FILE for your own, or PREDATARR_TLS=off behind a TLS proxy");
             Some(paths)
         }
@@ -196,9 +314,9 @@ async fn serve() -> anyhow::Result<()> {
             .handle(handle)
             .serve(service)
             .await
-            .with_context(|| format!("serving {bind}"))?;
+            .context(format!("serving {bind}"))?;
     } else {
-        let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
+        let listener = tokio::net::TcpListener::bind(bind).await.context(format!("binding {bind}"))?;
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
         axum::serve(listener, service).with_graceful_shutdown(shutdown_signal()).await?;
     }
@@ -227,7 +345,7 @@ async fn purge_sessions(pool: sqlx::SqlitePool) {
 }
 
 /// Create the first user from PREDATARR_ADMIN_PASSWORD(_FILE), only while none exists.
-async fn bootstrap_admin(cfg: &Config, pool: &sqlx::SqlitePool) -> anyhow::Result<()> {
+async fn bootstrap_admin(cfg: &Config, pool: &sqlx::SqlitePool) -> Result<()> {
     if db_auth::count_users(pool).await? > 0 {
         return Ok(());
     }
@@ -246,48 +364,43 @@ async fn bootstrap_admin(cfg: &Config, pool: &sqlx::SqlitePool) -> anyhow::Resul
     Ok(())
 }
 
-fn read_password_file(path: &Path) -> anyhow::Result<Zeroizing<String>> {
+fn read_password_file(path: &Path) -> Result<Zeroizing<String>> {
     let file = std::fs::File::open(path).context("cannot be read")?;
     let mut raw = Zeroizing::new(String::new());
     file.take(MAX_PASSWORD_FILE + 1).read_to_string(&mut raw).context("cannot be read")?;
     if raw.len() as u64 > MAX_PASSWORD_FILE {
-        bail!("is too large");
+        return Err("is too large".into());
     }
     Ok(Zeroizing::new(raw.trim_end_matches(['\n', '\r']).to_owned()))
 }
 
-async fn create_user(
-    pool: &sqlx::SqlitePool,
-    name: &str,
-    password: Zeroizing<String>,
-    actor: &str,
-) -> anyhow::Result<()> {
-    users::validate_username(name).map_err(anyhow::Error::msg)?;
-    users::validate_password(&password).map_err(anyhow::Error::msg)?;
+async fn create_user(pool: &sqlx::SqlitePool, name: &str, password: Zeroizing<String>, actor: &str) -> Result<()> {
+    users::validate_username(name)?;
+    users::validate_password(&password)?;
     let hash = tokio::task::spawn_blocking(move || users::hash_password(&password)).await?;
     let now = predatarr::now();
     if db_auth::insert_user(pool, name, &hash, now).await?.is_none() {
-        bail!("user `{name}` already exists");
+        return Err(format!("user `{name}` already exists").into());
     }
     db_auth::audit(pool, now, actor, "user_created", Some(&format!("user:{name}")), json!({})).await?;
     Ok(())
 }
 
-async fn user_command(command: UserCommand) -> anyhow::Result<()> {
+async fn user_command(command: UserCommand) -> Result<()> {
     let data_dir = config::data_dir_from_env()?;
     config::check_data_dir(&data_dir)?;
     let pool = db::open(&data_dir).await.context("opening the database")?;
     match command {
         UserCommand::Add { name } => {
-            users::validate_username(&name).map_err(anyhow::Error::msg)?;
+            users::validate_username(&name)?;
             let password = read_new_password()?;
             create_user(&pool, &name, password, "cli").await?;
             eprintln!("Created user `{name}`.");
         }
         UserCommand::Passwd { name } => {
-            let user = db_auth::find_user(&pool, &name).await?.with_context(|| format!("no user `{name}`"))?;
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
             let password = read_new_password()?;
-            users::validate_password(&password).map_err(anyhow::Error::msg)?;
+            users::validate_password(&password)?;
             let hash = tokio::task::spawn_blocking(move || users::hash_password(&password)).await?;
             db_auth::set_password(&pool, user.id, &hash).await?;
             let revoked = db_auth::delete_user_sessions(&pool, user.id, None).await?;
@@ -307,12 +420,12 @@ async fn user_command(command: UserCommand) -> anyhow::Result<()> {
 }
 
 /// On a terminal: prompt twice without echo. Otherwise: the first stdin line.
-fn read_new_password() -> anyhow::Result<Zeroizing<String>> {
+fn read_new_password() -> Result<Zeroizing<String>> {
     if std::io::stdin().is_terminal() {
         let first = Zeroizing::new(rpassword::prompt_password("Password (12–256 characters): ")?);
         let second = Zeroizing::new(rpassword::prompt_password("Repeat password: ")?);
         if *first != *second {
-            bail!("the passwords do not match");
+            return Err("the passwords do not match".into());
         }
         return Ok(first);
     }
@@ -322,7 +435,7 @@ fn read_new_password() -> anyhow::Result<Zeroizing<String>> {
 }
 
 /// GET /api/v1/health on the configured bind address (https when TLS is configured).
-fn healthcheck() -> anyhow::Result<()> {
+fn healthcheck() -> Result<()> {
     let bind: SocketAddr = std::env::var("PREDATARR_BIND")
         .ok()
         .filter(|v| !v.is_empty())
@@ -332,7 +445,7 @@ fn healthcheck() -> anyhow::Result<()> {
     let base = std::env::var("PREDATARR_BASE_PATH").unwrap_or_default();
     let base = base.trim_end_matches('/');
     if !base.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'/' | b'-')) {
-        bail!("PREDATARR_BASE_PATH is invalid");
+        return Err("PREDATARR_BASE_PATH is invalid".into());
     }
     let ip = match bind.ip() {
         IpAddr::V4(v4) if v4.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -374,16 +487,100 @@ fn healthcheck() -> anyhow::Result<()> {
         Ok(())
     } else {
         let _ = std::io::stderr().flush();
-        bail!("unhealthy response from {addr}")
+        Err(format!("unhealthy response from {addr}").into())
     }
 }
 
-fn read_small_file(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
+fn read_small_file(path: &Path, max: u64) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path).context("cannot be read")?;
     let mut buf = Vec::new();
     file.take(max + 1).read_to_end(&mut buf).context("cannot be read")?;
     if buf.len() as u64 > max {
-        bail!("is too large");
+        return Err("is too large".into());
     }
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    fn parse_str(args: &[&str]) -> Result<Command, String> {
+        parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn parses_every_command() {
+        assert_eq!(parse_str(&["serve"]), Ok(Command::Serve));
+        assert_eq!(parse_str(&["healthcheck"]), Ok(Command::Healthcheck));
+        assert_eq!(parse_str(&["gen-key"]), Ok(Command::GenKey));
+        assert_eq!(parse_str(&["openapi"]), Ok(Command::Openapi));
+        assert_eq!(parse_str(&["user", "add", "admin"]), Ok(Command::User(UserCommand::Add { name: "admin".into() })));
+        assert_eq!(
+            parse_str(&["user", "passwd", "admin"]),
+            Ok(Command::User(UserCommand::Passwd { name: "admin".into() }))
+        );
+        let cert = || Command::GenCert { out: "/tls".into(), hosts: vec!["a.lan".into(), "10.0.0.1".into()] };
+        assert_eq!(parse_str(&["gen-cert", "--out", "/tls", "a.lan", "10.0.0.1"]), Ok(cert()));
+        assert_eq!(parse_str(&["gen-cert", "a.lan", "--out=/tls", "10.0.0.1"]), Ok(cert()));
+        for args in [&["-h"][..], &["--help"], &["help"], &["gen-cert", "--help"], &["user", "add", "-h"]] {
+            assert_eq!(parse_str(args), Ok(Command::Help), "{args:?}");
+        }
+        assert_eq!(parse_str(&["-V"]), Ok(Command::Version));
+        assert_eq!(parse_str(&["--version"]), Ok(Command::Version));
+    }
+
+    #[test]
+    fn rejects_malformed_command_lines() {
+        for args in [
+            &[][..],
+            &["nope"],
+            &["--verbose"],
+            &["Serve"],
+            &["serve", "extra"],
+            &["-V", "x"],
+            &["help", "user"],
+            &["user"],
+            &["user", "del", "admin"],
+            &["user", "add"],
+            &["user", "add", "-x"],
+            &["user", "add", "admin", "other"],
+            &["gen-cert"],
+            &["gen-cert", "a.lan"],
+            &["gen-cert", "--out", "/tls"],
+            &["gen-cert", "a.lan", "--out"],
+            &["gen-cert", "--out", "--force", "a.lan"],
+            &["gen-cert", "--out=", "a.lan"],
+            &["gen-cert", "--out", "/a", "--out=/b", "a.lan"],
+            &["gen-cert", "--out", "/tls", "--force", "a.lan"],
+        ] {
+            assert!(parse_str(args).is_err(), "accepted {args:?}");
+        }
+    }
+
+    #[test]
+    fn names_and_hosts_must_be_utf8_but_the_out_dir_need_not() {
+        let bad = || OsString::from_vec(b"caf\xe9".to_vec());
+        let os = |args: &[&str]| args.iter().map(OsString::from).collect::<Vec<_>>();
+        let err = parse(os(&["user", "add"]).into_iter().chain([bad()])).unwrap_err();
+        assert!(err.contains("not valid UTF-8") && err.contains("\\xE9"), "{err}");
+        let err = parse(os(&["gen-cert", "--out", "/tls"]).into_iter().chain([bad()])).unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
+        let cert = parse(os(&["gen-cert", "--out"]).into_iter().chain([bad(), "a.lan".into()]));
+        assert_eq!(cert, Ok(Command::GenCert { out: bad().into(), hosts: vec!["a.lan".into()] }));
+    }
+
+    #[test]
+    fn errors_print_with_their_context_and_causes() {
+        let io = Err::<(), _>(std::io::Error::other("disk on fire"));
+        let e = io.context("opening the database").context("PREDATARR_DATA_DIR").unwrap_err();
+        assert_eq!(chain(&e), "PREDATARR_DATA_DIR: opening the database: disk on fire");
+        let msg: Result<()> = Err("is too large".into());
+        assert_eq!(
+            chain(&msg.context("PREDATARR_EXTRA_CA_FILE").unwrap_err()),
+            "PREDATARR_EXTRA_CA_FILE: is too large"
+        );
+        assert_eq!(chain(&None::<()>.context(format!("no user `{}`", "bob")).unwrap_err()), "no user `bob`");
+    }
 }

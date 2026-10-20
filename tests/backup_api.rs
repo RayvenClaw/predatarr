@@ -10,12 +10,12 @@ use serde_json::{Value, json};
 struct Ctx {
     app: TestApp,
     cookie: String,
-    _data: tempfile::TempDir,
+    _data: predatarr::testutil::TempDir,
 }
 
 impl Ctx {
     async fn new() -> Self {
-        let data = tempfile::tempdir().unwrap();
+        let data = predatarr::testutil::tempdir().unwrap();
         let app = app_on_disk(&[("PREDATARR_DATA_DIR", data.path().to_str().unwrap())], data.path()).await;
         app.add_user("admin", PASSWORD).await;
         let cookie = app.login().await;

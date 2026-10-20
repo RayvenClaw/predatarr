@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn store_and_load_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::testutil::tempdir().unwrap();
         store(dir.path(), ListName::Fribb, br#"[{"anilist_id":1,"tvdb_id":2}]"#).unwrap();
         assert_eq!(load(dir.path(), ListName::Fribb).unwrap().by_anilist[&1].tvdb_id, 2);
         assert!(load(dir.path(), ListName::Kometa).is_none());

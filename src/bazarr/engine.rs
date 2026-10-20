@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -21,6 +20,7 @@ use crate::hunt::sync::{self, SyncError};
 use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::{WantedSub, kinds};
+use crate::secrets::SecretString;
 use crate::settings::{InstanceSettings, SubtitleFix};
 
 /// Seconds after sending before Bazarr is asked how it went.

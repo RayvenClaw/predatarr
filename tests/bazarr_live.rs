@@ -9,7 +9,7 @@
 
 use predatarr::arr::{HttpClient, validate_base_url};
 use predatarr::bazarr::client::{BazarrClient, BazarrError, Want};
-use secrecy::SecretString;
+use predatarr::secrets::SecretString;
 
 fn client(key_override: Option<&str>) -> Option<BazarrClient> {
     let url = std::env::var("PREDATARR_TEST_BAZARR_URL").ok()?;

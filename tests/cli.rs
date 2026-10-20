@@ -1,9 +1,11 @@
-//! The binary's subcommands: gen-key, gen-cert, user add/passwd, serve + healthcheck.
+//! The binary's subcommands: gen-key, gen-cert, user add/passwd, serve + healthcheck, usage errors.
 
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
+use predatarr::testutil::tempdir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_predatarr");
 
@@ -35,9 +37,33 @@ fn gen_key_prints_a_loadable_key() {
     assert_ne!(key, String::from_utf8(run(&["gen-key"], &[], "").stdout).unwrap());
 }
 
+#[test]
+fn help_version_and_usage_errors() {
+    let help = run(&["--help"], &[], "");
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    for command in
+        ["serve", "healthcheck", "user add <NAME>", "user passwd <NAME>", "gen-key", "gen-cert --out", "openapi"]
+    {
+        assert!(text.contains(command), "{command} is missing from the help: {text}");
+    }
+    let version = run(&["-V"], &[], "");
+    assert!(version.status.success());
+    assert_eq!(String::from_utf8(version.stdout).unwrap(), format!("predatarr {}\n", env!("CARGO_PKG_VERSION")));
+
+    // Usage errors exit 2 with a short usage on stderr, like clap did.
+    for args in [&[][..], &["frobnicate"], &["serve", "--verbose"], &["gen-cert", "x.lan"], &["user", "add"]] {
+        let out = run(args, &[], "");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.starts_with("predatarr: ") && stderr.contains("Usage: predatarr"), "{args:?}: {stderr}");
+    }
+}
+
 #[tokio::test]
 async fn user_add_and_passwd() {
-    let data = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
     let env = [("PREDATARR_DATA_DIR", data.path())];
 
     let short = run(&["user", "add", "admin"], &env, "short\n");
@@ -58,7 +84,7 @@ async fn user_add_and_passwd() {
 
 #[test]
 fn serve_refuses_to_start_without_a_valid_key_file() {
-    let data = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
     let missing = run(&["serve"], &[("PREDATARR_DATA_DIR", data.path())], "");
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("PREDATARR_SECRET_KEY"));
@@ -74,8 +100,8 @@ fn serve_refuses_to_start_without_a_valid_key_file() {
 
 #[tokio::test]
 async fn serve_bootstraps_the_admin_and_passes_healthcheck() {
-    let data = tempfile::tempdir().unwrap();
-    let secrets = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let secrets = tempdir().unwrap();
     let key = secrets.path().join("key");
     let password = secrets.path().join("admin_password");
     std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
@@ -125,7 +151,7 @@ async fn serve_bootstraps_the_admin_and_passes_healthcheck() {
 #[test]
 fn gen_cert_writes_a_private_key_and_never_overwrites() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let out = run(&["gen-cert", "--out", dir.path().to_str().unwrap(), "192.168.1.2", "predatarr.lan"], &[], "");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(std::fs::metadata(dir.path().join("key.pem")).unwrap().permissions().mode() & 0o777, 0o600);
@@ -139,8 +165,8 @@ fn gen_cert_writes_a_private_key_and_never_overwrites() {
 /// request for `path` and return what came back (empty if nothing) with the server's logs.
 fn plain_request_to_tls_server(extra: &[(&str, &str)], path: &str) -> Vec<u8> {
     use std::io::Read;
-    let data = tempfile::tempdir().unwrap();
-    let secrets = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let secrets = tempdir().unwrap();
     let key = secrets.path().join("key");
     std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
     assert!(run(&["gen-cert", "--out", secrets.path().to_str().unwrap(), "127.0.0.1"], &[], "").status.success());
@@ -210,8 +236,8 @@ fn serve_over_tls_speaks_only_tls_when_plain_http_is_off() {
 
 #[test]
 fn serve_rejects_bad_plain_http_settings() {
-    let data = tempfile::tempdir().unwrap();
-    let secrets = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let secrets = tempdir().unwrap();
     let key = secrets.path().join("key");
     std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
     for (name, value) in [("PREDATARR_PLAIN_HTTP", "yes"), ("PREDATARR_PLAIN_HTTP_NETS", "not-a-net")] {
@@ -230,8 +256,8 @@ fn serve_rejects_bad_plain_http_settings() {
 
 #[test]
 fn serve_refuses_an_unreadable_tls_pair() {
-    let data = tempfile::tempdir().unwrap();
-    let secrets = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let secrets = tempdir().unwrap();
     let key = secrets.path().join("key");
     std::fs::write(&key, predatarr::secrets::generate_key_hex()).unwrap();
     let junk = secrets.path().join("junk.pem");
@@ -251,7 +277,7 @@ fn serve_refuses_an_unreadable_tls_pair() {
 #[tokio::test]
 async fn serve_takes_secrets_from_env_and_generates_its_own_certificate() {
     use std::os::unix::fs::PermissionsExt;
-    let data = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let bind = format!("127.0.0.1:{port}");
     let key = predatarr::secrets::generate_key_hex();
@@ -292,7 +318,7 @@ async fn serve_takes_secrets_from_env_and_generates_its_own_certificate() {
 
 #[test]
 fn serve_rejects_a_malformed_key_from_env_without_echoing_it() {
-    let data = tempfile::tempdir().unwrap();
+    let data = tempdir().unwrap();
     let out = run(
         &["serve"],
         &[("PREDATARR_DATA_DIR", data.path()), ("PREDATARR_SECRET_KEY", Path::new("not-a-key-hunter2"))],

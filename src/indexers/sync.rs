@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::xml::Caps;
 use crate::arr::ArrKind;
 use crate::db::indexers::{IndexerRow, LinkRow};
+use crate::hex;
 
 pub const SUFFIX: &str = " (predatarr)";
 

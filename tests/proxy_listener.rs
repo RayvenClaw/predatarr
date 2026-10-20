@@ -14,12 +14,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Server {
     addr: SocketAddr,
-    _dir: tempfile::TempDir,
+    _dir: predatarr::testutil::TempDir,
 }
 
 async fn serve(s: &Setup, nets: Vec<IpNet>, plain: bool) -> Server {
     predatarr::tls::install_provider();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = predatarr::testutil::tempdir().unwrap();
     let (cert, key) = predatarr::tls::generate(&["localhost".to_owned()]).unwrap();
     std::fs::write(dir.path().join("c.pem"), cert).unwrap();
     std::fs::write(dir.path().join("k.pem"), key).unwrap();

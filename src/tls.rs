@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn generated_pair_is_private_and_reused() {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::testutil::tempdir().unwrap();
         let dir = tmp.path().join("tls");
         let hosts = vec!["localhost".to_owned()];
         let (cert, key) = ensure_generated(&dir, &hosts).unwrap();

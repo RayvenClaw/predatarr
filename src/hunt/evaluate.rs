@@ -3,13 +3,14 @@
 use super::preflight::Preflight;
 use super::sync::Meta;
 use super::{Deps, Resolved, Resolver};
+use crate::BoxError;
 use crate::db::library::{self as db, EvalRow, FindingRecord};
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Finding, Policy};
 use crate::settings::InstanceSettings;
 
 /// Evaluate all items of `instance_id`. Callers hold the instance's eval lock.
-pub async fn instance(deps: &Deps, instance_id: i64) -> anyhow::Result<usize> {
+pub async fn instance(deps: &Deps, instance_id: i64) -> Result<usize, BoxError> {
     let Some(inst) = db::get_instance(&deps.db, instance_id).await? else { return Ok(0) };
     let settings = InstanceSettings::from_db(&inst.settings_json);
     let policy = Policy { monitored_only: settings.monitored_only, skip_unreleased: settings.skip_unreleased };

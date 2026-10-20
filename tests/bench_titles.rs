@@ -150,7 +150,7 @@ async fn an_expanded_cache_hit_costs_at_most_two_milliseconds_more() {
     use predatarr::db::titles as tdb;
     use predatarr::settings::{InstanceSettings, TitleRewrite};
     use predatarr::titles::library::LibraryTitle;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = predatarr::testutil::tempdir().unwrap();
     let s = Arc::new(common::indexer::setup_on_disk(dir.path()).await);
     let url = s.url("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093");
 

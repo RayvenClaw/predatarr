@@ -4,7 +4,6 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -17,6 +16,7 @@ use crate::db::library as db;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::Control;
+use crate::secrets::SecretString;
 use crate::settings::{InstanceSettings, SubtitleFix};
 
 #[derive(Serialize, ToSchema)]

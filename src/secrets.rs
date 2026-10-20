@@ -6,16 +6,57 @@ use std::path::Path;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
-use secrecy::zeroize::Zeroizing;
-use secrecy::{ExposeSecret, SecretBox};
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::hex;
 
 const NONCE_LEN: usize = 24;
 /// A key file is 64 hex chars plus a line ending; anything much larger is wrong.
 const MAX_KEY_FILE_LEN: u64 = 128;
 
+/// A secret on the heap: zeroized on drop, reachable only through [`Secret::expose_secret`].
+/// `Debug` prints a marker; there is no `Display`, `Serialize` or `Clone` to leak it through.
+pub struct Secret<T: Zeroize + ?Sized>(Box<T>);
+
+/// An API key or other secret string.
+pub type SecretString = Secret<str>;
+
+impl<T: Zeroize + ?Sized> Secret<T> {
+    pub fn expose_secret(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Zeroize + ?Sized> Drop for Secret<T> {
+    fn drop(&mut self) {
+        (*self.0).zeroize();
+    }
+}
+
+impl<T: Zeroize + ?Sized> fmt::Debug for Secret<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+impl From<&str> for SecretString {
+    fn from(value: &str) -> Self {
+        Self(value.into())
+    }
+}
+
+impl From<String> for SecretString {
+    /// Copies into an exact-size box and wipes the `String`, whose buffer may be larger.
+    fn from(mut value: String) -> Self {
+        let secret = Self::from(value.as_str());
+        value.zeroize();
+        secret
+    }
+}
+
 /// The 32-byte key that encrypts *arr API keys at rest. Never printed.
-pub struct SecretKey(SecretBox<[u8; 32]>);
+pub struct SecretKey(Secret<[u8; 32]>);
 
 impl fmt::Debug for SecretKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -37,7 +78,7 @@ pub struct DecryptError;
 
 impl SecretKey {
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(SecretBox::new(Box::new(bytes)))
+        Self(Secret(Box::new(bytes)))
     }
 
     /// Load the key from `path`. Warns, but continues, if the file is world-readable.
@@ -62,7 +103,7 @@ impl SecretKey {
             return Err(KeyFileError::Malformed);
         }
         let mut bytes = Zeroizing::new([0u8; 32]);
-        hex::decode_to_slice(hex_str, bytes.as_mut()).map_err(|_| KeyFileError::Malformed)?;
+        hex::decode_to_slice(hex_str, bytes.as_mut()).ok_or(KeyFileError::Malformed)?;
         Ok(Self::from_bytes(*bytes))
     }
 
@@ -121,7 +162,7 @@ pub fn is_lower_hex(s: &str, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use crate::testutil::tempdir;
 
     #[test]
     fn round_trips_and_binds_aad() {
@@ -141,17 +182,19 @@ mod tests {
 
     #[test]
     fn loads_generated_key_file() {
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        writeln!(f, "{}", generate_key_hex()).unwrap();
-        SecretKey::load(f.path()).unwrap();
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("key");
+        fs::write(&path, format!("{}\n", generate_key_hex())).unwrap();
+        SecretKey::load(&path).unwrap();
     }
 
     #[test]
     fn rejects_bad_key_files() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("key");
         for body in ["", "abc", &"g".repeat(64), &"a".repeat(63), &"a".repeat(65), &"a".repeat(200)] {
-            let mut f = tempfile::NamedTempFile::new().unwrap();
-            f.write_all(body.as_bytes()).unwrap();
-            assert!(SecretKey::load(f.path()).is_err(), "accepted {body:?}");
+            fs::write(&path, body).unwrap();
+            assert!(SecretKey::load(&path).is_err(), "accepted {body:?}");
         }
         assert!(matches!(SecretKey::load(Path::new("/nonexistent/key")), Err(KeyFileError::Unreadable)));
     }
@@ -160,5 +203,10 @@ mod tests {
     fn debug_is_redacted() {
         let key = SecretKey::from_bytes([0xab; 32]);
         assert_eq!(format!("{key:?}"), "SecretKey([redacted])");
+        let api_key = SecretString::from("hunter2-api-key".to_owned());
+        assert_eq!(format!("{api_key:?}"), "Secret([redacted])");
+        assert_eq!(format!("{:?}", Some(&api_key)), "Some(Secret([redacted]))");
+        assert_eq!(api_key.expose_secret(), "hunter2-api-key");
+        assert_eq!(SecretString::from("x").expose_secret(), "x");
     }
 }
