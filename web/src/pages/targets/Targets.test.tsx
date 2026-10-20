@@ -103,9 +103,11 @@ describe("target builder", () => {
     expect(await screen.findByDisplayValue("German household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    // The editor at /targets/5 may render a moment later on a busy machine; the note must still
+    // be there once it has.
+    expect(await screen.findByRole("button", { name: "Save target" })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 100));
     expect(screen.getByText('Saved "x".')).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save target" })).toBeTruthy();
   });
 
   it("builds the definition from alternatives, modes, $original and subtitle options", async () => {

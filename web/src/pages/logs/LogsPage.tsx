@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from "react";
 import { useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import type { LogEntry } from "../../api/queries";
@@ -24,6 +24,8 @@ import s from "./Logs.module.css";
 export const LOG_CAP = 2000;
 const INITIAL = 500;
 const POLL_MS = 5_000;
+/** Pixels short of the bottom that still count as the bottom (zoom leaves fractions). */
+const BOTTOM_SLACK = 8;
 
 type Level = (typeof LOG_LEVELS)[number];
 
@@ -36,11 +38,20 @@ export function appendLogs(buf: LogEntry[], incoming: LogEntry[], cap = LOG_CAP)
   return next.length > cap ? next.slice(next.length - cap) : next;
 }
 
-/** Client-side approximation of the server's `q` filter for live lines. */
+/**
+ * The server's `q` filter (src/logs.rs) for live lines: a case-insensitive substring of the
+ * message, the target or the fields as compact JSON.
+ */
 export function matchesQuery(e: LogEntry, q: string): boolean {
   if (!q) return true;
   const needle = q.toLowerCase();
-  return e.message.toLowerCase().includes(needle) || e.target.toLowerCase().includes(needle);
+  return (
+    e.message.toLowerCase().includes(needle) ||
+    e.target.toLowerCase().includes(needle) ||
+    JSON.stringify(e.fields ?? {})
+      .toLowerCase()
+      .includes(needle)
+  );
 }
 
 const LEVEL_TONE: Record<string, [Tone, string]> = {
@@ -82,6 +93,13 @@ export function LogsPage() {
   const live = useLiveStatus();
   const [text, setText] = useState(q);
   const debounced = useDebounced(text, 300);
+  // Follow the URL (back/forward, the sidebar link) without clobbering text typed since the
+  // last settled search.
+  const [syncedQ, setSyncedQ] = useState(q);
+  if (q !== syncedQ) {
+    setSyncedQ(q);
+    if (q !== debounced.trim()) setText(q);
+  }
   const [buffer, setBuffer] = useState<LogEntry[]>([]);
   const [following, setFollowing] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -113,26 +131,29 @@ export function LogsPage() {
         }),
       ),
     staleTime: Infinity,
+    // A snapshot is good only while its filter is on screen: live lines extend just the
+    // buffer, so a cached one would hide every line written since. Going back to a filter
+    // loads it again.
+    gcTime: 0,
     refetchOnMount: "always",
   });
 
-  // "Clear view" hides everything up to this seq, so neither source brings it back.
-  const clearedAt = useRef(-1);
+  // "Clear view" hides everything up to this seq until the page reloads, so neither source,
+  // nor a new filter's first load, brings it back.
+  const [clearedAt, setClearedAt] = useState(-1);
+  const uncleared = (entries: LogEntry[]) => entries.filter((e) => e.seq > clearedAt);
 
   // A new filter starts a fresh buffer from the server's answer.
   const [seeded, setSeeded] = useState<unknown>(null);
   if (initial.data && seeded !== initial.data) {
     setSeeded(initial.data);
-    setBuffer(appendLogs([], initial.data));
+    setBuffer(appendLogs([], uncleared(initial.data)));
     setUnseen(0);
   }
 
   const add = (entries: LogEntry[]) =>
     setBuffer((b) => {
-      const next = appendLogs(
-        b,
-        entries.filter((e) => e.seq > clearedAt.current),
-      );
+      const next = appendLogs(b, uncleared(entries));
       if (next !== b && !following)
         setUnseen((n) => n + (next.length - b.length || entries.length));
       return next;
@@ -149,7 +170,7 @@ export function LogsPage() {
       if (levelAtLeast(e.level, level) && matchesQuery(e, q)) add([e]);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial.data, level, q, following, poll]);
+  }, [initial.data, level, q, following, poll, clearedAt]);
 
   const lastSeq = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -158,7 +179,7 @@ export function LogsPage() {
   useQuery({
     queryKey: ["logs", "poll", level, q],
     queryFn: async () => {
-      const after = lastSeq.current ?? (clearedAt.current >= 0 ? clearedAt.current : undefined);
+      const after = lastSeq.current ?? (clearedAt >= 0 ? clearedAt : undefined);
       const more = await unwrap(
         api.GET("/api/v1/logs", {
           params: {
@@ -177,6 +198,15 @@ export function LogsPage() {
     const el = listRef.current;
     if (following && el) el.scrollTop = el.scrollHeight;
   }, [buffer, following]);
+
+  // Scrolling up to read stops following; scrolling back to the bottom resumes it.
+  const onScroll = (e: UIEvent<HTMLOListElement>) => {
+    const el = e.currentTarget;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
+    if (atBottom === following) return;
+    setFollowing(atBottom);
+    setUnseen(0);
+  };
 
   return (
     <div className={s.page}>
@@ -232,7 +262,7 @@ export function LogsPage() {
           size="sm"
           variant="ghost"
           onClick={() => {
-            clearedAt.current = Math.max(clearedAt.current, buffer[buffer.length - 1]?.seq ?? -1);
+            setClearedAt(Math.max(clearedAt, buffer[buffer.length - 1]?.seq ?? -1));
             setBuffer([]);
             setUnseen(0);
           }}
@@ -259,6 +289,7 @@ export function LogsPage() {
             aria-label="Log lines"
             aria-live="off"
             tabIndex={0}
+            onScroll={onScroll}
           >
             {buffer.map((e) => {
               const [tone, icon] = LEVEL_TONE[e.level] ?? ["neutral", "·"];
