@@ -37,6 +37,7 @@ export const SETTINGS: Instance["settings"] = {
   queue_remove_failed: true,
   queue_remove_from_client: true,
   queue_remove_stalled: true,
+  queue_remove_not_upgrade: true,
   queue_remove_unimportable: false,
   queue_stalled_after: 86_400,
   release_check_valid_for: 259_200,

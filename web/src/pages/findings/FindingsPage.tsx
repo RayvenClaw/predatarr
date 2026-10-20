@@ -1,6 +1,6 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
@@ -21,7 +21,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
-import { useDebounced, useMediaQuery } from "../../lib/hooks";
+import { useMediaQuery } from "../../lib/hooks";
 import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
   activeFilterCount,
@@ -37,6 +37,7 @@ import {
   type Sort,
 } from "./filters";
 import { FindingsTable } from "./FindingsTable";
+import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ItemDrawer } from "./ItemDrawer";
 import s from "./Findings.module.css";
@@ -294,40 +295,6 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
         </Button>
       </li>
     </ul>
-  );
-}
-
-function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
-  const [text, setText] = useState(value);
-  const [synced, setSynced] = useState(value);
-  const debounced = useDebounced(text, 300);
-  // Follow the URL (back/forward, chip removal) without clobbering text typed since the
-  // last debounced update.
-  if (value !== synced) {
-    setSynced(value);
-    if (value !== debounced) setText(value);
-  }
-  useEffect(() => {
-    if (debounced !== synced) onChange(debounced);
-    // Only a settled new value is pushed to the URL.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced]);
-  return (
-    <div className={ui.search}>
-      <label htmlFor="findings-search" className="visually-hidden">
-        Search titles
-      </label>
-      <input
-        id="findings-search"
-        data-page-search
-        className={ui.input}
-        type="search"
-        placeholder="Search titles…"
-        maxLength={200}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
-    </div>
   );
 }
 
@@ -622,7 +589,13 @@ export function FindingsPage() {
       />
 
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <SearchBox value={filters.q} onChange={(q) => update({ ...filters, q }, true)} />
+        <SearchBox
+          id="findings-search"
+          label="Search titles"
+          placeholder="Search titles…"
+          value={filters.q}
+          onChange={(q) => update({ ...filters, q }, true)}
+        />
         <MultiMenu
           label="Status"
           options={STATUSES}

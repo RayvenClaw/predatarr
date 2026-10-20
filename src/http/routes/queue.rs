@@ -39,7 +39,7 @@ pub struct ActionOut {
     pub instance_name: String,
     /// `import` or `remove`.
     pub action: String,
-    /// `better_download`, `failed`, `stalled` or `unimportable`.
+    /// `better_download`, `failed`, `stalled`, `unimportable` or `not_upgrade`.
     pub reason: String,
     pub title: String,
     /// proposed, approved, executing, done, failed, dismissed or expired.
@@ -193,6 +193,11 @@ pub struct EntryOut {
     /// `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
     /// `current_meets_target`, `language_unverified`, `no_improvement`…
     pub note: Option<String>,
+    /// What the *arr says holds a finished download back: `not_upgrade`,
+    /// `matched_by_id` or `other`; none without a message.
+    pub arr_block: Option<String>,
+    /// The *arr's own message lines, newline-separated.
+    pub arr_message: Option<String>,
     pub first_seen_at: i64,
     pub last_progress_at: i64,
     /// When a finished download started waiting for an import.
@@ -226,6 +231,8 @@ pub async fn list_entries(
                 blocked_since,
                 class,
                 note,
+                arr_block,
+                arr_message,
                 ..
             } = r;
             out.push(EntryOut {
@@ -236,6 +243,8 @@ pub async fn list_entries(
                 status,
                 class,
                 note,
+                arr_block,
+                arr_message,
                 first_seen_at,
                 last_progress_at,
                 blocked_since,

@@ -4631,7 +4631,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`better_download`, `failed`, `stalled` or `unimportable`."
+            "description": "`better_download`, `failed`, `stalled`, `unimportable` or `not_upgrade`."
           },
           "state": {
             "type": "string",
@@ -6159,6 +6159,20 @@
           "last_progress_at"
         ],
         "properties": {
+          "arr_block": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the *arr says holds a finished download back: `not_upgrade`,\n`matched_by_id` or `other`; none without a message."
+          },
+          "arr_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The *arr's own message lines, newline-separated."
+          },
           "blocked_since": {
             "type": [
               "integer",
@@ -7676,6 +7690,11 @@
           "queue_remove_from_client": {
             "type": "boolean",
             "description": "Also remove the download (and its data) from the download client.",
+            "default": true
+          },
+          "queue_remove_not_upgrade": {
+            "type": "boolean",
+            "description": "Remove finished downloads the *arr calls no upgrade (\"Not a Custom\nFormat upgrade…\") when predatarr finds them no better either.",
             "default": true
           },
           "queue_remove_stalled": {

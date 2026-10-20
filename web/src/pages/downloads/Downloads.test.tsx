@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { QueueAction, QueueEntry } from "../../api/queries";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
@@ -75,6 +75,8 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
     status: "completed",
     class: "import_wait",
     note: "no_improvement",
+    arr_block: null,
+    arr_message: null,
     first_seen_at: 1_700_000_000,
     last_progress_at: 1_700_000_000,
     blocked_since: 1_700_000_000,
@@ -85,6 +87,14 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
 
 const renderDownloads = (path = "/downloads") =>
   renderPage(<DownloadsPage />, { path, route: "/downloads" });
+
+/** The data rows of the queue grid: not its header, not its "Show more" row. */
+async function queueRows() {
+  const grid = await screen.findByRole("grid", { name: "Queue entries" });
+  return within(grid)
+    .getAllByRole("row")
+    .filter((r) => Number(r.getAttribute("aria-rowindex")) > 1 && r.hasAttribute("aria-expanded"));
+}
 
 /** Holds `method path` requests until the returned function is called. */
 function hold(api: ReturnType<typeof mockApi>, method: string, path: string) {
@@ -269,12 +279,12 @@ describe("downloads page", () => {
       },
     });
     renderDownloads("/downloads?instance=2");
-    const queue = await screen.findByRole("list", { name: "Queue entries" });
-    expect(within(queue).getAllByRole("listitem")).toHaveLength(2);
+    expect(await queueRows()).toHaveLength(2);
+    const queue = screen.getByRole("grid", { name: "Queue entries" });
     expect(within(queue).getByText("Waiting for import")).toBeTruthy();
     expect(within(queue).getByText("Not better than the current file")).toBeTruthy();
     expect(within(queue).getByText("Stalled")).toBeTruthy();
-    expect(screen.getByText("1 more downloading normally.")).toBeTruthy();
+    expect(screen.getByText(/1 more downloading normally\./)).toBeTruthy();
 
     const past = await screen.findByRole("list", { name: "Past actions" });
     expect(within(past).getByText("Done")).toBeTruthy();
@@ -290,6 +300,50 @@ describe("downloads page", () => {
     expect(proposedCall?.url.searchParams.get("instance")).toBe("2");
     fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "" } });
     await waitFor(() => expect(currentLocation()).toBe("/downloads"));
+  });
+
+  it("shows why the *arr holds a download back, line by line", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, {
+            arr_block: "not_upgrade",
+            arr_message:
+              "Not a Custom Format upgrade for existing episode file(s).\nExisting file meets cutoff",
+          }),
+          entry(2, {
+            arr_block: "matched_by_id",
+            arr_message:
+              "Found matching series via grab history, but release was matched to series by ID.",
+            note: null,
+          }),
+        ],
+      },
+    });
+    renderDownloads();
+    const rows = await queueRows();
+    expect(rows).toHaveLength(2);
+    const [cf, byId] = rows as [HTMLElement, HTMLElement];
+    expect(within(cf).getByText("The *arr says it is no upgrade")).toBeTruthy();
+    // The *arr's own lines open below the row.
+    expect(within(cf).queryByRole("list", { name: "What the *arr says" })).toBeNull();
+    fireEvent.click(within(cf).getByText("Release 1"));
+    expect(cf.getAttribute("aria-expanded")).toBe("true");
+    const said = within(cf).getByRole("list", { name: "What the *arr says" });
+    expect(
+      within(said)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Not a Custom Format upgrade for existing episode file(s).",
+      "Existing file meets cutoff",
+    ]);
+    expect(
+      within(byId).getByText("Matched by id only: the *arr wants a manual import"),
+    ).toBeTruthy();
   });
 
   it("says so when queue automation is off everywhere", async () => {
@@ -368,7 +422,7 @@ describe("downloads page", () => {
     expect(within(proposed).getByRole("link", { name: "Radarr" }).getAttribute("href")).toBe(
       "/instances/1",
     );
-    const queue = await screen.findByRole("list", { name: "Queue entries" });
+    const queue = await screen.findByRole("grid", { name: "Queue entries" });
     expect(within(queue).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
       "/instances/2",
     );
@@ -403,7 +457,7 @@ describe("downloads page", () => {
     renderDownloads();
     expect(await screen.findByText("Nothing to do")).toBeTruthy();
     expect(screen.getByText(/2 downloads are in the queue, all downloading normally/)).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "Queue entries" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Queue entries" })).toBeNull();
   });
 
   it("scans the instances that have automation on, skipping paused and off ones", async () => {
@@ -523,22 +577,94 @@ describe("downloads page", () => {
     expect(proposedCall?.url.searchParams.get("limit")).toBe("200");
   });
 
-  it("says when only the first 100 waiting downloads are shown", async () => {
+  it("pages through a long queue, longest waiting first", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [on()] },
       "GET /queue/actions": { status: 200, body: [] },
       "GET /queue/entries": {
         status: 200,
-        body: Array.from({ length: 101 }, (_, i) =>
-          entry(i + 1, { first_seen_at: 1_700_000_000 + i }),
+        // Newest first from the API; the table turns that round.
+        body: Array.from({ length: 120 }, (_, i) =>
+          entry(120 - i, { first_seen_at: 1_700_000_000 + 120 - i }),
         ),
       },
     });
+    // jsdom lays nothing out: without a row height every row fits and every page loads at once.
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48);
+    onTestFinished(() => height.mockRestore());
     renderDownloads();
-    const queue = await screen.findByRole("list", { name: "Queue entries" });
-    expect(within(queue).getAllByRole("listitem")).toHaveLength(100);
-    expect(within(queue).queryByText("Release 101")).toBeNull();
-    expect(screen.getByText("Showing the 100 that have waited longest, of 101.")).toBeTruthy();
+    await queueRows();
+    expect(screen.getByText("120 downloads · 50 shown")).toBeTruthy();
+    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    expect(within(grid).getByText("Release 1")).toBeTruthy();
+    expect(within(grid).queryByText("Release 51")).toBeNull();
+    // Scrolling near the end of a page brings the next one in, as on the Findings page.
+    const scrollTo = (top: number) => {
+      Object.defineProperty(grid, "scrollTop", { configurable: true, value: top });
+      fireEvent.scroll(grid);
+    };
+    scrollTo(48 * 40);
+    expect(await screen.findByText("120 downloads · 100 shown")).toBeTruthy();
+    scrollTo(48 * 90);
+    expect(await screen.findByText("120 downloads")).toBeTruthy();
+    expect(within(grid).getByText("Release 91")).toBeTruthy();
+  });
+
+  it("searches the queue and filters it by state, both kept in the URL", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, { title: "Hoshizora.Ame.18.1080p" }),
+          entry(2, {
+            title: "Black.Clover.S02E03",
+            arr_block: "not_upgrade",
+            arr_message: "Not a Custom Format upgrade for existing episode file(s).",
+          }),
+          entry(3, { title: "Dune.2021", class: "healthy", status: "downloading", note: null }),
+        ],
+      },
+    });
+    renderDownloads();
+    expect(await queueRows()).toHaveLength(2);
+
+    // The search reaches the *arr's own message, not just the title.
+    fireEvent.change(screen.getByLabelText("Search downloads"), {
+      target: { value: "custom format" },
+    });
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?q=custom+format"));
+    const [hit, ...more] = (await queueRows()) as [HTMLElement, ...HTMLElement[]];
+    expect(more).toHaveLength(0);
+    expect(within(hit).getByText("Black.Clover.S02E03")).toBeTruthy();
+    expect(screen.getByText("1 of 3 downloads match")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Search downloads"), { target: { value: "dune" } });
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show every download" }));
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?show=all"));
+    expect(await queueRows()).toHaveLength(3);
+
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "healthy" } });
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?show=healthy"));
+    const [dune, ...rest] = (await queueRows()) as [HTMLElement, ...HTMLElement[]];
+    expect(rest).toHaveLength(0);
+    expect(within(dune).getByText("Dune.2021")).toBeTruthy();
+  });
+
+  it("ignores an unknown state filter in the URL", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [entry(1), entry(2, { class: "healthy", status: "downloading", note: null })],
+      },
+    });
+    renderDownloads("/downloads?show=<script>");
+    expect(await queueRows()).toHaveLength(1);
+    expect((screen.getByLabelText("Show") as HTMLSelectElement).value).toBe("attention");
   });
 
   it("shows when the queue could not be loaded, with a retry", async () => {

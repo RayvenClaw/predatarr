@@ -143,6 +143,8 @@ async fn entries_show_what_was_seen() {
             blocked_since: Some(120),
             class: "import_wait".into(),
             note: Some("no_improvement".into()),
+            arr_block: Some("not_upgrade".into()),
+            arr_message: Some("Not a Custom Format upgrade for existing episode file(s).".into()),
         }],
     )
     .await
@@ -155,6 +157,8 @@ async fn entries_show_what_was_seen() {
         (Some("import_wait"), Some("no_improvement"))
     );
     assert_eq!(r.body[0]["blocked_since"], 120);
+    assert_eq!(r.body[0]["arr_block"], "not_upgrade");
+    assert_eq!(r.body[0]["arr_message"], "Not a Custom Format upgrade for existing episode file(s).");
     let r = app.send(get(&format!("/api/v1/queue/entries?instance={}", inst + 1)).cookie(&cookie)).await;
     assert!(r.body.as_array().unwrap().is_empty());
 }

@@ -146,6 +146,14 @@ export const QUEUE_REASON_LABEL: Record<string, string> = {
   failed: "Remove a failed download",
   stalled: "Remove a stalled download",
   unimportable: "Remove a download that can't be imported",
+  not_upgrade: "Remove a download the *arr calls no upgrade",
+};
+
+/** What the *arr itself says holds a finished download back (`QueueEntry.arr_block`). */
+export const QUEUE_ARR_BLOCK_LABEL: Record<string, string> = {
+  not_upgrade: "The *arr says it is no upgrade",
+  matched_by_id: "Matched by id only: the *arr wants a manual import",
+  other: "The *arr can't import it",
 };
 
 export const QUEUE_STATES = [

@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, errorMessage, NO_BODY, unwrap } from "../../api/client";
 import {
@@ -31,12 +31,15 @@ import {
   ui,
   type Tone,
 } from "../../components/ui";
+import { SearchBox } from "../../components/SearchBox";
 import {
   formatBytes,
+  formatCount,
   formatDateTime,
   formatDuration,
   formatRelative,
   label,
+  QUEUE_ARR_BLOCK_LABEL,
   QUEUE_CLASS_LABEL,
   QUEUE_IMPROVE_LABEL,
   QUEUE_NOTE_LABEL,
@@ -44,15 +47,15 @@ import {
   QUEUE_RESULT_LABEL,
   QUEUE_STATE_LABEL,
 } from "../../lib/format";
+import { useMediaQuery } from "../../lib/hooks";
 import s from "./Downloads.module.css";
 import { readEvidence, type FileEvidence } from "./model";
+import { QueueTable } from "./QueueTable";
 
 const PAGE = 50;
 const HISTORY = "approved,executing,done,failed,dismissed,expired";
 /** The most proposals one request returns (the API's limit). */
 const PROPOSED_CAP = 200;
-/** The most waiting downloads the page lists at once. */
-const QUEUE_CAP = 100;
 
 const STATE_TONE: Record<string, Tone> = {
   proposed: "warn",
@@ -62,13 +65,6 @@ const STATE_TONE: Record<string, Tone> = {
   failed: "danger",
   dismissed: "neutral",
   expired: "neutral",
-};
-
-const CLASS_TONE: Record<string, Tone> = {
-  healthy: "neutral",
-  failed: "danger",
-  stalled: "warn",
-  import_wait: "info",
 };
 
 function useInstanceFilter() {
@@ -200,7 +196,9 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
               ))}
             </ul>
           )}
-          {a.reason === "unimportable" && <Files files={ev.files} />}
+          {(a.reason === "unimportable" || a.reason === "not_upgrade") && (
+            <Files files={ev.files} />
+          )}
           {ev.waitedSecs != null && ev.waitedSecs > 0 && (
             <span className={s.muted}>
               {a.reason === "stalled" ? "No progress for" : "Waiting for"}{" "}
@@ -241,21 +239,55 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
   );
 }
 
-function EntryRow({ e }: { e: QueueEntry }) {
-  return (
-    <li className={s.row}>
-      <div className={s.head}>
-        <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
-        <strong className={s.title}>{e.title}</strong>
-        <InstanceName id={e.instance_id} name={e.instance_name} />
-        <span className={s.when} title={formatDateTime(e.first_seen_at)}>
-          seen {formatRelative(e.first_seen_at)}
-        </span>
-      </div>
-      {e.note && <span className={s.muted}>{label(QUEUE_NOTE_LABEL, e.note)}</span>}
-    </li>
-  );
+/** Which queue entries the table shows: those needing attention, all, or one class. */
+const SHOW = ["attention", "all", "import_wait", "stalled", "failed", "healthy"] as const;
+type Show = (typeof SHOW)[number];
+const SHOW_LABEL: Record<Show, string> = {
+  attention: "Needs attention",
+  all: "All downloads",
+  import_wait: QUEUE_CLASS_LABEL.import_wait ?? "Waiting for import",
+  stalled: QUEUE_CLASS_LABEL.stalled ?? "Stalled",
+  failed: QUEUE_CLASS_LABEL.failed ?? "Failed",
+  healthy: QUEUE_CLASS_LABEL.healthy ?? "Downloading",
+};
+
+function useQueueFilter() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get("show");
+  const show: Show = SHOW.find((v) => v === raw) ?? "attention";
+  const q = (params.get("q") ?? "").slice(0, 200);
+  // One call for several keys: two setParams calls in a row would not see each other's change.
+  const set = (change: { show?: string; q?: string }, replace = false) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        for (const [key, value] of Object.entries(change)) {
+          if (!value || (key === "show" && value === "attention")) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace },
+    );
+  return { show, q, set };
 }
+
+const shows = (show: Show, e: QueueEntry) =>
+  show === "all" || (show === "attention" ? e.class !== "healthy" : e.class === show);
+
+/** Everything a search can match on one entry, lower-cased once. */
+const haystack = (e: QueueEntry) =>
+  [
+    e.title,
+    e.instance_name,
+    e.status,
+    label(QUEUE_CLASS_LABEL, e.class),
+    e.arr_block ? label(QUEUE_ARR_BLOCK_LABEL, e.arr_block) : "",
+    e.arr_message ?? "",
+    e.note ? label(QUEUE_NOTE_LABEL, e.note) : "",
+  ]
+    .join("\n")
+    .toLowerCase();
 
 const queueOn = (i: Instance) => i.settings.queue_mode !== "off";
 
@@ -295,6 +327,8 @@ const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name
 export function DownloadsPage() {
   const qc = useQueryClient();
   const [instance, setInstance] = useInstanceFilter();
+  const filter = useQueueFilter();
+  const narrow = useMediaQuery("(max-width: 639px)");
   const instances = useInstances();
   // The instance filter narrows everything on the page, whether automation is on included.
   const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);
@@ -363,10 +397,35 @@ export function DownloadsPage() {
   });
 
   const past = history.data?.pages.flat() ?? [];
-  const waiting = (entries.data ?? [])
-    .filter((e) => e.class !== "healthy")
-    .sort((a, b) => a.first_seen_at - b.first_seen_at);
-  const healthy = (entries.data ?? []).length - waiting.length;
+  // Longest waiting first; the search text is built once per load, not per keystroke.
+  const indexed = useMemo(
+    () =>
+      [...(entries.data ?? [])]
+        .sort((a, b) => a.first_seen_at - b.first_seen_at)
+        .map((e) => ({ e, text: haystack(e) })),
+    [entries.data],
+  );
+  const waiting = indexed.filter(({ e }) => e.class !== "healthy");
+  const healthy = indexed.length - waiting.length;
+  const needle = filter.q.trim().toLowerCase();
+  const matching = useMemo(
+    () =>
+      indexed
+        .filter(({ e, text }) => shows(filter.show, e) && (!needle || text.includes(needle)))
+        .map(({ e }) => e),
+    [indexed, filter.show, needle],
+  );
+  const [shown, setShown] = useState({ key: "", count: PAGE });
+  // A new filter starts again at the first page.
+  const filterKey = `${filter.show}\n${needle}\n${instance}`;
+  const visible = shown.key === filterKey ? shown.count : PAGE;
+  const showMore = useCallback(
+    () => setShown({ key: filterKey, count: visible + PAGE }),
+    [filterKey, visible],
+  );
+  const filtered = filter.show !== "attention" || needle !== "";
+  // The table stays up while a filter is set, so the filter can be cleared again.
+  const showQueue = waiting.length > 0 || (filtered && indexed.length > 0);
   // Healthy downloads need nothing from the user, so they do not count as something to show.
   // A list that failed or is still loading is not known to be empty.
   const nothing =
@@ -450,20 +509,65 @@ export function DownloadsPage() {
           onRetry={() => void entries.refetch()}
         />
       )}
-      {waiting.length > 0 && (
+      {showQueue && (
         <section className={s.section} aria-labelledby="dl-queue">
           <h2 id="dl-queue">In the queue</h2>
-          <ol className={s.list} aria-label="Queue entries">
-            {waiting.slice(0, QUEUE_CAP).map((e) => (
-              <EntryRow key={`${e.instance_id}-${e.queue_id}`} e={e} />
-            ))}
-          </ol>
-          {waiting.length > QUEUE_CAP && (
-            <span className={ui.hint}>
-              Showing the {QUEUE_CAP} that have waited longest, of {waiting.length}.
+          <div className={s.toolbar} role="toolbar" aria-label="Queue filters">
+            <SearchBox
+              id="queue-search"
+              label="Search downloads"
+              placeholder="Search downloads…"
+              value={filter.q}
+              onChange={(q) => filter.set({ q }, true)}
+            />
+            <label className={ui.inline}>
+              <span>Show</span>
+              <Select value={filter.show} onChange={(e) => filter.set({ show: e.target.value })}>
+                {SHOW.map((v) => (
+                  <option key={v} value={v}>
+                    {SHOW_LABEL[v]}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+          <div className={s.queueMeta}>
+            <span className={ui.hint} role="status">
+              {matching.length === indexed.length
+                ? `${formatCount(matching.length)} ${matching.length === 1 ? "download" : "downloads"}`
+                : `${formatCount(matching.length)} of ${formatCount(indexed.length)} downloads match`}
+              {matching.length > visible ? ` · ${formatCount(visible)} shown` : ""}
             </span>
-          )}
-          {healthy > 0 && <span className={ui.hint}>{healthy} more downloading normally.</span>}
+            {filter.show === "attention" && healthy > 0 && (
+              <span className={ui.hint}>
+                {healthy} more downloading normally.{" "}
+                <Button size="sm" variant="ghost" onClick={() => filter.set({ show: "all" })}>
+                  Show all
+                </Button>
+              </span>
+            )}
+          </div>
+          <Card className={s.qCardBox}>
+            {matching.length === 0 ? (
+              <EmptyState
+                title="Nothing matches"
+                action={
+                  <Button onClick={() => filter.set({ q: "", show: "all" })}>
+                    Show every download
+                  </Button>
+                }
+              >
+                {needle ? "Try another search." : "No download is in this state."}
+              </EmptyState>
+            ) : (
+              <QueueTable
+                entries={matching.slice(0, visible)}
+                narrow={narrow}
+                hasMore={matching.length > visible}
+                onLoadMore={showMore}
+              />
+            )}
+          </Card>
         </section>
       )}
 

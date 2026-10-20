@@ -355,7 +355,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    expect(all).toHaveLength(47);
+    expect(all).toHaveLength(48);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

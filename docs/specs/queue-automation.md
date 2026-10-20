@@ -49,6 +49,7 @@ anything outside the *arr queue, and deleting library files, series or movies.
 | `queue_remove_failed` | true | remove downloads the client reports failed |
 | `queue_remove_stalled` | true | remove downloads without progress for `queue_stalled_after` |
 | `queue_remove_unimportable` | false | remove finished downloads that can't be imported and are provably not better |
+| `queue_remove_not_upgrade` | true | remove finished downloads the *arr calls no upgrade, when predatarr finds them no better either (§5.4) |
 | `queue_stalled_after` | 24 h (1 h – 30 d) | time without a byte of progress |
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
@@ -93,6 +94,12 @@ demand (approval, "scan now").
    (downloading/warning with no progress for `queue_stalled_after`; paused, queued and delayed
    never stall), `import_wait` (completed with state importPending/importBlocked/importFailed),
    else healthy. A group is failed if any entry failed, otherwise stalled/waiting only if all are.
+   For a waiting group the *arr's own reason is read from its `statusMessages` lines (not
+   their file titles) into `arr_block`: `not_upgrade` when every line says the existing file is
+   as good ("Not an upgrade…", "Not a Custom Format upgrade…", "Not a quality revision
+   upgrade…", "…meets cutoff", "…equal or higher preference / Custom Format score"),
+   `matched_by_id` when a line says the release "was matched to series/movie by ID" (the *arr
+   wants a manual import), else `other`. Reason and lines are stored and shown per entry.
 4. **Decide.** `failed` and `stalled` → remove (if enabled). `import_wait` for at least
    `queue_blocked_after` → list the files (`GET /api/v3/manualimport?downloadId=…`) and judge
    each:
@@ -106,16 +113,20 @@ demand (approval, "scan now").
      skipped), then §4 decides.
    Of several better files for the same item the best (custom format score, resolution, size)
    is chosen; files never overlap.
-   Result: some file better → *import* proposal; none better and none unverifiable and
-   `queue_remove_unimportable` → *remove* proposal.
+   Result: some file better → *import* proposal (this is how a `matched_by_id` download gets
+   imported); else, when `arr_block` is `not_upgrade`, `queue_remove_not_upgrade` is on, the
+   listing has files and none of them was skipped as `rejected_by_arr`, `outside_download`,
+   `other_download` or `not_matched` → *remove* proposal `not_upgrade` (unverifiable files
+   don't stop it: the *arr has compared); else none better and none unverifiable and
+   `queue_remove_unimportable` → *remove* proposal `unimportable`.
    At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
 5. **Run** (`approved` rows, ≤ 10 per scan). In `auto` mode new actions are created approved
    while the daily budget lasts, else proposed. Before running, the action must still apply
-   (still in the queue, same class, setting still on). An *import* is judged against the stored
+   (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
    quality/languages/flags exactly as the *arr listed them) is sent, the command is polled
    (≤ 120 s), items are refetched, and every item's file id must have changed. A *remove* of
-   an "unimportable" download re-lists it first. Removal deletes every entry of the group
+   an "unimportable" or "not_upgrade" download re-lists it first. Removal deletes every entry of the group
    (404 = already gone).
 6. Rows whose download left the queue, or no longer fits, become `expired`. A dismissed
    download is not proposed again. An `executing` row older than 10 minutes (a crash) goes back
@@ -124,9 +135,10 @@ demand (approval, "scan now").
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
-  last_progress_at, sizeleft, blocked_since, class, note)`: replaced wholesale each scan.
+  last_progress_at, sizeleft, blocked_since, class, note, arr_block, arr_message)`: replaced
+  wholesale each scan (`arr_*` since migration 0017).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
-  reason better_download|failed|stalled|unimportable, item_ids_json, detail_json, state, trigger
+  reason better_download|failed|stalled|unimportable|not_upgrade, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.
@@ -140,7 +152,7 @@ All need a session or `X-Api-Key`.
 | `GET /api/v1/queue/actions?instance=&state=&before=&limit=` | actions, newest first; `detail` holds the *arr's messages and, per file, quality, languages, verdict, why skipped |
 | `POST /api/v1/queue/actions/{id}/approve` | proposed → approved; 409 `queue_off`, `instance_paused`, `not_proposed`; audit-logged |
 | `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
-| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note |
+| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
 
 SSE event `queue.updated`. Instance settings go through the existing `PATCH /instances/{id}`.

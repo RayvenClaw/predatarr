@@ -27,12 +27,14 @@ pub struct SeenRow {
     pub blocked_since: Option<i64>,
     pub class: String,
     pub note: Option<String>,
+    pub arr_block: Option<String>,
+    pub arr_message: Option<String>,
 }
 
 pub async fn load_seen(db: &SqlitePool, instance_id: i64) -> Result<Vec<SeenRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
-                blocked_since, class, note
+                blocked_since, class, note, arr_block, arr_message
          FROM queue_seen WHERE instance_id = ? ORDER BY queue_id",
     )
     .bind(instance_id)
@@ -47,8 +49,9 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
     for r in rows {
         sqlx::query(
             "INSERT INTO queue_seen (instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
-                                     last_progress_at, sizeleft, blocked_since, class, note)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                     last_progress_at, sizeleft, blocked_since, class, note, arr_block,
+                                     arr_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(instance_id)
         .bind(r.queue_id)
@@ -62,6 +65,8 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
         .bind(r.blocked_since)
         .bind(&r.class)
         .bind(&r.note)
+        .bind(&r.arr_block)
+        .bind(&r.arr_message)
         .execute(&mut *tx)
         .await?;
     }

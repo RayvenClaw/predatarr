@@ -114,6 +114,9 @@ pub struct InstanceSettings {
     pub queue_remove_stalled: bool,
     /// Remove finished downloads the *arr won't import and that are not better.
     pub queue_remove_unimportable: bool,
+    /// Remove finished downloads the *arr calls no upgrade ("Not a Custom
+    /// Format upgrade…") when predatarr finds them no better either.
+    pub queue_remove_not_upgrade: bool,
     /// Seconds without progress before a download counts as stalled (3 600 – 2 592 000).
     pub queue_stalled_after: u32,
     /// Seconds a finished download waits for the *arr to import it before
@@ -191,6 +194,7 @@ impl Default for InstanceSettings {
             queue_remove_failed: true,
             queue_remove_stalled: true,
             queue_remove_unimportable: false,
+            queue_remove_not_upgrade: true,
             queue_stalled_after: DAY,
             queue_blocked_after: 6 * HOUR,
             queue_blocklist: true,

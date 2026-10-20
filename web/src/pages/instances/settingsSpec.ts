@@ -348,6 +348,12 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
         hint: "Finished downloads the *arr won't import and that are provably not better.",
       },
       {
+        key: "queue_remove_not_upgrade",
+        kind: "bool",
+        label: "Remove downloads that are no upgrade",
+        hint: "Finished downloads the *arr calls no upgrade (e.g. a lower custom format score) and predatarr finds no better.",
+      },
+      {
         key: "queue_stalled_after",
         kind: "duration",
         label: "Stalled after",

@@ -27,6 +27,69 @@ impl Class {
     }
 }
 
+/// Why the *arr itself holds a finished download back, read from the
+/// `statusMessages` it shows as "Unable to Import Automatically" or "Waiting
+/// to Import".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrBlock {
+    /// The existing file is as good or better by the *arr's own rules
+    /// (quality, revision, custom format score, cutoff).
+    NotUpgrade,
+    /// Matched to the series or movie by id only: the *arr wants a manual import.
+    MatchedById,
+    /// Anything else (unknown episode, sample, no space…).
+    Other,
+}
+
+impl ArrBlock {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotUpgrade => "not_upgrade",
+            Self::MatchedById => "matched_by_id",
+            Self::Other => "other",
+        }
+    }
+
+    fn of_line(line: &str) -> Self {
+        let l = line.to_lowercase();
+        let not_upgrade = ["meets cutoff", "equal or higher preference", "equal or higher custom format score"];
+        if (l.starts_with("not a") && l.contains("upgrade")) || not_upgrade.iter().any(|p| l.contains(p)) {
+            Self::NotUpgrade
+        } else if l.contains("matched to series by id") || l.contains("matched to movie by id") {
+            Self::MatchedById
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The *arr's message lines for the entries (not the file titles they are filed under).
+pub fn arr_messages(records: &[QueueRecord]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for line in records.iter().flat_map(|r| &r.status_messages).flat_map(|m| &m.messages) {
+        let line = line.trim();
+        if !line.is_empty() && !out.iter().any(|o| o == line) {
+            out.push(line.to_owned());
+        }
+    }
+    out
+}
+
+/// What blocks the download, by the *arr's own account: "not an upgrade" only
+/// if every line says so; `None` without any message.
+pub fn arr_block(records: &[QueueRecord]) -> Option<ArrBlock> {
+    let blocks: Vec<ArrBlock> = arr_messages(records).iter().map(|l| ArrBlock::of_line(l)).collect();
+    if blocks.is_empty() {
+        None
+    } else if blocks.iter().all(|b| *b == ArrBlock::NotUpgrade) {
+        Some(ArrBlock::NotUpgrade)
+    } else if blocks.contains(&ArrBlock::MatchedById) {
+        Some(ArrBlock::MatchedById)
+    } else {
+        Some(ArrBlock::Other)
+    }
+}
+
 /// What predatarr remembers about one queue entry between scans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -84,6 +147,8 @@ pub struct Group {
     pub class: Class,
     /// Latest `blocked_since` of the entries (all of them must have waited).
     pub blocked_since: Option<i64>,
+    /// What the *arr says holds a finished download back.
+    pub arr_block: Option<ArrBlock>,
 }
 
 impl Group {
@@ -129,7 +194,9 @@ pub fn group(records: Vec<QueueRecord>, seen: &HashMap<i64, Seen>, now: i64, sta
             };
             let blocked_since =
                 members.iter().map(|m| m.2).collect::<Option<Vec<_>>>().and_then(|v| v.into_iter().max());
-            Some(Group { key, records: members.into_iter().map(|m| m.0).collect(), class, blocked_since })
+            let records: Vec<QueueRecord> = members.into_iter().map(|m| m.0).collect();
+            let arr_block = (class == Class::ImportWait).then(|| arr_block(&records)).flatten();
+            Some(Group { key, records, class, blocked_since, arr_block })
         })
         .collect()
 }
@@ -137,6 +204,7 @@ pub fn group(records: Vec<QueueRecord>, seen: &HashMap<i64, Seen>, now: i64, sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arr::models::StatusMessage;
 
     fn rec(id: i64, status: &str, state: &str, left: f64) -> QueueRecord {
         QueueRecord {
@@ -215,6 +283,55 @@ mod tests {
         mixed[2] = rec(3, "failed", "failed", 5.0);
         seen.insert(3, next_seen(None, &mixed[2], 30));
         assert_eq!(group(mixed, &seen, 100, H)[0].class, Class::Failed);
+    }
+
+    fn said(lines: &[&str]) -> QueueRecord {
+        let messages = lines.iter().map(|l| (*l).to_owned()).collect();
+        QueueRecord {
+            status_messages: vec![StatusMessage { title: Some("Release.mkv".into()), messages }],
+            ..rec(1, "completed", "importBlocked", 0.0)
+        }
+    }
+
+    #[test]
+    fn the_arrs_reason_is_read_from_its_messages() {
+        let cf = "Not a Custom Format upgrade for existing episode file(s). New: [] (0) do not improve on Existing: [Erai-Raws] (10)";
+        let by_id = "Found matching series via grab history, but release was matched to series by ID. \
+                     Automatic import is not possible. See the FAQ for details.";
+        for (lines, want) in [
+            (vec![cf], Some(ArrBlock::NotUpgrade)),
+            (
+                vec!["Not an upgrade for existing movie file(s). Existing quality: Bluray-1080p."],
+                Some(ArrBlock::NotUpgrade),
+            ),
+            (vec!["Not a quality revision upgrade for existing episode file(s)"], Some(ArrBlock::NotUpgrade)),
+            (vec!["Existing file meets cutoff: Bluray-1080p", cf], Some(ArrBlock::NotUpgrade)),
+            (vec![by_id], Some(ArrBlock::MatchedById)),
+            (
+                vec![
+                    "Found matching movie via grab history, but release was matched to movie by ID. Manual Import required.",
+                ],
+                Some(ArrBlock::MatchedById),
+            ),
+            (vec![cf, "Sample"], Some(ArrBlock::Other)),
+            (vec!["Episode file already imported"], Some(ArrBlock::Other)),
+            (vec![], None),
+            (vec!["  "], None),
+        ] {
+            assert_eq!(arr_block(&[said(&lines)]), want, "{lines:?}");
+        }
+        // The file title is no message, and repeats across a pack count once.
+        assert_eq!(arr_messages(&[said(&[cf]), said(&[cf])]), [cf]);
+    }
+
+    #[test]
+    fn only_a_waiting_group_carries_the_arrs_reason() {
+        let r = said(&["Not an upgrade for existing movie file(s)."]);
+        let seen: HashMap<i64, Seen> = [(1, next_seen(None, &r, 0))].into();
+        assert_eq!(group(vec![r.clone()], &seen, 0, H)[0].arr_block, Some(ArrBlock::NotUpgrade));
+        let moving =
+            QueueRecord { status: "downloading".into(), tracked_download_state: Some("downloading".into()), ..r };
+        assert_eq!(group(vec![moving], &seen, 0, H)[0].arr_block, None);
     }
 
     #[test]

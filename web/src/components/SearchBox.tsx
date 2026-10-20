@@ -1,0 +1,53 @@
+import { useEffect, useState } from "react";
+import { useDebounced } from "../lib/hooks";
+import { ui } from "./ui";
+
+/**
+ * A page's search field. Typing is debounced before `onChange` sees it; `/` focuses it
+ * (see `data-page-search`).
+ */
+export function SearchBox({
+  id,
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (q: string) => void;
+}) {
+  const [text, setText] = useState(value);
+  const [synced, setSynced] = useState(value);
+  const debounced = useDebounced(text, 300);
+  // Follow the URL (back/forward, chip removal) without clobbering text typed since the
+  // last debounced update.
+  if (value !== synced) {
+    setSynced(value);
+    if (value !== debounced) setText(value);
+  }
+  useEffect(() => {
+    if (debounced !== synced) onChange(debounced);
+    // Only a settled new value is pushed to the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debounced]);
+  return (
+    <div className={ui.search}>
+      <label htmlFor={id} className="visually-hidden">
+        {label}
+      </label>
+      <input
+        id={id}
+        data-page-search
+        className={ui.input}
+        type="search"
+        placeholder={placeholder}
+        maxLength={200}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+    </div>
+  );
+}

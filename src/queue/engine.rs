@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use super::classify::{self, Class, Group, Seen};
+use super::classify::{self, ArrBlock, Class, Group, Seen};
 use super::verify::{self, Decision, Subject, Verdict};
 use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, QueueRecord};
 use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions};
@@ -49,6 +49,8 @@ pub mod reason {
     pub const FAILED: &str = "failed";
     pub const STALLED: &str = "stalled";
     pub const UNIMPORTABLE: &str = "unimportable";
+    /// The *arr says it is no upgrade, and predatarr finds it no better.
+    pub const NOT_UPGRADE: &str = "not_upgrade";
 }
 
 fn action_for(reason: &str) -> &'static str {
@@ -144,6 +146,18 @@ impl ImportEval {
 
     fn has_plan(&self) -> bool {
         self.files.iter().any(|f| f.selected)
+    }
+
+    /// The listing agrees with the *arr's "not an upgrade": there are files,
+    /// none is better, and each is this download's, matched to what was
+    /// grabbed, and held back only by upgrade-type rejections. A current file
+    /// predatarr can't compare doesn't stop it: the *arr has compared.
+    fn confirms_no_upgrade(&self) -> bool {
+        !self.files.is_empty()
+            && !self.has_plan()
+            && self.files.iter().all(|f| {
+                !matches!(f.skip, Some("rejected_by_arr" | "outside_download" | "other_download" | "not_matched"))
+            })
     }
 
     fn item_ids(&self) -> Vec<i64> {
@@ -348,6 +362,7 @@ struct Evidence<'a> {
     messages: Vec<String>,
     client: Option<&'a str>,
     protocol: Option<&'a str>,
+    arr_block: Option<&'static str>,
     size: i64,
     waited_secs: Option<i64>,
     entries: usize,
@@ -379,6 +394,7 @@ fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
         messages,
         client: r.download_client.as_deref(),
         protocol: r.protocol.as_deref(),
+        arr_block: g.arr_block.map(ArrBlock::as_str),
         size: g.records.iter().map(|r| r.size as i64).sum(),
         waited_secs: since.map(|s| (now - s).max(0)),
         entries: g.records.len(),
@@ -435,7 +451,9 @@ pub async fn run(
                 let detail = evidence(g, now, &seen);
                 report.proposed += offer.make(reason::STALLED, &[], detail, &mut daily_left).await? as usize;
             }
-            Class::ImportWait if settings.queue_import || settings.queue_remove_unimportable => {
+            Class::ImportWait
+                if settings.queue_import || settings.queue_remove_unimportable || settings.queue_remove_not_upgrade =>
+            {
                 let waited = g.blocked_since.is_some_and(|b| now - b >= i64::from(settings.queue_blocked_after));
                 if !waited {
                     notes.insert(g.key.clone(), "waiting".into());
@@ -462,6 +480,11 @@ pub async fn run(
                 if eval.has_plan() && settings.queue_import {
                     let items = eval.item_ids();
                     report.proposed += offer.make(reason::BETTER, &items, detail, &mut daily_left).await? as usize;
+                } else if g.arr_block == Some(ArrBlock::NotUpgrade)
+                    && eval.confirms_no_upgrade()
+                    && settings.queue_remove_not_upgrade
+                {
+                    report.proposed += offer.make(reason::NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
                 } else if !eval.has_plan() && !eval.unverifiable && settings.queue_remove_unimportable {
                     report.proposed += offer.make(reason::UNIMPORTABLE, &[], detail, &mut daily_left).await? as usize;
                 }
@@ -476,6 +499,8 @@ pub async fn run(
         .flat_map(|g| {
             let title = g.title();
             let note = notes.get(&g.key).cloned();
+            let arr_block = g.arr_block.map(|b| b.as_str().to_owned());
+            let arr_message = Some(clip(&classify::arr_messages(&g.records).join("\n"), 600)).filter(|m| !m.is_empty());
             let seen = &seen;
             g.records.iter().map(move |r| {
                 let s = &seen[&r.id];
@@ -491,6 +516,8 @@ pub async fn run(
                     blocked_since: s.blocked_since,
                     class: g.class.as_str().into(),
                     note: note.clone(),
+                    arr_block: arr_block.clone(),
+                    arr_message: arr_message.clone(),
                 }
             })
         })
@@ -578,6 +605,9 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
         reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
         reason::BETTER => g.class == Class::ImportWait && s.queue_import,
         reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
+        reason::NOT_UPGRADE => {
+            g.class == Class::ImportWait && g.arr_block == Some(ArrBlock::NotUpgrade) && s.queue_remove_not_upgrade
+        }
         _ => false,
     }
 }
@@ -651,6 +681,13 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
             let eval = evaluate_import(deps, inst, client, ctx, g).await?;
             if eval.has_plan() || eval.unverifiable {
                 return Ok(Outcome::Expired("no_longer_unimportable"));
+            }
+            remove(client, settings, g).await
+        }
+        reason::NOT_UPGRADE => {
+            let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+            if !eval.confirms_no_upgrade() {
+                return Ok(Outcome::Expired("no_longer_applies"));
             }
             remove(client, settings, g).await
         }

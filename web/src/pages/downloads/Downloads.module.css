@@ -99,3 +99,159 @@
   gap: var(--sp-1) var(--sp-3);
   font-size: var(--fs-sm);
 }
+
+/* Queue grid (same shape as the Findings grid) */
+
+.qCardBox {
+  padding: 0;
+  overflow: hidden;
+}
+
+.qScroller {
+  --qcols: 11rem minmax(14rem, 2.6fr) minmax(6rem, 0.7fr) minmax(12rem, 1.7fr) 7.5rem;
+
+  max-height: min(70vh, 44rem);
+  overflow: auto;
+  position: relative;
+  outline: none;
+}
+
+.qHeadRow,
+.qRow {
+  display: grid;
+  grid-template-columns: var(--qcols);
+  min-width: 54rem;
+  align-items: center;
+}
+
+.qHeadRow {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  min-height: 2.5rem;
+}
+
+.qBody {
+  position: relative;
+  min-width: 54rem;
+}
+
+.qRow,
+.qMore {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+}
+
+.qRow {
+  min-height: 3rem;
+  cursor: pointer;
+}
+
+.qRow:hover {
+  background: var(--surface-hover);
+}
+
+.qRow:focus-visible {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-soft);
+}
+
+.qOpen {
+  background: var(--surface-2);
+}
+
+.qCell {
+  padding: var(--sp-2);
+  min-width: 0;
+}
+
+.qTitle,
+.qClip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qTitle {
+  font-weight: 500;
+}
+
+.qDetailCell {
+  grid-column: 1 / -1;
+  padding: 0 var(--sp-3) var(--sp-3) var(--sp-3);
+}
+
+.qDetails {
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  padding-left: var(--sp-3);
+  border-left: 3px solid var(--border);
+  cursor: auto;
+}
+
+.qFullTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qMore {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-3);
+  border-bottom: 0;
+}
+
+/* Cards below 640 px */
+
+.qNarrow .qBody {
+  min-width: 0;
+}
+
+.qNarrow .qRow {
+  display: block;
+  min-width: 0;
+}
+
+.qCard {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+.qCardTop {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.qWhen {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.qCardTitle {
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.qNarrow .qDetailCell {
+  padding-top: 0;
+}
+
+.queueMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-3);
+}

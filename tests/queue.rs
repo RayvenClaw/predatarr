@@ -339,7 +339,7 @@ async fn a_download_that_is_not_better_is_never_imported() {
     let mut escaped = release(14, 1, "DL4", json!([{ "id": 4, "name": "German" }]), 0);
     escaped.1["path"] = json!("/media/movies/Other/Other.mkv");
     q.offer(vec![spanish, wrong_match, sample, escaped]);
-    let s = on(json!({ "queue_mode": "auto" }));
+    let s = on(json!({ "queue_mode": "auto", "queue_remove_not_upgrade": false }));
     q.scan(s.clone(), 0).await;
     let r = q.scan(s, 2 * HOUR).await;
     assert_eq!((r.proposed, r.done), (0, 0));
@@ -366,12 +366,13 @@ async fn unimportable_downloads_are_removed_only_when_asked_and_provably_not_bet
         release(12, 1, "DL2", json!([]), 0),
     ]);
     // Switched off by default.
-    let auto = on(json!({ "queue_mode": "auto" }));
+    let auto = on(json!({ "queue_mode": "auto", "queue_remove_not_upgrade": false }));
     q.scan(auto.clone(), 0).await;
     q.scan(auto.clone(), 2 * HOUR).await;
     assert!(q.arr.deleted().is_empty());
 
-    let removing = on(json!({ "queue_mode": "auto", "queue_remove_unimportable": true }));
+    let removing =
+        on(json!({ "queue_mode": "auto", "queue_remove_unimportable": true, "queue_remove_not_upgrade": false }));
     let r = q.scan(removing, 3 * HOUR).await;
     assert_eq!(r.done, 1, "{r:?}");
     assert_eq!(
@@ -381,6 +382,95 @@ async fn unimportable_downloads_are_removed_only_when_asked_and_provably_not_bet
     let a = q.actions().await;
     assert_eq!((a[0].reason.as_str(), a[0].state.as_str()), ("unimportable", "done"));
     assert_eq!(a.len(), 1);
+}
+
+fn saying(mut r: (Value, Value), line: &str) -> (Value, Value) {
+    r.0["statusMessages"] = json!([{ "title": "Release.mkv", "messages": [line] }]);
+    r
+}
+
+const CF_NO_UPGRADE: &str =
+    "Not a Custom Format upgrade for existing movie file(s). New: [] (0) do not improve on Existing: [Erai-Raws] (10)";
+const BY_ID: &str =
+    "Found matching movie via grab history, but release was matched to movie by ID. Manual Import required.";
+
+#[tokio::test]
+async fn what_the_arr_says_is_kept_and_a_download_it_calls_no_upgrade_is_removed() {
+    let q = Q::new().await;
+    let mut cf = saying(release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0), CF_NO_UPGRADE);
+    cf.1["rejections"] = json!([{ "reason": CF_NO_UPGRADE, "type": "permanent" }]);
+    // No language label: predatarr can't tell, but the *arr has compared.
+    let unlabelled = saying(release(12, 1, "DL2", json!([]), 0), CF_NO_UPGRADE);
+    // The listing knows more than the queue: a sample is never removed as "no upgrade".
+    let mut sample = saying(release(13, 9, "DL3", json!([]), 0), CF_NO_UPGRADE);
+    sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    // Matched by id only: the *arr wants a manual import, and the German file is better.
+    let by_id = saying(german_release(14, 8, "DL4"), BY_ID);
+    // Another obstacle besides "no upgrade".
+    let mut other = release(15, 1, "DL5", json!([]), 0);
+    other.0["statusMessages"] =
+        json!([{ "title": "t", "messages": [CF_NO_UPGRADE, "No files found are eligible for import"] }]);
+    q.offer(vec![cf, unlabelled, sample, by_id, other]);
+
+    let s = on(json!({ "queue_mode": "propose" }));
+    q.scan(s.clone(), 0).await;
+    let seen: BTreeMap<i64, (Option<String>, Option<String>)> =
+        sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(
+            "SELECT queue_id, arr_block, arr_message FROM queue_seen",
+        )
+        .fetch_all(&q.app.state.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(id, b, m)| (id, (b, m)))
+        .collect();
+    assert_eq!(seen[&11], (Some("not_upgrade".into()), Some(CF_NO_UPGRADE.into())));
+    assert_eq!(seen[&14], (Some("matched_by_id".into()), Some(BY_ID.into())));
+    assert_eq!(seen[&15].0.as_deref(), Some("other"));
+    assert_eq!(
+        seen[&15].1.as_deref(),
+        Some(format!("{CF_NO_UPGRADE}\nNo files found are eligible for import").as_str())
+    );
+
+    q.scan(s.clone(), 2 * HOUR).await;
+    let reasons: BTreeMap<String, String> =
+        q.actions().await.into_iter().map(|a| (a.title.clone(), a.reason.clone())).collect();
+    assert_eq!(
+        reasons,
+        [
+            ("Release.DL1".to_owned(), "not_upgrade".to_owned()),
+            ("Release.DL2".to_owned(), "not_upgrade".to_owned()),
+            ("Release.DL4".to_owned(), "better_download".to_owned()),
+        ]
+        .into(),
+        "the sample and the download with another obstacle stay"
+    );
+    let detail: Value = serde_json::from_str(&q.actions().await[0].detail_json).unwrap();
+    assert_eq!(detail["arr_block"], "not_upgrade");
+    assert!(detail["messages"].as_array().unwrap().contains(&json!(CF_NO_UPGRADE)));
+
+    // Approved, it is checked once more and removed like any other.
+    let ids: Vec<i64> = q.actions().await.iter().filter(|a| a.reason == "not_upgrade").map(|a| a.id).collect();
+    for id in &ids {
+        qdb::approve(&q.app.state.db, *id, predatarr::now()).await.unwrap();
+    }
+    let r = q.scan(s.clone(), 2 * HOUR + 60).await;
+    assert_eq!(r.done, 2, "{r:?}");
+    let deleted = q.arr.deleted();
+    assert!(
+        deleted.iter().any(|d| d.starts_with("/api/v3/queue/11?"))
+            && deleted.iter().any(|d| d.starts_with("/api/v3/queue/12?"))
+    );
+    assert_eq!(deleted.len(), 2);
+
+    // Switched off, an open proposal of this kind closes.
+    q.offer(vec![saying(release(16, 1, "DL6", json!([]), 0), CF_NO_UPGRADE)]);
+    q.scan(s.clone(), 3 * HOUR).await;
+    q.scan(s.clone(), 5 * HOUR).await;
+    let open = |a: &[qdb::ActionRow]| a.iter().any(|x| x.title == "Release.DL6" && x.state == "proposed");
+    assert!(open(&q.actions().await));
+    q.scan(on(json!({ "queue_mode": "propose", "queue_remove_not_upgrade": false })), 6 * HOUR).await;
+    assert!(!open(&q.actions().await));
 }
 
 #[tokio::test]

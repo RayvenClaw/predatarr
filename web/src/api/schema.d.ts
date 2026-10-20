@@ -1361,7 +1361,7 @@ export interface components {
             item_ids: number[];
             /** @description The *arr queue entries of the download. */
             queue_ids: number[];
-            /** @description `better_download`, `failed`, `stalled` or `unimportable`. */
+            /** @description `better_download`, `failed`, `stalled`, `unimportable` or `not_upgrade`. */
             reason: string;
             /** @description proposed, approved, executing, done, failed, dismissed or expired. */
             state: string;
@@ -1828,6 +1828,13 @@ export interface components {
         };
         /** @description A download in an *arr queue, as predatarr last saw it. */
         EntryOut: {
+            /**
+             * @description What the *arr says holds a finished download back: `not_upgrade`,
+             *     `matched_by_id` or `other`; none without a message.
+             */
+            arr_block?: string | null;
+            /** @description The *arr's own message lines, newline-separated. */
+            arr_message?: string | null;
             /**
              * Format: int64
              * @description When a finished download started waiting for an import.
@@ -2461,6 +2468,12 @@ export interface components {
              * @default true
              */
             queue_remove_from_client: boolean;
+            /**
+             * @description Remove finished downloads the *arr calls no upgrade ("Not a Custom
+             *     Format upgrade…") when predatarr finds them no better either.
+             * @default true
+             */
+            queue_remove_not_upgrade: boolean;
             /**
              * @description Remove downloads that made no progress for `queue_stalled_after`.
              * @default true
