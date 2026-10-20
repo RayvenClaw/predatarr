@@ -484,6 +484,27 @@ pub async fn sync_instance(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Start a hunt cycle now, ahead of the schedule. Returns at once; the cycle
+/// plans and sends searches under the usual caps and schedule window.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/hunt", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 202), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn hunt_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load(&st, id).await?;
+    if !row.enabled || row.paused_reason.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "Resume or enable the instance first."));
+    }
+    audit(&st, &principal, "instance_hunt_started", row.id, json!({})).await?;
+    st.hunt.start(row.id);
+    st.hunt.send(row.id, Control::Cycle);
+    Ok(StatusCode::ACCEPTED)
+}
+
 #[utoipa::path(
     post, path = "/api/v1/instances/{id}/pause", tag = "instances", params(("id" = i64, Path)),
     responses((status = 200, body = InstanceOut), (status = 404, body = ErrorBody)),

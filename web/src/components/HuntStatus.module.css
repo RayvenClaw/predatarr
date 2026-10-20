@@ -3,6 +3,8 @@
   gap: var(--sp-3);
 }
 
+/* Each meter spans three shared rows (label, value, bar), so the bars line up even when one
+   meter's value wraps. */
 .meters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
@@ -11,24 +13,20 @@
 
 .meter {
   display: grid;
-  gap: var(--sp-1);
-}
-
-.meterHead {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--sp-2);
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0.15rem;
   font-size: var(--fs-sm);
 }
 
 .meterValue {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   color: var(--text-muted);
 }
 
 .track {
+  align-self: end;
+  margin-top: var(--sp-1);
   height: 0.45rem;
   border-radius: 999px;
   background: var(--surface-2);

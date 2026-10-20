@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Alert, buttonClass, Card, Chip, cx, ui } from "../../components/ui";
+import { Alert, buttonClass, Card, Chip, ui } from "../../components/ui";
 import { formatCount, formatRelative } from "../../lib/format";
 import { VIEWS, type ViewKey } from "../discovery/model";
 import { useDiscoveryStatus, useRules } from "../discovery/queries";
@@ -29,8 +29,11 @@ const TILE_VIEWS: ViewKey[] = ["proposed", "done", "waiting", "rejected"];
 const sum = (counts: Record<string, number>, states: string[]) =>
   states.reduce((n, st) => n + (counts[st] ?? 0), 0);
 
-/** Upcoming-anime discovery at a glance. Hidden if its API isn't reachable. */
-export function DiscoveryCard() {
+/**
+ * Upcoming-anime discovery at a glance. Hidden if its API isn't reachable. `className` places the
+ * section: a cell of the instance grid, or a grid of its own when there are no instances.
+ */
+export function DiscoveryCard({ className }: { className?: string }) {
   const status = useDiscoveryStatus();
   const rules = useRules();
   const st = status.data;
@@ -46,7 +49,7 @@ export function DiscoveryCard() {
   const noRules = rules.data.length === 0;
 
   return (
-    <section aria-labelledby="discovery-card" className={cx(s.grid, s.discovery)}>
+    <section aria-labelledby="discovery-card" className={className}>
       <Card className={s.card}>
         <div className={ui.cardHeader}>
           <div className={s.title}>

@@ -1,5 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { instance } from "../../test/fixtures";
 import { mockApi, type Reply } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 
@@ -23,10 +24,14 @@ const STATUS = {
   counts: { proposed: 4, added: 2, season_monitored: 1, unmapped: 5, failed: 1, rejected: 6 },
 };
 
-function server(rules: unknown[], status: Reply = { status: 200, body: STATUS }) {
+function server(
+  rules: unknown[],
+  status: Reply = { status: 200, body: STATUS },
+  instances: unknown[] = [],
+) {
   return mockApi({
     "GET /auth/me": { status: 200, body: { kind: "user", name: "admin" } },
-    "GET /instances": { status: 200, body: [] },
+    "GET /instances": { status: 200, body: instances },
     "GET /stats": { status: 200, body: [] },
     "GET /discovery/status": status,
     "GET /discovery/rules": { status: 200, body: rules },
@@ -53,6 +58,14 @@ describe("dashboard discovery card", () => {
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),
     ).toBeTruthy();
     expect(screen.getByText("3/25 Sonarr changes in the last 24 h")).toBeTruthy();
+  });
+
+  it("sits in the instance grid, so it takes a free column beside the instances", async () => {
+    server([], undefined, [instance({ id: 1, name: "Movies" })]);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Upcoming anime" }, LOAD);
+    const movies = screen.getByRole("region", { name: "Movies" });
+    expect(card.parentElement).toBe(movies.parentElement);
   });
 
   it("points to the setup when no rule exists", async () => {

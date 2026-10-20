@@ -11,6 +11,45 @@
   gap: var(--sp-3);
 }
 
+/*
+ * Instance cards share their rows: each card spans 6 rows (one per section) of the grid and lays
+ * its sections on them as a subgrid, so status tiles, sync, hunting and the buttons of cards side
+ * by side start at the same height, and the cards end together.
+ */
+.instances {
+  align-items: stretch;
+}
+
+.instance {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  align-content: start;
+}
+
+/*
+ * The discovery card shares the instance grid: spanning the same six rows keeps it from stretching
+ * the first row of the instance subgrids, and it keeps its own height instead of the row's.
+ */
+.discovery {
+  display: grid;
+  grid-row: span 6;
+  align-self: start;
+}
+
+.instance > .footer {
+  align-self: end;
+}
+
+.top {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.header {
+  margin-bottom: 0;
+}
+
 .title {
   display: grid;
   gap: 0.1rem;

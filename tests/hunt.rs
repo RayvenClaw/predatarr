@@ -448,6 +448,37 @@ async fn manual_hunts_go_through_the_worker_and_the_api() {
 }
 
 #[tokio::test]
+async fn a_hunt_can_be_started_ahead_of_the_schedule() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    // A cycle just ran, so the schedule alone would not hunt for 15 minutes.
+    hdb::record_cycle(&h.app.state.db, h.id, predatarr::now(), None).await.unwrap();
+    let r = h.app.send(common::post(&format!("/api/v1/instances/{}/hunt", h.id), json!({})).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    for _ in 0..200 {
+        if !h.arr.posts().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 1, "the forced cycle sent no search");
+    assert_eq!(movie_ids(&posts[0]), [8, 9]);
+    assert_eq!(h.hunts().await[0].trigger, "auto");
+    let audit = h.app.send(common::get("/api/v1/audit").cookie(&cookie)).await.body;
+    assert!(audit.to_string().contains("instance_hunt_started"), "{audit}");
+
+    // Unknown and paused instances are refused.
+    let missing = h.app.send(common::post("/api/v1/instances/9999/hunt", json!({})).cookie(&cookie)).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    lib::set_paused(&h.app.state.db, h.id, Some("user")).await.unwrap();
+    let paused = h.app.send(common::post(&format!("/api/v1/instances/{}/hunt", h.id), json!({})).cookie(&cookie)).await;
+    assert_eq!((paused.status, paused.code()), (StatusCode::CONFLICT, "instance_paused"));
+    let anonymous = h.app.send(common::post(&format!("/api/v1/instances/{}/hunt", h.id), json!({}))).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn logs_and_events_are_served() {
     let h = Hunt::new(json!({})).await;
     let cookie = h.app.login().await;

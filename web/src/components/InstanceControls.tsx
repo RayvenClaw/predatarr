@@ -121,7 +121,7 @@ export function SyncSummary({ inst }: { inst: Instance }) {
   );
 }
 
-/** Sync now + Pause/Resume with an aria-live result line. */
+/** Sync now + Hunt now + Pause/Resume with an aria-live result line. */
 export function InstanceButtons({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
@@ -134,6 +134,16 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
       ),
     onSuccess: () => {
       setNote(`Sync of ${inst.name} started.`);
+      void refresh();
+    },
+  });
+  const hunt = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/v1/instances/{id}/hunt", { params: { path: { id: inst.id } }, ...NO_BODY }),
+      ),
+    onSuccess: () => {
+      setNote(`Hunt on ${inst.name} started.`);
       void refresh();
     },
   });
@@ -169,11 +179,19 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
         >
           ↻ Sync now
         </Button>
+        <Button
+          size="sm"
+          busy={hunt.isPending}
+          disabled={paused || !inst.enabled}
+          onClick={() => hunt.mutate()}
+        >
+          ⌖ Hunt now
+        </Button>
         <Button size="sm" busy={pause.isPending} onClick={() => pause.mutate(paused)}>
           {paused ? "Resume" : "Pause"}
         </Button>
       </div>
-      <ErrorText error={sync.error ?? pause.error} />
+      <ErrorText error={sync.error ?? hunt.error ?? pause.error} />
       <span className="visually-hidden" role="status">
         {note}
       </span>

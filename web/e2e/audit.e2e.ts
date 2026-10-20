@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { expectDashboardAligned } from "./layout";
 
 const password = readFileSync(
   `${process.env.E2E_SECRETS ?? "/run/secrets"}/admin_password`,
@@ -124,6 +125,14 @@ test("every sub-page leads back up through its breadcrumb", async ({ page }) => 
   await page.goto("/findings");
   await expect(page.getByRole("heading", { level: 1, name: "Findings" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+});
+
+test("dashboard cards side by side line up section by section", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await signIn(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Hunting" })).toHaveCount(2);
+  await expectDashboardAligned(page);
 });
 
 for (const viewport of [

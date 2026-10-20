@@ -26,14 +26,12 @@ export function Meter({
   const level = pct >= 100 ? s.full : pct >= 80 ? s.high : undefined;
   return (
     <div className={s.meter}>
-      <div className={s.meterHead}>
-        <span>{text}</span>
-        <span className={s.meterValue}>
-          {formatCount(value)} / {formatCount(max)}
-          {detail && ` · ${detail}`}
-          {pct >= 100 && " · cap reached"}
-        </span>
-      </div>
+      <span>{text}</span>
+      <span className={s.meterValue}>
+        {formatCount(value)} / {formatCount(max)}
+        {detail && ` · ${detail}`}
+        {pct >= 100 && " · cap reached"}
+      </span>
       <div
         className={s.track}
         role="meter"

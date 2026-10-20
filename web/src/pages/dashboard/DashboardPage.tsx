@@ -43,81 +43,85 @@ function findingsLink(instanceId: number, extra: Record<string, string>) {
 
 function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }) {
   return (
-    <Card className={s.card} aria-labelledby={`inst-${inst.id}`}>
-      <div className={ui.cardHeader}>
-        <div className={s.title}>
-          <h2 id={`inst-${inst.id}`} className={s.name}>
-            <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
-          </h2>
-          <span className={ui.hint}>
-            {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
-            {inst.version && ` ${inst.version}`} · {formatCount(inst.items)} items
-          </span>
+    <Card className={s.instance} aria-labelledby={`inst-${inst.id}`}>
+      {/* Each child below is one row of the grid's subgrid, so the sections of cards side by
+          side line up; there are six, as `.instance` in Dashboard.module.css spans. */}
+      <div className={s.top}>
+        <div className={cx(ui.cardHeader, s.header)}>
+          <div className={s.title}>
+            <h2 id={`inst-${inst.id}`} className={s.name}>
+              <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
+            </h2>
+            <span className={ui.hint}>
+              {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+              {inst.version && ` ${inst.version}`} · {formatCount(inst.items)} items
+            </span>
+          </div>
+          <InstanceState inst={inst} />
         </div>
-        <InstanceState inst={inst} />
-      </div>
-
-      <div className={s.body}>
         <InstanceAlerts inst={inst} linkToEdit />
         <SyncProgress inst={inst} />
+      </div>
 
-        {stats ? (
-          <>
-            <div>
-              <h3 className={cx(ui.eyebrow, s.groupTitle)}>By status</h3>
-              <ul className={s.counts}>
-                {STATUSES.map((st) => (
-                  <li key={st}>
-                    <Link
-                      className={cx(s.count, !stats.statuses[st] && s.zero)}
-                      to={findingsLink(inst.id, { status: st })}
-                    >
-                      <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>{" "}
-                      <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <h3 className={cx(ui.eyebrow, s.groupTitle)}>Actionable by kind</h3>
-              <ul className={s.counts}>
-                {KINDS.map((k) => (
-                  <li key={k}>
-                    <Link
-                      className={cx(s.count, !stats.kinds[k] && s.zero)}
-                      to={findingsLink(inst.id, { status: ACTIONABLE, kind: k })}
-                    >
-                      <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>{" "}
-                      <span className={s.countLabel}>{KIND_LABEL[k]}</span>
-                    </Link>
-                  </li>
-                ))}
-                <li>
+      {stats ? (
+        <>
+          <div>
+            <h3 className={cx(ui.eyebrow, s.groupTitle)}>By status</h3>
+            <ul className={s.counts}>
+              {STATUSES.map((st) => (
+                <li key={st}>
                   <Link
-                    className={cx(s.count, !stats.blocked && s.zero)}
-                    to={findingsLink(inst.id, { status: "violation", blocked: "true" })}
+                    className={cx(s.count, !stats.statuses[st] && s.zero)}
+                    to={findingsLink(inst.id, { status: st })}
                   >
-                    <span className={s.countValue}>{formatCount(stats.blocked)}</span>{" "}
-                    <span className={s.countLabel}>Blocked</span>
+                    <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>{" "}
+                    <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
                   </Link>
                 </li>
-              </ul>
-            </div>
-          </>
-        ) : (
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h3 className={cx(ui.eyebrow, s.groupTitle)}>Actionable by kind</h3>
+            <ul className={s.counts}>
+              {KINDS.map((k) => (
+                <li key={k}>
+                  <Link
+                    className={cx(s.count, !stats.kinds[k] && s.zero)}
+                    to={findingsLink(inst.id, { status: ACTIONABLE, kind: k })}
+                  >
+                    <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>{" "}
+                    <span className={s.countLabel}>{KIND_LABEL[k]}</span>
+                  </Link>
+                </li>
+              ))}
+              <li>
+                <Link
+                  className={cx(s.count, !stats.blocked && s.zero)}
+                  to={findingsLink(inst.id, { status: "violation", blocked: "true" })}
+                >
+                  <span className={s.countValue}>{formatCount(stats.blocked)}</span>{" "}
+                  <span className={s.countLabel}>Blocked</span>
+                </Link>
+              </li>
+            </ul>
+          </div>
+        </>
+      ) : (
+        <>
           <Skeleton height="5rem" />
-        )}
+          <Skeleton height="5rem" />
+        </>
+      )}
 
-        <SyncSummary inst={inst} />
+      <SyncSummary inst={inst} />
 
-        <section aria-labelledby={`hunt-${inst.id}`} className={s.hunting}>
-          <h3 id={`hunt-${inst.id}`} className={cx(ui.eyebrow, s.groupTitle)}>
-            Hunting
-          </h3>
-          <HuntStatusBlock inst={inst} />
-        </section>
-      </div>
+      <section aria-labelledby={`hunt-${inst.id}`} className={s.hunting}>
+        <h3 id={`hunt-${inst.id}`} className={cx(ui.eyebrow, s.groupTitle)}>
+          Hunting
+        </h3>
+        <HuntStatusBlock inst={inst} />
+      </section>
 
       <div className={s.footer}>
         <InstanceButtons inst={inst} />
@@ -164,7 +168,7 @@ export function DashboardPage() {
         </Card>
       )}
       {instances.data && instances.data.length > 0 && (
-        <div className={s.grid}>
+        <div className={cx(s.grid, s.instances)}>
           {instances.data.map((inst) => (
             <InstanceCard
               key={inst.id}
@@ -172,10 +176,13 @@ export function DashboardPage() {
               stats={stats.data?.find((x) => x.instance_id === inst.id)}
             />
           ))}
+          {/* Next to the instances, so a wide screen fills the free columns instead of
+              starting a row of its own below them. */}
+          <DiscoveryCard className={s.discovery} />
         </div>
       )}
       {stats.isError && <ErrorState title="Could not load the counts" error={stats.error} />}
-      <DiscoveryCard />
+      {instances.data?.length === 0 && <DiscoveryCard className={s.grid} />}
     </>
   );
 }

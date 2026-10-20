@@ -2046,6 +2046,47 @@
         }
       }
     },
+    "/api/v1/instances/{id}/hunt": {
+      "post": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Start a hunt cycle now, ahead of the schedule. Returns at once; the cycle\nplans and sends searches under the usual caps and schedule window.",
+        "operationId": "hunt_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/indexer-sync": {
       "get": {
         "tags": [
