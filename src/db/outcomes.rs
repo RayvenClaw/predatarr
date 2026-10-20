@@ -93,7 +93,8 @@ pub async fn label_fix(db: &SqlitePool, item_ids: &[i64], by: &str, now: i64) ->
 }
 
 /// The *arr grabbed a release for a hunted item. A second grab replaces a
-/// pending one (the first never led anywhere).
+/// pending one (the first never led anywhere). It counts as an automatic
+/// upgrade (SPEC §5.2) when the cycle searched it and the item has a file.
 pub async fn record_grab(
     db: &SqlitePool,
     instance_id: i64,
@@ -103,18 +104,70 @@ pub async fn record_grab(
     at: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at) VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, upgrade)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+                 EXISTS (SELECT 1 FROM hunt WHERE id = ?3 AND trigger = 'auto')
+                 AND EXISTS (SELECT 1 FROM finding WHERE item_id = ?2 AND (kinds & ?6) = 0))
          ON CONFLICT (item_id) WHERE result IS NULL DO UPDATE SET hunt_id = excluded.hunt_id,
-           indexer = excluded.indexer, grabbed_at = excluded.grabbed_at",
+           indexer = excluded.indexer, grabbed_at = excluded.grabbed_at, upgrade = excluded.upgrade",
     )
     .bind(instance_id)
     .bind(item_id)
     .bind(hunt_id)
     .bind(indexer)
     .bind(at)
+    .bind(i64::from(kinds::MISSING))
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The cycle's upgrades in a sliding window (SPEC §5.2, `daily_upgrade_cap`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Upgrades {
+    /// Upgrade grabs the *arr has imported.
+    pub imported: i64,
+    /// Upgrade grabs still on their way (neither imported nor failed yet).
+    pub downloading: i64,
+    /// Upgrade items an automatic search is looking for right now: each may still grab.
+    pub searching: i64,
+}
+
+impl Upgrades {
+    /// Real upgrades: imported or downloading.
+    pub fn done(&self) -> i64 {
+        self.imported + self.downloading
+    }
+
+    /// What the cap has to allow for before searching more.
+    pub fn reserved(&self) -> i64 {
+        self.done() + self.searching
+    }
+}
+
+/// Upgrades grabbed since `since`; failed and stalled downloads don't count.
+pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<Upgrades, sqlx::Error> {
+    let (imported, downloading): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(result IN ('fixed', 'no_fix')), 0), COALESCE(SUM(result IS NULL), 0)
+         FROM grab WHERE instance_id = ? AND upgrade = 1 AND grabbed_at > ?",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    let searching: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM item_hunt ih
+         JOIN item i ON i.id = ih.item_id
+         JOIN hunt h ON h.id = ih.hunt_id
+         JOIN finding f ON f.item_id = ih.item_id
+         WHERE i.instance_id = ? AND ih.state IN ('dispatched', 'searched') AND h.trigger = 'auto'
+           AND (f.kinds & ?) = 0",
+    )
+    .bind(instance_id)
+    .bind(i64::from(kinds::MISSING))
+    .fetch_one(db)
+    .await?;
+    Ok(Upgrades { imported, downloading, searching })
 }
 
 /// Close the item's pending grab with `result` (fixed, no_fix, failed, stalled).

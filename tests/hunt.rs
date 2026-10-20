@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use common::arr::{self, fixture};
 use predatarr::db::hunts as hdb;
 use predatarr::db::library as lib;
+use predatarr::db::outcomes;
 use predatarr::hunt::cycle::Planned;
 use predatarr::settings::InstanceSettings;
 use serde_json::{Value, json};
@@ -494,36 +495,100 @@ async fn requested_rescans_are_manual_and_cost_no_units() {
 }
 
 #[tokio::test]
-async fn the_daily_upgrade_cap_limits_automatic_upgrades() {
-    // Subtitle searches on: Eng Only, External Forced and French are upgrade candidates.
+async fn the_daily_upgrade_cap_counts_real_upgrades_not_searches() {
+    // Subtitle searches on: Eng Only (1), External Forced (5) and French (8) are upgrade candidates.
     let mut h = Hunt::new(json!({ "subtitle_fix": "search", "daily_upgrade_cap": 2, "item_cooldown": 3600 })).await;
+    let upgrades = |h: &Hunt| {
+        let db = h.app.state.db.clone();
+        let id = h.id;
+        async move { outcomes::upgrades_since(&db, id, 0).await.unwrap() }
+    };
     h.tick(true).await;
     let first = movie_ids(&h.arr.posts()[0]);
     assert_eq!(first.len(), 3, "the missing movie plus 2 upgrades: {first:?}");
     assert!(first.contains(&9), "missing items don't count toward the upgrade cap");
-    assert_eq!(hdb::upgrades_since(&h.app.state.db, h.id, 0).await.unwrap(), 2);
     assert_eq!(h.hunts().await[0].search_units, 3, "search units still count everything");
+    let running = upgrades(&h).await;
+    assert_eq!((running.done(), running.searching), (0, 2), "a running search reserves, it hasn't upgraded");
 
-    // The third upgrade waits for tomorrow, even once the first searches are done.
+    // The searches end without a grab: nothing was upgraded, so the third upgrade is searched.
     h.arr.set(|s| s.status = "completed");
     h.tick(false).await;
+    assert_eq!(upgrades(&h).await, outcomes::Upgrades::default());
     h.tick(true).await;
-    assert_eq!(h.arr.posts().len(), 1, "cap reached: no new upgrade search");
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 2, "searching alone doesn't use the cap");
+    let third = movie_ids(&posts[1]);
+    assert_eq!(third.len(), 1);
+    assert!(!first.contains(&third[0]));
 
-    // A manual hunt is an explicit request: not limited by the upgrade cap.
-    let left: Vec<i64> = [1, 5, 8].into_iter().filter(|m| !first.contains(m)).collect();
-    let title = match left[0] {
+    // Its release is grabbed and imported: one real upgrade (the refetched file still violates).
+    for m in fixture("radarr", "movie").as_array().unwrap() {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v3/movie/{}", m["id"])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(m.clone()))
+            .with_priority(1)
+            .mount(&h.server)
+            .await;
+    }
+    let now = rfc3339(predatarr::now() + 1);
+    let grab = |m: i64| json!({ "eventType": "grabbed", "date": now, "movieId": m, "data": { "indexer": "NZBdemo" } });
+    let import = |m: i64| json!({ "eventType": "downloadFolderImported", "date": now, "movieId": m });
+    h.arr.set(|s| s.history = vec![grab(third[0]), import(third[0])]);
+    h.tick(false).await;
+    let u = upgrades(&h).await;
+    assert_eq!((u.imported, u.downloading, u.searching), (1, 0, 0), "{u:?}");
+
+    // Manual hunts are explicit requests: the cap doesn't limit them, and their grabs don't use it.
+    let manual = h.item("Missing").await;
+    let upgrade_left = first.iter().copied().find(|m| *m != 9).unwrap();
+    let title = match upgrade_left {
         1 => "Eng Only",
         5 => "External Forced",
         _ => "French",
     };
-    let id = h.item(title).await;
-    hdb::queue_items(&h.app.state.db, &[id], predatarr::now()).await.unwrap();
+    let item = h.item(title).await;
+    hdb::queue_items(&h.app.state.db, &[item, manual], predatarr::now()).await.unwrap();
     h.tick(true).await;
     let posts = h.arr.posts();
-    assert_eq!(posts.len(), 2);
-    assert_eq!(movie_ids(&posts[1]), left);
-    assert_eq!(hdb::upgrades_since(&h.app.state.db, h.id, 0).await.unwrap(), 2, "manual hunts don't use the cap");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(movie_ids(&posts[2]), {
+        let mut v = vec![upgrade_left, 9];
+        v.sort_unstable();
+        v
+    });
+    let now = rfc3339(predatarr::now() + 2);
+    let grab = |m: i64| json!({ "eventType": "grabbed", "date": now, "movieId": m, "data": { "indexer": "NZBdemo" } });
+    h.arr.set(|s| s.history = vec![grab(upgrade_left)]);
+    h.tick(false).await;
+    assert_eq!(upgrades(&h).await.done(), 1, "a manual hunt's grab is no automatic upgrade");
+
+    // Another automatic upgrade still downloading fills the cap: nothing more is searched.
+    let other = [1, 5, 8].into_iter().find(|m| *m != upgrade_left && *m != third[0]).unwrap();
+    sqlx::query("UPDATE item_hunt SET state = 'idle', cooldown_until = NULL WHERE item_id IN (SELECT id FROM item WHERE arr_id = ?)")
+        .bind(other)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(true).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 4);
+    assert_eq!(movie_ids(&posts[3]), [other]);
+    let now = rfc3339(predatarr::now() + 3);
+    h.arr.set(|s| {
+        s.history =
+            vec![json!({ "eventType": "grabbed", "date": now, "movieId": other, "data": { "indexer": "NZBdemo" } })]
+    });
+    h.tick(false).await;
+    let u = upgrades(&h).await;
+    assert_eq!((u.imported, u.downloading), (1, 1), "{u:?}");
+    sqlx::query("UPDATE item_hunt SET state = 'idle', cooldown_until = NULL WHERE item_id = ?")
+        .bind(item)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 4, "cap reached by real upgrades");
 }
 
 /// A window (UTC, every day) from 30 minutes before now to 30 minutes after.

@@ -6862,6 +6862,7 @@
           "hourly_cap",
           "daily_cap",
           "upgrades_last_day",
+          "upgrades_downloading",
           "daily_upgrade_cap",
           "consecutive_failures",
           "schedule_open"
@@ -6947,10 +6948,15 @@
             "format": "int64",
             "description": "Search units spent in the last hour / 24 hours (sliding windows)."
           },
+          "upgrades_downloading": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones still downloading."
+          },
           "upgrades_last_day": {
             "type": "integer",
             "format": "int64",
-            "description": "Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap."
+            "description": "Real upgrades in the last 24 hours, vs. daily_upgrade_cap: releases the\ncycle's searches grabbed for items with a file, imported or still downloading."
           }
         }
       },

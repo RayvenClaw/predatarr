@@ -84,6 +84,7 @@ export function instance(over: Partial<Instance> = {}): Instance {
       hourly_cap: 20,
       daily_cap: 200,
       upgrades_last_day: 0,
+      upgrades_downloading: 0,
       daily_upgrade_cap: 50,
       queue_total: null,
       queue_checked_at: null,

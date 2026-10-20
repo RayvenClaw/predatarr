@@ -13,11 +13,14 @@ export function Meter({
   value,
   max,
   unit = "search units",
+  detail,
 }: {
   label: string;
   value: number;
   max: number;
   unit?: string;
+  /** Said after the numbers, e.g. how many of them are still under way. */
+  detail?: string;
 }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   const level = pct >= 100 ? s.full : pct >= 80 ? s.high : undefined;
@@ -27,6 +30,7 @@ export function Meter({
         <span>{text}</span>
         <span className={s.meterValue}>
           {formatCount(value)} / {formatCount(max)}
+          {detail && ` · ${detail}`}
           {pct >= 100 && " · cap reached"}
         </span>
       </div>
@@ -93,6 +97,11 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
           value={h.upgrades_last_day}
           max={h.daily_upgrade_cap}
           unit="upgrades"
+          detail={
+            h.upgrades_downloading > 0
+              ? `${formatCount(h.upgrades_downloading)} still downloading`
+              : undefined
+          }
         />
       </div>
       <dl className={ui.meta}>

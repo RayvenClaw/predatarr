@@ -81,8 +81,11 @@ pub struct HuntStatus {
     pub units_last_day: i64,
     pub hourly_cap: u32,
     pub daily_cap: u32,
-    /// Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap.
+    /// Real upgrades in the last 24 hours, vs. daily_upgrade_cap: releases the
+    /// cycle's searches grabbed for items with a file, imported or still downloading.
     pub upgrades_last_day: i64,
+    /// Of those, the ones still downloading.
+    pub upgrades_downloading: i64,
     pub daily_upgrade_cap: u32,
     /// The *arr download queue size when last checked.
     pub queue_total: Option<i64>,
@@ -193,12 +196,14 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
     let now = crate::now();
     let hcp = hunts::hunt_checkpoint(&st.db, row.id).await?;
     let outstanding = hunt_out(st, hunts::open_hunts(&st.db, row.id).await?).await?.into_iter().next();
+    let upgrades = crate::db::outcomes::upgrades_since(&st.db, row.id, now - 86_400).await?;
     let hunt = HuntStatus {
         units_last_hour: hunts::units_since(&st.db, row.id, now - 3600).await?,
         units_last_day: hunts::units_since(&st.db, row.id, now - 86_400).await?,
         hourly_cap: settings.hourly_search_cap,
         daily_cap: settings.daily_search_cap,
-        upgrades_last_day: hunts::upgrades_since(&st.db, row.id, now - 86_400).await?,
+        upgrades_last_day: upgrades.done(),
+        upgrades_downloading: upgrades.downloading,
         daily_upgrade_cap: settings.daily_upgrade_cap,
         queue_total: hcp.queue_total,
         queue_checked_at: hcp.queue_checked_at,

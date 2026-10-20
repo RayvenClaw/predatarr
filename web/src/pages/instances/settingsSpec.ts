@@ -145,7 +145,7 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
         key: "daily_upgrade_cap",
         kind: "int",
         label: "Upgrades per day",
-        hint: "1 – 10 000 items the cycle may upgrade per 24 h (biggest improvement first; missing items and manual hunts don't count)",
+        hint: "1 – 10 000 real upgrades per 24 h: releases the cycle's searches grabbed for items that have a file, imported or still downloading. Searches without a grab don't count, nor do missing items and manual hunts.",
         min: 1,
         max: 10000,
       },

@@ -135,7 +135,7 @@ pub struct Planned {
     pub spec: Spec,
     pub items: Vec<i64>,
     pub trigger: &'static str,
-    /// The automatically picked upgrade items among `items` (daily_upgrade_cap).
+    /// The automatically picked upgrade items among `items` (History's upgrade items).
     pub upgrades: Vec<i64>,
 }
 
@@ -570,7 +570,7 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
 /// Turn picks into commands: one MoviesSearch/EpisodeSearch for singles plus
 /// one SeasonSearch per pack.
 fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Planned> {
-    // Only the cycle's own picks count toward daily_upgrade_cap.
+    // Only the cycle's own picks count as upgrade items.
     let counts = trigger == "auto";
     let mut singles_items = Vec::new();
     let mut singles_arr = Vec::new();
@@ -691,8 +691,9 @@ pub async fn plan(
     let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
     let profiles: HashMap<i64, QualityProfile> = meta.profiles.into_iter().map(|p| (p.id, p)).collect();
     upgrade.sort_by_cached_key(|c| (!fixable(c), std::cmp::Reverse(gain(c, &profiles))));
-    let upgrades_today = hdb::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
-    let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today).max(0);
+    // Only real upgrades use up the day's limit, plus what a running search may still grab.
+    let upgrades_today = outcomes::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
+    let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today.reserved()).max(0);
     let sizes: HashMap<(i64, i64), i64> =
         hdb::season_sizes(&deps.db, inst.id).await?.into_iter().map(|(s, n, c)| ((s, n), c)).collect();
     let mut picks = Vec::new();

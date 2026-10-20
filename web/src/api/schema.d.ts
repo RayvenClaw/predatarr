@@ -2111,7 +2111,13 @@ export interface components {
             units_last_hour: number;
             /**
              * Format: int64
-             * @description Automatic upgrade items searched in the last 24 hours, vs. daily_upgrade_cap.
+             * @description Of those, the ones still downloading.
+             */
+            upgrades_downloading: number;
+            /**
+             * Format: int64
+             * @description Real upgrades in the last 24 hours, vs. daily_upgrade_cap: releases the
+             *     cycle's searches grabbed for items with a file, imported or still downloading.
              */
             upgrades_last_day: number;
         };

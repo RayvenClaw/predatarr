@@ -71,7 +71,8 @@ pub struct NewHunt<'a> {
     pub series_arr_id: Option<i64>,
     pub season: Option<i64>,
     pub search_units: i64,
-    /// Automatically picked upgrade items (for daily_upgrade_cap).
+    /// Automatically picked upgrade items searched (the History chart; the
+    /// daily_upgrade_cap counts real upgrades, see `outcomes::upgrades_since`).
     pub upgrade_items: i64,
 }
 
@@ -257,18 +258,6 @@ pub async fn list_hunts(
 pub async fn units_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COALESCE(SUM(search_units), 0) FROM hunt
-         WHERE instance_id = ? AND created_at > ? AND state <> 'dispatch_failed'",
-    )
-    .bind(instance_id)
-    .bind(since)
-    .fetch_one(db)
-    .await
-}
-
-/// Automatic upgrade items searched since `since` (daily_upgrade_cap).
-pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT COALESCE(SUM(upgrade_items), 0) FROM hunt
          WHERE instance_id = ? AND created_at > ? AND state <> 'dispatch_failed'",
     )
     .bind(instance_id)
