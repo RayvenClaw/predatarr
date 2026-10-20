@@ -112,14 +112,18 @@ export function PageHeader({
   title,
   description,
   actions,
+  crumb,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** A link back to the parent page, shown above the title. */
+  crumb?: ReactNode;
 }) {
   return (
     <header className={s.pageHeader}>
       <div>
+        {crumb && <p className={s.crumb}>{crumb}</p>}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
@@ -452,11 +456,38 @@ export function Progress({ value, max, label }: { value: number; max: number; la
   );
 }
 
-export function Stat({ value, label }: { value: ReactNode; label: string }) {
+/** A row of headline figures. `flat` when it sits inside a card. */
+export function Tiles({
+  label,
+  flat = false,
+  children,
+}: {
+  label: string;
+  flat?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className={s.stat}>
-      <span className={s.statValue}>{value}</span>
-      <span className={s.statLabel}>{label}</span>
-    </div>
+    <ul className={cx(s.tiles, flat && s.tilesFlat)} aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+/** One headline figure with a line of context. */
+export function Tile({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: ReactNode;
+  note?: ReactNode;
+}) {
+  return (
+    <li className={s.tile}>
+      <span className={s.tileLabel}>{label}</span>
+      <span className={s.tileValue}>{value}</span>
+      {note && <span className={s.tileNote}>{note}</span>}
+    </li>
   );
 }

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { item } from "../../test/fixtures";
-import { apiError, mockApi } from "../../test/mockApi";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { buildEntries } from "./FindingsTable";
 import { FindingsPage } from "./FindingsPage";
@@ -79,6 +79,25 @@ describe("findings table actions", () => {
       action: "unignore",
       item_ids: [2, 3, 4],
     });
+  });
+
+  it("does not stretch a shift-click range from an item the new filter left out", async () => {
+    server({
+      "GET /items": (call: Call) => ({
+        status: 200,
+        body: {
+          items: call.url.searchParams.get("q") ? ITEMS.slice(2) : ITEMS,
+          next_cursor: null,
+        },
+      }),
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.change(screen.getByLabelText("Search titles"), { target: { value: "movie" } });
+    await waitFor(() => expect(screen.queryByLabelText("Select Movie 1 (2020)")).toBeNull());
+    fireEvent.click(screen.getByLabelText("Select Movie 4 (2020)"), { shiftKey: true });
+    expect(screen.getByText("1 selected")).toBeTruthy();
   });
 
   it("shows the server's error and request id when an action fails", async () => {
@@ -262,5 +281,20 @@ describe("group by series", () => {
     ]);
     const collapsed = buildEntries(items, true, new Set(["s:1:1"])).map((e) => e.type);
     expect(collapsed).toEqual(["series", "series", "season", "item", "item"]);
+  });
+
+  it("shows each series and season once when the sort interleaves their episodes", () => {
+    const ep = (id: number, series: number, season: number) =>
+      item(id, { media: "episode", title: `Show ${series}`, series_arr_id: series, season });
+    // Sorted by date added: series 1 and 2 and their seasons alternate.
+    const items = [ep(1, 1, 1), ep(2, 2, 1), item(3), ep(4, 1, 2), ep(5, 2, 1), ep(6, 1, 1)];
+    const entries = buildEntries(items, true, new Set());
+    const keys = entries.map((e) => e.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(
+      entries.map((e) => (e.type === "item" ? e.item.id : e.type === "series" ? e.title : e.key)),
+    ).toEqual(["Show 1", "s:1:1:1", 1, 6, "s:1:1:2", 4, "Show 2", "s:1:2:1", 2, 5, 3]);
+    const series = entries.filter((e) => e.type === "series");
+    expect(series.map((e) => e.count)).toEqual([3, 2]);
   });
 });

@@ -297,8 +297,9 @@ export function DownloadsPage() {
     .sort((a, b) => a.first_seen_at - b.first_seen_at);
   const healthy = (entries.data ?? []).length - waiting.length;
   const anyOn = (instances.data ?? []).some((i) => i.settings.queue_mode !== "off");
+  // Healthy downloads need nothing from the user, so they do not count as something to show.
   const nothing =
-    proposed.data?.length === 0 && past.length === 0 && (entries.data?.length ?? 0) === 0;
+    proposed.data?.length === 0 && past.length === 0 && !!entries.data && waiting.length === 0;
 
   return (
     <>
@@ -396,6 +397,8 @@ export function DownloadsPage() {
       {anyOn && nothing && (
         <Card>
           <EmptyState title="Nothing to do">
+            {healthy > 0 &&
+              `${healthy} ${healthy === 1 ? "download is" : "downloads are"} in the queue, all downloading normally. `}
             predatarr checks each queue every hunt cycle. Proposals and the actions it takes appear
             here.
           </EmptyState>

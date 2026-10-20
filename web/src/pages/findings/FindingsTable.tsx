@@ -24,25 +24,58 @@ import { formatRelative, itemTitle } from "../../lib/format";
 import s from "./Findings.module.css";
 
 type Entry =
-  | { type: "item"; key: string; item: ItemSummary; pos: number }
+  | { type: "item"; key: string; item: ItemSummary }
   | { type: "series"; key: string; title: string; instance: string; count: number }
   | { type: "season"; key: string; season: number | null; count: number };
 
-/** Interleave collapsible series/season header rows where consecutive episodes change group. */
+const seriesKeyOf = (item: ItemSummary) =>
+  `s:${item.instance_id}:${item.series_arr_id ?? item.title}`;
+
+/**
+ * The display order when grouping: every episode of a series moves up to where the series
+ * first appears, seasons likewise within it, so each group is one run whatever the sort.
+ * Movies and ungrouped lists keep the server's order.
+ */
+export function groupOrder(items: ItemSummary[], group: boolean): ItemSummary[] {
+  if (!group) return items;
+  const runs = new Map<string, Map<string, ItemSummary[]>>();
+  const order: (ItemSummary | Map<string, ItemSummary[]>)[] = [];
+  for (const item of items) {
+    if (item.media !== "episode") {
+      order.push(item);
+      continue;
+    }
+    const sk = seriesKeyOf(item);
+    let seasons = runs.get(sk);
+    if (!seasons) {
+      seasons = new Map();
+      runs.set(sk, seasons);
+      order.push(seasons);
+    }
+    const ssk = String(item.season ?? "x");
+    const run = seasons.get(ssk);
+    if (run) run.push(item);
+    else seasons.set(ssk, [item]);
+  }
+  return order.flatMap((o) => (o instanceof Map ? [...o.values()].flat() : [o]));
+}
+
+/** Collapsible series/season header rows above each group of episodes (see `groupOrder`). */
 export function buildEntries(
-  items: ItemSummary[],
+  unordered: ItemSummary[],
   group: boolean,
   collapsed: Set<string>,
 ): Entry[] {
+  const items = groupOrder(unordered, group);
   const out: Entry[] = [];
   let seriesKey: string | null = null;
   let seasonKey: string | null = null;
   let seriesHeader: Extract<Entry, { type: "series" }> | null = null;
   let seasonHeader: Extract<Entry, { type: "season" }> | null = null;
 
-  items.forEach((item, pos) => {
+  items.forEach((item) => {
     if (group && item.media === "episode") {
-      const sk = `s:${item.instance_id}:${item.series_arr_id ?? item.title}`;
+      const sk = seriesKeyOf(item);
       if (sk !== seriesKey) {
         seriesKey = sk;
         seasonKey = null;
@@ -68,7 +101,7 @@ export function buildEntries(
       seriesKey = null;
       seasonKey = null;
     }
-    out.push({ type: "item", key: `i:${item.id}`, item, pos });
+    out.push({ type: "item", key: `i:${item.id}`, item });
   });
   return out;
 }
@@ -181,6 +214,8 @@ export function FindingsTable({
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const entries = useMemo(() => buildEntries(items, group, collapsed), [items, group, collapsed]);
   const [active, setActive] = useState(0);
+  // The item a Shift-click range starts from. An id, not a position: positions mean nothing
+  // once the filter or sort changes the list.
   const anchor = useRef<number | null>(null);
   const wantFocus = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -227,17 +262,19 @@ export function FindingsTable({
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
   const someSelected = !allSelected && items.some((i) => selected.has(i.id));
 
-  function toggle(item: ItemSummary, pos: number, range: boolean) {
+  function toggle(item: ItemSummary, range: boolean) {
     const next = new Set(selected);
-    if (range && anchor.current !== null) {
-      const [a, b] = [Math.min(anchor.current, pos), Math.max(anchor.current, pos)];
-      for (const it of items.slice(a, b + 1)) next.add(it.id);
+    const ordered = groupOrder(items, group);
+    const from = range ? ordered.findIndex((it) => it.id === anchor.current) : -1;
+    if (from >= 0) {
+      const to = ordered.findIndex((it) => it.id === item.id);
+      for (const it of ordered.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(it.id);
     } else if (next.has(item.id)) {
       next.delete(item.id);
     } else {
       next.add(item.id);
     }
-    anchor.current = pos;
+    anchor.current = item.id;
     onSelectedChange(next);
   }
 
@@ -286,7 +323,7 @@ export function FindingsTable({
         else toggleGroup(entry.key);
         break;
       case " ":
-        if (entry.type === "item") toggle(entry.item, entry.pos, e.shiftKey);
+        if (entry.type === "item") toggle(entry.item, e.shiftKey);
         else toggleGroup(entry.key);
         break;
       case "ArrowLeft":
@@ -319,7 +356,7 @@ export function FindingsTable({
               onChange={() => {}}
               onClick={(e: MouseEvent<HTMLInputElement>) => {
                 e.stopPropagation();
-                toggle(item, entry.pos, e.shiftKey);
+                toggle(item, e.shiftKey);
               }}
             />
           </div>
@@ -361,7 +398,7 @@ export function FindingsTable({
             onChange={() => {}}
             onClick={(e: MouseEvent<HTMLInputElement>) => {
               e.stopPropagation();
-              toggle(item, entry.pos, e.shiftKey);
+              toggle(item, e.shiftKey);
             }}
           />
           <Link to={{ search: itemLink(item.id) }} tabIndex={-1} className={s.cardTitle}>

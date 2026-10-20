@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { HuntRecordChip, outcomeText } from "../../components/HuntChips";
 import { ErrorText, ui } from "../../components/ui";
-import { COMMAND_LABEL, formatDateTime, label } from "../../lib/format";
+import { COMMAND_LABEL, formatDateTime, label, plural } from "../../lib/format";
 import s from "./Findings.module.css";
 
 /** Every hunt that covered this item, newest first. */
@@ -34,7 +34,7 @@ export function HuntTimeline({ itemId }: { itemId: number }) {
                 {formatDateTime(h.created_at)}
               </time>
               {h.finished_at && ` → finished ${formatDateTime(h.finished_at)}`}
-              {h.item_count > 1 && ` · with ${h.item_count - 1} other items`}
+              {h.item_count > 1 && ` · with ${plural(h.item_count - 1, "other item")}`}
             </span>
             {outcome && <span>{outcome}</span>}
           </li>

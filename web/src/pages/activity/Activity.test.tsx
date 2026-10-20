@@ -76,7 +76,7 @@ describe("activity page", () => {
       "GET /hunts": { status: 200, body: [] },
     });
     renderActivity("/activity?instance=3&state=failed,bogus");
-    await screen.findByText("No hunts yet");
+    await screen.findByText("No hunts match these filters");
     const [call] = api.find("GET", "/hunts");
     expect(call?.url.searchParams.get("instance")).toBe("3");
     expect(call?.url.searchParams.get("state")).toBe("failed");

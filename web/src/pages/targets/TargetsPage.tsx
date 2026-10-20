@@ -12,7 +12,6 @@ import {
 } from "../../components/ui";
 import { formatRelative } from "../../lib/format";
 import { summarize } from "./model";
-import s from "./Targets.module.css";
 
 export function TargetsPage() {
   const targets = useTargets();
@@ -31,7 +30,7 @@ export function TargetsPage() {
         }
       />
       {targets.isPending && (
-        <div className={s.list}>
+        <div className={ui.list}>
           <Skeleton height="4rem" />
           <Skeleton height="4rem" />
         </div>
@@ -54,17 +53,17 @@ export function TargetsPage() {
         </Card>
       )}
       {targets.data && targets.data.length > 0 && (
-        <ul className={s.list}>
+        <ul className={ui.list}>
           {targets.data.map((t) => (
             <li key={t.id}>
-              <Card className={s.row}>
-                <div className={s.rowMain}>
-                  <h2 className={s.rowTitle}>
+              <Card className={ui.row}>
+                <div className={ui.rowMain}>
+                  <h2 className={ui.rowTitle}>
                     <Link to={`/targets/${t.id}`}>{t.name}</Link>
                   </h2>
                   <span className={ui.hint}>{summarize(t.definition)}</span>
                 </div>
-                <div className={s.rowMeta}>
+                <div className={ui.rowMeta}>
                   {t.used_by.length > 0 ? (
                     <Chip tone="info" title={t.used_by.map(instanceName).join(", ")}>
                       Used by {t.used_by.length} {t.used_by.length === 1 ? "instance" : "instances"}

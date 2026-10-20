@@ -184,9 +184,15 @@ export function ActivityPage() {
       {hunts.isError && <ErrorState error={hunts.error} onRetry={() => void hunts.refetch()} />}
       {hunts.data && rows.length === 0 && (
         <Card>
-          <EmptyState title="No hunts yet">
-            Hunts appear here once a cycle searches or you hunt items from Findings.
-          </EmptyState>
+          {filters.instance !== null || filters.state.length > 0 ? (
+            <EmptyState title="No hunts match these filters">
+              Clear the filters to see every hunt.
+            </EmptyState>
+          ) : (
+            <EmptyState title="No hunts yet">
+              Hunts appear here once a cycle searches or you hunt items from Findings.
+            </EmptyState>
+          )}
         </Card>
       )}
       {rows.length > 0 && (

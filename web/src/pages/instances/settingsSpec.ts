@@ -1,5 +1,6 @@
 /** InstanceSettings controls and their ranges (SPEC §5.5, mirrored from src/settings.rs). */
 import type { Schemas } from "../../api/client";
+import { formatDuration } from "../../lib/format";
 
 export type Settings = Schemas["InstanceSettings"];
 export type SettingKey = keyof Settings;
@@ -468,6 +469,10 @@ export function rangeError(spec: Spec, value: unknown): string | null {
   if (spec.kind === "offset")
     return value >= -720 && value <= 840 ? null : "Use UTC−12:00 to UTC+14:00.";
   if (spec.kind !== "float" && !Number.isInteger(value)) return "Enter a whole number.";
-  if (value < spec.min || value > spec.max) return `Must be ${spec.hint.split(":")[0]}.`;
+  if (value < spec.min || value > spec.max) {
+    const show = (v: number) =>
+      spec.kind === "duration" ? (v === 0 ? "0" : formatDuration(v)) : v.toLocaleString();
+    return `Use ${show(spec.min)} – ${show(spec.max)}.`;
+  }
   return null;
 }

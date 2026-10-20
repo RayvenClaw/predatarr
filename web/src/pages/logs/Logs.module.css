@@ -60,6 +60,3 @@
 .key {
   color: var(--accent-text);
 }
-
-@media (max-width: 639px) {
-}

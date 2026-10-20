@@ -120,7 +120,7 @@ export function ImportPage() {
                 <span>Prowlarr has no indexers.</span>
               </Alert>
             )}
-            <table className={s.table} aria-label="Indexers in Prowlarr">
+            <table className={ui.table} aria-label="Indexers in Prowlarr">
               <thead>
                 <tr>
                   <th>Indexer</th>

@@ -62,7 +62,10 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
               <ul className={s.counts}>
                 {STATUSES.map((st) => (
                   <li key={st}>
-                    <Link className={s.count} to={findingsLink(inst.id, { status: st })}>
+                    <Link
+                      className={cx(s.count, !stats.statuses[st] && s.zero)}
+                      to={findingsLink(inst.id, { status: st })}
+                    >
                       <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>
                       <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
                     </Link>
@@ -75,14 +78,20 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
               <ul className={s.counts}>
                 {KINDS.map((k) => (
                   <li key={k}>
-                    <Link className={s.count} to={findingsLink(inst.id, { kind: k })}>
+                    <Link
+                      className={cx(s.count, !stats.kinds[k] && s.zero)}
+                      to={findingsLink(inst.id, { kind: k })}
+                    >
                       <span className={s.countValue}>{formatCount(stats.kinds[k] ?? 0)}</span>
                       <span className={s.countLabel}>{KIND_LABEL[k]}</span>
                     </Link>
                   </li>
                 ))}
                 <li>
-                  <Link className={s.count} to={findingsLink(inst.id, { blocked: "true" })}>
+                  <Link
+                    className={cx(s.count, !stats.blocked && s.zero)}
+                    to={findingsLink(inst.id, { blocked: "true" })}
+                  >
                     <span className={s.countValue}>{formatCount(stats.blocked)}</span>
                     <span className={s.countLabel}>Blocked</span>
                   </Link>

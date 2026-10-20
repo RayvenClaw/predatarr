@@ -159,6 +159,8 @@
 
 .field {
   display: grid;
+  /* Fields side by side in a grid stretch to the tallest; the control keeps its height. */
+  align-content: start;
   gap: var(--sp-1);
   min-width: 0;
 }
@@ -312,6 +314,11 @@ textarea.input {
   gap: var(--sp-1);
 }
 
+.alertBody > .button {
+  justify-self: start;
+  margin-top: var(--sp-1);
+}
+
 .requestId {
   color: var(--text-muted);
   font-size: var(--fs-xs);
@@ -328,16 +335,41 @@ textarea.input {
 
 .pageHeader {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--sp-3);
   flex-wrap: wrap;
-  margin-bottom: var(--sp-5);
+  /* The shell spaces page sections; this adds the extra air under the title. */
+  margin-bottom: var(--sp-2);
+}
+
+.pageHeader > div {
+  min-width: 0;
+  max-width: 60rem;
 }
 
 .pageHeader p {
   color: var(--text-muted);
   margin-top: var(--sp-1);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.crumb a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.crumb a:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .actions {
@@ -360,7 +392,7 @@ textarea.input {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: min(32rem, calc(100vw - 2rem));
+  width: min(32rem, calc(100% - 2rem));
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   background: var(--surface);
@@ -374,7 +406,7 @@ textarea.input {
 }
 
 .dialogWide {
-  width: min(44rem, calc(100vw - 2rem));
+  width: min(44rem, calc(100% - 2rem));
 }
 
 .sheet {
@@ -383,7 +415,7 @@ textarea.input {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(40rem, 100vw);
+  width: min(40rem, 100%);
   overflow: auto;
   background: var(--surface);
   color: var(--text);
@@ -426,6 +458,10 @@ textarea.input {
   vertical-align: top;
 }
 
+.table td {
+  overflow-wrap: break-word;
+}
+
 .table th {
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -438,7 +474,14 @@ textarea.input {
 }
 
 .tableWrap {
+  /* Positioned, so visually hidden header text scrolls with the table instead of widening the page. */
+  position: relative;
   overflow-x: auto;
+}
+
+/* On a phone a wide table scrolls sideways instead of squeezing every column to a word. */
+.tableWrap > .table {
+  min-width: 36rem;
 }
 
 .kbd {
@@ -463,20 +506,50 @@ textarea.input {
   color: var(--text-muted);
 }
 
-.stat {
+/* Headline figures: a label, the number, a line of context. */
+.tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
-  gap: 0.1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: var(--sp-3);
 }
 
-.statValue {
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.tile {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
-.statLabel {
+.tileLabel {
   font-size: var(--fs-sm);
   color: var(--text-muted);
+}
+
+/* Proportional figures: tabular digits are for columns. */
+.tileValue {
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.tileNote {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+/* Inside a card: no second card around each figure. */
+.tilesFlat .tile {
+  background: var(--surface-2);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .progress {
@@ -523,12 +596,24 @@ textarea.input {
   box-shadow: var(--shadow-lg);
 }
 
-/* Filter toolbars: a wrapping row of controls above a list or table. */
+/* Filter toolbars: a wrapping row of controls above a list or table. Every control in one
+ * is compact, so selects, inputs and buttons line up at the same height. */
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2) var(--sp-3);
+}
+
+.toolbar .input,
+.toolbar .select,
+.toolbar .button {
+  min-height: var(--control-h-sm);
+  font-size: var(--fs-sm);
+}
+
+.toolbar .button {
+  padding: 0 var(--sp-2);
 }
 
 .toolbarEnd {
@@ -563,6 +648,10 @@ textarea.input {
 .search {
   flex: 1 1 14rem;
   max-width: 24rem;
+}
+
+.toolbar .search .input {
+  padding: 0 var(--sp-2);
 }
 
 .activeFilter {
@@ -633,7 +722,6 @@ textarea.input {
   display: flex;
   gap: var(--sp-1);
   border-bottom: 1px solid var(--border);
-  margin-bottom: var(--sp-4);
   overflow-x: auto;
 }
 
@@ -665,10 +753,107 @@ textarea.input {
   border-bottom-color: var(--accent);
 }
 
+/* A titled group of fields inside a form or dialog. */
+.fieldset {
+  display: grid;
+  gap: var(--sp-3);
+  margin: 0;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fieldset > legend {
+  padding: 0 var(--sp-1);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+
+/* Lists of cards (instances, targets, indexers): a title block on the left, facts and actions
+ * on the right, wrapping under it when narrow. */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.rowMain {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.rowMain > * {
+  overflow-wrap: anywhere;
+}
+
+.rowTitle {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.rowTitle a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rowTitle a:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.rowMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* A list inside a card or dialog: rows separated by rules instead of gaps. */
+.divided {
+  gap: 0;
+}
+
+.divided > li {
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--border);
+}
+
+.divided > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.divided > li:last-child {
+  padding-bottom: 0;
+}
+
+.divided .rowTitle {
+  font-size: var(--fs-md);
+}
+
 /* Headings inside cards and sheets. */
 .cardTitle {
   font-size: var(--fs-lg);
   margin-bottom: var(--sp-3);
+}
+
+/* A card title inside a stack that already spaces its children. */
+.flush {
+  margin-bottom: 0;
 }
 
 .eyebrow {

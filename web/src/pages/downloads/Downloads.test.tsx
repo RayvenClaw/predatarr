@@ -235,6 +235,24 @@ describe("downloads page", () => {
     expect(await screen.findByText("Nothing to do")).toBeTruthy();
   });
 
+  it("shows the empty state when the queue holds only healthy downloads", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, { class: "healthy", status: "downloading", note: null }),
+          entry(2, { class: "healthy", status: "downloading", note: null }),
+        ],
+      },
+    });
+    renderDownloads();
+    expect(await screen.findByText("Nothing to do")).toBeTruthy();
+    expect(screen.getByText(/2 downloads are in the queue, all downloading normally/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Queue entries" })).toBeNull();
+  });
+
   it("scans the instances that have automation on, skipping paused and off ones", async () => {
     const api = mockApi({
       "GET /instances": {

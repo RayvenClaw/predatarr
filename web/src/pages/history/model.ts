@@ -78,6 +78,8 @@ export interface Summary {
   attentionNow: number | null;
   /** The same on the first day with counts in the range. */
   attentionThen: number | null;
+  /** The first day with counts, when a later one exists to compare with; null otherwise. */
+  attentionSince: string | null;
   searches: number;
   checked: number;
   fixed: number;
@@ -101,6 +103,7 @@ export function summarize(days: readonly HistoryDay[]): Summary {
   return {
     attentionNow: last ? attention(last) : null,
     attentionThen: first ? attention(first) : null,
+    attentionSince: first && last && first !== last ? first.date : null,
     searches: sum((d) => d.searches),
     checked,
     fixed,

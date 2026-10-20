@@ -8,7 +8,17 @@ import s from "./HuntStatus.module.css";
 import { Alert, cx, ErrorText, ui } from "./ui";
 
 /** A labelled meter: text always states the numbers, the bar is decoration. */
-export function Meter({ label: text, value, max }: { label: string; value: number; max: number }) {
+export function Meter({
+  label: text,
+  value,
+  max,
+  unit = "search units",
+}: {
+  label: string;
+  value: number;
+  max: number;
+  unit?: string;
+}) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   const level = pct >= 100 ? s.full : pct >= 80 ? s.high : undefined;
   return (
@@ -27,7 +37,7 @@ export function Meter({ label: text, value, max }: { label: string; value: numbe
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={Math.min(value, max)}
-        aria-valuetext={`${value} of ${max} search units`}
+        aria-valuetext={`${value} of ${max} ${unit}`}
       >
         <div className={cx(s.bar, level)} style={{ width: `${pct}%` }} />
       </div>
@@ -78,7 +88,12 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
       <div className={s.meters}>
         <Meter label="Searches this hour" value={h.units_last_hour} max={h.hourly_cap} />
         <Meter label="Searches today" value={h.units_last_day} max={h.daily_cap} />
-        <Meter label="Upgrades today" value={h.upgrades_last_day} max={h.daily_upgrade_cap} />
+        <Meter
+          label="Upgrades today"
+          value={h.upgrades_last_day}
+          max={h.daily_upgrade_cap}
+          unit="upgrades"
+        />
       </div>
       <dl className={ui.meta}>
         <div>

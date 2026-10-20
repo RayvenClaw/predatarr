@@ -20,7 +20,7 @@ type Formats = RuleDraft["match"]["formats"];
 
 function Fieldset({ legend, children }: { legend: string; children: ReactNode }) {
   return (
-    <fieldset className={s.fieldset}>
+    <fieldset className={ui.fieldset}>
       <legend>{legend}</legend>
       {children}
     </fieldset>

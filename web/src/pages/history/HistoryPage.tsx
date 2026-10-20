@@ -13,10 +13,13 @@ import {
   Select,
   Skeleton,
   ui,
+  Tile,
+  Tiles,
 } from "../../components/ui";
-import { ChartCard, Tile } from "./cards";
+import { ChartCard } from "./cards";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
+import { plural } from "../../lib/format";
 import { dayLabel, parseHistory, RANGES, summarize, writeHistory, type Summary } from "./model";
 import { TimeChart, type Series } from "./TimeChart";
 
@@ -44,25 +47,28 @@ const QUEUE: Series[] = [
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-function change(now: number | null, then: number | null, span: number) {
-  if (now === null || then === null) return "Recorded from the first sync on.";
+/** The change since the first day with counts, which may be well after the range start. */
+function change({ attentionNow: now, attentionThen: then, attentionSince: since }: Summary) {
+  if (now === null || then === null || since === null) return "Recorded from the first sync on.";
   const diff = now - then;
-  if (diff === 0) return `Unchanged over ${span} days.`;
-  return `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff).toLocaleString()} over ${span} days.`;
+  if (diff === 0) return `Unchanged since ${dayLabel(since)}.`;
+  return `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff).toLocaleString()} since ${dayLabel(since)}.`;
 }
 
-function Tiles({ sum, span }: { sum: Summary; span: number }) {
+function SummaryTiles({ sum }: { sum: Summary }) {
   return (
-    <ul className={s.tiles} aria-label="Summary">
+    <Tiles label="Summary">
       <Tile
         label="Needing attention"
         value={sum.attentionNow === null ? "—" : sum.attentionNow.toLocaleString()}
-        note={change(sum.attentionNow, sum.attentionThen, span)}
+        note={change(sum)}
       />
       <Tile
         label="Searches"
         value={sum.searches.toLocaleString()}
-        note={sum.failedHunts > 0 ? `${sum.failedHunts} hunts failed.` : "No failed hunts."}
+        note={
+          sum.failedHunts > 0 ? `${plural(sum.failedHunts, "hunt")} failed.` : "No failed hunts."
+        }
       />
       <Tile
         label="Fixed after a hunt"
@@ -72,9 +78,9 @@ function Tiles({ sum, span }: { sum: Summary; span: number }) {
       <Tile
         label="Download queue"
         value={(sum.imports + sum.removals).toLocaleString()}
-        note={`${sum.imports.toLocaleString()} imports, ${sum.removals.toLocaleString()} removals.`}
+        note={`${plural(sum.imports, "import")}, ${plural(sum.removals, "removal")}.`}
       />
-    </ul>
+    </Tiles>
   );
 }
 
@@ -206,7 +212,7 @@ export function HistoryPage() {
       )}
       {history.data && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
-          <Tiles sum={sum} span={f.days} />
+          <SummaryTiles sum={sum} />
           {table ? (
             <DataTable days={days} />
           ) : (

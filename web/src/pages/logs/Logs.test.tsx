@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LogEntry } from "../../api/queries";
 import { mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -19,6 +19,10 @@ const line = (seq: number, over: Partial<LogEntry> = {}): LogEntry => ({
 });
 
 const renderLogs = (path = "/logs") => renderPage(<LogsPage />, { path, route: "/logs" });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("log buffer", () => {
   it("keeps only the newest LOG_CAP lines and skips ones already held", () => {
@@ -77,6 +81,53 @@ describe("logs page", () => {
     await waitFor(() => expect(currentLocation()).toBe("/logs?level=error"));
     fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "auth" } });
     await waitFor(() => expect(currentLocation()).toBe("/logs?level=error&q=auth"));
+  });
+
+  it("keeps the poll the only source in debug mode, so no debug line is skipped", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const server = [line(1, { level: "debug" })];
+    const api = mockApi({
+      "GET /logs": (c) => {
+        const after = Number(c.url.searchParams.get("after") ?? -1);
+        return { status: 200, body: server.filter((e) => e.seq > after) };
+      },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs("/logs?level=debug");
+    expect(await screen.findByText("line 1")).toBeTruthy();
+    // Debug lines 2–4 are written, then an info line that also goes out over SSE.
+    server.push(line(2, { level: "debug" }), line(3, { level: "debug" }), line(4));
+    act(() => es.emit("log", line(4)));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(await screen.findByText("line 2")).toBeTruthy();
+    expect(screen.getByText("line 3")).toBeTruthy();
+    const afters = api.find("GET", "/logs").map((c) => c.url.searchParams.get("after"));
+    expect(afters).not.toContain("4");
+    stop();
+  });
+
+  it("keeps a cleared view clear while polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = [line(1), line(2)];
+    mockApi({
+      "GET /logs": (c) => {
+        const after = Number(c.url.searchParams.get("after") ?? -1);
+        return { status: 200, body: server.filter((e) => e.seq > after) };
+      },
+    });
+    renderLogs();
+    expect(await screen.findByText("line 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear view" }));
+    expect(await screen.findByText("No log lines")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByText("line 1")).toBeNull();
+    server.push(line(3));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.queryByText("line 2")).toBeNull();
   });
 
   it("pauses and resumes auto-scroll", async () => {

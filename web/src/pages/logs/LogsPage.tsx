@@ -116,6 +116,9 @@ export function LogsPage() {
     refetchOnMount: "always",
   });
 
+  // "Clear view" hides everything up to this seq, so neither source brings it back.
+  const clearedAt = useRef(-1);
+
   // A new filter starts a fresh buffer from the server's answer.
   const [seeded, setSeeded] = useState<unknown>(null);
   if (initial.data && seeded !== initial.data) {
@@ -126,31 +129,36 @@ export function LogsPage() {
 
   const add = (entries: LogEntry[]) =>
     setBuffer((b) => {
-      const next = appendLogs(b, entries);
+      const next = appendLogs(
+        b,
+        entries.filter((e) => e.seq > clearedAt.current),
+      );
       if (next !== b && !following)
         setUnseen((n) => n + (next.length - b.length || entries.length));
       return next;
     });
 
-  // Live lines from the shared SSE stream (it carries info and above).
+  // Debug lines never travel over SSE, and without SSE nothing does: poll with `after`.
+  const poll = !!initial.data && (level === "debug" || live !== "open");
+
+  // Live lines from the shared SSE stream (it carries info and above). While polling, the poll
+  // is the only source: an SSE line would move `after` past debug lines not fetched yet.
   useEffect(() => {
-    if (!initial.data) return;
+    if (!initial.data || poll) return;
     return onLiveLog((e) => {
       if (levelAtLeast(e.level, level) && matchesQuery(e, q)) add([e]);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial.data, level, q, following]);
+  }, [initial.data, level, q, following, poll]);
 
-  // Debug lines never travel over SSE, and without SSE nothing does: poll with `after`.
   const lastSeq = useRef<number | undefined>(undefined);
   useEffect(() => {
     lastSeq.current = buffer[buffer.length - 1]?.seq;
   }, [buffer]);
-  const poll = !!initial.data && (level === "debug" || live !== "open");
   useQuery({
     queryKey: ["logs", "poll", level, q],
     queryFn: async () => {
-      const after = lastSeq.current;
+      const after = lastSeq.current ?? (clearedAt.current >= 0 ? clearedAt.current : undefined);
       const more = await unwrap(
         api.GET("/api/v1/logs", {
           params: {
@@ -219,7 +227,15 @@ export function LogsPage() {
             ? "Pause auto-scroll"
             : `Resume auto-scroll${unseen ? ` (${unseen} new)` : ""}`}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setBuffer([])}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            clearedAt.current = Math.max(clearedAt.current, buffer[buffer.length - 1]?.seq ?? -1);
+            setBuffer([]);
+            setUnseen(0);
+          }}
+        >
           Clear view
         </Button>
       </div>

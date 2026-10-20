@@ -157,7 +157,7 @@ function ThemeMenu() {
       <Menu.Trigger asChild>
         <Button variant="ghost" size="sm" aria-label={`Theme: ${THEME_LABEL[theme]}`}>
           <span aria-hidden="true">{theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐"}</span>
-          <span className={s.hideNarrow}>{THEME_LABEL[theme]}</span>
+          <span>{THEME_LABEL[theme]}</span>
         </Button>
       </Menu.Trigger>
       <Menu.Portal>
@@ -199,14 +199,16 @@ function UserBox({ me }: { me: Me }) {
   const logout = useLogout();
   return (
     <div className={s.user}>
-      <LiveBadge />
-      <span className={s.userName} title={me.name}>
+      <span className={s.userName}>
         <span className={s.avatar} aria-hidden="true">
           {me.name.slice(0, 1).toUpperCase()}
         </span>
-        <span className={s.userText}>
-          <span className="visually-hidden">Signed in as </span>
-          {me.name}
+        <span className={s.userLines}>
+          <span className={s.userText} title={me.name}>
+            <span className="visually-hidden">Signed in as </span>
+            {me.name}
+          </span>
+          <LiveBadge />
         </span>
       </span>
       <ThemeMenu />
@@ -258,7 +260,12 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
             <Dialog.Overlay className={s.overlay} />
             <Dialog.Content className={s.drawer} aria-describedby={undefined}>
               <div className={s.drawerHead}>
-                <Dialog.Title className={s.brand}>predatarr</Dialog.Title>
+                <Dialog.Title className={s.brand}>
+                  <span className={s.logo} aria-hidden="true">
+                    ◆
+                  </span>
+                  predatarr
+                </Dialog.Title>
                 <Dialog.Close asChild>
                   <Button variant="ghost" icon aria-label="Close menu">
                     ✕

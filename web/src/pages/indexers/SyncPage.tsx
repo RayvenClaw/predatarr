@@ -17,6 +17,7 @@ import {
   PageHeader,
   Select,
   ui,
+  cx,
 } from "../../components/ui";
 import { formatRelative } from "../../lib/format";
 import {
@@ -44,17 +45,30 @@ function Settings({
   current,
   saved,
   onSaved,
+  onEdit,
 }: {
   inst: Instance;
   current: SyncSettings;
   saved: boolean;
   onSaved: () => void;
+  /** Any change after a save: "Saved" no longer describes the form. */
+  onEdit: () => void;
 }) {
   const qc = useQueryClient();
-  const [level, setLevel] = useState<Level>(current.level);
-  const [url, setUrl] = useState(current.proxy_url ?? "");
-  const [hours, setHours] = useState(String(current.drift_check_hours));
-  const [purge, setPurge] = useState(current.purge_before_hunt);
+  const [level, setLevelRaw] = useState<Level>(current.level);
+  const [url, setUrlRaw] = useState(current.proxy_url ?? "");
+  const [hours, setHoursRaw] = useState(String(current.drift_check_hours));
+  const [purge, setPurgeRaw] = useState(current.purge_before_hunt);
+  const edited =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      onEdit();
+      set(v);
+    };
+  const setLevel = edited(setLevelRaw);
+  const setUrl = edited(setUrlRaw);
+  const setHours = edited(setHoursRaw);
+  const setPurge = edited(setPurgeRaw);
   const [touched, setTouched] = useState(false);
   const hoursN = Number(hours);
   const urlError =
@@ -178,7 +192,7 @@ function Plan({ preview }: { preview: SyncPreview }) {
           as wanted.
         </p>
       ) : (
-        <table className={s.table} aria-label="Planned changes">
+        <table className={ui.table} aria-label="Planned changes">
           <thead>
             <tr>
               <th>Change</th>
@@ -257,13 +271,15 @@ function ProxyKey({ inst }: { inst: Instance }) {
           </span>
         </Alert>
       )}
-      <Confirm
-        trigger={<Button aria-label={`Rotate the key of ${inst.name}`}>Rotate key</Button>}
-        title="Rotate the key?"
-        description={`The old key stops working at once. ${inst.name} gets the new one on the next sync.`}
-        confirmLabel="Rotate key"
-        onConfirm={() => rotate.mutateAsync()}
-      />
+      <div className={s.actions}>
+        <Confirm
+          trigger={<Button aria-label={`Rotate the key of ${inst.name}`}>Rotate key</Button>}
+          title="Rotate the key?"
+          description={`The old key stops working at once. ${inst.name} gets the new one on the next sync.`}
+          confirmLabel="Rotate key"
+          onConfirm={() => rotate.mutateAsync()}
+        />
+      </div>
     </div>
   );
 }
@@ -315,7 +331,7 @@ function InstanceSync({ inst }: { inst: Instance }) {
   return (
     <Card aria-label={`Index sync for ${inst.name}`}>
       <div className={s.stack}>
-        <h2>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>
           {inst.name} <Chip tone="outline">{inst.kind}</Chip>
         </h2>
         {settings.isPending && <Loading />}
@@ -330,8 +346,9 @@ function InstanceSync({ inst }: { inst: Instance }) {
               current={settings.data}
               saved={saved}
               onSaved={() => setSaved(true)}
+              onEdit={() => setSaved(false)}
             />
-            <div className={s.actions}>
+            <div className={cx(s.actions, s.section)}>
               <Button
                 busy={plan.isPending}
                 onClick={() => plan.mutate()}
@@ -374,13 +391,13 @@ function InstanceSync({ inst }: { inst: Instance }) {
             )}
           </>
         )}
-        <h3>Linked indexers</h3>
+        <h3 className={cx(ui.eyebrow, s.section)}>Linked indexers</h3>
         {linked.length === 0 ? (
           <p className={ui.hint}>
             No indexer is linked to {inst.name}. Link one on the Indexers page.
           </p>
         ) : (
-          <table className={s.table} aria-label={`Indexers linked to ${inst.name}`}>
+          <table className={ui.table} aria-label={`Indexers linked to ${inst.name}`}>
             <thead>
               <tr>
                 <th>Indexer</th>
@@ -413,7 +430,7 @@ function InstanceSync({ inst }: { inst: Instance }) {
             </tbody>
           </table>
         )}
-        <h3>Key</h3>
+        <h3 className={cx(ui.eyebrow, s.section)}>Key</h3>
         <ProxyKey inst={inst} />
       </div>
     </Card>
@@ -433,7 +450,9 @@ export function SyncPage() {
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
       )}
       {instances.data?.length === 0 && (
-        <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+        <Card>
+          <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+        </Card>
       )}
       <div className={s.stack}>
         {instances.data?.map((i) => (

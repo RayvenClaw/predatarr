@@ -5,10 +5,6 @@
   align-items: start;
 }
 
-.discovery {
-  margin-top: var(--sp-4);
-}
-
 .card {
   display: flex;
   flex-direction: column;
@@ -49,7 +45,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
   gap: var(--sp-2);
 }
 
@@ -71,6 +67,11 @@
   font-size: var(--fs-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.zero .countValue {
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 .countLabel {

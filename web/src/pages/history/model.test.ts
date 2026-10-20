@@ -129,6 +129,13 @@ describe("summary", () => {
       failedHunts: 1,
     });
     expect(s.fixRate).toBeCloseTo(3 / 8);
+    expect(s.attentionSince).toBe("2026-10-01");
+  });
+
+  it("has nothing to compare when only one day has counts", () => {
+    const s = summarize([day(), day({ findings: counts(4, 1) })]);
+    expect(s.attentionNow).toBe(5);
+    expect(s.attentionSince).toBeNull();
   });
 
   it("has no rate and no attention numbers without data", () => {

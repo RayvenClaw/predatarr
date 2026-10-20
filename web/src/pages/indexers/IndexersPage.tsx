@@ -11,6 +11,7 @@ import {
   Loading,
   PageHeader,
   type Tone,
+  ui,
 } from "../../components/ui";
 import { formatRelative } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
@@ -39,32 +40,34 @@ function IndexerRow({
   return (
     <li>
       <Card>
-        <div className={s.row}>
-          <div className={s.rowMain}>
-            <span className={s.rowTitle}>{ix.name}</span>
-            <span className={s.rowMeta}>
+        <div className={ui.row}>
+          <div className={ui.rowMain}>
+            <h2 className={ui.rowTitle}>{ix.name}</h2>
+            <span className={ui.rowMeta}>
               <Chip tone="outline">{ix.protocol === "usenet" ? "Usenet" : "Torrent"}</Chip>
               <Chip tone={ix.enabled ? (STATE_TONE[ix.state] ?? "neutral") : "neutral"}>
                 {ix.enabled ? (STATE_TEXT[ix.state] ?? ix.state) : "Switched off"}
               </Chip>
-              <span>
+              <span className={ui.hint}>
                 Used by {used} {used === 1 ? "instance" : "instances"}
               </span>
             </span>
-            <span>{ix.base_url}</span>
+            <span className={ui.hint}>{ix.base_url}</span>
             {ix.last_error && (
-              <span role="status">
+              <span role="status" className={ui.fieldError}>
                 {INDEXER_ERROR[ix.last_error] ?? ix.last_error}
                 {ix.backoff_until ? ` Retrying ${formatRelative(ix.backoff_until)}.` : ""}
               </span>
             )}
-            <span>
+            <span className={ui.hint}>
               Today: {ix.queries_today}
               {ix.queries_per_day ? ` of ${ix.queries_per_day}` : ""} queries · {ix.grabs_today}
               {ix.grabs_per_day ? ` of ${ix.grabs_per_day}` : ""} downloads
               {ix.proxy_url_set ? " · through a proxy" : ""}
             </span>
-            {ix.last_ok_at && <span>Last answered {formatRelative(ix.last_ok_at)}</span>}
+            {ix.last_ok_at && (
+              <span className={ui.hint}>Last answered {formatRelative(ix.last_ok_at)}</span>
+            )}
           </div>
           <div className={s.actions}>
             <Button onClick={onLinks} aria-label={`Instances for ${ix.name}`}>
@@ -104,26 +107,28 @@ export function IndexersPage() {
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
-            Add indexer
+            <span aria-hidden="true">+</span> Add indexer
           </Button>
         }
       />
       {list.isPending && <Loading />}
       {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
       {list.data?.length === 0 && (
-        <EmptyState
-          title="No indexers yet"
-          action={
-            <Button variant="primary" onClick={() => setEditing("new")}>
-              Add indexer
-            </Button>
-          }
-        >
-          Add one, link it to an instance, then let the sync page put it there.
-        </EmptyState>
+        <Card>
+          <EmptyState
+            title="No indexers yet"
+            action={
+              <Button variant="primary" onClick={() => setEditing("new")}>
+                Add indexer
+              </Button>
+            }
+          >
+            Add one, link it to an instance, then let the sync page put it there.
+          </EmptyState>
+        </Card>
       )}
       {list.data && list.data.length > 0 && (
-        <ul className={s.list} aria-label="Indexer list">
+        <ul className={ui.list} aria-label="Indexer list">
           {list.data.map((ix) => (
             <IndexerRow
               key={ix.id}

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Alert, Chip, EmptyState, ErrorState, Lang, Loading, ui } from "../../components/ui";
+import { Alert, Card, Chip, EmptyState, ErrorState, Lang, Loading, ui } from "../../components/ui";
 import { BLOCKED_LABEL, formatCount, label, WARNING_LABEL } from "../../lib/format";
 import s from "./Instances.module.css";
 
@@ -16,14 +16,16 @@ export function PreflightTab({ inst }: { inst: Instance }) {
   const report = q.data;
   if (!report.loaded) {
     return (
-      <EmptyState title="Not checked yet">
-        The preflight runs on every sync. Sync the instance once to see it.
-      </EmptyState>
+      <Card>
+        <EmptyState title="Not checked yet">
+          The preflight runs on every sync. Sync the instance once to see it.
+        </EmptyState>
+      </Card>
     );
   }
 
   return (
-    <div className={s.stack}>
+    <Card className={s.stack}>
       <p className={ui.hint}>
         A search only helps if the *arr will grab and import the fixing release as an upgrade. Each
         row checks one quality profile against one language your targets require.
@@ -90,6 +92,6 @@ export function PreflightTab({ inst }: { inst: Instance }) {
           </table>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

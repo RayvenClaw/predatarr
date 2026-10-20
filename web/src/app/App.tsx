@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
-import { Route, Routes } from "react-router";
+import { Link, Route, Routes } from "react-router";
 import { ApiError, onUnauthorized } from "../api/client";
-import { Button, EmptyState, Loading } from "../components/ui";
+import { Button, buttonClass, Card, EmptyState, Loading } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
 import { LiveEvents } from "../lib/events";
@@ -102,7 +102,20 @@ class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean
 }
 
 function NotFound() {
-  return <EmptyState title="Page not found">This address does not exist.</EmptyState>;
+  return (
+    <Card>
+      <EmptyState
+        title="Page not found"
+        action={
+          <Link className={buttonClass()} to="/">
+            Go to the dashboard
+          </Link>
+        }
+      >
+        This address does not exist.
+      </EmptyState>
+    </Card>
+  );
 }
 
 function AuthGate() {

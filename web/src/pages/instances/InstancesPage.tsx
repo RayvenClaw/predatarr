@@ -13,7 +13,6 @@ import {
 } from "../../components/ui";
 import { formatCount, formatRelative } from "../../lib/format";
 import { InstanceForm } from "./InstanceForm";
-import s from "./Instances.module.css";
 
 export function InstancesPage() {
   const instances = useInstances({ poll: true });
@@ -38,7 +37,7 @@ export function InstancesPage() {
         }
       />
       {instances.isPending && (
-        <div className={s.list}>
+        <div className={ui.list}>
           <Skeleton height="4.5rem" />
           <Skeleton height="4.5rem" />
         </div>
@@ -61,12 +60,12 @@ export function InstancesPage() {
         </Card>
       )}
       {instances.data && instances.data.length > 0 && (
-        <ul className={s.list}>
+        <ul className={ui.list}>
           {instances.data.map((inst) => (
             <li key={inst.id}>
-              <Card className={s.row}>
-                <div className={s.rowMain}>
-                  <h2 className={s.rowTitle}>
+              <Card className={ui.row}>
+                <div className={ui.rowMain}>
+                  <h2 className={ui.rowTitle}>
                     <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
                   </h2>
                   <span className={ui.hint}>
@@ -74,7 +73,7 @@ export function InstancesPage() {
                     {inst.version && ` ${inst.version}`} · {inst.base_url}
                   </span>
                 </div>
-                <div className={s.rowMeta}>
+                <div className={ui.rowMeta}>
                   <span className={ui.hint}>{formatCount(inst.items)} items</span>
                   <span className={ui.hint}>synced {formatRelative(inst.last_sync.at)}</span>
                   <InstanceState inst={inst} />

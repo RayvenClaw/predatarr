@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { keys, type Outcomes } from "../../api/queries";
-import { cx, EmptyState, ErrorText, Skeleton, ui } from "../../components/ui";
+import { cx, EmptyState, ErrorText, Skeleton, Tile, Tiles, ui } from "../../components/ui";
 import { formatDate, formatDuration } from "../../lib/format";
-import { ChartCard, Tile } from "./cards";
+import { ChartCard } from "./cards";
 import s from "./History.module.css";
 
 const KIND_LABEL: Record<string, string> = {
@@ -16,7 +16,7 @@ const KIND_LABEL: Record<string, string> = {
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const n = (v: number) => v.toLocaleString();
 
-function Tiles({ o }: { o: Outcomes }) {
+function OutcomeTiles({ o }: { o: Outcomes }) {
   const sum = o.summary;
   const ttf = o.time_to_fix;
   const credited = [
@@ -26,7 +26,7 @@ function Tiles({ o }: { o: Outcomes }) {
     sum.fixed_elsewhere && `${n(sum.fixed_elsewhere)} elsewhere`,
   ].filter(Boolean);
   return (
-    <ul className={s.tiles} aria-label="Outcome figures">
+    <Tiles label="Outcome figures">
       <Tile
         label="Findings fixed"
         value={n(sum.fixed)}
@@ -47,7 +47,7 @@ function Tiles({ o }: { o: Outcomes }) {
         note={`${n(sum.searches)} searches, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
       />
       <Tile label="Still open" value={n(sum.open_now)} note="Findings violating right now." />
-    </ul>
+    </Tiles>
   );
 }
 
@@ -189,7 +189,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
       {q.isError && <ErrorText error={q.error} />}
       {q.data && (
         <>
-          <Tiles o={q.data} />
+          <OutcomeTiles o={q.data} />
           <ChartCard
             title="Time to fix"
             description="Median per kind of finding. An item with several problems counts under each."

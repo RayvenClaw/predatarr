@@ -44,9 +44,16 @@ function NumberSetting({
   min: number;
   max: number;
   scale?: number;
-  onSave: (v: number) => void;
+  /** `revert` puts the stored value back when the save fails. */
+  onSave: (v: number, revert: () => void) => void;
 }) {
   const [text, setText] = useState(String(value / scale));
+  // Follow the stored value when it changes (a save elsewhere, or this one's answer).
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(String(value / scale));
+  }
   const n = Number(text);
   const valid = text !== "" && Number.isInteger(n) && n >= min && n <= max;
   return (
@@ -60,7 +67,10 @@ function NumberSetting({
           max={max}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          onBlur={() => valid && n * scale !== value && onSave(n * scale)}
+          onBlur={() => {
+            if (valid && n * scale !== value)
+              onSave(n * scale, () => setText(String(value / scale)));
+          }}
         />
       )}
     </Field>
@@ -69,7 +79,8 @@ function NumberSetting({
 
 function SettingsCard({ settings }: { settings: DiscoverySettings }) {
   const patch = usePatchSettings();
-  const save = (p: Partial<DiscoverySettings>) => patch.mutate(p);
+  const save = (p: Partial<DiscoverySettings>, onError?: () => void) =>
+    patch.mutate(p, { onError });
   return (
     <Card>
       <h2 className={ui.cardTitle}>Settings</h2>
@@ -86,7 +97,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           min={6}
           max={168}
           scale={HOUR}
-          onSave={(fetch_interval) => save({ fetch_interval })}
+          onSave={(fetch_interval, revert) => save({ fetch_interval }, revert)}
         />
         <NumberSetting
           label="Seasons ahead"
@@ -94,7 +105,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           value={settings.seasons_ahead}
           min={0}
           max={4}
-          onSave={(seasons_ahead) => save({ seasons_ahead })}
+          onSave={(seasons_ahead, revert) => save({ seasons_ahead }, revert)}
         />
         <NumberSetting
           label="Automatic adds per check"
@@ -102,7 +113,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           value={settings.max_adds_per_run}
           min={0}
           max={100}
-          onSave={(max_adds_per_run) => save({ max_adds_per_run })}
+          onSave={(max_adds_per_run, revert) => save({ max_adds_per_run }, revert)}
         />
         <NumberSetting
           label="Sonarr changes per day"
@@ -110,7 +121,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           value={settings.max_adds_per_day}
           min={1}
           max={500}
-          onSave={(max_adds_per_day) => save({ max_adds_per_day })}
+          onSave={(max_adds_per_day, revert) => save({ max_adds_per_day }, revert)}
         />
       </div>
       <Checkbox

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { instance } from "../../test/fixtures";
-import { mockApi, type Call } from "../../test/mockApi";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 import { formatPartialDate, planText, quarters, toDraft, type Candidate } from "./model";
 
@@ -156,6 +156,26 @@ describe("upcoming page", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Selection" })).toBeNull());
   });
 
+  it("sends a selection larger than the server's 200-id limit in parts", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => candidate(i + 1, `Show ${i + 1}`));
+    const api = server({
+      "GET /discovery/candidates": { status: 200, body: { items: many, next_cursor: null } },
+    });
+    renderApp("/upcoming");
+    expect(await screen.findByRole("button", { name: "Show 1" }, LOAD)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Select all shown/));
+    const bar = screen.getByRole("region", { name: "Selection" });
+    expect(within(bar).getByText("250 selected")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(2));
+    const sent = api
+      .find("POST", "/discovery/actions")
+      .map((c) => (c.body as { ids: number[] }).ids);
+    expect(sent.map((ids) => ids.length)).toEqual([200, 50]);
+    expect(new Set(sent.flat()).size).toBe(250);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Selection" })).toBeNull());
+  });
+
   it("switches views and filters through the URL", async () => {
     const api = server();
     renderApp("/upcoming");
@@ -292,5 +312,17 @@ describe("discovery page", () => {
     fireEvent.click(await screen.findByLabelText("Check AniList automatically", {}, LOAD));
     await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
     expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({ discovery_enabled: true });
+  });
+
+  it("puts a number back when saving it fails", async () => {
+    server({
+      "PATCH /discovery/settings": { status: 500, body: apiError("internal", "Try again.") },
+    });
+    renderApp("/discovery");
+    const input = (await screen.findByLabelText("Seasons ahead", {}, LOAD)) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent.blur(input);
+    expect(await screen.findByText("Try again.")).toBeTruthy();
+    expect(input.value).toBe("1");
   });
 });

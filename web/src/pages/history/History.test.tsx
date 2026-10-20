@@ -136,11 +136,12 @@ describe("history page", () => {
     const tiles = await screen.findByRole("list", { name: "Summary" });
     // 10-0+2 = 12 at the start, 6+2 = 8 now.
     expect(within(tiles).getByText("Needing attention").nextSibling?.textContent).toBe("8");
-    expect(within(tiles).getByText("Down 4 over 30 days.")).toBeTruthy();
+    // The counts start on Oct 1, so the change is told from there, not over the 30-day range.
+    expect(within(tiles).getByText("Down 4 since Oct 1.")).toBeTruthy();
     expect(within(tiles).getByText("12")).toBeTruthy(); // searches
-    expect(within(tiles).getByText("1 hunts failed.")).toBeTruthy();
+    expect(within(tiles).getByText("1 hunt failed.")).toBeTruthy();
     expect(within(tiles).getByText("25%")).toBeTruthy();
-    expect(within(tiles).getByText("3 imports".replace("3", "2") + ", 1 removals.")).toBeTruthy();
+    expect(within(tiles).getByText("2 imports, 1 removal.")).toBeTruthy();
 
     for (const title of ["Findings", "Searches per day", "Hunt results", "Download queue"]) {
       expect(screen.getByRole("heading", { name: title })).toBeTruthy();

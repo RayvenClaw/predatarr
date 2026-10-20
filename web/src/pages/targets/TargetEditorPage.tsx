@@ -16,6 +16,7 @@ import {
   PageHeader,
   Select,
   ui,
+  buttonClass,
 } from "../../components/ui";
 import { AlternativeEditor } from "./AlternativeEditor";
 import {
@@ -83,10 +84,8 @@ function Editor({ target }: { target?: Target }) {
 
   return (
     <>
-      <p className={s.crumb}>
-        <Link to="/targets">← Targets</Link>
-      </p>
       <PageHeader
+        crumb={<Link to="/targets">← Targets</Link>}
         title={target ? target.name : "New target"}
         description="A file meets the target if any alternative passes."
         actions={
@@ -261,7 +260,18 @@ export function TargetEditorPage() {
 
   if (isNew) return <Editor />;
   if (!Number.isInteger(numeric) || numeric <= 0)
-    return <EmptyState title="Target not found" action={<Link to="/targets">All targets</Link>} />;
+    return (
+      <Card>
+        <EmptyState
+          title="Target not found"
+          action={
+            <Link className={buttonClass()} to="/targets">
+              All targets
+            </Link>
+          }
+        />
+      </Card>
+    );
   if (target.isPending) return <Loading />;
   if (target.isError)
     return <ErrorState error={target.error} onRetry={() => void target.refetch()} />;

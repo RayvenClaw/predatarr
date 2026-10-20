@@ -333,7 +333,7 @@ export function IndexerForm({
             )}
           </Field>
         </div>
-        <fieldset className={s.stack}>
+        <fieldset className={ui.fieldset}>
           <legend>Limits</legend>
           <p className={ui.hint}>
             Usenet indexers cap API hits and downloads per day. predatarr counts them (UTC days) and

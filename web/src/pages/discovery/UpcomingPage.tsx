@@ -170,7 +170,7 @@ export function UpcomingPage() {
     });
   const bulk = (kind: "approve" | "reject" | "reset") =>
     action.mutate(
-      { action: kind, ids: [...selected].slice(0, 200) },
+      { action: kind, ids: [...selected] },
       { onSuccess: () => setSelected(new Set()) },
     );
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.anilist_id));

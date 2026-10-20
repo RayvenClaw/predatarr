@@ -13,9 +13,12 @@ import {
   PageHeader,
   Progress,
   Select,
-  Stat,
+  Tile,
+  Tiles,
+  ui,
+  cx,
 } from "../../components/ui";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, formatCount } from "../../lib/format";
 import { indexerKeys, STATE_TEXT, useCacheStats, useIndexers } from "./queries";
 import s from "./Indexers.module.css";
 
@@ -53,20 +56,19 @@ export function CachePage() {
       {stats.isPending && <Loading />}
       {stats.isError && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
       {d && (
-        <Card aria-label="Cache size">
-          <div className={s.stats}>
-            <Stat value={d.entries} label="cached answers" />
-            <Stat
-              value={`${formatBytes(d.bytes)} of ${formatBytes(d.max_bytes)}`}
-              label="space used"
-            />
-            <Stat value={d.hits} label="times one was served" />
-          </div>
-        </Card>
+        <Tiles label="Cache size">
+          <Tile label="Cached answers" value={formatCount(d.entries)} />
+          <Tile
+            label="Space used"
+            value={formatBytes(d.bytes)}
+            note={`of ${formatBytes(d.max_bytes)} allowed`}
+          />
+          <Tile label="Served from the cache" value={formatCount(d.hits)} note="times so far" />
+        </Tiles>
       )}
       <Card aria-label="Empty the cache">
         <div className={s.stack}>
-          <h2>Empty the cache</h2>
+          <h2 className={cx(ui.cardTitle, ui.flush)}>Empty the cache</h2>
           <div className={s.two}>
             <Field label="Indexer">
               {(p) => (
@@ -111,13 +113,13 @@ export function CachePage() {
       </Card>
       <Card aria-label="Indexer health">
         <div className={s.stack}>
-          <h2>Indexer health</h2>
-          {indexers.data?.length === 0 && <p>No indexers yet.</p>}
-          <ul className={s.list}>
+          <h2 className={cx(ui.cardTitle, ui.flush)}>Indexer health</h2>
+          {indexers.data?.length === 0 && <p className={ui.muted}>No indexers yet.</p>}
+          <ul className={cx(ui.list, ui.divided)}>
             {indexers.data?.map((i) => (
-              <li key={i.id} className={s.row}>
-                <span className={s.rowMain}>
-                  <span className={s.rowTitle}>{i.name}</span>
+              <li key={i.id} className={ui.row}>
+                <span className={ui.rowMain}>
+                  <span className={ui.rowTitle}>{i.name}</span>
                   {i.queries_per_day ? (
                     <Progress
                       value={i.queries_today}

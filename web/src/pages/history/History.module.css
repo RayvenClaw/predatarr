@@ -1,7 +1,6 @@
 .stack {
   display: grid;
   gap: var(--sp-4);
-  margin-top: var(--sp-4);
   transition: opacity 150ms var(--ease);
 }
 
@@ -20,7 +19,7 @@
 }
 
 .rangeButton {
-  min-height: calc(var(--control-h) - 8px);
+  min-height: calc(var(--control-h-sm) - 6px);
   padding: 0 var(--sp-3);
   font: inherit;
   font-size: var(--fs-sm);
@@ -47,42 +46,6 @@
   color: var(--text);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-}
-
-.tiles {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-  gap: var(--sp-3);
-}
-
-.tile {
-  display: grid;
-  gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.tileLabel {
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-
-/* Proportional figures: tabular digits are for columns. */
-.tileValue {
-  font-size: var(--fs-2xl);
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.tileNote {
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
 }
 
 .card {

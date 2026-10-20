@@ -322,6 +322,12 @@ describe("index sync page", () => {
     });
     expect(await screen.findByText("Entry #12")).toBeTruthy();
     expect(screen.getByText("Saved")).toBeTruthy();
+    // The next edit is unsaved again.
+    const saved = await screen.findByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.change(within(saved).getByLabelText(/Check for changes every/), {
+      target: { value: "12" },
+    });
+    expect(screen.queryByText("Saved")).toBeNull();
   });
 
   it("previews the plan, syncs, and reports a failed entry", async () => {

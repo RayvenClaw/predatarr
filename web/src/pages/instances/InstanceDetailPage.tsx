@@ -22,6 +22,7 @@ import {
   Loading,
   PageHeader,
   ui,
+  buttonClass,
 } from "../../components/ui";
 import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
@@ -190,7 +191,16 @@ export function InstanceDetailPage() {
     return <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />;
   if (!inst)
     return (
-      <EmptyState title="Instance not found" action={<Link to="/instances">All instances</Link>} />
+      <Card>
+        <EmptyState
+          title="Instance not found"
+          action={
+            <Link className={buttonClass()} to="/instances">
+              All instances
+            </Link>
+          }
+        />
+      </Card>
     );
 
   const closeEdit = (open: boolean) => {
@@ -204,10 +214,8 @@ export function InstanceDetailPage() {
 
   return (
     <>
-      <p className={s.crumb}>
-        <Link to="/instances">← Instances</Link>
-      </p>
       <PageHeader
+        crumb={<Link to="/instances">← Instances</Link>}
         title={inst.name}
         description={`${inst.kind === "radarr" ? "Radarr" : "Sonarr"} · ${inst.base_url}`}
         actions={<InstanceState inst={inst} />}

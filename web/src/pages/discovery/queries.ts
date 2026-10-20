@@ -113,11 +113,29 @@ export function useSuggestions(id: number, instanceId: number, enabled: boolean)
 
 type ActionBody = Schemas["DiscoveryActions"];
 
-/** approve / reject / reset / map; everything discovery-related is refetched after. */
+/** The server takes at most this many ids per action call. */
+const MAX_ACTION_IDS = 200;
+
+/**
+ * approve / reject / reset / map, in calls of at most 200 ids so a larger selection is not cut
+ * short; everything discovery-related is refetched after.
+ */
 export function useDiscoveryAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: ActionBody) => unwrap(api.POST("/api/v1/discovery/actions", { body })),
+    mutationFn: async (body: ActionBody) => {
+      const out: Schemas["DiscoveryActionResult"] = { affected: [], skipped: [] };
+      for (let i = 0; i < body.ids.length; i += MAX_ACTION_IDS) {
+        const part = await unwrap(
+          api.POST("/api/v1/discovery/actions", {
+            body: { ...body, ids: body.ids.slice(i, i + MAX_ACTION_IDS) },
+          }),
+        );
+        out.affected.push(...part.affected);
+        out.skipped.push(...part.skipped);
+      }
+      return out;
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: dkeys.all }),
   });
 }

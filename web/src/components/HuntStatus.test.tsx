@@ -66,6 +66,7 @@ describe("hunt status block", () => {
       screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuenow"),
     ).toBe("57");
     const upgrades = screen.getByRole("meter", { name: "Upgrades today" });
+    expect(upgrades.getAttribute("aria-valuetext")).toMatch(/ upgrades$/);
     expect(upgrades.getAttribute("aria-valuemax")).toBe("50");
     expect(screen.getByText("50 / 50 · cap reached")).toBeTruthy();
     expect(screen.getByText(/12 in the \*arr queue · hunting waits for the queue/)).toBeTruthy();

@@ -10,8 +10,9 @@ import {
   Field,
   Loading,
   Modal,
+  ui,
+  cx,
 } from "../../components/ui";
-import { ui } from "../../components/ui";
 import { ALIAS_SOURCE, titleKeys, useTitle, type TitleItem } from "./queries";
 import s from "../indexers/Indexers.module.css";
 
@@ -57,18 +58,18 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
       {detail.isPending && <Loading />}
       {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
       {detail.data && (
-        <ul className={s.list} aria-label="Titles">
+        <ul className={cx(ui.list, ui.divided)} aria-label="Titles">
           {detail.data.aliases.length === 0 && <li>No alternative titles yet.</li>}
           {detail.data.aliases.map((a) => (
-            <li key={a.id} className={s.row}>
-              <span className={s.rowMain}>
+            <li key={a.id} className={ui.row}>
+              <span className={ui.rowMain}>
                 <span
-                  className={s.rowTitle}
+                  className={ui.rowTitle}
                   style={a.blocked ? { textDecoration: "line-through" } : undefined}
                 >
                   {a.title}
                 </span>
-                <span className={s.rowMeta}>
+                <span className={ui.rowMeta}>
                   <Chip tone="outline">{ALIAS_SOURCE[a.source] ?? a.source}</Chip>
                   {a.role === "original" && <Chip tone="neutral">Original title</Chip>}
                   {a.region && <Chip tone="neutral">{a.region}</Chip>}
@@ -79,7 +80,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
                 trigger={
                   <Button
                     size="sm"
-                    aria-label={`${a.blocked || a.source === "manual" ? "Delete" : "Block"} ${a.title}`}
+                    aria-label={`${a.blocked ? "Lift block on" : a.source === "manual" ? "Delete" : "Block"} ${a.title}`}
                   >
                     {a.blocked ? "Lift block" : a.source === "manual" ? "Delete" : "Block"}
                   </Button>

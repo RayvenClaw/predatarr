@@ -3,7 +3,17 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, useTargets, type Instance, type Target } from "../../api/queries";
-import { Button, ErrorState, ErrorText, Field, Loading, Select, ui } from "../../components/ui";
+import {
+  Button,
+  Card,
+  cx,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  Select,
+  ui,
+} from "../../components/ui";
 import s from "./Instances.module.css";
 
 type Assignments = Schemas["Assignments"];
@@ -94,126 +104,134 @@ function Editor({
           every item is excluded.
         </p>
       )}
-      <Field label="Default target" hint="Applies to items that no tag rule below matches.">
-        {(p) => (
-          <TargetSelect
-            id={p.id}
-            value={draft.default_target_id}
-            targets={targets}
-            onChange={(v) => update((d) => ({ ...d, default_target_id: v }))}
-          />
-        )}
-      </Field>
+      <Card className={s.stack}>
+        <div className={s.narrowField}>
+          <Field label="Default target" hint="Applies to items that no tag rule below matches.">
+            {(p) => (
+              <TargetSelect
+                id={p.id}
+                value={draft.default_target_id}
+                targets={targets}
+                onChange={(v) => update((d) => ({ ...d, default_target_id: v }))}
+              />
+            )}
+          </Field>
+        </div>
 
-      <section aria-labelledby="overrides-title" className={s.stack}>
-        <div>
-          <h3 id="overrides-title">Tag rules</h3>
-          <p className={ui.hint}>Checked top to bottom; the first tag an item carries wins.</p>
-        </div>
-        {draft.overrides.length === 0 ? (
-          <p className={ui.muted}>No tag rules.</p>
-        ) : (
-          <ol className={s.overrides}>
-            {draft.overrides.map((o, i) => (
-              <li key={o.tag_id} className={s.override}>
-                <span className={s.order} aria-hidden="true">
-                  {i + 1}
-                </span>
-                <Select
-                  aria-label={`Tag for rule ${i + 1}`}
-                  value={o.tag_id}
-                  onChange={(e) => {
-                    const tag = Number(e.target.value);
-                    update((d) => ({
-                      ...d,
-                      overrides: d.overrides.map((x, j) => (j === i ? { ...x, tag_id: tag } : x)),
-                    }));
-                  }}
-                >
-                  {tags
-                    .filter((t) => t.id === o.tag_id || !usedTags.has(t.id))
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  {!tags.some((t) => t.id === o.tag_id) && (
-                    <option value={o.tag_id}>{tagLabel(o.tag_id)} (missing)</option>
-                  )}
-                </Select>
-                <span className={s.arrow} aria-hidden="true">
-                  →
-                </span>
-                <TargetSelect
-                  aria-label={`Target for tag ${tagLabel(o.tag_id)}`}
-                  value={o.target_id}
-                  targets={targets}
-                  onChange={(v) =>
-                    update((d) => ({
-                      ...d,
-                      overrides: d.overrides.map((x, j) => (j === i ? { ...x, target_id: v } : x)),
-                    }))
-                  }
-                />
-                <div className={s.rowButtons}>
-                  <Button
-                    size="sm"
-                    icon
-                    variant="ghost"
-                    aria-label={`Move ${tagLabel(o.tag_id)} up`}
-                    disabled={i === 0}
-                    onClick={() => move(i, -1)}
+        <section aria-labelledby="overrides-title" className={cx(s.stack, s.tagRules)}>
+          <div>
+            <h3 id="overrides-title" className={cx(ui.cardTitle, ui.flush)}>
+              Tag rules
+            </h3>
+            <p className={ui.hint}>Checked top to bottom; the first tag an item carries wins.</p>
+          </div>
+          {draft.overrides.length === 0 ? (
+            <p className={ui.muted}>No tag rules.</p>
+          ) : (
+            <ol className={s.overrides}>
+              {draft.overrides.map((o, i) => (
+                <li key={o.tag_id} className={s.override}>
+                  <span className={s.order} aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <Select
+                    aria-label={`Tag for rule ${i + 1}`}
+                    value={o.tag_id}
+                    onChange={(e) => {
+                      const tag = Number(e.target.value);
+                      update((d) => ({
+                        ...d,
+                        overrides: d.overrides.map((x, j) => (j === i ? { ...x, tag_id: tag } : x)),
+                      }));
+                    }}
                   >
-                    ↑
-                  </Button>
-                  <Button
-                    size="sm"
-                    icon
-                    variant="ghost"
-                    aria-label={`Move ${tagLabel(o.tag_id)} down`}
-                    disabled={i === draft.overrides.length - 1}
-                    onClick={() => move(i, 1)}
-                  >
-                    ↓
-                  </Button>
-                  <Button
-                    size="sm"
-                    icon
-                    variant="ghost"
-                    aria-label={`Remove rule for ${tagLabel(o.tag_id)}`}
-                    onClick={() =>
-                      update((d) => ({ ...d, overrides: d.overrides.filter((_, j) => j !== i) }))
+                    {tags
+                      .filter((t) => t.id === o.tag_id || !usedTags.has(t.id))
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    {!tags.some((t) => t.id === o.tag_id) && (
+                      <option value={o.tag_id}>{tagLabel(o.tag_id)} (missing)</option>
+                    )}
+                  </Select>
+                  <span className={s.arrow} aria-hidden="true">
+                    →
+                  </span>
+                  <TargetSelect
+                    aria-label={`Target for tag ${tagLabel(o.tag_id)}`}
+                    value={o.target_id}
+                    targets={targets}
+                    onChange={(v) =>
+                      update((d) => ({
+                        ...d,
+                        overrides: d.overrides.map((x, j) =>
+                          j === i ? { ...x, target_id: v } : x,
+                        ),
+                      }))
                     }
-                  >
-                    ✕
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-        <div>
-          <Button
-            size="sm"
-            disabled={!freeTag}
-            onClick={() => {
-              if (!freeTag) return;
-              update((d) => ({
-                ...d,
-                overrides: [
-                  ...d.overrides,
-                  { tag_id: freeTag.id, target_id: d.default_target_id ?? null },
-                ],
-              }));
-            }}
-          >
-            + Add tag rule
-          </Button>
-          {tags.length === 0 && (
-            <p className={ui.hint}>The instance has no tags (they load with the first sync).</p>
+                  />
+                  <div className={s.rowButtons}>
+                    <Button
+                      size="sm"
+                      icon
+                      variant="ghost"
+                      aria-label={`Move ${tagLabel(o.tag_id)} up`}
+                      disabled={i === 0}
+                      onClick={() => move(i, -1)}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      size="sm"
+                      icon
+                      variant="ghost"
+                      aria-label={`Move ${tagLabel(o.tag_id)} down`}
+                      disabled={i === draft.overrides.length - 1}
+                      onClick={() => move(i, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      size="sm"
+                      icon
+                      variant="ghost"
+                      aria-label={`Remove rule for ${tagLabel(o.tag_id)}`}
+                      onClick={() =>
+                        update((d) => ({ ...d, overrides: d.overrides.filter((_, j) => j !== i) }))
+                      }
+                    >
+                      ✕
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ol>
           )}
-        </div>
-      </section>
+          <div>
+            <Button
+              size="sm"
+              disabled={!freeTag}
+              onClick={() => {
+                if (!freeTag) return;
+                update((d) => ({
+                  ...d,
+                  overrides: [
+                    ...d.overrides,
+                    { tag_id: freeTag.id, target_id: d.default_target_id ?? null },
+                  ],
+                }));
+              }}
+            >
+              + Add tag rule
+            </Button>
+            {tags.length === 0 && (
+              <p className={ui.hint}>The instance has no tags (they load with the first sync).</p>
+            )}
+          </div>
+        </section>
+      </Card>
 
       <div className={s.stickyBar}>
         <span className={ui.hint} role="status">

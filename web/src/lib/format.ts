@@ -61,6 +61,11 @@ export function formatBytes(bytes: number): string {
 
 export const formatCount = (n: number) => new Intl.NumberFormat().format(n);
 
+/** 1 → "1 hunt", 3 → "3 hunts"; `many` for irregular plurals. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${formatCount(n)} ${n === 1 ? one : many}`;
+}
+
 export const STATUS_LABEL: Record<string, string> = {
   ok: "OK",
   violation: "Violation",

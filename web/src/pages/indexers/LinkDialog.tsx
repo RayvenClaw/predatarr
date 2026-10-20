@@ -12,6 +12,7 @@ import {
   Loading,
   Modal,
   ui,
+  cx,
 } from "../../components/ui";
 import { indexerKeys, type Indexer, type IndexerLink } from "./queries";
 import s from "./Indexers.module.css";
@@ -95,7 +96,7 @@ function LinkForm({
         checked={enabled}
         onChange={setEnabled}
       />
-      <fieldset className={s.stack}>
+      <fieldset className={ui.fieldset}>
         <legend>Searches</legend>
         <Checkbox label="RSS sync" checked={rss} onChange={setRss} />
         <Checkbox label="Automatic search" checked={auto} onChange={setAuto} />
@@ -151,7 +152,7 @@ function LinkForm({
           />
         )}
       </Field>
-      <fieldset className={s.stack}>
+      <fieldset className={ui.fieldset}>
         <legend>Categories</legend>
         {options.length === 0 ? (
           <p className={ui.hint}>
@@ -218,14 +219,14 @@ export function LinkDialog({
         <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
       )}
       {instances.data && !inst && (
-        <ul className={s.list}>
+        <ul className={cx(ui.list, ui.divided)}>
           {instances.data.map((i) => {
             const link = indexer.links.find((l) => l.instance_id === i.id);
             return (
-              <li key={i.id} className={s.row}>
-                <span className={s.rowMain}>
-                  <span className={s.rowTitle}>{i.name}</span>
-                  <span className={s.rowMeta}>
+              <li key={i.id} className={ui.row}>
+                <span className={ui.rowMain}>
+                  <span className={ui.rowTitle}>{i.name}</span>
+                  <span className={ui.rowMeta}>
                     <Chip tone="outline">{i.kind}</Chip>
                     {link ? (
                       <Chip tone={link.enabled ? "ok" : "neutral"} icon={link.enabled ? "✓" : "–"}>

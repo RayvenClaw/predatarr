@@ -88,7 +88,7 @@ describe("language titles page", () => {
     const items = await screen.findByRole("list", { name: "Items" });
     expect(within(items).getByText("The Godfather (1972)")).toBeTruthy();
     expect(within(items).getByText("Der Pate")).toBeTruthy();
-    expect(within(items).getByText("1 alternative")).toBeTruthy();
+    expect(within(items).getByText("1 alternative title")).toBeTruthy();
     expect(within(items).getByText("No alternative title")).toBeTruthy();
   });
 
@@ -210,7 +210,11 @@ describe("language titles page", () => {
           status: 200,
           body: {
             ...item(),
-            aliases: [alias(), alias({ id: 11, title: "Meiner", source: "manual", region: null })],
+            aliases: [
+              alias(),
+              alias({ id: 11, title: "Meiner", source: "manual", region: null }),
+              alias({ id: 12, title: "Falsch", blocked: true }),
+            ],
           },
         },
         "DELETE /titles/{id}/aliases/{alias_id}": { status: 200, body: { ...item(), aliases: [] } },
@@ -223,6 +227,8 @@ describe("language titles page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Block" }));
     await waitFor(() => expect(api.find("DELETE", "/titles/1/aliases/10")).toHaveLength(1));
     expect(within(dialog).getByRole("button", { name: "Delete Meiner" })).toBeTruthy();
+    // A blocked title's button is named for what it does.
+    expect(within(dialog).getByRole("button", { name: "Lift block on Falsch" })).toBeTruthy();
   });
 
   it("shows why a title was refused", async () => {
