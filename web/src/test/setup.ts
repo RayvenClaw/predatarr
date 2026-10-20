@@ -1,5 +1,9 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+
+// Routes load lazily: on a busy machine the first import of a page's chunk can take longer than
+// the default 1 s that findBy* waits. A passing query still returns as soon as it matches.
+configure({ asyncUtilTimeout: 5_000 });
 
 if (typeof window !== "undefined") {
   // jsdom lacks the layout APIs that Radix and TanStack Virtual touch.

@@ -1,5 +1,5 @@
 /** Data hooks and wording for the language titles page (docs/specs/language-titles.md §8.1). */
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 
 export type TitleItem = Schemas["TitleItem"];
@@ -20,13 +20,16 @@ export interface ListFilter {
   instance: string;
   status: string;
   text: string;
-  limit: number;
 }
 
+/** Items per page; the server takes at most 200 per request. */
+export const PAGE = 50;
+
+/** The library titles, a page at a time: each page starts after the items already loaded. */
 export function useTitles(f: ListFilter) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: titleKeys.list(f),
-    queryFn: () =>
+    queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/api/v1/titles", {
           params: {
@@ -34,11 +37,17 @@ export function useTitles(f: ListFilter) {
               ...(f.instance ? { instance_id: Number(f.instance) } : {}),
               ...(f.status ? { status: f.status } : {}),
               ...(f.text.trim() ? { q: f.text.trim() } : {}),
-              limit: f.limit,
+              limit: PAGE,
+              ...(pageParam ? { offset: pageParam } : {}),
             },
           },
         }),
       ),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return last.items.length > 0 && loaded < last.total ? loaded : undefined;
+    },
     placeholderData: keepPreviousData,
   });
 }

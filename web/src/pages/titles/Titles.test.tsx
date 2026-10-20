@@ -1,9 +1,18 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useNavigate } from "react-router";
 import { describe, expect, it } from "vitest";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
-import { renderPage } from "../../test/render";
+import { currentLocation, renderPage } from "../../test/render";
 import { TitlesPage } from "./TitlesPage";
+
+/** The browser's Back button. */
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+const value = (el: HTMLElement) => (el as HTMLInputElement | HTMLSelectElement).value;
 
 const on = instance({ settings: { ...SETTINGS, titles_enabled: true } });
 const off = instance({ id: 2, name: "Sonarr", kind: "sonarr" });
@@ -153,17 +162,114 @@ describe("language titles page", () => {
     });
   });
 
-  it("offers more when the list is longer than a page", async () => {
+  it("keeps the filters in the URL; typing replaces the entry, Back restores the last one", async () => {
+    const api = mockApi(base());
+    renderPage(
+      <>
+        <BackButton />
+        <TitlesPage />
+      </>,
+      { path: "/titles", route: "/titles", before: ["/indexers"] },
+    );
+    await screen.findByRole("list", { name: "Items" });
+    const items = screen.getByRole("region", { name: "Library titles" });
+    fireEvent.change(within(items).getByLabelText("Show"), { target: { value: "gap" } });
+    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap"));
+    fireEvent.change(within(items).getByLabelText("Instance"), { target: { value: "1" } });
+    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap&instance=1"));
+    fireEvent.change(within(items).getByLabelText("Search"), { target: { value: "pa" } });
+    fireEvent.change(within(items).getByLabelText("Search"), { target: { value: "pate " } });
+    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap&instance=1&q=pate"));
+    await waitFor(() =>
+      expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("q")).toBe("pate"),
+    );
+
+    // The search replaced the instance entry, so one Back undoes both.
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap"));
+    expect(value(within(items).getByLabelText("Search"))).toBe("");
+    expect(value(within(items).getByLabelText("Instance"))).toBe("");
+    expect(value(within(items).getByLabelText("Show"))).toBe("gap");
+    await waitFor(() => {
+      const last = api.find("GET", "/titles").at(-1)?.url.searchParams;
+      expect(last?.get("status")).toBe("gap");
+      expect(last?.has("q")).toBe(false);
+      expect(last?.has("instance_id")).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/titles"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers"));
+  });
+
+  it("labels the search box and hints at what it searches", async () => {
+    mockApi(base());
+    renderPage(<TitlesPage />);
+    const items = await screen.findByRole("region", { name: "Library titles" });
+    const box = within(items).getByRole("searchbox", { name: "Search" });
+    expect(box.getAttribute("placeholder")).toBe("Search titles…");
+  });
+
+  it("reads the filters from the URL on load and drops the ones it does not know", async () => {
+    const api = mockApi(base());
+    const { unmount } = renderPage(<TitlesPage />, {
+      path: "/titles?instance=1&status=gap&q=pate",
+      route: "/titles",
+    });
+    const items = await screen.findByRole("region", { name: "Library titles" });
+    await within(within(items).getByLabelText("Instance")).findByRole("option", { name: "Radarr" });
+    expect(value(within(items).getByLabelText("Instance"))).toBe("1");
+    expect(value(within(items).getByLabelText("Show"))).toBe("gap");
+    expect(value(within(items).getByLabelText("Search"))).toBe("pate");
+    await waitFor(() => expect(api.find("GET", "/titles")).toHaveLength(1));
+    const first = api.find("GET", "/titles")[0]?.url.searchParams;
+    expect(first?.get("instance_id")).toBe("1");
+    expect(first?.get("status")).toBe("gap");
+    expect(first?.get("q")).toBe("pate");
+    unmount();
+
+    const again = mockApi(base());
+    renderPage(<TitlesPage />, { path: "/titles?instance=-3&status=all", route: "/titles" });
+    await screen.findByRole("list", { name: "Items" });
+    const query = again.find("GET", "/titles")[0]?.url.searchParams;
+    expect(query?.has("instance_id")).toBe(false);
+    expect(query?.has("status")).toBe(false);
+  });
+
+  it("pages through a long list by offset, past the server's 200 limit", async () => {
+    const total = 230;
     const api = mockApi(
-      base({ "GET /titles": { status: 200, body: { total: 120, items: [item()] } } }),
+      base({
+        "GET /titles": (call) => {
+          const limit = Number(call.url.searchParams.get("limit") ?? 50);
+          const offset = Number(call.url.searchParams.get("offset") ?? 0);
+          // The server's bounds (src/http/routes/titles.rs).
+          if (!(limit >= 1 && limit <= 200)) return { status: 400, body: apiError("invalid") };
+          const ids = Array.from(
+            { length: Math.max(0, Math.min(limit, total - offset)) },
+            (_, i) => offset + i + 1,
+          );
+          return {
+            status: 200,
+            body: { total, items: ids.map((id) => item({ id, title: `Movie ${id}`, year: null })) },
+          };
+        },
+      }),
     );
     renderPage(<TitlesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show more (1 of 120)" }));
-    await waitFor(() =>
-      expect(
-        api.find("GET", "/titles").some((c) => c.url.searchParams.get("limit") === "100"),
-      ).toBe(true),
-    );
+    // Text queries: role queries over a few hundred rows are slow enough to time out.
+    for (const shown of [50, 100, 150, 200]) {
+      fireEvent.click(await screen.findByText(`Show more (${shown} of ${total})`));
+    }
+    expect(await screen.findByText(`Movie ${total}`)).toBeTruthy();
+    // The pages already loaded stay, the next one is appended.
+    const items = screen.getByText("Movie 1").closest("ul");
+    expect(items?.getAttribute("aria-label")).toBe("Items");
+    expect(items?.children).toHaveLength(total);
+    expect(screen.queryByText(/Show more/)).toBeNull();
+    const calls = api.find("GET", "/titles").map((c) => c.url.searchParams);
+    expect(calls.map((p) => p.get("offset"))).toEqual([null, "50", "100", "150", "200"]);
+    expect(calls.every((p) => p.get("limit") === "50")).toBe(true);
   });
 
   it("shows an item's titles by source and adds one of the user's own", async () => {
@@ -294,6 +400,59 @@ describe("language titles page", () => {
     mockApi(base({ "GET /instances": { status: 200, body: [off] } }));
     renderPage(<TitlesPage />);
     expect(await screen.findByText(/Switch on “Use language titles”/)).toBeTruthy();
+    // The only instance: straight to its settings.
+    const link = screen.getByRole("link", { name: "the settings of Sonarr" });
+    expect(link.getAttribute("href")).toBe("/instances/2?tab=settings");
+  });
+
+  it("points to the instances when several could switch the feature on", async () => {
+    mockApi(
+      base({
+        "GET /instances": {
+          status: 200,
+          body: [off, instance({ id: 3, name: "Radarr 4K" })],
+        },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const link = await screen.findByRole("link", { name: "an instance's settings" });
+    expect(link.getAttribute("href")).toBe("/instances");
+  });
+
+  it("links the instance of each item and each rename to its page", async () => {
+    mockApi(
+      base({
+        "GET /titles": {
+          status: 200,
+          body: {
+            total: 2,
+            items: [item(), item({ id: 2, instance_id: 2, title: "Breaking Bad", kind: "series" })],
+          },
+        },
+        "GET /titles/renames": {
+          status: 200,
+          body: [
+            {
+              at: 1_700_000_000,
+              instance_id: 2,
+              media_id: 2,
+              applied: true,
+              original: "Breaking.Bad.S01E01-GRP",
+              renamed: "Breaking.Bad.S01E01-GRP",
+            },
+          ],
+        },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const items = await screen.findByRole("list", { name: "Items" });
+    const href = (el: HTMLElement, name: string) =>
+      within(el).getByRole("link", { name }).getAttribute("href");
+    await within(items).findByRole("link", { name: "Radarr" });
+    expect(href(items, "Radarr")).toBe("/instances/1");
+    expect(href(items, "Sonarr")).toBe("/instances/2");
+    const renames = await screen.findByRole("list", { name: "Renames" });
+    expect(href(renames, "Sonarr")).toBe("/instances/2");
   });
 
   it("lists the recent renames, real and recorded", async () => {

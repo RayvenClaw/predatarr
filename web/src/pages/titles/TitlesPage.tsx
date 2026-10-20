@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { useInstances } from "../../api/queries";
 import {
@@ -20,6 +21,7 @@ import {
   cx,
 } from "../../components/ui";
 import { formatCount, formatRelative, plural } from "../../lib/format";
+import { useDebounced } from "../../lib/hooks";
 import { AliasesDialog } from "./AliasesDialog";
 import {
   MATCH_TEXT,
@@ -30,12 +32,11 @@ import {
   useRenames,
   useTitles,
   useTitleSources,
+  type ListFilter,
   type MatchResult,
   type TitleItem,
 } from "./queries";
 import s from "../indexers/Indexers.module.css";
-
-const PAGE = 50;
 
 function Sources() {
   const qc = useQueryClient();
@@ -113,9 +114,16 @@ function Sources() {
   );
 }
 
+/** An instance's name, linked to its page; nothing while the instances load. */
+function InstanceLink({ id, names }: { id: number; names: Map<number, string> }) {
+  const name = names.get(id);
+  return name ? <Link to={`/instances/${id}`}>{name}</Link> : null;
+}
+
 function Tester() {
   const instances = useInstances();
   const enabled = instances.data?.filter((i) => i.settings.titles_enabled) ?? [];
+  const only = instances.data?.length === 1 ? instances.data[0] : undefined;
   const [instance, setInstance] = useState("");
   const [release, setRelease] = useState("");
   const chosen = instance || String(enabled[0]?.id ?? "");
@@ -134,8 +142,13 @@ function Tester() {
         <h2 className={cx(ui.cardTitle, ui.flush)}>Try a release name</h2>
         {instances.data && enabled.length === 0 ? (
           <p className={ui.hint}>
-            Switch on “Use language titles” in an instance&apos;s settings to try names against its
-            library.
+            Switch on “Use language titles” in{" "}
+            {only ? (
+              <Link to={`/instances/${only.id}?tab=settings`}>the settings of {only.name}</Link>
+            ) : (
+              <Link to="/instances">an instance&apos;s settings</Link>
+            )}{" "}
+            to try names against its library.
           </p>
         ) : (
           <form
@@ -200,14 +213,81 @@ function Tester() {
   );
 }
 
+const STATUSES = ["resolved", "gap"];
+const MAX_SEARCH = 100;
+
+/** The list filters kept in the URL; a value the page does not know is dropped. */
+function readFilter(p: URLSearchParams): ListFilter {
+  const id = Number(p.get("instance"));
+  const status = p.get("status") ?? "";
+  return {
+    instance: Number.isSafeInteger(id) && id > 0 ? String(id) : "",
+    status: STATUSES.includes(status) ? status : "",
+    text: (p.get("q") ?? "")
+      .replace(/\p{Cc}/gu, "")
+      .slice(0, MAX_SEARCH)
+      .trim(),
+  };
+}
+
+/**
+ * The search box. Typed text reaches the URL once it settles, and the box follows the URL when
+ * Back or Forward changes it.
+ */
+function Search({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+  const [text, setText] = useState(value);
+  const [synced, setSynced] = useState(value);
+  const settled = useDebounced(text.trim(), 300);
+  if (value !== synced) {
+    setSynced(value);
+    if (value !== settled) setText(value);
+  }
+  useEffect(() => {
+    if (settled !== synced) onChange(settled);
+    // Only a settled new value goes to the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settled]);
+  return (
+    <Field label="Search">
+      {(p) => (
+        <input
+          {...p}
+          className={ui.input}
+          type="search"
+          placeholder="Search titles…"
+          value={text}
+          maxLength={MAX_SEARCH}
+          data-page-search
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
+    </Field>
+  );
+}
+
 function Items() {
   const instances = useInstances();
-  const [instance, setInstance] = useState("");
-  const [status, setStatus] = useState("");
-  const [text, setText] = useState("");
-  const [limit, setLimit] = useState(PAGE);
+  const [params, setParams] = useSearchParams();
+  const filter = readFilter(params);
+  const { instance, status, text } = filter;
+  const setParam = (key: "instance" | "status" | "q", v: string) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (v) next.set(key, v);
+        else next.delete(key);
+        return next;
+      },
+      // A search replaces the entry, so Back does not step through every text typed.
+      { replace: key === "q" },
+    );
   const [open, setOpen] = useState<TitleItem | null>(null);
-  const list = useTitles({ instance, status, text, limit });
+  const list = useTitles(filter);
+  const pages = list.data?.pages ?? [];
+  // A sync between two pages can shift an item into the next one; show it once.
+  const seen = new Set<number>();
+  const rows = pages.flatMap((p) => p.items).filter((it) => !seen.has(it.id) && !!seen.add(it.id));
+  const total = pages.at(-1)?.total ?? 0;
   const names = new Map(instances.data?.map((i) => [i.id, i.name]));
   return (
     <Card aria-label="Library titles">
@@ -219,10 +299,7 @@ function Items() {
               <Select
                 {...p}
                 value={instance}
-                onChange={(e) => {
-                  setInstance(e.target.value);
-                  setLimit(PAGE);
-                }}
+                onChange={(e) => setParam("instance", e.target.value)}
               >
                 <option value="">Every instance</option>
                 {instances.data?.map((i) => (
@@ -235,49 +312,29 @@ function Items() {
           </Field>
           <Field label="Show">
             {(p) => (
-              <Select
-                {...p}
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  setLimit(PAGE);
-                }}
-              >
+              <Select {...p} value={status} onChange={(e) => setParam("status", e.target.value)}>
                 <option value="">All</option>
                 <option value="resolved">With an alternative title</option>
                 <option value="gap">Without one</option>
               </Select>
             )}
           </Field>
-          <Field label="Search">
-            {(p) => (
-              <input
-                {...p}
-                className={ui.input}
-                value={text}
-                maxLength={100}
-                data-page-search
-                onChange={(e) => {
-                  setText(e.target.value);
-                  setLimit(PAGE);
-                }}
-              />
-            )}
-          </Field>
+          <Search value={text} onChange={(q) => setParam("q", q)} />
         </div>
         {list.isPending && <Loading />}
         {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
-        {list.data?.items.length === 0 &&
-          (instance || status || text.trim() ? (
+        {list.data &&
+          rows.length === 0 &&
+          (instance || status || text ? (
             <EmptyState title="Nothing matches">Try another search or filter.</EmptyState>
           ) : (
             <EmptyState title="Nothing here">
               Titles appear after an instance has synced its library.
             </EmptyState>
           ))}
-        {list.data && list.data.items.length > 0 && (
+        {rows.length > 0 && (
           <ul className={cx(ui.list, ui.divided)} aria-label="Items">
-            {list.data.items.map((it) => (
+            {rows.map((it) => (
               <li key={it.id} className={ui.row}>
                 <span className={ui.rowMain}>
                   <span className={ui.rowTitle}>
@@ -291,7 +348,7 @@ function Items() {
                         : "No alternative title"}
                     </Chip>
                     {it.best_title && <span>{it.best_title}</span>}
-                    <span>{names.get(it.instance_id) ?? ""}</span>
+                    <InstanceLink id={it.instance_id} names={names} />
                   </span>
                 </span>
                 <Button onClick={() => setOpen(it)} aria-label={`Titles of ${it.title}`}>
@@ -301,10 +358,10 @@ function Items() {
             ))}
           </ul>
         )}
-        {list.data && list.data.total > list.data.items.length && (
+        {list.hasNextPage && (
           <div className={s.actions}>
-            <Button onClick={() => setLimit(limit + PAGE)}>
-              Show more ({list.data.items.length} of {list.data.total})
+            <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+              Show more ({rows.length} of {total})
             </Button>
           </div>
         )}
@@ -340,7 +397,7 @@ function Report() {
                     <Chip tone={r.applied ? "ok" : "info"}>
                       {r.applied ? "Renamed" : "Would rename"}
                     </Chip>
-                    <span>{names.get(r.instance_id) ?? ""}</span>
+                    <InstanceLink id={r.instance_id} names={names} />
                     <span>{formatRelative(r.at)}</span>
                   </span>
                   <code>{r.original}</code>
