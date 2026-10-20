@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, unwrap } from "../api/client";
-import { Button, ErrorText, Field, ui } from "../components/ui";
+import { Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
 import { ME_KEY } from "./auth";
 import s from "./Login.module.css";
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({ title, children }: { title: string; children: ReactNode }) {
+  useDocumentTitle(title);
   return (
     <main className={s.page}>
       <div className={s.box}>
@@ -23,7 +24,7 @@ function Frame({ children }: { children: ReactNode }) {
 
 export function Setup() {
   return (
-    <Frame>
+    <Frame title="Set up">
       <h1 className={s.title}>Create the admin user</h1>
       <p className={ui.muted}>
         No user exists yet. Create one on the server, then reload this page:
@@ -40,7 +41,7 @@ export function Setup() {
 
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
-    <Frame>
+    <Frame title="Cannot reach the server">
       <h1 className={s.title}>Cannot reach predatarr</h1>
       <p role="alert" className={ui.muted}>
         The server could not be reached.
@@ -75,7 +76,7 @@ export function Login() {
   }
 
   return (
-    <Frame>
+    <Frame title="Sign in">
       <h1 className={s.title}>Sign in</h1>
       <form className={s.form} onSubmit={(e) => void submit(e)} aria-label="Sign in">
         <Field label="Username">

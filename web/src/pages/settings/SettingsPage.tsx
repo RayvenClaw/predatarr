@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { api, unwrap, type Schemas } from "../../api/client";
+import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
 import {
   Alert,
@@ -133,12 +133,43 @@ function SessionsCard() {
     queryKey: ["sessions"],
     queryFn: () => unwrap(api.GET("/api/v1/sessions")),
   });
+  // This browser first, then the most recently seen.
+  const rows = [...(sessions.data ?? [])].sort(
+    (a, b) => Number(b.current) - Number(a.current) || b.last_seen_at - a.last_seen_at,
+  );
+  const others = rows.filter((x) => !x.current);
+  const revokeOthers = async () => {
+    for (const x of others) {
+      try {
+        await unwrap(api.DELETE("/api/v1/sessions/{id}", { params: { path: { id: x.id } } }));
+      } catch (e) {
+        // Already gone (expired or revoked elsewhere) is what we wanted.
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+    }
+    await qc.invalidateQueries({ queryKey: ["sessions"] });
+  };
   return (
     <Card aria-labelledby="sessions-title">
-      <h2 id="sessions-title" className={ui.cardTitle}>
-        Sessions
-      </h2>
-      <p className={ui.hint}>Browsers signed in to predatarr. Revoke any you do not recognise.</p>
+      <div className={ui.cardHeader}>
+        <div>
+          <h2 id="sessions-title" className={ui.cardTitle}>
+            Sessions
+          </h2>
+          <p className={ui.hint}>
+            Browsers signed in to predatarr. Revoke any you do not recognise.
+          </p>
+        </div>
+        {others.length > 0 && (
+          <Confirm
+            trigger={<Button variant="danger">Revoke all others ({others.length})</Button>}
+            title={`Revoke ${others.length} other ${others.length === 1 ? "session" : "sessions"}?`}
+            description="Every browser except this one is signed out at once. API keys are not affected."
+            confirmLabel="Revoke all others"
+            onConfirm={revokeOthers}
+          />
+        )}
+      </div>
       {sessions.isPending && <Loading />}
       {sessions.isError && (
         <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
@@ -158,7 +189,7 @@ function SessionsCard() {
               </tr>
             </thead>
             <tbody>
-              {sessions.data.map((x) => (
+              {rows.map((x) => (
                 <tr key={x.id}>
                   <td>
                     {x.username}{" "}
@@ -173,7 +204,7 @@ function SessionsCard() {
                   <td>{formatDateTime(x.expires_at)}</td>
                   <td>
                     {x.current ? (
-                      <span className={ui.hint}>Use Sign out</span>
+                      <span className={ui.hint}>Sign out to end it</span>
                     ) : (
                       <Confirm
                         trigger={

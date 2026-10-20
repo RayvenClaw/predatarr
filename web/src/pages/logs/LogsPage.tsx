@@ -207,6 +207,7 @@ export function LogsPage() {
           </label>
           <input
             id="log-search"
+            data-page-search
             className={ui.input}
             type="search"
             placeholder="Search messages…"

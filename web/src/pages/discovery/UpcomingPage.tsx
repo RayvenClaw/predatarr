@@ -202,6 +202,7 @@ export function UpcomingPage() {
         <input
           className={ui.input}
           type="search"
+          data-page-search
           aria-label="Search titles"
           placeholder="Search titles"
           maxLength={200}

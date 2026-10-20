@@ -1,6 +1,7 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  useEffect,
   useId,
   useState,
   type ButtonHTMLAttributes,
@@ -108,6 +109,13 @@ export function Card({
   );
 }
 
+/** The browser tab names the page, so several open tabs and the history can be told apart. */
+export function useDocumentTitle(title: string | undefined) {
+  useEffect(() => {
+    if (title) document.title = `${title} · predatarr`;
+  }, [title]);
+}
+
 export function PageHeader({
   title,
   description,
@@ -120,6 +128,7 @@ export function PageHeader({
   /** A link back to the parent page, shown above the title. */
   crumb?: ReactNode;
 }) {
+  useDocumentTitle(typeof title === "string" ? title : undefined);
   return (
     <header className={s.pageHeader}>
       <div>

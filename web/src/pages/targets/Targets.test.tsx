@@ -204,4 +204,20 @@ describe("target builder", () => {
     ).toBeTruthy();
     expect(screen.getByText(/r-9/)).toBeTruthy();
   });
+
+  it("shows the first ten sample items until asked for all", async () => {
+    const samples = Array.from({ length: 14 }, (_, i) => ({
+      ...PREVIEW.samples[0],
+      item_id: i + 1,
+      title: `Film ${i + 1}`,
+    }));
+    routes({ "POST /targets/preview": () => ({ status: 200, body: { ...PREVIEW, samples } }) });
+    renderNew();
+    expect(await screen.findByText("Film 10")).toBeTruthy();
+    expect(screen.queryByText("Film 11")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 14" }));
+    expect(screen.getByText("Film 14")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.queryByText("Film 14")).toBeNull();
+  });
 });

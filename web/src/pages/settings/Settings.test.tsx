@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 
 const ME = { kind: "user", name: "admin" };
@@ -78,6 +78,54 @@ describe("settings page", () => {
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(screen.getByText("Copy this key now. It is shown only once.")).toBeTruthy();
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
+  });
+
+  it("revokes every other session after a confirmation, keeping this one", async () => {
+    const api = server({
+      "GET /sessions": {
+        status: 200,
+        body: [
+          {
+            id: 2,
+            username: "admin",
+            created_at: 1,
+            last_seen_at: 9,
+            expires_at: 3,
+            current: false,
+          },
+          {
+            id: 1,
+            username: "admin",
+            created_at: 1,
+            last_seen_at: 2,
+            expires_at: 3,
+            current: true,
+          },
+          {
+            id: 3,
+            username: "admin",
+            created_at: 1,
+            last_seen_at: 5,
+            expires_at: 3,
+            current: false,
+          },
+        ],
+      },
+      "DELETE /sessions/{id}": (_c: Call, p: Record<string, string>) =>
+        p.id === "3" ? { status: 404, body: apiError("not_found") } : { status: 204 },
+    });
+    renderApp("/settings");
+    const table = (await screen.findByText("This session")).closest("table") as HTMLElement;
+    // This browser first.
+    expect(within(table).getAllByRole("row")[1]?.textContent).toContain("This session");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke all others (2)" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Revoke 2 other sessions?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
+    // A session that is already gone (404) does not stop the rest.
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
+    expect(api.find("DELETE", "/sessions/3")).toHaveLength(1);
+    expect(api.find("DELETE", "/sessions/1")).toHaveLength(0);
   });
 
   it("marks the current session and pages the audit log with before=", async () => {

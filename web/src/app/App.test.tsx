@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi } from "../test/mockApi";
 import { renderApp } from "../test/render";
@@ -99,5 +99,34 @@ describe("auth gating", () => {
     renderApp();
     const link = await screen.findByRole("link", { name: "Add an instance" });
     expect(link.getAttribute("href")).toBe("/instances?add=1");
+  });
+});
+
+describe("shell", () => {
+  it("badges the nav with what waits for the user, and names the tab after the page", async () => {
+    const statuses = (violation: number, missing: number) => ({
+      instance_id: 1,
+      statuses: { violation, missing, ok: 40 },
+      kinds: {},
+      blocked: 0,
+    });
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [statuses(3, 1), { ...statuses(2, 0), instance_id: 2 }] },
+      "GET /queue/actions": { status: 200, body: [{ id: 1 }, { id: 2 }] },
+      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0, added: 4 } } },
+    });
+    renderApp();
+    const nav = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;
+    expect(
+      await within(nav).findByRole("link", { name: "Findings, 6 need attention" }),
+    ).toBeTruthy();
+    expect(
+      await within(nav).findByRole("link", { name: "Downloads, 2 waiting for your decision" }),
+    ).toBeTruthy();
+    // Nothing to review: no badge.
+    expect(within(nav).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Dashboard · predatarr"));
   });
 });

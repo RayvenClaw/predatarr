@@ -1,0 +1,199 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useNavigate } from "react-router";
+import { useInstances, useTargets } from "../api/queries";
+import { cx } from "../components/ui";
+import { NAV_GROUPS } from "./nav";
+import s from "./QuickJump.module.css";
+
+export interface Jump {
+  key: string;
+  label: string;
+  /** Where it lives, shown beside the label: the nav group, "Instance", "Target"… */
+  kind: string;
+  to: string;
+}
+
+const MAX_RESULTS = 12;
+
+const ACTIONS: Jump[] = [
+  { key: "a:instance", label: "Add an instance", kind: "Action", to: "/instances?add=1" },
+  { key: "a:target", label: "New target", kind: "Action", to: "/targets/new" },
+];
+
+/**
+ * What the palette offers for `query`: a title search in Findings first when something is
+ * typed, then pages, actions, instances and targets whose name contains it (prefix matches
+ * first).
+ */
+export function jumpsFor(query: string, named: Jump[]): Jump[] {
+  const q = query.trim().toLowerCase();
+  const pages: Jump[] = NAV_GROUPS.flatMap((g) =>
+    g.items.map((n) => ({ key: `p:${n.to}`, label: n.label, kind: g.label, to: n.to })),
+  );
+  const all = [...pages, ...ACTIONS, ...named];
+  if (!q) return all.slice(0, MAX_RESULTS);
+  const hits = all
+    .filter((j) => j.label.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const pa = a.label.toLowerCase().startsWith(q) ? 0 : 1;
+      const pb = b.label.toLowerCase().startsWith(q) ? 0 : 1;
+      return pa - pb;
+    });
+  const search: Jump = {
+    key: "s:findings",
+    label: `Search findings for “${query.trim()}”`,
+    kind: "Findings",
+    to: `/findings?${new URLSearchParams({ q: query.trim().slice(0, 200) }).toString()}`,
+  };
+  return [search, ...hits].slice(0, MAX_RESULTS);
+}
+
+/** Ctrl+K (⌘K on a Mac) opens the palette from anywhere. */
+export function useQuickJumpShortcut(open: () => void) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        open();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+}
+
+/** True while the user types into a field, where a bare key is text, not a shortcut. */
+const typing = (t: EventTarget | null) =>
+  t instanceof HTMLElement &&
+  (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+
+/** "/" focuses the page's own search field (marked `data-page-search`), when it has one. */
+export function usePageSearchShortcut() {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      const field = document.querySelector<HTMLInputElement>("main [data-page-search]");
+      if (!field) return;
+      e.preventDefault();
+      field.focus();
+      field.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+export const shortcutLabel = () =>
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+
+/** The list and its input. Mounted only while open, so instances and targets load on demand. */
+function Palette({ onDone }: { onDone: () => void }) {
+  const navigate = useNavigate();
+  const instances = useInstances();
+  const targets = useTargets();
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+
+  const named = useMemo<Jump[]>(
+    () => [
+      ...(instances.data ?? []).map((i) => ({
+        key: `i:${i.id}`,
+        label: i.name,
+        kind: "Instance",
+        to: `/instances/${i.id}`,
+      })),
+      ...(targets.data ?? []).map((t) => ({
+        key: `t:${t.id}`,
+        label: t.name,
+        kind: "Target",
+        to: `/targets/${t.id}`,
+      })),
+    ],
+    [instances.data, targets.data],
+  );
+  const jumps = useMemo(() => jumpsFor(query, named), [query, named]);
+  const current = Math.min(active, Math.max(0, jumps.length - 1));
+
+  const go = (j: Jump | undefined) => {
+    if (!j) return;
+    onDone();
+    void navigate(j.to);
+  };
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActive((current + step + jumps.length) % Math.max(1, jumps.length));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      go(jumps[current]);
+    }
+  }
+
+  return (
+    <>
+      <input
+        className={s.input}
+        role="combobox"
+        aria-label="Go to"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-activedescendant={jumps[current] ? `${listId}-${current}` : undefined}
+        aria-autocomplete="list"
+        placeholder="Go to a page, instance or target, or search findings…"
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={200}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      <ul id={listId} role="listbox" aria-label="Results" className={s.list}>
+        {jumps.map((j, i) => (
+          <li
+            key={j.key}
+            id={`${listId}-${i}`}
+            role="option"
+            aria-selected={i === current}
+            className={cx(s.option, i === current && s.current)}
+            onMouseMove={() => setActive(i)}
+            onClick={() => go(j)}
+          >
+            <span className={s.label}>{j.label}</span>
+            <span className={s.kind}>{j.kind}</span>
+          </li>
+        ))}
+        {jumps.length === 0 && <li className={s.empty}>Nothing matches.</li>}
+      </ul>
+      <p className={s.keys} aria-hidden="true">
+        ↑ ↓ to move · Enter to open · Esc to close
+      </p>
+    </>
+  );
+}
+
+export function QuickJump({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={s.overlay} />
+        <Dialog.Content className={s.dialog} aria-describedby={undefined}>
+          <Dialog.Title className="visually-hidden">Go to</Dialog.Title>
+          <Palette onDone={() => onOpenChange(false)} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

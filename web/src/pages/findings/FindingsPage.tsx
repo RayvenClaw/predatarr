@@ -317,6 +317,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
       </label>
       <input
         id="findings-search"
+        data-page-search
         className={ui.input}
         type="search"
         placeholder="Search titles…"
@@ -639,7 +640,7 @@ export function FindingsPage() {
       <p className={s.keys}>
         <kbd className={ui.kbd}>↑</kbd> <kbd className={ui.kbd}>↓</kbd> move ·{" "}
         <kbd className={ui.kbd}>Space</kbd> select (<kbd className={ui.kbd}>Shift</kbd> for a range)
-        · <kbd className={ui.kbd}>Enter</kbd> details
+        · <kbd className={ui.kbd}>Enter</kbd> details · <kbd className={ui.kbd}>/</kbd> search
       </p>
 
       <ItemDrawer id={openItem} onClose={closeDrawer} />

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Link, Route, Routes } from "react-router";
 import { ApiError, onUnauthorized } from "../api/client";
-import { Button, buttonClass, Card, EmptyState, Loading } from "../components/ui";
+import { Button, buttonClass, Card, EmptyState, Loading, useDocumentTitle } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
 import { LiveEvents } from "../lib/events";
@@ -102,6 +102,7 @@ class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean
 }
 
 function NotFound() {
+  useDocumentTitle("Page not found");
   return (
     <Card>
       <EmptyState

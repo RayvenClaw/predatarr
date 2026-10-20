@@ -141,6 +141,10 @@
   gap: var(--sp-3);
 }
 
+.showAll {
+  justify-self: start;
+}
+
 .total {
   font-size: var(--fs-md);
 }

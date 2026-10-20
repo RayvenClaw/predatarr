@@ -14,6 +14,7 @@ import {
   Skeleton,
   Spinner,
   ui,
+  Button,
 } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
 import { formatCount, itemTitle, KIND_LABEL, label } from "../../lib/format";
@@ -21,9 +22,13 @@ import type { TargetDef } from "./model";
 import s from "./Targets.module.css";
 
 /** Dry-run of the current definition, debounced so typing does not flood the server. */
+/** Sample rows shown before "Show all": violations come first, so these are the telling ones. */
+export const SAMPLE_SHOWN = 10;
+
 export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean }) {
   const instances = useInstances();
   const [instanceId, setInstanceId] = useState<number | null>(null);
+  const [allSamples, setAllSamples] = useState(false);
   // The server validates the name too; the preview should not depend on it.
   const json = JSON.stringify({ ...def, name: def.name || "Preview" });
   const debounced = useDebounced(json, 400);
@@ -107,7 +112,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
               <>
                 <h3 className={s.sampleTitle}>Sample ({data.samples.length}, violations first)</h3>
                 <ul className={s.samples}>
-                  {data.samples.map((x) => (
+                  {(allSamples ? data.samples : data.samples.slice(0, SAMPLE_SHOWN)).map((x) => (
                     <li key={x.item_id} className={s.sample}>
                       <Link to={`/findings?item=${x.item_id}`} className={s.sampleName}>
                         {itemTitle({
@@ -140,6 +145,16 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
                     </li>
                   ))}
                 </ul>
+                {data.samples.length > SAMPLE_SHOWN && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={s.showAll}
+                    onClick={() => setAllSamples((v) => !v)}
+                  >
+                    {allSamples ? "Show fewer" : `Show all ${data.samples.length}`}
+                  </Button>
+                )}
               </>
             ) : (
               <p className={ui.muted}>No items to show. Sync an instance first.</p>

@@ -1,11 +1,40 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Button, cx } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { loadTheme, saveTheme, type ThemePref } from "../lib/theme";
+import { formatCount } from "../lib/format";
 import { useLogout, type Me } from "./auth";
+import { NAV_GROUPS } from "./nav";
+import { useNavCounts, type NavCounts } from "./navCounts";
+import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut } from "./QuickJump";
+import qj from "./QuickJump.module.css";
+
+const SEARCH_ICON = "M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z";
+
+function JumpButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className={qj.trigger} onClick={onOpen}>
+      <svg
+        className={qj.triggerIcon}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <path d={SEARCH_ICON} />
+      </svg>
+      Go to…
+      <kbd className={qj.shortcut} aria-hidden="true">
+        {shortcutLabel()}
+      </kbd>
+    </button>
+  );
+}
 import s from "./Shell.module.css";
 
 function Icon({ d }: { d: string }) {
@@ -25,101 +54,30 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-const NAV_GROUPS = [
-  {
-    label: "Hunting",
-    items: [
-      {
-        to: "/",
-        label: "Dashboard",
-        icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
-        end: true,
-      },
-      { to: "/findings", label: "Findings", icon: "M4 6h16M4 12h16M4 18h16", end: false },
-      {
-        to: "/targets",
-        label: "Targets",
-        icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
-        end: false,
-      },
-      { to: "/activity", label: "Activity", icon: "M13 2 4 14h7l-1 8 9-12h-7z", end: false },
-      { to: "/history", label: "History", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", end: false },
-      {
-        to: "/downloads",
-        label: "Downloads",
-        icon: "M12 3v12m0 0-4-4m4 4 4-4M4 21h16",
-        end: false,
-      },
-      {
-        to: "/upcoming",
-        label: "Upcoming",
-        icon: "M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1z",
-        end: false,
-      },
-      {
-        to: "/discovery",
-        label: "Discovery",
-        icon: "M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z",
-        end: false,
-      },
-    ],
-  },
-  {
-    label: "Indexers",
-    items: [
-      {
-        to: "/indexers",
-        label: "Indexers",
-        icon: "M4 6h16M4 12h10M4 18h16M18 9l3 3-3 3",
-        end: true,
-      },
-      {
-        to: "/indexers/sync",
-        label: "Index sync",
-        icon: "M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2M18 3v4h-4M6 21v-4h4",
-        end: false,
-      },
-      {
-        to: "/indexers/import",
-        label: "Prowlarr import",
-        icon: "M12 3v12m0 0-4-4m4 4 4-4M4 21h16",
-        end: false,
-      },
-      {
-        to: "/indexers/cache",
-        label: "Cache and health",
-        icon: "M12 3c4.4 0 8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5 7.6 3 12 3zM4 5.5v6C4 12.9 7.6 14 12 14s8-1.1 8-2.5v-6M4 11.5v6C4 18.9 7.6 20 12 20s8-1.1 8-2.5v-6",
-        end: false,
-      },
-      {
-        to: "/titles",
-        label: "Language titles",
-        icon: "M4 5h9M9 3v2m1.5 9.5L8 11M4 17l5-8 5 8M13 21l4-9 4 9M14.5 18h5",
-        end: false,
-      },
-    ],
-  },
-  {
-    label: "System",
-    items: [
-      {
-        to: "/instances",
-        label: "Instances",
-        icon: "M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
-        end: false,
-      },
-      { to: "/logs", label: "Logs", icon: "M4 4h16v16H4zM8 9l3 3-3 3M13 15h4", end: false },
-      {
-        to: "/settings",
-        label: "Settings",
-        icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
-        end: false,
-      },
-    ],
-  },
-];
+/** Which badge a route carries, and what its number means to a screen reader. */
+const BADGES: Record<string, [keyof NavCounts, string]> = {
+  "/findings": ["findings", "need attention"],
+  "/downloads": ["downloads", "waiting for your decision"],
+  "/upcoming": ["upcoming", "to review"],
+};
+
+function Badge({ to, counts }: { to: string; counts: NavCounts }) {
+  const badge = BADGES[to];
+  const count = badge ? counts[badge[0]] : undefined;
+  if (!badge || !count) return null;
+  // One spoken string: accessible-name joins drop the spaces at element edges.
+  return (
+    <>
+      <span className="visually-hidden">{`, ${formatCount(count)} ${badge[1]}`}</span>
+      <span className={s.navCount} aria-hidden="true">
+        {count > 999 ? "999+" : formatCount(count)}
+      </span>
+    </>
+  );
+}
 
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
+  const counts = useNavCounts();
   return (
     <nav aria-label="Main" className={s.groups}>
       {NAV_GROUPS.map((g) => (
@@ -138,6 +96,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
                 >
                   <Icon d={n.icon} />
                   {n.label}
+                  <Badge to={n.to} counts={counts} />
                 </NavLink>
               </li>
             ))}
@@ -223,6 +182,15 @@ function UserBox({ me }: { me: Me }) {
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const openJump = useCallback(() => {
+    setMenuOpen(false);
+    setJumpOpen(true);
+  }, []);
+  useQuickJumpShortcut(openJump);
+  usePageSearchShortcut();
+  const counts = useNavCounts();
+  const waiting = (counts.findings ?? 0) + (counts.downloads ?? 0) + (counts.upcoming ?? 0);
   const location = useLocation();
   // Findings uses the full viewport height for its virtualized table.
   const fill = /^\/(findings|logs)/.test(location.pathname);
@@ -239,6 +207,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           </span>
           predatarr
         </p>
+        <JumpButton onOpen={openJump} />
         <Nav />
         <UserBox me={me} />
       </aside>
@@ -250,34 +219,54 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           </span>
           predatarr
         </p>
-        <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
-          <Dialog.Trigger asChild>
-            <Button variant="ghost" aria-label="Open menu">
-              ☰ <span>Menu</span>
-            </Button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className={s.overlay} />
-            <Dialog.Content className={s.drawer} aria-describedby={undefined}>
-              <div className={s.drawerHead}>
-                <Dialog.Title className={s.brand}>
-                  <span className={s.logo} aria-hidden="true">
-                    ◆
-                  </span>
-                  predatarr
-                </Dialog.Title>
-                <Dialog.Close asChild>
-                  <Button variant="ghost" icon aria-label="Close menu">
-                    ✕
-                  </Button>
-                </Dialog.Close>
-              </div>
-              <Nav onNavigate={() => setMenuOpen(false)} />
-              <UserBox me={me} />
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <span className={s.topActions}>
+          <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
+            <svg
+              className={s.navIcon}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d={SEARCH_ICON} />
+            </svg>
+          </Button>
+          <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
+            <Dialog.Trigger asChild>
+              <Button
+                variant="ghost"
+                aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
+              >
+                ☰ <span>Menu</span>
+                {waiting > 0 && <span className={s.menuDot} aria-hidden="true" />}
+              </Button>
+            </Dialog.Trigger>
+            <Dialog.Portal>
+              <Dialog.Overlay className={s.overlay} />
+              <Dialog.Content className={s.drawer} aria-describedby={undefined}>
+                <div className={s.drawerHead}>
+                  <Dialog.Title className={s.brand}>
+                    <span className={s.logo} aria-hidden="true">
+                      ◆
+                    </span>
+                    predatarr
+                  </Dialog.Title>
+                  <Dialog.Close asChild>
+                    <Button variant="ghost" icon aria-label="Close menu">
+                      ✕
+                    </Button>
+                  </Dialog.Close>
+                </div>
+                <Nav onNavigate={() => setMenuOpen(false)} />
+                <UserBox me={me} />
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+        </span>
       </header>
+      <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />
 
       <main id="main" tabIndex={-1} className={cx(s.main, fill && s.fill)}>
         {children}

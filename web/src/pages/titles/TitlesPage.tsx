@@ -256,6 +256,7 @@ function Items() {
                 className={ui.input}
                 value={text}
                 maxLength={100}
+                data-page-search
                 onChange={(e) => {
                   setText(e.target.value);
                   setLimit(PAGE);
