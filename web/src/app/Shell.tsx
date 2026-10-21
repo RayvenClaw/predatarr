@@ -1,7 +1,7 @@
 import { useCallback, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Menu, MenuItem, MenuLabel } from "../components/Menu";
-import { Button, cx, Dialog } from "../components/ui";
+import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { loadTheme, saveTheme, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
@@ -156,6 +156,21 @@ function LiveBadge() {
 
 function UserBox({ me }: { me: Me }) {
   const logout = useLogout();
+  const [signingOut, setSigningOut] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function signOut() {
+    setSigningOut(true);
+    setFailed(false);
+    try {
+      await logout();
+    } catch {
+      // The session may still be valid: stay signed in and say so.
+      setFailed(true);
+      setSigningOut(false);
+    }
+  }
+
   return (
     <div className={s.user}>
       <span className={s.userName}>
@@ -172,9 +187,14 @@ function UserBox({ me }: { me: Me }) {
       </span>
       <ThemeMenu />
       {me.kind === "user" && (
-        <Button variant="ghost" size="sm" onClick={() => void logout()}>
+        <Button variant="ghost" size="sm" busy={signingOut} onClick={() => void signOut()}>
           Sign out
         </Button>
+      )}
+      {failed && (
+        <p role="alert" className={cx(ui.errorText, s.userError)}>
+          Could not sign out. Check the connection and try again.
+        </p>
       )}
     </div>
   );

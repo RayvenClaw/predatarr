@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
 import { keys } from "../api/queries";
-import { liveConnected } from "../lib/events";
+import { useLiveStatus } from "../lib/events";
 import { useDiscoveryStatus } from "../pages/discovery/queries";
 
 /** Without live updates the counts refresh this often; with them, events keep them current. */
 const POLL_MS = 60_000;
-const interval = () => (liveConnected() ? false : POLL_MS);
 
 export interface NavCounts {
   /** Violations plus missing files across every instance, as the History page counts them. */
@@ -22,16 +21,21 @@ export interface NavCounts {
  * with the page that shows the same data, so opening that page costs nothing extra.
  */
 export function useNavCounts(): NavCounts {
+  // Read while rendering, so a dropped stream starts the polling at once.
+  const interval = useLiveStatus() === "open" ? false : POLL_MS;
   const stats = useQuery({
     queryKey: keys.stats,
-    queryFn: () => unwrap(api.GET("/api/v1/stats")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/stats", { signal })),
     refetchInterval: interval,
   });
   const proposed = useQuery({
     queryKey: [...keys.queue, "proposed", {}],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
-        api.GET("/api/v1/queue/actions", { params: { query: { state: "proposed", limit: 200 } } }),
+        api.GET("/api/v1/queue/actions", {
+          params: { query: { state: "proposed", limit: 200 } },
+          signal,
+        }),
       ),
     refetchInterval: interval,
   });

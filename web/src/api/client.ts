@@ -33,7 +33,10 @@ type Op<M extends Method, P extends PathsFor<M>> = NonNullable<paths[P][M]>;
 
 type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
 
-/** `params` (path and query) and the JSON `body`, each required when the operation needs it. */
+/**
+ * `params` (path and query) and the JSON `body`, each required when the operation needs it, and
+ * an optional `signal` that cancels the request (pass TanStack's to every queryFn).
+ */
 type Init<O> = (O extends { parameters: infer X }
   ? RequiredKeys<Pick<X, keyof X & ("path" | "query")>> extends never
     ? { params?: Pick<X, keyof X & ("path" | "query")> }
@@ -41,7 +44,7 @@ type Init<O> = (O extends { parameters: infer X }
   : unknown) &
   (O extends { requestBody: { content: { "application/json": infer B } } }
     ? { body: B }
-    : { body?: never });
+    : { body?: never }) & { signal?: AbortSignal };
 
 type Args<O> = RequiredKeys<Init<O>> extends never ? [init?: Init<O>] : [init: Init<O>];
 
@@ -66,7 +69,11 @@ export interface Result<T> {
 async function request(
   method: Method,
   path: string,
-  { params, body }: { params?: { path?: object; query?: object }; body?: unknown } = {},
+  {
+    params,
+    body,
+    signal,
+  }: { params?: { path?: object; query?: object }; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<Result<unknown>> {
   const pathParams: Record<string, unknown> = { ...params?.path };
   const url = new URL(
@@ -85,6 +92,7 @@ async function request(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
+      signal,
     }),
   );
   const text = response.status === 204 ? "" : await response.text();
@@ -123,6 +131,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Worth retrying: no answer at all, or a reverse proxy's 502–504 while predatarr restarts. A proxy's
+ * error page has no JSON envelope (code "unknown"); predatarr's own 502s (an unreachable *arr) and
+ * its 503 setup_required carry a code and will not fix themselves.
+ */
+export function isTransient(e: unknown): boolean {
+  return (
+    e instanceof ApiError &&
+    (e.status === 0 || (e.status >= 502 && e.status <= 504 && e.code === "unknown"))
+  );
+}
+
 const unauthorized = new EventTarget();
 
 /** Subscribe to "the session is gone"; returns the unsubscribe function. */
@@ -146,7 +166,9 @@ export async function unwrap<T>(
   let result: Result<T>;
   try {
     result = await call;
-  } catch {
+  } catch (e) {
+    // A cancelled request (a superseded or unmounted query) is not an outage: keep its AbortError.
+    if ((e as { name?: unknown } | null)?.name === "AbortError") throw e;
     throw new ApiError(0, "network", "Could not reach the server. Check the connection and retry.");
   }
   const { response } = result;

@@ -1,6 +1,6 @@
 /** Shared query keys and hooks for data several pages read. */
 import { useQuery } from "@tanstack/react-query";
-import { liveConnected } from "../lib/events";
+import { liveConnected, useLiveStatus } from "../lib/events";
 import { api, unwrap, type Schemas } from "./client";
 
 export type Instance = Schemas["InstanceOut"];
@@ -47,21 +47,26 @@ export function syncAwareInterval(list: Instance[] | undefined, live = liveConne
 }
 
 export function useInstances({ poll = false }: { poll?: boolean } = {}) {
+  // Read while rendering, so the poll speeds up as soon as the stream drops.
+  const live = useLiveStatus() === "open";
   return useQuery({
     queryKey: keys.instances,
-    queryFn: () => unwrap(api.GET("/api/v1/instances")),
-    refetchInterval: poll ? (q) => syncAwareInterval(q.state.data) : false,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/instances", { signal })),
+    refetchInterval: poll ? (q) => syncAwareInterval(q.state.data, live) : false,
   });
 }
 
 export function useTargets() {
-  return useQuery({ queryKey: keys.targets, queryFn: () => unwrap(api.GET("/api/v1/targets")) });
+  return useQuery({
+    queryKey: keys.targets,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/targets", { signal })),
+  });
 }
 
 export function useLanguages() {
   return useQuery({
     queryKey: keys.languages,
-    queryFn: () => unwrap(api.GET("/api/v1/languages")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/languages", { signal })),
     staleTime: Infinity,
   });
 }

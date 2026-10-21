@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, unwrap } from "../api/client";
-import { Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
+import { Alert, Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
 import { ME_KEY } from "./auth";
 import s from "./Login.module.css";
 
@@ -78,6 +78,14 @@ export function Login() {
   return (
     <Frame title="Sign in">
       <h1 className={s.title}>Sign in</h1>
+      {/* The session cookie is Secure, so over plain http (not localhost) the browser drops it
+          and every sign-in ends back here. Strict check: jsdom leaves the property undefined. */}
+      {window.isSecureContext === false && (
+        <Alert tone="warn" icon="⚠" role="alert">
+          This address is not https, so the browser will not keep the sign-in. Open predatarr over
+          https (its built-in TLS or your reverse proxy).
+        </Alert>
+      )}
       <form className={s.form} onSubmit={(e) => void submit(e)} aria-label="Sign in">
         <Field label="Username">
           {(p) => (

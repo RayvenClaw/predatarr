@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Link, Route, Routes, useLocation } from "react-router";
-import { ApiError, onUnauthorized } from "../api/client";
+import { ApiError, isTransient, onUnauthorized } from "../api/client";
 import { Button, buttonClass, Card, EmptyState, Loading, useDocumentTitle } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
@@ -73,19 +73,24 @@ export function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        // A 4xx will not fix itself; retry only outages, once.
-        retry: (count, e) => count < 1 && !(e instanceof ApiError && e.status >= 400),
-        refetchOnWindowFocus: false,
+        // Retry only outages (a restart behind a proxy), twice; any other error will not fix itself.
+        retry: (count, e) => count < 2 && isTransient(e),
+        // Showing the tab again fetches only what live events marked stale while it was hidden
+        // (lib/events.ts) or what failed, not everything past its staleTime.
+        refetchOnWindowFocus: (q) => q.state.isInvalidated,
         staleTime: 5_000,
       },
     },
   });
 }
 
-/** A failed `import()` of a route's code: the server was updated since this page loaded. */
+/**
+ * A failed `import()` of a route's code or styles (Vite preloads a route's CSS before its code):
+ * the server was updated since this page loaded.
+ */
 const isChunkError = (e: unknown) =>
   e instanceof Error &&
-  /dynamically imported module|Importing a module script failed|error loading dynamically/i.test(
+  /dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(
     e.message,
   );
 

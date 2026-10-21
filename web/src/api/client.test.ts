@@ -1,6 +1,7 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiError } from "../test/mockApi";
-import { api, unwrap } from "./client";
+import { api, ApiError, unwrap } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -78,5 +79,42 @@ describe("api client", () => {
       message: "Name is required.",
       requestId: "req-9",
     });
+  });
+
+  it("passes the abort signal to fetch, and keeps an abort apart from an outage", async () => {
+    const seen = stubFetch();
+    const ac = new AbortController();
+    await api.GET("/api/v1/targets", { signal: ac.signal });
+    expect(seen[0]?.signal.aborted).toBe(false);
+    ac.abort();
+    expect(seen[0]?.signal.aborted).toBe(true);
+
+    vi.stubGlobal("fetch", () => Promise.reject(new DOMException("aborted", "AbortError")));
+    const aborted = await unwrap(api.GET("/api/v1/targets")).catch((e: unknown) => e);
+    expect(aborted).not.toBeInstanceOf(ApiError);
+    expect(aborted).toMatchObject({ name: "AbortError" });
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(unwrap(api.GET("/api/v1/targets"))).rejects.toMatchObject({
+      status: 0,
+      code: "network",
+    });
+  });
+
+  it("aborts the request when TanStack cancels the query", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const qc = new QueryClient();
+    void qc
+      .fetchQuery({
+        queryKey: ["targets"],
+        queryFn: ({ signal }) => unwrap(api.GET("/api/v1/targets", { signal })),
+      })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    await qc.cancelQueries({ queryKey: ["targets"] });
+    expect(seen[0]?.signal.aborted).toBe(true);
   });
 });

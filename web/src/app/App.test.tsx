@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client";
 import { apiError, mockApi } from "../test/mockApi";
+import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
-import { PageBoundary } from "./App";
+import { makeQueryClient, PageBoundary } from "./App";
 
 const ME = { kind: "user", name: "admin" };
 
@@ -14,6 +17,34 @@ describe("auth gating", () => {
     expect(await screen.findByText("Create the admin user")).toBeTruthy();
     expect(screen.getByText(/predatarr user add admin/)).toBeTruthy();
     expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it("retries a proxy's 502 at page load before saying the server is unreachable", async () => {
+    let calls = 0;
+    mockApi({
+      // A reverse proxy's error page: no JSON envelope.
+      "GET /auth/me": () => (++calls === 1 ? { status: 502 } : { status: 200, body: ME }),
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(screen.queryByText("Cannot reach predatarr")).toBeNull();
+  });
+
+  it("retries only what a retry can fix", () => {
+    const retry = makeQueryClient().getDefaultOptions().queries?.retry as (
+      count: number,
+      e: unknown,
+    ) => boolean;
+    expect(retry(0, new ApiError(0, "network", "x"))).toBe(true);
+    expect(retry(1, new ApiError(504, "unknown", "x"))).toBe(true);
+    expect(retry(2, new ApiError(502, "unknown", "x"))).toBe(false);
+    // predatarr's own answers carry a code: an unreachable *arr, no admin user yet, a bad request.
+    expect(retry(0, new ApiError(502, "instance_unreachable", "x"))).toBe(false);
+    expect(retry(0, new ApiError(503, "setup_required", "x"))).toBe(false);
+    expect(retry(0, new ApiError(404, "not_found", "x"))).toBe(false);
+    expect(retry(0, new Error("boom"))).toBe(false);
   });
 
   it("shows the login form on 401", async () => {
@@ -92,6 +123,47 @@ describe("auth gating", () => {
     expect(logout?.body).toBeUndefined();
   });
 
+  it.each([
+    ["the server fails", { status: 503, body: apiError("unavailable") }],
+    ["the request never arrives", null],
+  ])("keeps the session and says so when sign-out fails because %s", async (_, reply) => {
+    const api = mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "POST /auth/logout": reply ?? { status: 204 },
+    });
+    if (!reply) {
+      const inner = api.fetch.getMockImplementation();
+      api.fetch.mockImplementation((input, init) =>
+        input instanceof Request && input.method === "POST"
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : (inner as NonNullable<typeof inner>)(input, init),
+      );
+    }
+    renderApp();
+    const [signOut] = await screen.findAllByRole("button", { name: "Sign out" });
+    fireEvent.click(signOut as HTMLElement);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not sign out. Check the connection and try again.",
+    );
+    expect(screen.getAllByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(screen.queryByLabelText("Username")).toBeNull();
+  });
+
+  it("shows the login form when sign-out finds the session already gone", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "POST /auth/logout": { status: 401, body: apiError("unauthorized") },
+    });
+    renderApp();
+    const [signOut] = await screen.findAllByRole("button", { name: "Sign out" });
+    fireEvent.click(signOut as HTMLElement);
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
+  });
+
   it("links to Instances from the empty dashboard", async () => {
     mockApi({
       "GET /auth/me": { status: 200, body: ME },
@@ -101,6 +173,32 @@ describe("auth gating", () => {
     renderApp();
     const link = await screen.findByRole("link", { name: "Add an instance" });
     expect(link.getAttribute("href")).toBe("/instances?add=1");
+  });
+});
+
+describe("sign-in over plain http", () => {
+  afterEach(() => {
+    delete (window as { isSecureContext?: boolean }).isSecureContext;
+  });
+
+  const secure = (value: boolean) =>
+    Object.defineProperty(window, "isSecureContext", { value, configurable: true });
+
+  it("explains that the browser will not keep the sign-in", async () => {
+    secure(false);
+    mockApi({ "GET /auth/me": { status: 401, body: apiError("unauthorized") } });
+    renderApp();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("This address is not https");
+    expect(screen.getByLabelText("Username")).toBeTruthy();
+  });
+
+  it("says nothing over https", async () => {
+    secure(true);
+    mockApi({ "GET /auth/me": { status: 401, body: apiError("unauthorized") } });
+    renderApp();
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -130,6 +228,36 @@ describe("shell", () => {
     // Nothing to review: no badge.
     expect(within(nav).getByRole("link", { name: "Upcoming" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Dashboard · predatarr"));
+  });
+
+  it("polls the nav counts only while the live stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const api = mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /discovery/status": { status: 200, body: { counts: {}, running: false } },
+    });
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    const polled = () =>
+      ["/stats", "/queue/actions", "/discovery/status"].map((p) => api.find("GET", p).length);
+    const live = polled();
+    // 90 s of a healthy stream (pinged every 30 s): nothing polls.
+    for (let i = 0; i < 3; i++) {
+      act(() => es.emit("ping", {}));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+    }
+    expect(polled()).toEqual(live);
+    act(() => es.fail());
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    polled().forEach((n, i) => expect(n).toBeGreaterThan(live[i] ?? 0));
   });
 });
 
@@ -182,6 +310,26 @@ describe("page errors", () => {
     expect(screen.queryByText(/may have been updated/)).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "Other page" }));
     expect(await screen.findByText("Still works")).toBeTruthy();
+    quiet.mockRestore();
+  });
+
+  it.each([
+    ["code", new TypeError("Failed to fetch dynamically imported module: /assets/X-1.js")],
+    ["styles", new Error("Unable to preload CSS for ./assets/X-1.css")],
+  ])("offers a reload when a route's %s are gone after an upgrade", async (_, error) => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Gone = lazy(() => Promise.reject(error));
+    render(
+      <MemoryRouter>
+        <PageBoundary resetKey="1">
+          <Suspense fallback={null}>
+            <Gone />
+          </Suspense>
+        </PageBoundary>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("This page failed to load")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     quiet.mockRestore();
   });
 });

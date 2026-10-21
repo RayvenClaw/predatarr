@@ -1,7 +1,7 @@
 /** Server state for the discovery pages. */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { liveConnected } from "../../lib/events";
+import { useLiveStatus } from "../../lib/events";
 import type { RuleDef } from "./model";
 
 export const dkeys = {
@@ -31,10 +31,12 @@ const PAGE = 100;
  * the fallback while the event stream is down: every 5 s during a run, else 30 s.
  */
 export function useDiscoveryStatus() {
+  // Read while rendering, so a dropped stream starts the polling at once.
+  const live = useLiveStatus() === "open";
   return useQuery({
     queryKey: dkeys.status,
     queryFn: () => unwrap(api.GET("/api/v1/discovery/status")),
-    refetchInterval: (q) => (liveConnected() ? false : q.state.data?.running ? 5_000 : 30_000),
+    refetchInterval: (q) => (live ? false : q.state.data?.running ? 5_000 : 30_000),
   });
 }
 

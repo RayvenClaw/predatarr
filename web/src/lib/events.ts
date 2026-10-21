@@ -4,12 +4,20 @@
  * One EventSource, opened relative to <base href>. Events invalidate the TanStack
  * queries they affect, sync progress patches the cached instance list in place, and
  * log lines go to whoever listens (the Logs page). On error the source is closed and
- * reopened with exponential backoff, so a restarted server is picked up again.
+ * reopened with exponential backoff, so a restarted server is picked up again. A server that
+ * sends `ping` events (every 15 s) has its stream treated as lost after a much longer
+ * silence too; one that only sends SSE comments, which never reach script, is not judged by
+ * silence. The server also ends the stream when the session is gone; a lost stream therefore
+ * asks /auth/me, whose 401 signs the app out (api/client.ts onUnauthorized) and stops the
+ * reconnects.
+ *
+ * A hidden tab only marks queries stale; the query client's refetchOnWindowFocus fetches
+ * the ones on screen when the tab is shown again (app/App.tsx).
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import type { Schemas } from "../api/client";
+import { focusManager, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, unwrap, type Schemas } from "../api/client";
 
 type Instance = Schemas["InstanceOut"];
 export type LogEntry = Schemas["LogEntry"];
@@ -74,11 +82,18 @@ export function isLogEntry(
 const INVALIDATES: Record<string, readonly string[]> = {
   "item.updated": ["items", "facets", "stats", "item"],
   "hunt.updated": ["hunts", "instances", "items", "item", "facets", "stats"],
-  "instance.status": ["instances", "stats", "preflight"],
+  // Sent on every worker tick. Item counts (stats) change only with item.updated.
+  "instance.status": ["instances", "preflight"],
   "queue.updated": ["queue"],
   // Every discovery query key starts with "discovery" (pages/discovery/queries.ts).
   "discovery.updated": ["discovery"],
 };
+
+/** Events sent while the stream was down are lost, so a reconnect refreshes every family. */
+const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
+
+/** Costly to refetch: the Findings list reloads every page it has loaded, facets count it all. */
+const THROTTLED = new Set(["items", "facets"]);
 
 export interface ConnectOptions {
   url?: string;
@@ -86,6 +101,10 @@ export interface ConnectOptions {
   maxDelayMs?: number;
   /** Coalesce invalidations arriving within this window. */
   batchMs?: number;
+  /** Invalidate the THROTTLED families at most this often; the rest wait only for the batch. */
+  throttleMs?: number;
+  /** Reconnect after this long without any event, pings included, once a ping has come. */
+  idleMs?: number;
 }
 
 /** Open the stream; returns a function that closes it for good (e.g. on sign-out). */
@@ -96,24 +115,53 @@ export function connectEvents(
     minDelayMs = 1_000,
     maxDelayMs = 30_000,
     batchMs = 200,
+    throttleMs = 5_000,
+    idleMs = 45_000,
   }: ConnectOptions = {},
 ): () => void {
   let source: EventSource | null = null;
   let attempt = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
   let flush: ReturnType<typeof setTimeout> | undefined;
+  let flushAt = 0;
+  let throttledAt = -Infinity;
   let stopped = false;
+  // Set once a stream is lost: events sent until the next open never arrive.
+  let missed = false;
+  // Only a server that pings can be told apart from a quiet one by its silence.
+  let pinged = false;
   const pending = new Set<string>();
+
+  /** Flush in `ms`, unless a flush already comes sooner. */
+  const schedule = (ms: number) => {
+    // A monotonic clock: a wall clock set back (by hand, or NTP after a resume) would hold
+    // the throttled families back for as long.
+    const at = performance.now() + ms;
+    if (flush !== undefined && flushAt <= at) return;
+    clearTimeout(flush);
+    flushAt = at;
+    flush = setTimeout(run, ms);
+  };
+
+  function run() {
+    flush = undefined;
+    const now = performance.now();
+    const due = throttledAt + throttleMs <= now;
+    const stale = [...pending].filter((f) => due || !THROTTLED.has(f));
+    if (stale.some((f) => THROTTLED.has(f))) throttledAt = now;
+    const refetchType = focusManager.isFocused() ? "active" : "none";
+    for (const f of stale) {
+      pending.delete(f);
+      void qc.invalidateQueries({ queryKey: [f], refetchType });
+    }
+    // What is left waits for the end of the throttle window.
+    if (pending.size > 0) schedule(throttledAt + throttleMs - now);
+  }
 
   const invalidate = (families: readonly string[]) => {
     for (const f of families) pending.add(f);
-    if (flush !== undefined) return;
-    flush = setTimeout(() => {
-      flush = undefined;
-      const stale = [...pending];
-      pending.clear();
-      for (const f of stale) void qc.invalidateQueries({ queryKey: [f] });
-    }, batchMs);
+    schedule(batchMs);
   };
 
   const onSyncProgress = (e: MessageEvent) => {
@@ -138,46 +186,81 @@ export function connectEvents(
     );
   };
 
+  /** Close a failed or silent stream and try again after the backoff. */
+  function lost(es: EventSource) {
+    es.close();
+    if (source !== es) return;
+    source = null;
+    missed = true;
+    clearTimeout(idle);
+    if (stopped) return;
+    setStatus("connecting");
+    const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
+    attempt++;
+    retry = setTimeout(open, delay);
+    // Not an auth call: its 401 tells the app the session is gone.
+    unwrap(api.GET("/api/v1/auth/me")).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) stop();
+    });
+  }
+
   function open() {
     if (stopped) return;
     setStatus("connecting");
     const es = new EventSource(url);
     source = es;
+    // A half-open connection (after sleep or a network change) or a proxy that buffers the
+    // stream never reports an error; only the missing pings give it away.
+    const alive = () => {
+      if (source !== es || !pinged) return;
+      clearTimeout(idle);
+      idle = setTimeout(() => lost(es), idleMs);
+    };
+    const on = (name: string, listener: (e: MessageEvent) => void) =>
+      es.addEventListener(name, ((e: MessageEvent) => {
+        // The stream delivers, so the next loss starts the backoff over. An open alone does
+        // not: a stream that opens and then fails or stays silent keeps backing off.
+        attempt = 0;
+        alive();
+        listener(e);
+      }) as EventListener);
+    alive();
     es.onopen = () => {
-      attempt = 0;
+      alive();
       setStatus("open");
-      // Anything may have changed while we were away.
-      invalidate(["instances", "stats", "hunts", "discovery"]);
+      // Anything may have changed while we were away, also when the first attempts failed
+      // (a query that failed meanwhile is fetched again too). An open without a loss before it
+      // follows the pages' own first fetch, so it only catches up on what changes all the time.
+      invalidate(missed ? EVERY_FAMILY : ["instances", "stats", "hunts", "discovery"]);
     };
-    es.onerror = () => {
-      es.close();
-      if (source === es) source = null;
-      if (stopped) return;
-      setStatus("connecting");
-      const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
-      attempt++;
-      retry = setTimeout(open, delay);
-    };
+    es.onerror = () => lost(es);
+    on("ping", () => {
+      pinged = true;
+      alive();
+    });
     for (const [name, families] of Object.entries(INVALIDATES)) {
-      es.addEventListener(name, () => invalidate(families));
+      on(name, () => invalidate(families));
     }
-    es.addEventListener("sync.progress", onSyncProgress as EventListener);
-    es.addEventListener("log", ((e: MessageEvent) => {
+    on("sync.progress", onSyncProgress);
+    on("log", (e) => {
       const entry = parse(e.data);
       if (!isLogEntry(entry)) return;
       for (const l of logListeners) l(entry);
-    }) as EventListener);
+    });
   }
 
-  open();
-  return () => {
+  function stop() {
     stopped = true;
     clearTimeout(retry);
     clearTimeout(flush);
+    clearTimeout(idle);
     source?.close();
     source = null;
     setStatus("off");
-  };
+  }
+
+  open();
+  return stop;
 }
 
 /** Mount once inside the signed-in app; unmounting (sign-out) closes the stream. */
