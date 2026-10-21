@@ -293,6 +293,7 @@ async fn serve() -> Result<()> {
     let plain_nets = state.cfg.plain_http.nets.clone();
     let plain_conns = state.plain_conns.clone();
     let web_dir = Path::new(WEB_DIR);
+    let st = state.clone();
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
@@ -305,6 +306,7 @@ async fn serve() -> Result<()> {
         let stop = handle.clone();
         tokio::spawn(async move {
             shutdown_signal().await;
+            st.shutdown();
             stop.graceful_shutdown(Some(Duration::from_secs(10)));
         });
         let plain = plain.then_some((plain_nets, plain_conns));
@@ -318,7 +320,11 @@ async fn serve() -> Result<()> {
     } else {
         let listener = tokio::net::TcpListener::bind(bind).await.context(format!("binding {bind}"))?;
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
-        axum::serve(listener, service).with_graceful_shutdown(shutdown_signal()).await?;
+        let stop = async move {
+            shutdown_signal().await;
+            st.shutdown();
+        };
+        axum::serve(listener, service).with_graceful_shutdown(stop).await?;
     }
     Ok(())
 }

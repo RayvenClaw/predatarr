@@ -113,6 +113,27 @@ pub async fn find_session(db: &SqlitePool, token_sha256: &[u8; 32]) -> Result<Op
     Ok(row.map(session_row))
 }
 
+/// Whether session `id` still has this token and is within its idle and absolute limits.
+/// Reads only, so a long-lived response that asks doesn't keep the session alive.
+pub async fn session_active(
+    db: &SqlitePool,
+    id: i64,
+    token_sha256: &[u8; 32],
+    now: i64,
+    idle_secs: i64,
+) -> Result<bool, sqlx::Error> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM session WHERE id = ? AND token_sha256 = ? AND expires_at > ? AND last_seen_at > ?",
+    )
+    .bind(id)
+    .bind(&token_sha256[..])
+    .bind(now)
+    .bind(now - idle_secs)
+    .fetch_optional(db)
+    .await?;
+    Ok(found.is_some())
+}
+
 pub async fn touch_session(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE session SET last_seen_at = ? WHERE id = ?").bind(now).bind(id).execute(db).await?;
     Ok(())

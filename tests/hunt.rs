@@ -535,6 +535,122 @@ async fn logs_and_events_are_served() {
     assert_eq!(resp.headers()["content-type"], "text/event-stream");
 }
 
+/// Opens `/api/v1/events` on `router` with one credential header.
+async fn open_events(router: &axum::Router, header: &str, value: &str) -> axum::body::Body {
+    let resp = events_response(router, header, value).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    resp.into_body()
+}
+
+async fn events_response(router: &axum::Router, header: &str, value: &str) -> axum::response::Response {
+    tower::ServiceExt::oneshot(
+        router.clone(),
+        axum::http::Request::builder()
+            .uri("/api/v1/events")
+            .header("host", common::HOST)
+            .header(header, value)
+            .extension(axum::extract::ConnectInfo(common::PEER.parse::<std::net::SocketAddr>().unwrap()))
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_event_stream_opts_out_of_proxy_buffering() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let resp = events_response(&app.router, "cookie", &cookie).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "text/event-stream");
+    assert_eq!(resp.headers()["x-accel-buffering"], "no", "nginx would hold the events back");
+}
+
+/// Whether `body` ends within `limit`. Frames before the end (other tests' log lines) are skipped.
+async fn ends_within(body: &mut axum::body::Body, limit: Duration) -> bool {
+    use http_body_util::BodyExt;
+    tokio::time::timeout(limit, async {
+        while let Some(frame) = body.frame().await {
+            frame.unwrap();
+        }
+    })
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn event_streams_end_on_shutdown() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let mut open = open_events(&app.router, "cookie", &cookie).await;
+    assert!(!ends_within(&mut open, Duration::from_millis(200)).await, "the stream stays open");
+    app.state.shutdown();
+    assert!(ends_within(&mut open, Duration::from_secs(1)).await, "an open stream ends on shutdown");
+    let mut late = open_events(&app.router, "cookie", &cookie).await;
+    assert!(ends_within(&mut late, Duration::from_secs(1)).await, "one opened after it ends at once");
+}
+
+/// A router on `app`'s state whose event streams re-check their credentials every 100 ms.
+fn quick_recheck(app: &common::TestApp) -> axum::Router {
+    let mut st = app.state.clone();
+    st.stream_recheck = Duration::from_millis(100);
+    predatarr::http::router(st, None)
+}
+
+#[tokio::test]
+async fn an_event_stream_ends_with_its_session() {
+    let app = common::app_with_user(&[]).await;
+    let router = quick_recheck(&app);
+    let db = &app.state.db;
+
+    let a = app.login().await;
+    let mut stream = open_events(&router, "cookie", &a).await;
+    // The checks write nothing: an open tab doesn't keep an idle session alive.
+    let hour_ago = predatarr::now() - 3600;
+    sqlx::query("UPDATE session SET last_seen_at = ?").bind(hour_ago).execute(db).await.unwrap();
+    assert!(!ends_within(&mut stream, Duration::from_millis(350)).await, "a live session keeps its stream");
+    let seen: i64 = sqlx::query_scalar("SELECT last_seen_at FROM session").fetch_one(db).await.unwrap();
+    assert_eq!(seen, hour_ago);
+    let out = app.send(common::req(axum::http::Method::POST, "/api/v1/auth/logout").cookie(&a)).await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert!(ends_within(&mut stream, Duration::from_secs(2)).await, "signing out ends it");
+
+    let b = app.login().await;
+    let mut stream = open_events(&router, "cookie", &b).await;
+    sqlx::query("UPDATE session SET expires_at = ?").bind(predatarr::now()).execute(db).await.unwrap();
+    assert!(ends_within(&mut stream, Duration::from_secs(2)).await, "expiry ends it");
+
+    // Revoked from another session; the next login gets the freed row id, but not this stream.
+    let other = app.login().await;
+    let c = app.login().await;
+    let mut stream = open_events(&router, "cookie", &c).await;
+    let c_id: i64 = sqlx::query_scalar("SELECT MAX(id) FROM session").fetch_one(db).await.unwrap();
+    let del =
+        app.send(common::req(axum::http::Method::DELETE, &format!("/api/v1/sessions/{c_id}")).cookie(&other)).await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    app.login().await;
+    let reused: i64 = sqlx::query_scalar("SELECT MAX(id) FROM session").fetch_one(db).await.unwrap();
+    assert_eq!(reused, c_id, "SQLite hands the id out again");
+    assert!(ends_within(&mut stream, Duration::from_secs(2)).await, "revoking ends it");
+}
+
+#[tokio::test]
+async fn an_event_stream_ends_when_its_api_key_is_revoked() {
+    let app = common::app_with_user(&[]).await;
+    let router = quick_recheck(&app);
+    let cookie = app.login().await;
+    let created = app.send(common::post("/api/v1/api-keys", json!({ "name": "script" })).cookie(&cookie)).await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let key = created.body["key"].as_str().unwrap();
+    let mut stream = open_events(&router, "x-api-key", key).await;
+    assert!(!ends_within(&mut stream, Duration::from_millis(350)).await, "a valid key keeps its stream");
+    let path = format!("/api/v1/api-keys/{}", created.body["id"]);
+    let del = app.send(common::req(axum::http::Method::DELETE, &path).cookie(&cookie)).await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    assert!(ends_within(&mut stream, Duration::from_secs(2)).await, "revoking the key ends it");
+}
+
 #[tokio::test]
 async fn requested_rescans_are_manual_and_cost_no_units() {
     let mut h = Hunt::new(json!({ "batch_missing": 0, "batch_upgrade": 0 })).await;

@@ -461,7 +461,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
-| `GET /events` | SSE: `item.updated`, `hunt.updated`, `sync.progress`, `instance.status`, `log` |
+| `GET /events` | SSE: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and a `ping` (`{}`) after 15 s without one, so a client can tell a dead stream from a quiet one. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET /openapi.json` | |

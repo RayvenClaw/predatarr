@@ -108,18 +108,44 @@ pub fn format_api_key(id: i64, secret: &str) -> String {
     format!("pdt_{id}_{secret}")
 }
 
-async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Principal, ApiError> {
+/// The id and name of the API key in `value`, if it is well-formed and matches a stored one.
+async fn verify_api_key(st: &AppState, value: &HeaderValue) -> Result<Option<(i64, String)>, sqlx::Error> {
     let Some((id, secret)) = value.to_str().ok().and_then(parse_api_key) else {
-        return Err(ApiError::UNAUTHORIZED);
+        return Ok(None);
     };
     let Some((name, stored)) = db::api_key_hash(&st.db, id).await? else {
+        return Ok(None);
+    };
+    Ok(bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])).then_some((id, name)))
+}
+
+async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Principal, ApiError> {
+    let Some((id, name)) = verify_api_key(st, value).await? else {
         return Err(ApiError::UNAUTHORIZED);
     };
-    if !bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) {
-        return Err(ApiError::UNAUTHORIZED);
-    }
     db::touch_api_key(&st.db, id, crate::now()).await?;
     Ok(Principal::ApiKey { id, name })
+}
+
+/// Whether the credentials a long-lived response (the event stream) was opened with still hold:
+/// the session is live, the API key not revoked. Writes nothing, so an open tab doesn't keep its
+/// session alive. Checked by the secret, not only the id: SQLite reuses a deleted row's id.
+pub(crate) async fn still_valid(st: &AppState, headers: &HeaderMap, principal: &Principal) -> Result<bool, ApiError> {
+    Ok(match principal {
+        Principal::User { session_id, .. } => match session_token(headers) {
+            Some(token) => {
+                let hash = sha256(token.as_bytes());
+                db::session_active(&st.db, *session_id, &hash, crate::now(), SESSION_IDLE_SECS).await?
+            }
+            None => false,
+        },
+        Principal::ApiKey { id, .. } => match headers.get(API_KEY_HEADER) {
+            Some(value) => verify_api_key(st, value).await?.is_some_and(|(key, _)| key == *id),
+            None => false,
+        },
+        // The trusted proxy vouches for every request; there is nothing stored to re-check.
+        Principal::Proxy { .. } => true,
+    })
 }
 
 fn valid_proxy_user(name: &str) -> bool {

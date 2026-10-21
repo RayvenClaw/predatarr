@@ -14,6 +14,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use sqlx::SqlitePool;
+use tokio::sync::watch;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::Instrument;
@@ -38,6 +39,7 @@ pub use error::{ApiError, ApiJson, ErrorBody, ErrorDetail};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_RECHECK: Duration = Duration::from_secs(60);
 const CSP: &str =
     "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
@@ -62,6 +64,10 @@ pub struct AppState {
     pub titles: Arc<crate::titles::Titles>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
+    /// How often an open event stream re-checks the credentials it was opened with.
+    pub stream_recheck: Duration,
+    /// Turns true once, on shutdown: long-lived responses (the event streams) end on it.
+    shutting_down: watch::Sender<bool>,
     setup_done: Arc<AtomicBool>,
 }
 
@@ -87,8 +93,20 @@ impl AppState {
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
+            stream_recheck: STREAM_RECHECK,
+            shutting_down: watch::channel(false).0,
             setup_done: Arc::default(),
         }
+    }
+
+    /// Ends every event stream, so a graceful shutdown doesn't wait for open GUI tabs.
+    pub fn shutdown(&self) {
+        self.shutting_down.send_replace(true);
+    }
+
+    /// Changes to true when `shutdown` is called.
+    pub fn on_shutdown(&self) -> watch::Receiver<bool> {
+        self.shutting_down.subscribe()
     }
 
     /// True once at least one user exists. Users can't be deleted, so it latches.

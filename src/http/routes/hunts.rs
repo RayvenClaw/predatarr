@@ -6,15 +6,20 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use axum::response::IntoResponse;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use futures_util::stream::{self, Stream};
+use futures_util::stream;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::watch;
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::db::hunts::{self as hdb, HuntRow};
 use crate::db::library as db;
-use crate::http::auth::Principal;
+use crate::discover::service::DiscoveryEvent;
+use crate::http::auth::{Principal, still_valid};
 use crate::http::{ApiError, AppState, ErrorBody};
 use crate::hunt::Event;
 use crate::logs::{LogBuffer, LogEntry, parse_level};
@@ -22,6 +27,8 @@ use crate::logs::{LogBuffer, LogEntry, parse_level};
 const HUNT_STATES: &[&str] =
     &["dispatching", "dispatched", "completed", "failed", "aborted", "dispatch_failed", "dispatch_unknown"];
 const ITEMS_SHOWN: usize = 25;
+/// The event stream's keep-alive; the client treats 45 s of silence as a dead stream.
+const PING_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -189,37 +196,49 @@ fn sse_event(e: &Event) -> SseEvent {
     SseEvent::default().event(name).data(data.to_string())
 }
 
-/// Live updates: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`,
-/// `instance.status`, `discovery.updated`, and `log` (info and above).
-#[utoipa::path(
-    get, path = "/api/v1/events", tag = "events",
-    responses((status = 200, content_type = "text/event-stream", description = "Server-sent events")),
-)]
-pub async fn events(State(st): State<AppState>, _: Principal) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let hunt_rx = st.hunt.events.subscribe();
-    let log_rx = LogBuffer::global().subscribe();
-    let disc_rx = st.discover.events.subscribe();
-    let stream = stream::unfold((hunt_rx, log_rx, disc_rx), |(mut hunt_rx, mut log_rx, mut disc_rx)| async move {
+/// What one `/events` stream listens to.
+struct Feed {
+    hunt: broadcast::Receiver<Event>,
+    log: broadcast::Receiver<LogEntry>,
+    disc: broadcast::Receiver<DiscoveryEvent>,
+    shutdown: watch::Receiver<bool>,
+    /// The stream authenticated once; it ends when its session or API key no longer holds.
+    recheck: Interval,
+    st: AppState,
+    headers: HeaderMap,
+    principal: Principal,
+}
+
+impl Feed {
+    /// The next event to send, or `None` when the stream ends.
+    async fn next(&mut self) -> Option<SseEvent> {
         loop {
             tokio::select! {
-                e = hunt_rx.recv() => match e {
-                    Ok(e) => return Some((Ok(sse_event(&e)), (hunt_rx, log_rx, disc_rx))),
+                // A graceful shutdown waits for every response to finish, this one included.
+                // (The block drops the watch guard, which must not live across an await.)
+                _ = async { self.shutdown.wait_for(|down| *down).await.is_ok() } => return None,
+                _ = self.recheck.tick() => match still_valid(&self.st, &self.headers, &self.principal).await {
+                    Ok(true) => continue,
+                    // Revoked, expired or signed out (or the check failed): a reconnect re-authenticates.
+                    Ok(false) | Err(_) => return None,
+                },
+                e = self.hunt.recv() => match e {
+                    Ok(e) => return Some(sse_event(&e)),
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return None,
                 },
-                l = log_rx.recv() => match l {
+                l = self.log.recv() => match l {
                     Ok(entry) if entry.level != "debug" && entry.level != "trace" => {
                         let data = serde_json::to_string(&entry).unwrap_or_default();
-                        return Some((Ok(SseEvent::default().event("log").data(data)), (hunt_rx, log_rx, disc_rx)));
+                        return Some(SseEvent::default().event("log").data(data));
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return None,
                 },
-                d = disc_rx.recv() => match d {
+                d = self.disc.recv() => match d {
                     Ok(d) => {
                         let data = serde_json::to_string(&d).unwrap_or_default();
-                        let event = SseEvent::default().event("discovery.updated").data(data);
-                        return Some((Ok(event), (hunt_rx, log_rx, disc_rx)));
+                        return Some(SseEvent::default().event("discovery.updated").data(data));
                     }
                     // A missed update only means one extra refetch later.
                     Err(RecvError::Lagged(_)) => continue,
@@ -227,6 +246,54 @@ pub async fn events(State(st): State<AppState>, _: Principal) -> Sse<impl Stream
                 },
             }
         }
-    });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+    }
+}
+
+/// Live updates: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`,
+/// `instance.status`, `discovery.updated`, and `log` (info and above).
+#[utoipa::path(
+    get, path = "/api/v1/events", tag = "events",
+    responses((status = 200, content_type = "text/event-stream", description = "Server-sent events")),
+)]
+pub async fn events(State(st): State<AppState>, principal: Principal, headers: HeaderMap) -> impl IntoResponse {
+    let mut recheck = tokio::time::interval_at(Instant::now() + st.stream_recheck, st.stream_recheck);
+    recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let feed = Feed {
+        hunt: st.hunt.events.subscribe(),
+        log: LogBuffer::global().subscribe(),
+        disc: st.discover.events.subscribe(),
+        shutdown: st.on_shutdown(),
+        recheck,
+        st,
+        headers,
+        principal,
+    };
+    let stream =
+        stream::unfold(feed, |mut feed| async move { feed.next().await.map(|e| (Ok::<_, Infallible>(e), feed)) });
+    // nginx (and the proxies built on it) buffers proxied bodies unless the upstream opts out.
+    let unbuffered = [(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"))];
+    (unbuffered, Sse::new(stream).keep_alive(keep_alive(PING_EVERY)))
+}
+
+/// A named `ping` (data `{}`) after `every` without an event. A comment, the default, never
+/// reaches script, so the client could not tell a quiet stream from a dead one.
+fn keep_alive(every: Duration) -> KeepAlive {
+    KeepAlive::new().interval(every).event(SseEvent::default().event("ping").data("{}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_quiet_stream_pings() {
+        let quiet = stream::pending::<Result<SseEvent, Infallible>>();
+        let mut body = Sse::new(quiet).keep_alive(keep_alive(Duration::from_millis(20))).into_response().into_body();
+        for _ in 0..2 {
+            let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+            assert_eq!(frame, "event: ping\ndata: {}\n\n");
+        }
+    }
 }
