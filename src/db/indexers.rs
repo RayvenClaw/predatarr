@@ -787,3 +787,97 @@ pub async fn file_trim(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
 pub async fn usage_trim(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM indexer_usage WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
 }
+
+// ---- call statistics -------------------------------------------------------------------------
+
+/// What to add to one `indexer_call` row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallAdd {
+    pub calls: i64,
+    pub ms_sum: i64,
+    pub ms_max: i64,
+    pub results: i64,
+    pub empty: i64,
+}
+
+/// `(indexer, day, kind, outcome, bucket)`, the key of an `indexer_call` row.
+pub type CallKey = (i64, i64, &'static str, &'static str, i64);
+
+/// Add counted calls in one transaction (the service batches them like the usage counters).
+pub async fn calls_add_many(db: &SqlitePool, adds: &[(CallKey, CallAdd)]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    for ((id, day, kind, outcome, bucket), a) in adds {
+        sqlx::query(
+            "INSERT INTO indexer_call (indexer_id, day, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (indexer_id, day, kind, outcome, bucket) DO UPDATE SET calls = calls + excluded.calls,
+               ms_sum = ms_sum + excluded.ms_sum, ms_max = MAX(ms_max, excluded.ms_max),
+               results = results + excluded.results, empty = empty + excluded.empty",
+        )
+        .bind(id)
+        .bind(day)
+        .bind(kind)
+        .bind(outcome)
+        .bind(bucket)
+        .bind(a.calls)
+        .bind(a.ms_sum)
+        .bind(a.ms_max)
+        .bind(a.results)
+        .bind(a.empty)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CallRow {
+    pub indexer_id: i64,
+    pub day: i64,
+    pub kind: String,
+    pub outcome: String,
+    pub bucket: i64,
+    pub calls: i64,
+    pub ms_sum: i64,
+    pub ms_max: i64,
+    pub results: i64,
+    pub empty: i64,
+}
+
+/// Every indexer's call rows from `from_day` on.
+pub async fn calls_since(db: &SqlitePool, from_day: i64) -> Result<Vec<CallRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, day, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty FROM indexer_call
+         WHERE day >= ? ORDER BY indexer_id, day",
+    )
+    .bind(from_day)
+    .fetch_all(db)
+    .await
+}
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct IndexerUsageRow {
+    pub indexer_id: i64,
+    pub day: i64,
+    pub queries: i64,
+    pub cache_hits: i64,
+    pub stale_served: i64,
+    pub grabs: i64,
+    pub errors: i64,
+}
+
+/// Every indexer's usage counters from `from_day` on.
+pub async fn usage_all_since(db: &SqlitePool, from_day: i64) -> Result<Vec<IndexerUsageRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, day, queries, cache_hits, stale_served, grabs, errors FROM indexer_usage
+         WHERE day >= ? ORDER BY indexer_id, day",
+    )
+    .bind(from_day)
+    .fetch_all(db)
+    .await
+}
+
+/// Forget call statistics older than `before_day`.
+pub async fn calls_trim(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM indexer_call WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
+}

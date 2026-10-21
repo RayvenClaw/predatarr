@@ -71,6 +71,20 @@ export function formatBytes(bytes: number): string {
   return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+/** A response time: 640 → "640 ms", 1234 → "1.2 s", 61000 → "61 s"; null → "—". */
+export function formatMs(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = ms / 1000;
+  return `${s < 10 ? Math.round(s * 10) / 10 : Math.round(s)} s`;
+}
+
+/** A share as a whole percent; "—" when there is nothing to divide. */
+export function formatShare(part: number, whole: number): string {
+  if (!(whole > 0)) return "—";
+  return `${Math.round((part / whole) * 100)}%`;
+}
+
 export const formatCount = (n: number) => new Intl.NumberFormat().format(n);
 
 /** 1 → "1 hunt", 3 → "3 hunts"; `many` for irregular plurals. */

@@ -59,6 +59,9 @@ const ImportPage = lazy(() =>
 const CachePage = lazy(() =>
   import("../pages/indexers/CachePage").then((m) => ({ default: m.CachePage })),
 );
+const StatsPage = lazy(() =>
+  import("../pages/indexers/StatsPage").then((m) => ({ default: m.StatsPage })),
+);
 const TitlesPage = lazy(() =>
   import("../pages/titles/TitlesPage").then((m) => ({ default: m.TitlesPage })),
 );
@@ -194,6 +197,7 @@ function AuthGate() {
             <Route path="indexers/sync" element={<SyncPage />} />
             <Route path="indexers/import" element={<ImportPage />} />
             <Route path="indexers/cache" element={<CachePage />} />
+            <Route path="indexers/stats" element={<StatsPage />} />
             <Route path="titles" element={<TitlesPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFound />} />

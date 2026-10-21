@@ -1,18 +1,22 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { HistoryDay } from "../../api/queries";
-import { cx } from "../../components/ui";
-import { compact, dayLabel, labelIndexes, ticks } from "./model";
-import s from "./History.module.css";
+import { compact, dayLabel, labelIndexes, ticks } from "../lib/chart";
+import s from "./TimeChart.module.css";
+import { cx } from "./ui";
+
+/** One entry per UTC day (`YYYY-MM-DD`), oldest first. */
+export interface ChartDay {
+  date: string;
+}
 
 /** Series colors, fixed per entity (never by rank): the validated categorical slots. */
 export type Tone = "s1" | "s2" | "s3" | "context";
 
-export interface Series {
+export interface Series<D extends ChartDay = ChartDay> {
   key: string;
   label: string;
   tone: Tone;
   /** null leaves a gap in a line. */
-  value: (d: HistoryDay) => number | null;
+  value: (d: D) => number | null;
 }
 
 export type Kind =
@@ -63,16 +67,25 @@ function columnPath(x: number, y: number, w: number, h: number, round: boolean) 
   );
 }
 
-interface Props {
-  days: readonly HistoryDay[];
-  series: readonly Series[];
+interface Props<D extends ChartDay> {
+  days: readonly D[];
+  series: readonly Series<D>[];
   kind: Kind;
   /** What the chart shows, for screen readers. */
   label: string;
   dimmed?: boolean;
+  /** How a value reads in the tooltip (the axis stays compact numbers). */
+  format?: (v: number) => string;
 }
 
-export function TimeChart({ days, series, kind, label, dimmed = false }: Props) {
+export function TimeChart<D extends ChartDay>({
+  days,
+  series,
+  kind,
+  label,
+  dimmed = false,
+  format = (v) => v.toLocaleString(),
+}: Props<D>) {
   const [wrap, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
   const [byKeyboard, setByKeyboard] = useState(false);
@@ -127,9 +140,7 @@ export function TimeChart({ days, series, kind, label, dimmed = false }: Props) 
     tip === undefined
       ? ""
       : `${dayLabel(tip.date, true)}: ${series
-          .map(
-            (sr, i) => `${sr.label} ${tipRow[i] == null ? "no data" : tipRow[i].toLocaleString()}`,
-          )
+          .map((sr, i) => `${sr.label} ${tipRow[i] == null ? "no data" : format(tipRow[i])}`)
           .join(", ")}`;
 
   return (
@@ -302,7 +313,7 @@ export function TimeChart({ days, series, kind, label, dimmed = false }: Props) 
             {series.map((sr, i) => (
               <div className={s.tipRow} key={sr.key}>
                 <span className={cx(s.keyLine, s[sr.tone])} aria-hidden />
-                <strong>{tipRow[i] == null ? "—" : tipRow[i].toLocaleString()}</strong>
+                <strong>{tipRow[i] == null ? "—" : format(tipRow[i])}</strong>
                 <span>{sr.label}</span>
               </div>
             ))}

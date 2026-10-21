@@ -18,6 +18,7 @@ use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
 use crate::indexers::params::{Mode, ParamError, Query};
+use crate::indexers::stats;
 use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
@@ -274,7 +275,11 @@ async fn download(
     let Some(client) = st.indexers.client_for(&ix) else {
         return xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error");
     };
-    match upstream::download(&client, &url, ix.allow_http, timeout, rules).await {
+    let started = std::time::Instant::now();
+    let fetched = upstream::download(&client, &url, ix.allow_http, timeout, rules).await;
+    let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
+    st.indexers.record_call(ix.id, "grab", outcome, started.elapsed(), None);
+    match fetched {
         Ok(file) => {
             if file.body.len() <= FILE_CACHE_MAX {
                 let _ =

@@ -1,0 +1,214 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { apiError, mockApi } from "../../test/mockApi";
+import { currentLocation, renderPage } from "../../test/render";
+import type { IndexerStats, StatsDay } from "./queries";
+import { parseStats, resultsPerAnswer, totals, writeStats } from "./stats";
+import { StatsPage } from "./StatsPage";
+
+function days(n: number, over: (i: number) => Partial<StatsDay> = () => ({})): StatsDay[] {
+  return Array.from({ length: n }, (_, i) => ({
+    date: `2026-10-${String(i + 1).padStart(2, "0")}`,
+    queries: 0,
+    cache_hits: 0,
+    stale_served: 0,
+    grabs: 0,
+    failed: 0,
+    avg_ms: null,
+    p95_ms: null,
+    ...over(i),
+  }));
+}
+
+const noLatency = { avg_ms: null, p50_ms: null, p95_ms: null, max_ms: null };
+
+function stats(over: Partial<IndexerStats> = {}): IndexerStats {
+  return {
+    id: 1,
+    name: "NZBs",
+    protocol: "usenet",
+    enabled: true,
+    state: "ok",
+    last_ok_at: null,
+    last_error: null,
+    queries: 30,
+    cache_hits: 90,
+    stale_served: 2,
+    grabs: 4,
+    searches_ok: 27,
+    searches_failed: 3,
+    latency: { avg_ms: 640, p50_ms: 420, p95_ms: 2300, max_ms: 4100 },
+    results: 270,
+    answers: 20,
+    empty_answers: 5,
+    by_kind: [
+      {
+        kind: "rss",
+        ok: 7,
+        failed: 0,
+        latency: { avg_ms: 300, p50_ms: 280, p95_ms: 600, max_ms: 700 },
+      },
+      {
+        kind: "search",
+        ok: 20,
+        failed: 3,
+        latency: { avg_ms: 760, p50_ms: 500, p95_ms: 2400, max_ms: 4100 },
+      },
+      {
+        kind: "grab",
+        ok: 4,
+        failed: 1,
+        latency: { avg_ms: 1500, p50_ms: 1200, p95_ms: 3000, max_ms: 3100 },
+      },
+    ],
+    errors: [
+      { code: "timeout", count: 3 },
+      { code: "indexer_error", count: 1 },
+    ],
+    days: days(7, (i) => ({
+      queries: 4,
+      cache_hits: 12,
+      avg_ms: 600 + i,
+      p95_ms: 2000,
+      failed: i === 6 ? 3 : 0,
+    })),
+    ...over,
+  };
+}
+
+const quiet = stats({
+  id: 2,
+  name: "Tracker",
+  protocol: "torrent",
+  state: "degraded",
+  last_error: "indexer_unreachable",
+  queries: 0,
+  cache_hits: 0,
+  stale_served: 0,
+  grabs: 0,
+  searches_ok: 0,
+  searches_failed: 0,
+  latency: noLatency,
+  results: 0,
+  answers: 0,
+  empty_answers: 0,
+  by_kind: [],
+  errors: [],
+  days: days(7),
+});
+
+describe("statistics helpers", () => {
+  it("keeps defaults out of the URL and rejects nonsense", () => {
+    expect(parseStats(new URLSearchParams("days=7&indexer=2"))).toEqual({ days: 7, indexer: 2 });
+    expect(parseStats(new URLSearchParams("days=8&indexer=-1"))).toEqual({
+      days: 30,
+      indexer: null,
+    });
+    expect(
+      writeStats({ days: 30, indexer: null }, new URLSearchParams("x=1&days=7")).toString(),
+    ).toBe("x=1");
+  });
+
+  it("weights the average by how many searches each indexer answered", () => {
+    const t = totals([
+      stats(),
+      stats({ id: 3, searches_ok: 3, searches_failed: 0, latency: { ...noLatency, avg_ms: 100 } }),
+      quiet,
+    ]);
+    expect(t.searches).toBe(33);
+    expect(t.failed).toBe(3);
+    expect(t.avgMs).toBe((640 * 27 + 100 * 3) / 30);
+    expect(totals([quiet]).avgMs).toBeNull();
+    expect(resultsPerAnswer(stats())).toBe(13.5);
+    expect(resultsPerAnswer(quiet)).toBeNull();
+  });
+});
+
+describe("indexer statistics page", () => {
+  it("compares every indexer and opens one", async () => {
+    const api = mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [stats(), quiet] } },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats" });
+    const table = await screen.findByRole("table", { name: /Every indexer/ });
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    const [, first, second] = rows;
+    if (!first || !second) throw new Error("missing rows");
+    const nzbs = within(first)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    expect(nzbs).toEqual(["Working", "30", "90%", "640 ms", "2.3 s", "75%", "4", "13.5"]);
+    const tracker = within(second)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    expect(tracker).toEqual(["Backing off", "0", "—", "—", "—", "—", "0", "—"]);
+    const tiles = screen.getByRole("list", { name: "Indexer totals" });
+    expect(within(tiles).getByText("3 failed (10%).")).toBeTruthy();
+    expect(api.calls.find((c) => c.path === "/indexers/stats")?.url.searchParams.get("days")).toBe(
+      "30",
+    );
+
+    fireEvent.click(within(first).getByRole("link", { name: "NZBs" }));
+    expect(await screen.findByRole("region", { name: "Indexer status" })).toBeTruthy();
+    expect(currentLocation()).toBe("/indexers/stats?indexer=1");
+  });
+
+  it("shows one indexer's response times, kinds of call and failures", async () => {
+    mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 7, indexers: [stats(), quiet] } },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    const figures = await screen.findByRole("list", { name: "Indexer figures" });
+    expect(within(figures).getByText("640 ms")).toBeTruthy();
+    expect(within(figures).getByText("Median 420 ms · 95th percentile 2.3 s")).toBeTruthy();
+    expect(within(figures).getByText("90%")).toBeTruthy();
+    expect(within(figures).getByText("25% of answers were empty.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: /response time per day/ })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Failures per day" })).toBeTruthy();
+    const kinds = within(screen.getByRole("region", { name: "Calls by kind" })).getAllByRole("row");
+    expect(kinds.slice(1).map((r) => within(r).getByRole("rowheader").textContent)).toEqual([
+      "Searches",
+      "RSS polls",
+      "Release downloads",
+    ]);
+    const reasons = screen.getByRole("region", { name: "Failures by reason" });
+    expect(within(reasons).getByText("Timed out")).toBeTruthy();
+    expect(within(reasons).getByText("3 calls")).toBeTruthy();
+    expect(within(reasons).getByText("Error answer")).toBeTruthy();
+    // The range changes the request and the URL.
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=90&indexer=1"));
+  });
+
+  it("says when an indexer has no calls yet", async () => {
+    mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [quiet] } },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?indexer=2" });
+    expect(await screen.findByText("No searches reached this indexer in this period")).toBeTruthy();
+    expect(screen.getByText("No upstream calls in this period.")).toBeTruthy();
+    expect(screen.getByText("No failed calls in this period.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Failures per day" })).toBeNull();
+    expect(screen.getByText("predatarr could not reach the indexer.")).toBeTruthy();
+  });
+
+  it("handles no indexers, a removed indexer and a failed request", async () => {
+    const api = mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [] } },
+    });
+    const first = renderPage(<StatsPage />, { path: "/indexers/stats" });
+    expect(await screen.findByText("No indexers yet")).toBeTruthy();
+    first.unmount();
+
+    api.calls.length = 0;
+    mockApi({ "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [stats()] } } });
+    const second = renderPage(<StatsPage />, { path: "/indexers/stats?indexer=9" });
+    expect(await screen.findByText("This indexer no longer exists")).toBeTruthy();
+    second.unmount();
+
+    mockApi({ "GET /indexers/stats": { status: 500, body: apiError("internal") } });
+    renderPage(<StatsPage />, { path: "/indexers/stats" });
+    expect(await screen.findByRole("button", { name: /Try again|Retry/ })).toBeTruthy();
+  });
+});

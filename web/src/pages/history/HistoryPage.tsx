@@ -20,10 +20,12 @@ import { ChartCard } from "./cards";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
 import { plural } from "../../lib/format";
-import { dayLabel, parseHistory, RANGES, summarize, writeHistory, type Summary } from "./model";
-import { TimeChart, type Series } from "./TimeChart";
+import { dayLabel } from "../../lib/chart";
+import { parseHistory, RANGES, summarize, writeHistory, type Summary } from "./model";
+import { RangePicker } from "../../components/RangePicker";
+import { TimeChart, type Series } from "../../components/TimeChart";
 
-const FINDINGS: Series[] = [
+const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
     label: "Violations",
@@ -33,14 +35,14 @@ const FINDINGS: Series[] = [
   { key: "missing", label: "Missing", tone: "s2", value: (d) => d.findings?.missing ?? null },
   { key: "unknown", label: "Unknown", tone: "s3", value: (d) => d.findings?.unknown ?? null },
 ];
-const SEARCHES: Series[] = [
+const SEARCHES: Series<HistoryDay>[] = [
   { key: "searches", label: "Searches", tone: "s1", value: (d) => d.searches },
 ];
-const RESULTS: Series[] = [
+const RESULTS: Series<HistoryDay>[] = [
   { key: "checked", label: "Items checked", tone: "context", value: (d) => d.checked },
   { key: "fixed", label: "No longer violating", tone: "s1", value: (d) => d.fixed },
 ];
-const QUEUE: Series[] = [
+const QUEUE: Series<HistoryDay>[] = [
   { key: "imports", label: "Imports", tone: "s1", value: (d) => d.imports },
   { key: "removals", label: "Removals", tone: "s2", value: (d) => d.removals },
 ];
@@ -167,19 +169,7 @@ export function HistoryPage() {
         description="How findings, hunts and downloads changed over time. Days are UTC."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <div className={s.range} role="group" aria-label="Range">
-          {RANGES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              className={cx(s.rangeButton, r === f.days && s.rangeOn)}
-              aria-pressed={r === f.days}
-              onClick={() => set({ days: r })}
-            >
-              {r === 365 ? "1 year" : `${r} days`}
-            </button>
-          ))}
-        </div>
+        <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
         <label className={ui.inline}>
           <span>Instance</span>
           <Select

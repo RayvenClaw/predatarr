@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatDateTime, isForever } from "./format";
+import { formatDate, formatDateTime, formatMs, formatShare, isForever } from "./format";
 
 // The server's `ignored_until` for "ignore forever", 4611686018427387903 (i64::MAX / 2), as
 // JSON.parse reads it.
@@ -22,5 +22,30 @@ describe("date formatting", () => {
   it("tells the forever sentinel from a real date", () => {
     expect(isForever(FOREVER)).toBe(true);
     expect(isForever(4_102_444_800)).toBe(false); // 2100-01-01
+  });
+});
+
+describe("formatMs", () => {
+  it("reads milliseconds below a second and seconds above", () => {
+    expect([0, 12.4, 640, 999, 1000, 1234, 9_960, 61_000].map(formatMs)).toEqual([
+      "0 ms",
+      "12 ms",
+      "640 ms",
+      "999 ms",
+      "1 s",
+      "1.2 s",
+      "10 s",
+      "61 s",
+    ]);
+    expect(formatMs(null)).toBe("—");
+    expect(formatMs(undefined)).toBe("—");
+  });
+});
+
+describe("formatShare", () => {
+  it("rounds to a whole percent and has no share of nothing", () => {
+    expect(formatShare(1, 3)).toBe("33%");
+    expect(formatShare(3, 3)).toBe("100%");
+    expect(formatShare(0, 0)).toBe("—");
   });
 });

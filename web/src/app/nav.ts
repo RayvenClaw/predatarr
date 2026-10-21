@@ -69,6 +69,12 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         end: false,
       },
       {
+        to: "/indexers/stats",
+        label: "Statistics",
+        icon: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
+        end: false,
+      },
+      {
         to: "/titles",
         label: "Language titles",
         icon: "M4 5h9M9 3v2m1.5 9.5L8 11M4 17l5-8 5 8M13 21l4-9 4 9M14.5 18h5",

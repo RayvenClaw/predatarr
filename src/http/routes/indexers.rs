@@ -1,6 +1,8 @@
 //! `/indexers`, `/instances/{id}/indexers`, `/instances/{id}/proxy-key`, `/cache`: managing the
 //! indexer proxy (docs/specs/indexer-proxy.md §10). The upstream API key is write-only.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -13,8 +15,10 @@ use super::valid_id;
 use crate::arr::{validate_base_url, validate_proxy_url};
 use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
+use crate::http::routes::history::date_of;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::service::MAX_CACHE_BYTES;
+use crate::indexers::stats;
 use crate::indexers::sync::{Action, Level};
 use crate::indexers::syncer::{SyncError, valid_proxy_url};
 use crate::indexers::upstream::{FetchError, Target};
@@ -1069,6 +1073,187 @@ pub async fn indexer_usage(
             })
             .collect(),
     }))
+}
+
+// ---- statistics ----------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct StatsQuery {
+    /// How many days back, 1–365 (default 30).
+    pub days: Option<i64>,
+}
+
+/// Response times of successful calls, in milliseconds; `null` when there were none.
+#[derive(Serialize, ToSchema)]
+pub struct LatencyOut {
+    pub avg_ms: Option<i64>,
+    /// Estimated from a histogram, within the bucket the value falls in.
+    pub p50_ms: Option<i64>,
+    pub p95_ms: Option<i64>,
+    pub max_ms: Option<i64>,
+}
+
+impl From<stats::Latency> for LatencyOut {
+    fn from(l: stats::Latency) -> Self {
+        Self { avg_ms: l.avg_ms, p50_ms: l.p50_ms, p95_ms: l.p95_ms, max_ms: l.max_ms }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct KindStatsOut {
+    /// `caps`, `rss`, `search` or `grab` (a release file download).
+    pub kind: String,
+    /// Upstream calls that worked, and that failed.
+    pub ok: i64,
+    pub failed: i64,
+    pub latency: LatencyOut,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ErrorCountOut {
+    /// `timeout`, `indexer_unreachable`, `indexer_rate_limited`, `indexer_auth_failed`, ...
+    pub code: String,
+    pub count: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StatsDayOut {
+    /// The UTC day, `YYYY-MM-DD`.
+    pub date: String,
+    /// Queries that reached the indexer, and answers served from the cache instead.
+    pub queries: i64,
+    pub cache_hits: i64,
+    pub stale_served: i64,
+    pub grabs: i64,
+    /// Searches (not grabs) that failed upstream.
+    pub failed: i64,
+    /// Response times of that day's successful searches.
+    pub avg_ms: Option<i64>,
+    pub p95_ms: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerStatsOut {
+    pub id: i64,
+    pub name: String,
+    pub protocol: Protocol,
+    pub enabled: bool,
+    /// `ok`, `degraded` or `disabled`, now.
+    pub state: String,
+    pub last_ok_at: Option<i64>,
+    pub last_error: Option<String>,
+    /// Totals over the range, from the usage counters.
+    pub queries: i64,
+    pub cache_hits: i64,
+    pub stale_served: i64,
+    pub grabs: i64,
+    /// Upstream searches (caps, RSS, search) that worked and that failed.
+    pub searches_ok: i64,
+    pub searches_failed: i64,
+    /// Response times of the successful searches.
+    pub latency: LatencyOut,
+    /// Releases in successful RSS and search answers, how many such answers, and how many were empty.
+    pub results: i64,
+    pub answers: i64,
+    pub empty_answers: i64,
+    pub by_kind: Vec<KindStatsOut>,
+    /// Failed calls by reason, most frequent first.
+    pub errors: Vec<ErrorCountOut>,
+    /// One entry per day in the range, oldest first, today last.
+    pub days: Vec<StatsDayOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StatsOut {
+    pub days: i64,
+    pub indexers: Vec<IndexerStatsOut>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/indexers/stats", tag = "indexers", params(StatsQuery),
+    responses((status = 200, body = StatsOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn indexer_stats(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<StatsQuery>,
+) -> Result<Json<StatsOut>, ApiError> {
+    let days = q.days.unwrap_or(30);
+    if !(1..=365).contains(&days) {
+        return Err(ApiError::invalid("days must be 1–365."));
+    }
+    st.indexers.flush().await;
+    let today = db::day_of(crate::now());
+    let from = today - days + 1;
+    let mut calls = stats::summarize(&db::calls_since(&st.db, from).await?);
+    let mut usage: HashMap<(i64, i64), db::IndexerUsageRow> =
+        db::usage_all_since(&st.db, from).await?.into_iter().map(|u| ((u.indexer_id, u.day), u)).collect();
+    let indexers = db::list(&st.db)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let c = calls.remove(&r.id).unwrap_or_default();
+            let mut total = db::IndexerUsageRow::default();
+            let days = (from..=today)
+                .map(|day| {
+                    let u = usage.remove(&(r.id, day)).unwrap_or_default();
+                    total.queries += u.queries;
+                    total.cache_hits += u.cache_hits;
+                    total.stale_served += u.stale_served;
+                    total.grabs += u.grabs;
+                    let d = c.by_day.get(&day).cloned().unwrap_or_default();
+                    let l = d.ok.summary();
+                    StatsDayOut {
+                        date: date_of(day),
+                        queries: u.queries,
+                        cache_hits: u.cache_hits,
+                        stale_served: u.stale_served,
+                        grabs: u.grabs,
+                        failed: d.failed,
+                        avg_ms: l.avg_ms,
+                        p95_ms: l.p95_ms,
+                    }
+                })
+                .collect();
+            let mut errors: Vec<ErrorCountOut> =
+                c.errors.into_iter().map(|(code, count)| ErrorCountOut { code, count }).collect();
+            errors.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.code.cmp(&b.code)));
+            IndexerStatsOut {
+                id: r.id,
+                name: r.name,
+                protocol: Protocol::parse(&r.protocol),
+                enabled: r.enabled,
+                state: r.state,
+                last_ok_at: r.last_ok_at,
+                last_error: r.last_error,
+                queries: total.queries,
+                cache_hits: total.cache_hits,
+                stale_served: total.stale_served,
+                grabs: total.grabs,
+                searches_ok: c.queries.calls,
+                searches_failed: c.queries_failed,
+                latency: c.queries.summary().into(),
+                results: c.results,
+                answers: c.answers,
+                empty_answers: c.empty,
+                by_kind: c
+                    .by_kind
+                    .into_iter()
+                    .map(|(kind, k)| KindStatsOut {
+                        kind: kind.to_owned(),
+                        ok: k.ok.calls,
+                        failed: k.failed,
+                        latency: k.ok.summary().into(),
+                    })
+                    .collect(),
+                errors,
+                days,
+            }
+        })
+        .collect();
+    Ok(Json(StatsOut { days, indexers }))
 }
 
 // ---- cache ---------------------------------------------------------------------------------

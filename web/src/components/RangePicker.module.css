@@ -1,0 +1,38 @@
+.range {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.rangeButton {
+  min-height: calc(var(--control-h-sm) - 6px);
+  padding: 0 var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.rangeButton:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rangeButton:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.rangeOn,
+.rangeOn:hover {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}

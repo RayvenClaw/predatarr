@@ -13,6 +13,7 @@ use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
 
 use super::params::{Kind, Mode as QueryMode, Query};
+use super::stats;
 use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
 use crate::arr::{HttpClient, validate_base_url};
@@ -153,6 +154,7 @@ const AUTH_MAX: usize = 1024;
 struct Pending {
     hits: HashMap<[u8; 32], (i64, i64)>,
     usage: HashMap<(i64, i64, &'static str), i64>,
+    calls: HashMap<db::CallKey, db::CallAdd>,
 }
 
 /// Spaces an indexer's upstream calls and caps how many run at once.
@@ -257,6 +259,7 @@ impl Indexers {
                 }
                 let _ = db::file_trim(&me.db, now).await;
                 let _ = db::usage_trim(&me.db, db::day_of(now) - 365).await;
+                let _ = db::calls_trim(&me.db, db::day_of(now) - 365).await;
             }
         });
     }
@@ -539,7 +542,15 @@ impl Indexers {
         if !db::take_query(&self.db, ix.id, db::day_of(now), ix.queries_per_day).await? {
             return Err(ProxyError::Backoff { retry_after: db::secs_to_midnight(now), rate_limited: true });
         }
-        match self.fetch(&target, job).await {
+        let started = Instant::now();
+        let fetched = self.fetch(&target, job).await;
+        let elapsed = started.elapsed();
+        match &fetched {
+            Ok(Stored::Page(p)) => self.record_call(ix.id, job.kind.as_str(), "ok", elapsed, Some(p.releases.len())),
+            Ok(Stored::Caps(_)) => self.record_call(ix.id, job.kind.as_str(), "ok", elapsed, None),
+            Err(e) => self.record_call(ix.id, job.kind.as_str(), stats::outcome_of(e), elapsed, None),
+        }
+        match fetched {
             Ok(stored) => {
                 if let Stored::Caps(c) = &stored
                     && let Ok(json) = serde_json::to_string(c)
@@ -574,12 +585,35 @@ impl Indexers {
             1;
     }
 
-    /// Write the counted hits and usage. Called every couple of seconds, and before anything reads
-    /// them back.
+    /// Count one upstream call for the statistics (spec §8.3): its kind, how it ended, how long it
+    /// took and, for searches, how many releases it brought. Written by `flush`.
+    pub(crate) fn record_call(
+        &self,
+        indexer_id: i64,
+        kind: &'static str,
+        outcome: &'static str,
+        elapsed: Duration,
+        results: Option<usize>,
+    ) {
+        let ms = stats::millis(elapsed);
+        let key = (indexer_id, db::day_of(crate::now()), kind, outcome, stats::bucket_of(ms));
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let a = p.calls.entry(key).or_default();
+        a.calls += 1;
+        a.ms_sum = a.ms_sum.saturating_add(ms);
+        a.ms_max = a.ms_max.max(ms);
+        if let Some(n) = results {
+            a.results += i64::try_from(n).unwrap_or(i64::MAX);
+            a.empty += i64::from(n == 0);
+        }
+    }
+
+    /// Write the counted hits, usage and calls. Called every couple of seconds, and before anything
+    /// reads them back.
     pub async fn flush(&self) {
-        let (hits, usage) = {
+        let (hits, usage, calls) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            (std::mem::take(&mut p.hits), std::mem::take(&mut p.usage))
+            (std::mem::take(&mut p.hits), std::mem::take(&mut p.usage), std::mem::take(&mut p.calls))
         };
         if !hits.is_empty() {
             let rows: Vec<_> = hits.into_iter().map(|(k, (n, t))| (k, n, t)).collect();
@@ -591,6 +625,12 @@ impl Indexers {
             let rows: Vec<_> = usage.into_iter().map(|((i, d, c), n)| (i, d, c, n)).collect();
             if let Err(e) = db::bump_many(&self.db, &rows).await {
                 tracing::warn!(error = %e, "recording indexer usage failed");
+            }
+        }
+        if !calls.is_empty() {
+            let rows: Vec<_> = calls.into_iter().collect();
+            if let Err(e) = db::calls_add_many(&self.db, &rows).await {
+                tracing::warn!(error = %e, "recording indexer call statistics failed");
             }
         }
     }

@@ -59,6 +59,7 @@ describe("navigation", () => {
       "Indexers",
       "Index sync",
       "Cache and health",
+      "Statistics",
       "Language titles",
     ]);
     expect(names(system)).toEqual(["Instances", "Logs", "Settings"]);

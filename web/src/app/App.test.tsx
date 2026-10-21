@@ -198,6 +198,7 @@ describe("breadcrumbs", () => {
     ["/indexers/sync", "/indexers", "Indexers", "Index sync"],
     ["/indexers/import", "/indexers", "Indexers", "Prowlarr import"],
     ["/indexers/cache", "/indexers", "Indexers", "Cache and health"],
+    ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
     ["/titles", "/indexers", "Indexers", "Language titles"],
     ["/discovery", "/upcoming", "Upcoming anime", "Discovery"],
     ["/targets/new", "/targets", "Targets", "New target"],

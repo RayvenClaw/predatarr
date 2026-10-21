@@ -93,7 +93,7 @@ pub struct HistoryOut {
     pub days: Vec<HistoryDay>,
 }
 
-fn date_of(day: i64) -> String {
+pub(crate) fn date_of(day: i64) -> String {
     OffsetDateTime::from_unix_timestamp(day * DAY_SECS)
         .ok()
         .and_then(|t| t.date().format(format_description!("[year]-[month]-[day]")).ok())

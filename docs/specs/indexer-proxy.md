@@ -336,6 +336,24 @@ instead of burning a command that returns nothing (reported as `indexers_exhaust
 
 During backoff no upstream call is made; requests are served stale or answered `503`+`Retry-After`.
 
+### 8.3 Statistics **[built]**
+
+Every upstream call (caps, RSS, search, and release downloads as `grab`) is counted in
+`indexer_call` (migration `0019`): per indexer, UTC day, kind and outcome (`ok`, `timeout`, or the
+error code), a latency histogram bucket (bounds in `src/indexers/stats.rs`, 50 ms to 30 s and one
+open bucket), with the summed and largest time and, for RSS and search, the releases returned and
+empty answers. A histogram instead of a row per call keeps the table to a few dozen rows per indexer
+and day and the percentiles cheap; p50/p95 are interpolated within their bucket and never exceed the
+slowest call. Calls are counted in memory and written with the usage counters (every 2 s, and before
+a read). Cache hits, refused calls (backoff, budget) and the GUI's Test are not upstream calls and
+are not timed. Rows older than a year are trimmed with the usage.
+
+`GET /indexers/stats?days=1–365` (default 30) returns, per indexer: the usage totals, successful and
+failed searches, avg/p50/p95/max of successful searches, results per answer and empty answers, the
+same per kind, failures by reason, and one entry per day (queries, cache hits, grabs, failures, avg
+and p95). The GUI's **Statistics** page (`/indexers/stats`) compares every indexer and opens one for
+its charts (response time per day, answers per day, failures per day) and tables.
+
 ## 9. Outbound requests
 
 ### 9.1 Client
@@ -396,6 +414,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
 | `POST /prowlarr/inventory` **[built]** | §11, `{url, api_key, allow_http}` → list only, nothing stored |
 | `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
+| `GET /indexers/stats?days=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
@@ -407,7 +426,7 @@ Hunting (findings, targets, queue, discovery) and indexer management are differe
 different audiences and risks, so the GUI separates them instead of growing the Instances page.
 
 - **Navigation.** Three groups in the shell: **Hunting** (Dashboard, Findings, Targets, Activity, History,
-  Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health) and
+  Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health, Statistics, Language titles) and
   **System** (Instances, Logs, Settings). Prowlarr import is a sub-page reached from a button on the Indexers page, not a sidebar entry. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
   with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
 - **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
@@ -422,6 +441,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
   again).
 - **Cache and health:** size against the bound, times served, per-indexer state, empty by indexer
   or kind. (Daily queries/grabs against limits come with the budgets, I3.)
+- **Statistics** **[built]**: §8.3, a range (7 days to a year), a comparison table of every indexer, and per indexer its figures, charts per day, calls by kind and failures by reason.
 - **Prowlarr import** **[built]**: the inventory of §11 with portable/blocked, "already added" and an Add button that opens the indexer form prefilled (name, protocol, URL, API path; never the key).
 - Accessibility names are unique across the two areas (Playwright matches substrings; see the
   existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a

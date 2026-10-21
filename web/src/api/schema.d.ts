@@ -458,6 +458,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["indexer_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/test": {
         parameters: {
             query?: never;
@@ -1886,6 +1902,12 @@ export interface components {
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
+        ErrorCountOut: {
+            /** @description `timeout`, `indexer_unreachable`, `indexer_rate_limited`, `indexer_auth_failed`, ... */
+            code: string;
+            /** Format: int64 */
+            count: number;
+        };
         ErrorDetail: {
             code: string;
             message: string;
@@ -2290,6 +2312,52 @@ export interface components {
              * @description Never imported within the import timeout.
              */
             stalled: number;
+        };
+        IndexerStatsOut: {
+            /** Format: int64 */
+            answers: number;
+            by_kind: components["schemas"]["KindStatsOut"][];
+            /** Format: int64 */
+            cache_hits: number;
+            /** @description One entry per day in the range, oldest first, today last. */
+            days: components["schemas"]["StatsDayOut"][];
+            /** Format: int64 */
+            empty_answers: number;
+            enabled: boolean;
+            /** @description Failed calls by reason, most frequent first. */
+            errors: components["schemas"]["ErrorCountOut"][];
+            /** Format: int64 */
+            grabs: number;
+            /** Format: int64 */
+            id: number;
+            last_error?: string | null;
+            /** Format: int64 */
+            last_ok_at?: number | null;
+            /** @description Response times of the successful searches. */
+            latency: components["schemas"]["LatencyOut"];
+            name: string;
+            protocol: components["schemas"]["Protocol"];
+            /**
+             * Format: int64
+             * @description Totals over the range, from the usage counters.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description Releases in successful RSS and search answers, how many such answers, and how many were empty.
+             */
+            results: number;
+            /** Format: int64 */
+            searches_failed: number;
+            /**
+             * Format: int64
+             * @description Upstream searches (caps, RSS, search) that worked and that failed.
+             */
+            searches_ok: number;
+            /** Format: int64 */
+            stale_served: number;
+            /** @description `ok`, `degraded` or `disabled`, now. */
+            state: string;
         };
         IndexerTest: {
             allow_http?: boolean;
@@ -2720,6 +2788,18 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        KindStatsOut: {
+            /** Format: int64 */
+            failed: number;
+            /** @description `caps`, `rss`, `search` or `grab` (a release file download). */
+            kind: string;
+            latency: components["schemas"]["LatencyOut"];
+            /**
+             * Format: int64
+             * @description Upstream calls that worked, and that failed.
+             */
+            ok: number;
+        };
         KindTime: {
             /** Format: int64 */
             count: number;
@@ -2759,6 +2839,20 @@ export interface components {
             error?: string | null;
             ok?: boolean | null;
             report?: components["schemas"]["SyncReport"] | null;
+        };
+        /** @description Response times of successful calls, in milliseconds; `null` when there were none. */
+        LatencyOut: {
+            /** Format: int64 */
+            avg_ms?: number | null;
+            /** Format: int64 */
+            max_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Estimated from a histogram, within the bucket the value falls in.
+             */
+            p50_ms?: number | null;
+            /** Format: int64 */
+            p95_ms?: number | null;
         };
         LinkIn: {
             /** @description Newznab category ids the instance may search; empty = all of the indexer's. */
@@ -3491,6 +3585,38 @@ export interface components {
         };
         /** @enum {string} */
         State: "pending" | "filtered_out" | "unmapped" | "expired" | "skipped" | "proposed" | "approved" | "adding" | "added" | "season_monitored" | "rejected" | "failed";
+        StatsDayOut: {
+            /**
+             * Format: int64
+             * @description Response times of that day's successful searches.
+             */
+            avg_ms?: number | null;
+            /** Format: int64 */
+            cache_hits: number;
+            /** @description The UTC day, `YYYY-MM-DD`. */
+            date: string;
+            /**
+             * Format: int64
+             * @description Searches (not grabs) that failed upstream.
+             */
+            failed: number;
+            /** Format: int64 */
+            grabs: number;
+            /** Format: int64 */
+            p95_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Queries that reached the indexer, and answers served from the cache instead.
+             */
+            queries: number;
+            /** Format: int64 */
+            stale_served: number;
+        };
+        StatsOut: {
+            /** Format: int64 */
+            days: number;
+            indexers: components["schemas"]["IndexerStatsOut"][];
+        };
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
         SubCategoryOut: {
@@ -4819,6 +4945,36 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    indexer_stats: {
+        parameters: {
+            query?: {
+                /** @description How many days back, 1–365 (default 30). */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsOut"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -4,6 +4,7 @@
 pub mod params;
 pub mod purge;
 pub mod service;
+pub mod stats;
 pub mod sync;
 pub mod syncer;
 pub mod upstream;
