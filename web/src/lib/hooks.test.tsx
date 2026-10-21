@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useLeaveGuard } from "./hooks";
+import { confirmLeave, useLeaveGuard } from "./hooks";
 
 function Form({ dirty }: { dirty: boolean }) {
   useLeaveGuard(dirty);
@@ -51,6 +51,19 @@ describe("leave guard", () => {
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
     expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByText("Arrived")).toBeTruthy();
+  });
+
+  it("lets other navigation ask the same question while a form is dirty", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const view = renderForm(false);
+    expect(confirmLeave()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    view.unmount();
+    renderForm(true).unmount();
+    expect(confirmLeave()).toBe(true);
+    renderForm(true);
+    expect(confirmLeave()).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
   });
 
   it("has the browser ask before closing or reloading the tab", () => {

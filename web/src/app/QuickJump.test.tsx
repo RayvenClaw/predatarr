@@ -1,9 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useLeaveGuard } from "../lib/hooks";
 import { instance } from "../test/fixtures";
 import { mockApi } from "../test/mockApi";
-import { renderApp } from "../test/render";
-import { jumpsFor, type Jump } from "./QuickJump";
+import { currentLocation, renderApp, renderPage } from "../test/render";
+import { jumpsFor, QuickJump, type Jump } from "./QuickJump";
 
 const ME = { kind: "user", name: "admin" };
 
@@ -94,5 +96,88 @@ describe("quick jump", () => {
     sort.focus();
     fireEvent.keyDown(sort, { key: "/" });
     expect(document.activeElement).toBe(sort);
+  });
+
+  describe("keyboard", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function open() {
+      mockApi({
+        "GET /instances": { status: 200, body: [] },
+        "GET /targets": { status: 200, body: [] },
+      });
+      renderPage(<QuickJump open onOpenChange={() => {}} />, { path: "/history" });
+      return screen.findByRole("combobox", { name: "Go to" });
+    }
+
+    it("keeps the highlighted option in view", async () => {
+      const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+      const box = await open();
+      // Up from the first option wraps to the last, below the fold on a short screen.
+      fireEvent.keyDown(box, { key: "ArrowUp" });
+      const last = screen.getByRole("option", { selected: true });
+      expect(last.textContent).toContain("New target");
+      expect(scroll.mock.contexts.at(-1)).toBe(last);
+      expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+    });
+
+    it("leaves keys to an IME while it composes", async () => {
+      const box = await open();
+      fireEvent.change(box, { target: { value: "set" } });
+      fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+      fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+      fireEvent.keyDown(box, { key: "ArrowDown", isComposing: true });
+      expect(currentLocation()).toBe("/history");
+      expect(screen.getByRole("option", { selected: true }).textContent).toContain("Settings");
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(currentLocation()).toBe("/settings"));
+    });
+
+    it("keeps focus in the input, off the scrolling list", async () => {
+      await open();
+      const list = screen.getByRole("listbox", { name: "Results" });
+      // Not a Tab stop of its own (browsers make a scrolling box one)…
+      expect(list.getAttribute("tabindex")).toBe("-1");
+      // …and a press on it (an option, the scrollbar) does not move focus there.
+      expect(fireEvent.mouseDown(list)).toBe(false);
+    });
+  });
+
+  describe("with unsaved changes", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    function DirtyForm() {
+      useLeaveGuard(true);
+      const [open, setOpen] = useState(true);
+      return <QuickJump open={open} onOpenChange={setOpen} />;
+    }
+
+    async function jump(query: string) {
+      mockApi({
+        "GET /instances": { status: 200, body: [] },
+        "GET /targets": { status: 200, body: [] },
+      });
+      renderPage(<DirtyForm />, { path: "/targets/new" });
+      const box = await screen.findByRole("combobox", { name: "Go to" });
+      fireEvent.change(box, { target: { value: query } });
+      fireEvent.keyDown(box, { key: "Enter" });
+    }
+
+    it.each([
+      [false, "/targets/new"],
+      [true, "/settings"],
+    ])("asks before jumping away (confirmed: %s)", async (answer, where) => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(answer);
+      await jump("set");
+      expect(confirm).toHaveBeenCalledOnce();
+      await waitFor(() => expect(currentLocation()).toBe(where));
+      expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull();
+    });
+
+    it("does not ask for a jump to the page it is on", async () => {
+      const confirm = vi.spyOn(window, "confirm");
+      await jump("new target");
+      expect(confirm).not.toHaveBeenCalled();
+    });
   });
 });

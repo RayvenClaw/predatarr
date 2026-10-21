@@ -25,6 +25,17 @@ export function useMediaQuery(query: string): boolean {
 
 const LEAVE_MESSAGE = "Leave without saving? Your changes will be lost.";
 
+/** How many mounted forms hold unsaved changes. */
+let dirtyGuards = 0;
+
+/**
+ * Whether to go on with leaving the page: nothing is unsaved, or the user said so. For navigation
+ * that is not a link click (the quick-jump palette), which useLeaveGuard cannot intercept.
+ */
+export function confirmLeave(): boolean {
+  return dirtyGuards === 0 || window.confirm(LEAVE_MESSAGE);
+}
+
 /**
  * While `dirty`, leaving asks first: closing or reloading the tab gets the browser's own prompt,
  * and a link to another page a confirmation. (The router cannot hold Back without a data router,
@@ -35,6 +46,7 @@ export function useLeaveGuard(dirty: boolean) {
   const here = useHref(useLocation().pathname);
   useEffect(() => {
     if (!dirty) return;
+    dirtyGuards++;
     const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -51,6 +63,7 @@ export function useLeaveGuard(dirty: boolean) {
     // Capture: runs before the router's own click handler.
     document.addEventListener("click", onClick, true);
     return () => {
+      dirtyGuards--;
       window.removeEventListener("beforeunload", onUnload);
       document.removeEventListener("click", onClick, true);
     };

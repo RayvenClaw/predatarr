@@ -51,6 +51,8 @@ if (typeof window !== "undefined") {
   };
 
   Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+  // jsdom's own only reports "not implemented"; a page change scrolls the window to the top.
+  window.scrollTo = function scrollTo() {};
 }
 
 afterEach(() => {

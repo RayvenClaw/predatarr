@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { useInstances, useTargets } from "../api/queries";
 import { cx, Dialog } from "../components/ui";
+import { confirmLeave } from "../lib/hooks";
 import { NAV_GROUPS } from "./nav";
 import s from "./QuickJump.module.css";
 
@@ -86,6 +87,7 @@ export const shortcutLabel = () =>
 /** The list and its input. Mounted only while open, so instances and targets load on demand. */
 function Palette({ onDone }: { onDone: () => void }) {
   const navigate = useNavigate();
+  const here = useLocation().pathname;
   const instances = useInstances();
   const targets = useTargets();
   const [query, setQuery] = useState("");
@@ -112,13 +114,22 @@ function Palette({ onDone }: { onDone: () => void }) {
   const jumps = useMemo(() => jumpsFor(query, named), [query, named]);
   const current = Math.min(active, Math.max(0, jumps.length - 1));
 
+  // The list scrolls on short screens: keep the highlighted option in sight.
+  useLayoutEffect(() => {
+    document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: "nearest" });
+  }, [current, listId]);
+
   const go = (j: Jump | undefined) => {
     if (!j) return;
+    // Like a link (useLeaveGuard), a jump to another page asks before dropping unsaved changes.
+    const leave = new URL(j.to, window.location.origin).pathname === here || confirmLeave();
     onDone();
-    void navigate(j.to);
+    if (leave) void navigate(j.to);
   };
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    // Keys that pick or commit an IME candidate belong to the IME (Safari reports keyCode 229).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;
@@ -150,7 +161,16 @@ function Palette({ onDone }: { onDone: () => void }) {
         }}
         onKeyDown={onKeyDown}
       />
-      <ul id={listId} role="listbox" aria-label="Results" className={s.list}>
+      {/* Focus stays in the input: the scrolling list is no Tab stop, and a click (on an option
+          or the scrollbar) does not take focus either. */}
+      <ul
+        id={listId}
+        role="listbox"
+        aria-label="Results"
+        className={s.list}
+        tabIndex={-1}
+        onMouseDown={(e) => e.preventDefault()}
+      >
         {jumps.map((j, i) => (
           <li
             key={j.key}

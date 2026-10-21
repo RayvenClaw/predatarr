@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
+import { saveTheme } from "../lib/theme";
 import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
@@ -261,6 +262,33 @@ describe("shell", () => {
   });
 });
 
+describe("theme menus", () => {
+  afterEach(() => {
+    // The choice lives in the module for the page's lifetime: hand the next test the default.
+    saveTheme("system");
+    localStorage.clear();
+  });
+
+  it("show the choice made in either one", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Theme: System" }), { detail: 1 });
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    // The sidebar's menu, hidden on a phone, says so too.
+    expect(
+      screen.getAllByRole("button", { name: /^Theme:/ }).map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Theme: Dark", "Theme: Dark"]);
+  });
+});
+
 describe("skip link", () => {
   it("moves focus to the page instead of loading the root address", async () => {
     mockApi({
@@ -275,6 +303,72 @@ describe("skip link", () => {
     const followed = fireEvent.click(skip);
     expect(followed).toBe(false);
     expect(document.activeElement?.id).toBe("main");
+  });
+});
+
+describe("page changes", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const shell = () =>
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /items/facets": { status: 200, body: { total: 0, status: {}, kind: {}, instance: {} } },
+      "GET /languages": { status: 200, body: [] },
+    });
+
+  it("starts a new page at the top and moves focus to it", async () => {
+    shell();
+    const scroll = vi.spyOn(window, "scrollTo");
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    expect(scroll).not.toHaveBeenCalled();
+    const nav = screen.getAllByRole("navigation", { name: "Main" })[0] as HTMLElement;
+    const link = within(nav).getByRole("link", { name: "Dashboard" });
+    link.focus();
+    fireEvent.click(link);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+  });
+
+  it("moves focus to the page after the menu drawer closes", async () => {
+    shell();
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const menu = screen.getByRole("button", { name: "Open menu" });
+    menu.focus();
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("link", { name: "Dashboard" }));
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The drawer hands focus back to "Open menu" first; the page takes it after that.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement?.id).toBe("main");
+  });
+
+  it("leaves scroll and focus alone when only the query changes", async () => {
+    const api = shell();
+    const scroll = vi.spyOn(window, "scrollTo");
+    renderApp("/findings");
+    const search = await screen.findByLabelText("Search titles", {}, { timeout: 5_000 });
+    search.focus();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const box = await screen.findByRole("combobox", { name: "Go to" });
+    fireEvent.change(box, { target: { value: "matrix" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() =>
+      expect(api.find("GET", "/items").some((c) => c.url.searchParams.get("q") === "matrix")).toBe(
+        true,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement?.id).not.toBe("main");
   });
 });
 

@@ -1,4 +1,5 @@
 /** Theme preference: System follows prefers-color-scheme; Light/Dark set data-theme on <html>. */
+import { useSyncExternalStore } from "react";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -20,11 +21,43 @@ export function applyTheme(pref: ThemePref): void {
   else root.dataset.theme = pref;
 }
 
+/** The choice in effect here, which survives blocked storage; read on first use. */
+let current: ThemePref | undefined;
+const listeners = new Set<() => void>();
+
+function setCurrent(pref: ThemePref) {
+  current = pref;
+  applyTheme(pref);
+  listeners.forEach((l) => l());
+}
+
 export function saveTheme(pref: ThemePref): void {
   try {
     window.localStorage.setItem(KEY, pref);
   } catch {
     // Not persisted; the choice still applies to this page.
   }
-  applyTheme(pref);
+  setCurrent(pref);
+}
+
+function subscribe(onChange: () => void) {
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+  };
+}
+
+/** The preference, the same in every theme menu (the sidebar's and the drawer's). */
+export function useThemePref(): ThemePref {
+  return useSyncExternalStore(subscribe, () => (current ??= loadTheme()));
+}
+
+/** Follows a choice made in another tab; the storage event fires only in the others. */
+export function followThemeChanges(): () => void {
+  const onStorage = (e: StorageEvent) => {
+    // A null key: the other tab cleared the storage.
+    if (e.key === KEY || e.key === null) setCurrent(loadTheme());
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
 }

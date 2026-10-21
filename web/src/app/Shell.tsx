@@ -1,9 +1,17 @@
-import { useCallback, useId, useState, type MouseEvent, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { NavLink, useLocation, useNavigationType } from "react-router";
 import { Menu, MenuItem, MenuLabel } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
-import { loadTheme, saveTheme, type ThemePref } from "../lib/theme";
+import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
 import { useLogout, type Me } from "./auth";
 import { NAV_GROUPS } from "./nav";
@@ -109,7 +117,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
 const THEME_LABEL: Record<ThemePref, string> = { system: "System", light: "Light", dark: "Dark" };
 
 function ThemeMenu() {
-  const [theme, setTheme] = useState<ThemePref>(loadTheme);
+  const theme = useThemePref();
   return (
     <Menu
       align="end"
@@ -127,15 +135,7 @@ function ThemeMenu() {
     >
       <MenuLabel>Theme</MenuLabel>
       {(Object.keys(THEME_LABEL) as ThemePref[]).map((t) => (
-        <MenuItem
-          key={t}
-          type="radio"
-          checked={t === theme}
-          onSelect={() => {
-            setTheme(t);
-            saveTheme(t);
-          }}
-        >
+        <MenuItem key={t} type="radio" checked={t === theme} onSelect={() => saveTheme(t)}>
           {THEME_LABEL[t]}
         </MenuItem>
       ))}
@@ -212,6 +212,29 @@ function skipToMain(e: MouseEvent<HTMLAnchorElement>) {
   main.scrollIntoView();
 }
 
+/**
+ * The router keeps the window's scroll offset and the focus across pages. A move to another page
+ * (a link, Go to) starts it at the top and, unless focus is already in the page, focuses its main
+ * region, so a screen reader announces the change. Filters and ?item= keep the path and are left
+ * alone, as are Back (POP) and redirects such as "new target" becoming its saved page (REPLACE).
+ */
+function usePageStart(path: string) {
+  const navType = useNavigationType();
+  const shown = useRef(path);
+  useLayoutEffect(() => {
+    if (path === shown.current) return;
+    shown.current = path;
+    if (navType !== "PUSH") return;
+    window.scrollTo(0, 0);
+    // After the deferred focus restore of a dialog that the navigation closed (drawer, Go to).
+    // Not cancelled on a re-run: the page may replace its query right away (a filter's default).
+    setTimeout(() => {
+      const main = document.getElementById("main");
+      if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+    });
+  }, [path, navType]);
+}
+
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -225,6 +248,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const counts = useNavCounts();
   const waiting = (counts.findings ?? 0) + (counts.downloads ?? 0) + (counts.upcoming ?? 0);
   const location = useLocation();
+  usePageStart(location.pathname);
   // Findings uses the full viewport height for its virtualized table.
   const fill = /^\/(findings|logs)/.test(location.pathname);
 
