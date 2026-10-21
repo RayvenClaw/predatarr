@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ui as s } from "./ui";
+import { cx, ui as s } from "./ui";
 
 export interface TabItem<T extends string> {
   value: T;
@@ -77,7 +77,7 @@ export function Tabs<T extends string>({
               aria-labelledby={`${id}-tab-${t.value}`}
               hidden={t.value !== value}
               tabIndex={0}
-              className={panelClassName}
+              className={cx(s.tabPanel, panelClassName)}
             >
               {t.panel}
             </div>

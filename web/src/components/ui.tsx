@@ -16,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { ApiError, errorMessage } from "../api/client";
-import { formatCount } from "../lib/format";
+import { formatCount, formatDateTime, formatRelative } from "../lib/format";
 import s from "./ui.module.css";
 
 export { s as ui };
@@ -46,7 +46,8 @@ export function buttonClass(variant: Variant = "secondary", size: "sm" | "md" = 
 
 /**
  * A button. While `busy` it shows a spinner and ignores clicks (and so does not submit its form),
- * but stays focusable: a disabled button would drop keyboard focus to <body> mid-action.
+ * but stays focusable, even if the caller also passes `disabled` for the same pending action: a
+ * disabled button would drop keyboard focus to <body> mid-action.
  */
 export function Button({
   variant = "secondary",
@@ -64,7 +65,7 @@ export function Button({
     <button
       type={type}
       className={cx(buttonClass(variant, size), icon && s.iconButton, className)}
-      disabled={disabled}
+      disabled={disabled && !busy}
       aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       {...rest}
@@ -113,6 +114,31 @@ export function Badge({ count, label = "selected" }: { count: number; label?: st
       <span aria-hidden="true">{n}</span>
       <span className="visually-hidden">{`, ${n} ${label}`}</span>
     </span>
+  );
+}
+
+/**
+ * "3 hours ago" that also gives the exact time: as a tooltip, to screen readers after the
+ * relative text (a tooltip reaches neither them nor touch), and machine-readable in dateTime.
+ * Without a time it says `empty`.
+ */
+export function RelTime({
+  at,
+  empty = "never",
+}: {
+  at: number | null | undefined;
+  empty?: string;
+}) {
+  if (!at) return <>{empty}</>;
+  const when = new Date(at * 1000);
+  // Past what a Date holds (the "forever" sentinel) there is no exact time to give.
+  if (Number.isNaN(when.getTime())) return <>{formatRelative(at)}</>;
+  const exact = formatDateTime(at);
+  return (
+    <time className={s.relTime} dateTime={when.toISOString()} title={exact}>
+      {formatRelative(at)}
+      <span className="visually-hidden"> ({exact})</span>
+    </time>
   );
 }
 
@@ -208,17 +234,62 @@ export function Spinner({ large = false, label }: { large?: boolean; label?: str
   );
 }
 
+/** How long a new loading status stays empty before it says what loads. */
+const ANNOUNCE_AFTER_MS = 100;
+
+/**
+ * `text`, but only from a moment after mount. Screen readers announce changes to a live region,
+ * not what it holds when it is inserted, so a status that mounts with its message often stays
+ * silent; and a load done sooner than this is not worth announcing.
+ */
+function useLateText(text: string) {
+  const [shown, setShown] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(text), ANNOUNCE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return shown;
+}
+
 export function Loading({ label = "Loading…" }: { label?: string }) {
+  const said = useLateText(label);
   return (
-    <div className={s.center} role="status">
+    <div className={s.center}>
       <Spinner large />
-      <span>{label}</span>
+      {/* Seen at once; heard from the status beside it once that is in place. */}
+      <span aria-hidden="true">{label}</span>
+      <span className="visually-hidden" role="status">
+        {said}
+      </span>
     </div>
   );
 }
 
 export function Skeleton({ height = "1rem", width = "100%" }: { height?: string; width?: string }) {
   return <span className={s.skeleton} style={{ height, width }} aria-hidden="true" />;
+}
+
+/**
+ * Placeholder shapes while something first loads. Screen readers hear `label`, as they hear
+ * Loading's text, once the status is in place; the shapes are hidden from them. No aria-busy:
+ * on a live region it lets them hold back the very announcement this exists for.
+ */
+export function Skeletons({
+  label = "Loading…",
+  className,
+  children,
+}: {
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const said = useLateText(label);
+  return (
+    <div className={className} role="status">
+      <span className="visually-hidden">{said}</span>
+      {children}
+    </div>
+  );
 }
 
 export function RequestId({ error }: { error: unknown }) {
@@ -398,7 +469,8 @@ function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
  * behind it inert and asks to close it on Escape; a click on the backdrop asks too unless
  * `dismissable` is false. It opens with focus on the element marked `data-autofocus`, else on
  * the first focusable one. Closing puts focus back on what opened it, or on the page when it
- * closed because the user went to another page.
+ * closed because the user went to another page. A dialog held in the query string (a drawer's
+ * `?item=`, an editor's `?edit=1`) changes only that on closing, so it returns to its opener.
  */
 export function Dialog({
   onClose,
@@ -424,7 +496,9 @@ export function Dialog({
     const dialog = ref.current;
     if (!dialog) return;
     const opener = document.activeElement;
-    const page = () => window.location.pathname + window.location.search;
+    // The path alone: the query string also changes when such a dialog closes, or as its filters
+    // apply, and the user is still on the page that opened it.
+    const page = () => window.location.pathname;
     const from = page();
     dialog.showModal();
     // showModal focuses the first focusable element, which in a Modal is its ✕.

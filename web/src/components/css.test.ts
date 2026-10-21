@@ -30,6 +30,20 @@ describe("reduced motion", () => {
   });
 });
 
+describe("focus rings", () => {
+  // Vitest hands out a class name for any key of a CSS module, so a component test cannot
+  // tell a missing or misspelt rule from a working one.
+  it("show on a keyboard-focused menu item, inset so the scrolling menu cannot clip them", () => {
+    const ring = block(ui, ".menuItem:focus-visible");
+    expect(ring).toContain("outline: 2px solid var(--accent);");
+    expect(ring).toContain("outline-offset: -2px;");
+  });
+
+  it("show on a focused tab panel, whatever the page's panel class says", () => {
+    expect(block(ui, ".tabPanel:focus-visible")).toContain("outline: 2px solid var(--accent);");
+  });
+});
+
 describe("icon buttons", () => {
   it("keep their width in a crowded flex row, such as a dialog header", () => {
     expect(block(ui, ".iconButton")).toContain("flex: none;");

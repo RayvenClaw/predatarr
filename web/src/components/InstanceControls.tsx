@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import { keys, type Instance } from "../api/queries";
-import { formatCount, formatRelative, label, PHASE_LABEL, syncErrorText } from "../lib/format";
-import { Alert, Button, Chip, ErrorText, Progress, ui } from "./ui";
+import { formatCount, label, PHASE_LABEL, syncErrorText } from "../lib/format";
+import { Alert, Button, Chip, ErrorText, Progress, RelTime, ui } from "./ui";
 
 /** A one-word state with icon + text. */
 export function InstanceState({ inst }: { inst: Instance }) {
@@ -102,46 +102,66 @@ export function SyncSummary({ inst }: { inst: Instance }) {
       <div>
         <dt>Last sync</dt>
         <dd>
-          {ls.at ? formatRelative(ls.at) : "never"}
+          <RelTime at={ls.at} />
           {ls.ok === true && " · OK"}
-          {ls.ok === false && ` · failed (${ls.error ?? "error"})`}
+          {/* The cause is in InstanceAlerts above, in words rather than as a code. */}
+          {ls.ok === false && " · failed"}
         </dd>
       </div>
       <div>
         <dt>Next sync</dt>
         <dd>
-          {inst.paused_reason || !inst.enabled
-            ? "paused"
-            : run.next_sync_at
-              ? formatRelative(run.next_sync_at)
-              : "not scheduled"}
+          {inst.paused_reason || !inst.enabled ? (
+            "paused"
+          ) : run.next_sync_at ? (
+            <RelTime at={run.next_sync_at} />
+          ) : (
+            "not scheduled"
+          )}
         </dd>
       </div>
     </dl>
   );
 }
 
-/** Sync now + Hunt now + Pause/Resume with an aria-live result line. */
+/** Sync now + Hunt now + Pause/Resume with the latest action's result below them. */
 export function InstanceButtons({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
+  // One result for all three buttons, the latest to arrive: an older action's error must not
+  // sit under a later success. Starting an action clears it, so a repeated success is a fresh
+  // change the live region announces again.
   const [note, setNote] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: keys.instances });
+  const show = (text: string, err: unknown = null) => {
+    setNote(text);
+    setError(err);
+  };
+  // A refusal often means the card is out of date (paused elsewhere), so it catches up too.
+  const failed = (err: unknown) => {
+    show("", err);
+    void refresh();
+  };
 
   const sync = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/instances/{id}/sync", { params: { path: { id: inst.id } } })),
+    onMutate: () => show(""),
     onSuccess: () => {
-      setNote(`Sync of ${inst.name} started.`);
+      show(`Sync of ${inst.name} started.`);
       void refresh();
     },
+    onError: failed,
   });
   const hunt = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/instances/{id}/hunt", { params: { path: { id: inst.id } } })),
+    onMutate: () => show(""),
     onSuccess: () => {
-      setNote(`Hunt on ${inst.name} started.`);
+      show(`Hunt on ${inst.name} started.`);
       void refresh();
     },
+    onError: failed,
   });
   const pause = useMutation({
     mutationFn: (paused: boolean) =>
@@ -154,39 +174,52 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
               params: { path: { id: inst.id } },
             }),
       ),
+    onMutate: () => show(""),
     onSuccess: (_, wasPaused) => {
-      setNote(wasPaused ? `${inst.name} resumed.` : `${inst.name} paused.`);
+      show(wasPaused ? `${inst.name} resumed.` : `${inst.name} paused.`);
       void refresh();
     },
+    onError: failed,
   });
   const paused = !!inst.paused_reason;
+  const off = paused || !inst.enabled;
+  const group = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  // A refetch that shows the instance paused (a refused Hunt now catches up so) disables the
+  // button just pressed, and the browser would drop its focus to <body>. Hand it to
+  // Pause/Resume, which is never disabled and, when paused, the way on. A layout effect, so it
+  // runs before the browser moves focus away.
+  useLayoutEffect(() => {
+    const el = document.activeElement;
+    if (off && el instanceof HTMLButtonElement && el.disabled && group.current?.contains(el))
+      toggle.current?.focus();
+  }, [off]);
 
   return (
     <div className={ui.field}>
-      <div className={ui.actions}>
+      <div className={ui.actions} ref={group}>
         <Button
           size="sm"
           variant="primary"
-          busy={sync.isPending}
-          disabled={paused || !inst.enabled || inst.run.syncing}
+          // Busy, not disabled, while any sync runs: the server says so moments after the click,
+          // and a button disabled then would drop the keyboard focus that pressed it.
+          busy={sync.isPending || inst.run.syncing}
+          disabled={off}
           onClick={() => sync.mutate()}
         >
-          ↻ Sync now
+          <span aria-hidden="true">↻</span> Sync now
         </Button>
-        <Button
-          size="sm"
-          busy={hunt.isPending}
-          disabled={paused || !inst.enabled}
-          onClick={() => hunt.mutate()}
-        >
-          ⌖ Hunt now
+        <Button size="sm" busy={hunt.isPending} disabled={off} onClick={() => hunt.mutate()}>
+          <span aria-hidden="true">⌖</span> Hunt now
         </Button>
-        <Button size="sm" busy={pause.isPending} onClick={() => pause.mutate(paused)}>
+        <Button size="sm" ref={toggle} busy={pause.isPending} onClick={() => pause.mutate(paused)}>
           {paused ? "Resume" : "Pause"}
         </Button>
       </div>
-      <ErrorText error={sync.error ?? hunt.error ?? pause.error} />
-      <span className="visually-hidden" role="status">
+      <ErrorText error={error} />
+      {/* Always rendered, so the live region exists before its first message; hidden while
+          empty so it adds no gap under the buttons. */}
+      <span className={note ? ui.hint : "visually-hidden"} role="status">
         {note}
       </span>
     </div>

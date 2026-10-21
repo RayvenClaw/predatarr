@@ -245,7 +245,8 @@ describe("downloads page", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(approve.disabled).toBe(true));
-    expect(dismiss.disabled).toBe(true);
+    // The decision in flight keeps its button focusable but inert, like any busy button.
+    expect(dismiss.getAttribute("aria-disabled")).toBe("true");
 
     const fetched = api.find("GET", "/queue/actions").length;
     release();

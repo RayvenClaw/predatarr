@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import type { Hunt, Instance } from "../api/queries";
-import { COMMAND_LABEL, cycleErrorText, formatCount, formatRelative, label } from "../lib/format";
+import { COMMAND_LABEL, cycleErrorText, formatCount, label } from "../lib/format";
 import { HuntRecordChip, outcomeText } from "./HuntChips";
 import s from "./HuntStatus.module.css";
-import { Alert, cx, ErrorText, ui } from "./ui";
+import { Alert, cx, ErrorText, RelTime, ui } from "./ui";
 
 /** A labelled meter: text always states the numbers, the bar is decoration. */
 export function Meter({
@@ -71,7 +71,7 @@ export function RecentHunts({ instanceId }: { instanceId: number }) {
             {huntSummary(h)}
             <span className={ui.hint}>
               {" "}
-              · {formatRelative(h.finished_at ?? h.dispatched_at ?? h.created_at)}
+              · <RelTime at={h.finished_at ?? h.dispatched_at ?? h.created_at} />
               {outcomeText(h.outcome) && ` · ${outcomeText(h.outcome)}`}
             </span>
           </span>
@@ -109,7 +109,12 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {h.queue_total == null
               ? "not checked yet"
               : `${formatCount(h.queue_total)} in the *arr queue`}
-            {h.queue_checked_at ? ` (checked ${formatRelative(h.queue_checked_at)})` : ""}
+            {h.queue_checked_at ? (
+              <>
+                {" "}
+                (checked <RelTime at={h.queue_checked_at} />)
+              </>
+            ) : null}
             {h.queue_total != null &&
               inst.settings.max_queue > 0 &&
               h.queue_total >= inst.settings.max_queue &&
@@ -119,11 +124,13 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
         <div>
           <dt>Next cycle</dt>
           <dd>
-            {paused
-              ? "paused"
-              : inst.run.next_cycle_at
-                ? formatRelative(inst.run.next_cycle_at)
-                : "not scheduled"}
+            {paused ? (
+              "paused"
+            ) : inst.run.next_cycle_at ? (
+              <RelTime at={inst.run.next_cycle_at} />
+            ) : (
+              "not scheduled"
+            )}
             {inst.run.planned > 0 && ` · ${formatCount(inst.run.planned)} planned`}
           </dd>
         </div>
@@ -136,14 +143,20 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
                 : inst.settings.window_mode === "never_within"
                   ? "quiet hours: automatic searches wait"
                   : "outside the hunting window: automatic searches wait"}
-              {h.schedule_changes_at &&
-                ` · ${h.schedule_open ? "closes" : "resumes"} ${formatRelative(h.schedule_changes_at)}`}
+              {h.schedule_changes_at && (
+                <>
+                  {` · ${h.schedule_open ? "closes" : "resumes"} `}
+                  <RelTime at={h.schedule_changes_at} />
+                </>
+              )}
             </dd>
           </div>
         )}
         <div>
           <dt>Last cycle</dt>
-          <dd>{formatRelative(h.last_cycle_at)}</dd>
+          <dd>
+            <RelTime at={h.last_cycle_at} />
+          </dd>
         </div>
         <div>
           <dt>Waiting on</dt>
@@ -151,7 +164,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {h.outstanding ? (
               <>
                 {huntSummary(h.outstanding)} (sent{" "}
-                {formatRelative(h.outstanding.dispatched_at ?? h.outstanding.created_at)})
+                <RelTime at={h.outstanding.dispatched_at ?? h.outstanding.created_at} />)
               </>
             ) : (
               "nothing"
@@ -176,7 +189,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
           <h3 className={s.title}>
             Recent hunts{" "}
             <Link className={s.more} to={`/activity?instance=${inst.id}`}>
-              all activity →
+              all activity <span aria-hidden="true">→</span>
             </Link>
           </h3>
           <RecentHunts instanceId={inst.id} />

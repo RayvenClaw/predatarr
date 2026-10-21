@@ -724,6 +724,11 @@ textarea.input {
   font-size: var(--fs-xs);
 }
 
+.relTime {
+  /* Holds its visually hidden exact time, which would otherwise escape a scrolling table. */
+  position: relative;
+}
+
 /* Dropdown menus (Menu.tsx): fixed beside their button, placed by script. */
 .menu {
   position: fixed;
@@ -762,6 +767,17 @@ textarea.input {
 .menuItem:focus {
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+
+/*
+ * The tint alone is 1.2:1 and gone in forced colours, so keyboard focus also gets the ring.
+ * Set here rather than left to the global :focus-visible, which `outline: none` above would
+ * override if this sheet ever loaded after styles.css; inset so the scrolling menu cannot
+ * clip it.
+ */
+.menuItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .menuCheck {
@@ -815,6 +831,14 @@ textarea.input {
 .tab[aria-selected="true"] {
   color: var(--accent-text);
   border-bottom-color: var(--accent);
+}
+
+/*
+ * A tab panel is a Tab stop (Tabs gives it tabIndex 0), so it always shows keyboard focus,
+ * even where a page's panel class sets outline: none.
+ */
+.tabPanel:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
 /* A titled group of fields inside a form or dialog. */

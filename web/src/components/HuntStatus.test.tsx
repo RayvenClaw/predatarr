@@ -77,6 +77,10 @@ describe("hunt status block", () => {
     expect(await screen.findByText(/Episode search: Show/)).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("limit")).toBe("5");
+    // The arrow is decoration, not part of the link's name.
+    expect(screen.getByRole("link", { name: "all activity" }).getAttribute("href")).toBe(
+      "/activity?instance=1",
+    );
   });
 });
 

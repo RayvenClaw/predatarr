@@ -1,8 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
+import { BrowserRouter, useSearchParams } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
-import { Button, Confirm, Dialog, ErrorText, Modal, Progress } from "./ui";
+import { formatDateTime, formatRelative } from "../lib/format";
+import {
+  Button,
+  Confirm,
+  Dialog,
+  ErrorText,
+  Loading,
+  Modal,
+  Progress,
+  RelTime,
+  Skeleton,
+  Skeletons,
+} from "./ui";
 
 function Rows() {
   const [rows, setRows] = useState([1, 2]);
@@ -303,6 +316,30 @@ describe("button", () => {
     render(<Button disabled>Save</Button>);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
   });
+
+  it("keeps focus while busy even when also told to be disabled", () => {
+    const onClick = vi.fn();
+    // As call sites write it: disabled={x.isPending} beside busy={x.isPending}.
+    const button = (busy: boolean, disabled: boolean) => (
+      <Button busy={busy} disabled={disabled} onClick={onClick}>
+        Check
+      </Button>
+    );
+    const { rerender } = render(button(false, false));
+    const el = screen.getByRole<HTMLButtonElement>("button", { name: "Check" });
+    el.focus();
+    rerender(button(true, true));
+    expect(el.disabled).toBe(false);
+    expect(el.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(el);
+    fireEvent.click(el);
+    expect(onClick).not.toHaveBeenCalled();
+
+    // Done, but disabled for another reason (a decision already made): disabled for real.
+    rerender(button(false, true));
+    expect(el.disabled).toBe(true);
+    expect(el.hasAttribute("aria-disabled")).toBe(false);
+  });
 });
 
 function Drawer() {
@@ -327,6 +364,30 @@ function Drawer() {
   );
 }
 
+/** A dialog held in the URL, like the findings drawer's ?item= or an editor's ?edit=1. */
+function Filters() {
+  const [params, setParams] = useSearchParams();
+  const set = (name: string, value: string | null) =>
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      if (value === null) next.delete(name);
+      else next.set(name, value);
+      return next;
+    });
+  return (
+    <main id="main" tabIndex={-1}>
+      <Button onClick={() => set("filters", "1")}>More filters</Button>
+      <Modal
+        open={params.has("filters")}
+        onOpenChange={(open) => set("filters", open ? "1" : null)}
+        title="More filters"
+      >
+        <Button onClick={() => set("state", "open")}>Only open</Button>
+      </Modal>
+    </main>
+  );
+}
+
 describe("dialog focus", () => {
   it("opens on the field marked data-autofocus rather than the close button", () => {
     render(
@@ -341,7 +402,8 @@ describe("dialog focus", () => {
     const start = window.location.pathname;
     render(<Drawer />);
     clickButton("Menu");
-    fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
+    // Focus moves into the dialog first, so only the refocus can bring it back.
+    clickButton("Close menu");
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menu" })),
     );
@@ -349,6 +411,26 @@ describe("dialog focus", () => {
     clickButton("Menu");
     fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
     await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+    window.history.replaceState({}, "", start);
+  });
+
+  it("returns to its opener when it lived in the query string, filters and all", async () => {
+    const start = window.location.pathname;
+    render(
+      <BrowserRouter>
+        <Filters />
+      </BrowserRouter>,
+    );
+    clickButton("More filters");
+    expect(window.location.search).toBe("?filters=1");
+    // Applied at once, as the findings page's More filters does. Focus is in the dialog now.
+    clickButton("Only open");
+    expect(window.location.search).toBe("?filters=1&state=open");
+    clickButton("Close");
+    expect(window.location.search).toBe("?state=open");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "More filters" })),
+    );
     window.history.replaceState({}, "", start);
   });
 });
@@ -369,5 +451,71 @@ describe("inline error", () => {
   it("shows nothing without an error", () => {
     render(<ErrorText error={null} />);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("skeletons", () => {
+  it("say they are loading, while the shapes stay hidden from screen readers", async () => {
+    render(
+      <Skeletons className="list">
+        <Skeleton height="6rem" />
+        <Skeleton height="6rem" />
+      </Skeletons>,
+    );
+    const status = screen.getByRole("status");
+    await waitFor(() => expect(status.textContent).toBe("Loading…"));
+    expect(status.className).toBe("list");
+    expect(status.querySelectorAll('[aria-hidden="true"]')).toHaveLength(2);
+  });
+
+  it("take a label of their own, said only once their live region is in place", async () => {
+    render(
+      <Skeletons label="Loading findings…">
+        <Skeleton />
+      </Skeletons>,
+    );
+    // Inserted with its text, a live region is often not announced at all.
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    await waitFor(() => expect(status.textContent).toBe("Loading findings…"));
+  });
+});
+
+describe("loading", () => {
+  it("shows its label at once, and says it once its live region is in place", async () => {
+    render(<Loading label="Loading logs…" />);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    expect(screen.getByText("Loading logs…").getAttribute("aria-hidden")).toBe("true");
+    await waitFor(() => expect(status.textContent).toBe("Loading logs…"));
+  });
+});
+
+describe("relative time", () => {
+  it("carries the exact time as a tooltip, for screen readers and in dateTime", () => {
+    const at = 1_700_000_000;
+    const { container } = render(<RelTime at={at} />);
+    const time = container.querySelector("time") as HTMLTimeElement;
+    expect(time.getAttribute("dateTime")).toBe("2023-11-14T22:13:20.000Z");
+    expect(time.title).toBe(formatDateTime(at));
+    // Visible: only the relative text. Hidden: the exact time after it.
+    expect(screen.getByText(formatRelative(at))).toBe(time);
+    const hidden = time.querySelector(".visually-hidden");
+    expect(hidden?.textContent).toBe(` (${formatDateTime(at)})`);
+  });
+
+  it("says never, or its own word, without a time", () => {
+    const { container, rerender } = render(<RelTime at={null} />);
+    expect(container.textContent).toBe("never");
+    rerender(<RelTime at={0} empty="not yet" />);
+    expect(container.textContent).toBe("not yet");
+    expect(container.querySelector("time")).toBeNull();
+  });
+
+  it("gives no exact time past what a date can hold", () => {
+    // The server's "ignore forever" second, i64::MAX / 2.
+    const { container } = render(<RelTime at={2 ** 62} />);
+    expect(container.querySelector("time")).toBeNull();
+    expect(container.textContent).toMatch(/^in /);
   });
 });

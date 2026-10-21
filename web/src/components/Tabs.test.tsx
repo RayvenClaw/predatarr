@@ -23,6 +23,22 @@ const selected = () =>
   screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
 
 describe("tabs", () => {
+  it("gives each panel its own focus-ring class beside the page's", () => {
+    render(
+      <Tabs
+        label="Sections"
+        value="a"
+        onChange={() => {}}
+        panelClassName="page-panel"
+        tabs={[{ value: "a", label: "Alpha", panel: <p>Alpha panel</p> }]}
+      />,
+    );
+    const panel = screen.getByRole("tabpanel", { name: "Alpha" });
+    expect(panel.tabIndex).toBe(0);
+    expect(panel.className).toMatch(/tabPanel/);
+    expect(panel.classList.contains("page-panel")).toBe(true);
+  });
+
   it("shows the selected tab's panel, labelled by its tab", () => {
     render(<Sections />);
     expect(selected()).toBe("Alpha");

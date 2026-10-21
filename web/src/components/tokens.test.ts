@@ -48,6 +48,12 @@ describe.each(Object.entries(THEMES))("%s tokens", (_, theme) => {
     }
   });
 
+  it("draw the focus ring at 3:1 on a focused menu item's tint and on the plain surface", () => {
+    for (const surface of ["--accent-soft", "--surface"]) {
+      expect(contrast(token("--accent"), token(surface))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it("keep secondary text at 4.5:1", () => {
     for (const surface of ["--surface", "--bg", "--surface-2"]) {
       expect(contrast(token("--text-muted"), token(surface))).toBeGreaterThanOrEqual(4.5);
