@@ -274,3 +274,17 @@ async fn sources_stats_and_the_report_start_empty_and_validate_input() {
     assert_eq!(f.post("/api/v1/titles/refresh", json!({ "source": "tvdb" })).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(f.post("/api/v1/titles/refresh", json!({ "source": "imdb" })).await.status, StatusCode::ACCEPTED);
 }
+
+#[tokio::test]
+async fn a_refresh_is_audited_under_its_own_source() {
+    let f = fx(true).await;
+    // Nothing answers there, so the passes the endpoint starts end at once.
+    f.app.state.titles.set_imdb_base("http://127.0.0.1:1");
+    f.app.state.titles.set_wikidata("http://127.0.0.1:1", std::time::Duration::ZERO);
+    for source in ["wikidata", "imdb"] {
+        assert_eq!(f.post("/api/v1/titles/refresh", json!({ "source": source })).await.status, StatusCode::ACCEPTED);
+        let audit = f.get("/api/v1/audit").await;
+        let newest = audit.body.as_array().unwrap().iter().find(|e| e["action"] == "titles_refresh").unwrap();
+        assert_eq!(newest["detail"], json!({ "source": source }));
+    }
+}

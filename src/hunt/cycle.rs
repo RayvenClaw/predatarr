@@ -641,7 +641,7 @@ pub async fn plan(
     // Manual hunts come first and ignore batch sizes (caps still apply at dispatch).
     // Subtitle-only items go to Bazarr instead when the instance uses it.
     let via_bazarr = settings.subtitle_fix == SubtitleFix::Bazarr;
-    let queued: Vec<Candidate> = hdb::queued(&deps.db, inst.id)
+    let queued: Vec<Candidate> = hdb::queued(&deps.db, inst.id, now)
         .await?
         .into_iter()
         .filter(|c| !(via_bazarr && crate::bazarr::engine::subtitle_only(c.kinds)))
@@ -758,12 +758,23 @@ pub async fn dispatch_next(
     now: i64,
     events: &tokio::sync::broadcast::Sender<Event>,
 ) -> Result<Option<Result<i64, Gate>>, SyncError> {
-    let Some(next) = queue.front() else { return Ok(None) };
+    if queue.is_empty() {
+        return Ok(None);
+    }
     // At most one outstanding predatarr command per instance.
     // (A hunt with Bazarr is not a command to the *arr and does not hold the next one back.)
     if hdb::open_hunts(&deps.db, inst.id).await?.iter().any(|h| h.command != hdb::BAZARR_COMMAND) {
         return Ok(Some(Err(Gate::Outstanding)));
     }
+    // The plan may be several ticks old: a person may have ignored items or taken a request back since.
+    loop {
+        let Some(p) = queue.front_mut() else { return Ok(None) };
+        if recheck(&deps.db, p, now).await? {
+            break;
+        }
+        queue.pop_front();
+    }
+    let Some(next) = queue.front() else { return Ok(None) };
     // The window may have closed since the cycle planned; manual requests still go.
     if next.trigger == "auto" && !settings.hunting_allowed(now) {
         queue.retain(|p| p.trigger == "manual");
@@ -843,6 +854,33 @@ pub async fn dispatch_next(
     }
     let _ = events.send(Event::HuntUpdated { instance_id: inst.id, hunt_id: hunt });
     Ok(Some(Ok(hunt)))
+}
+
+/// Drop the items of a planned search that are ignored now or, for a manual
+/// request, no longer waiting. False when none is left.
+async fn recheck(db: &sqlx::SqlitePool, p: &mut Planned, now: i64) -> Result<bool, sqlx::Error> {
+    if !p.spec.is_search() {
+        return Ok(true);
+    }
+    let wanted: HashMap<i64, i64> =
+        hdb::still_wanted(db, &p.items, p.trigger == "manual", now).await?.into_iter().collect();
+    Ok(keep_only(p, &wanted))
+}
+
+/// Narrow a planned search to `wanted` (item id → *arr id). A season pack that
+/// lost an episode becomes a search for the episodes left. False when none is left.
+fn keep_only(p: &mut Planned, wanted: &HashMap<i64, i64>) -> bool {
+    if p.items.iter().all(|i| wanted.contains_key(i)) {
+        return true;
+    }
+    p.items.retain(|i| wanted.contains_key(i));
+    p.upgrades.retain(|i| wanted.contains_key(i));
+    let ids = p.items.iter().map(|i| wanted[i]).collect();
+    p.spec = match p.spec {
+        Spec::MoviesSearch(_) => Spec::MoviesSearch(ids),
+        _ => Spec::EpisodeSearch(ids),
+    };
+    !p.items.is_empty()
 }
 
 /// The *arr series ids of episode items.
@@ -1024,5 +1062,33 @@ mod tests {
             upgrades: vec![],
         };
         assert!(!trim(&mut s, 0));
+    }
+
+    #[test]
+    fn a_planned_search_keeps_only_the_items_still_wanted() {
+        let mut p = Planned {
+            spec: Spec::MoviesSearch(vec![1, 2, 3]),
+            items: vec![10, 20, 30],
+            trigger: "auto",
+            upgrades: vec![10, 20],
+        };
+        assert!(keep_only(&mut p, &HashMap::from([(10, 1), (20, 2), (30, 3)])));
+        assert_eq!(p.spec, Spec::MoviesSearch(vec![1, 2, 3]), "nothing dropped, nothing changed");
+        assert!(keep_only(&mut p, &HashMap::from([(10, 1), (30, 3)])));
+        assert_eq!(
+            (p.spec.clone(), p.items.clone(), p.upgrades.clone()),
+            (Spec::MoviesSearch(vec![1, 3]), vec![10, 30], vec![10])
+        );
+        assert!(!keep_only(&mut p, &HashMap::new()), "nothing left to search");
+
+        // A season pack that lost an episode becomes an EpisodeSearch for the episodes left.
+        let mut s = Planned {
+            spec: Spec::SeasonSearch { series: 7, season: 1 },
+            items: vec![1, 2, 3],
+            trigger: "manual",
+            upgrades: vec![],
+        };
+        assert!(keep_only(&mut s, &HashMap::from([(1, 11), (3, 33)])));
+        assert_eq!((s.spec, s.items), (Spec::EpisodeSearch(vec![11, 33]), vec![1, 3]));
     }
 }

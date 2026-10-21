@@ -90,16 +90,25 @@ pub struct HuntOutcome {
 
 pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>) -> Result<Vec<HuntOut>, ApiError> {
     let names: HashMap<i64, String> = db::list_instances(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let rows: Vec<(Vec<i64>, HuntRow)> = rows.into_iter().map(|h| (h.item_ids(), h)).collect();
+    // One titles query for the whole page: at most 200 hunts × 25 items, far below
+    // SQLite's limit on bound values.
+    let mut shown: Vec<i64> = rows.iter().flat_map(|(ids, _)| ids.iter().take(ITEMS_SHOWN).copied()).collect();
+    shown.sort_unstable();
+    shown.dedup();
+    let titles: HashMap<i64, (String, Option<i64>, Option<i64>)> =
+        hdb::titles(&st.db, &shown).await?.into_iter().map(|(id, t, s, e)| (id, (t, s, e))).collect();
     let mut out = Vec::with_capacity(rows.len());
-    for h in rows {
-        let ids = h.item_ids();
-        let shown: Vec<i64> = ids.iter().copied().take(ITEMS_SHOWN).collect();
-        let mut items: Vec<HuntItem> = hdb::titles(&st.db, &shown)
-            .await?
-            .into_iter()
-            .map(|(id, title, season, episode)| HuntItem { id, title, season, episode })
+    for (ids, h) in rows {
+        // In the hunt's order; items deleted since are left out.
+        let items: Vec<HuntItem> = ids
+            .iter()
+            .take(ITEMS_SHOWN)
+            .filter_map(|id| {
+                let (title, season, episode) = titles.get(id)?;
+                Some(HuntItem { id: *id, title: title.clone(), season: *season, episode: *episode })
+            })
             .collect();
-        items.sort_by_key(|i| shown.iter().position(|s| *s == i.id));
         out.push(HuntOut {
             id: h.id,
             instance_id: h.instance_id,

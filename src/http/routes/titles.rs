@@ -355,7 +355,7 @@ pub async fn refresh_titles(
         &principal.actor(),
         "titles_refresh",
         None,
-        json!({ "source": "imdb" }),
+        json!({ "source": req.source }),
     )
     .await?;
     let titles = st.titles.clone();

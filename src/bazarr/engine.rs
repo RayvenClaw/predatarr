@@ -141,7 +141,8 @@ pub async fn dispatch(
     if settings.subtitle_fix != SubtitleFix::Bazarr {
         return Ok(());
     }
-    let queued: Vec<_> = hdb::queued(&deps.db, inst.id).await?.into_iter().filter(|c| subtitle_only(c.kinds)).collect();
+    let queued: Vec<_> =
+        hdb::queued(&deps.db, inst.id, now).await?.into_iter().filter(|c| subtitle_only(c.kinds)).collect();
     let auto_ok = cycle_due && settings.hunting_allowed(now) && settings.bazarr_batch > 0;
     if queued.is_empty() && !auto_ok {
         return Ok(());

@@ -410,12 +410,22 @@ pub async fn run(
     events: &broadcast::Sender<Event>,
     now: i64,
 ) -> Result<Report, SyncError> {
-    let mut report = Report::default();
     if settings.queue_mode == QueueMode::Off {
-        return Ok(report);
+        return Ok(Report::default());
     }
     let ctx = load_ctx(deps, inst.id).await?;
     let records = fetch_queue(client).await?;
+    let result = scan(&Env { deps, inst, client, settings, ctx: &ctx }, records, now).await;
+    // Every scan rewrites what the Downloads page shows and may expire actions, also one an
+    // error cut short, so tell it each time.
+    let _ = events.send(Event::QueueUpdated { instance_id: inst.id });
+    result
+}
+
+/// Classify the queue the *arr reported, propose actions and run the approved ones.
+async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Report, SyncError> {
+    let Env { deps, inst, client, settings, ctx } = *env;
+    let mut report = Report::default();
 
     // What we saw last time, updated with what the *arr says now.
     let prev: HashMap<i64, SeenRow> =
@@ -463,7 +473,7 @@ pub async fn run(
                     continue;
                 }
                 judged += 1;
-                let eval = match evaluate_import(deps, inst, client, &ctx, g).await {
+                let eval = match evaluate_import(deps, inst, client, ctx, g).await {
                     Ok(e) => e,
                     Err(SyncError::Arr(e @ ArrError::Auth(_))) => return Err(e.into()),
                     Err(e) => {
@@ -536,7 +546,7 @@ pub async fn run(
         if !qdb::transition(&deps.db, a.id, &[state::APPROVED], state::EXECUTING, None, crate::now()).await? {
             continue;
         }
-        let result = execute(&Env { deps, inst, client, settings, ctx: &ctx }, g, &a, &mut report).await;
+        let result = execute(env, g, &a, &mut report).await;
         let at = crate::now();
         match result {
             Ok(Outcome::Done) => {
@@ -566,9 +576,6 @@ pub async fn run(
         failed = report.failed,
         "queue scan finished"
     );
-    if report.proposed + report.done + report.failed > 0 {
-        let _ = events.send(Event::QueueUpdated { instance_id: inst.id });
-    }
     Ok(report)
 }
 

@@ -517,10 +517,11 @@ pub async fn test_indexer(
         Some(id) => Some(load_ix(&st, id).await?),
         None => None,
     };
+    // `stored` only when the saved key is the one tested: a typed key is not saved yet.
     let (key, stored): (SecretString, Option<&IndexerRow>) = match (&req.api_key, &existing) {
-        (Some(k), e) => {
+        (Some(k), _) => {
             validate_key(k)?;
-            (k.clone().into(), e.as_ref())
+            (k.clone().into(), None)
         }
         (None, Some(row)) if row.base_url == url.as_str() && row.api_path == req.api_path => {
             let plain = st.key.decrypt(&row.api_key_enc, &db::api_key_aad(row.id)).map_err(ApiError::internal)?;
@@ -548,8 +549,11 @@ pub async fn test_indexer(
     };
     Ok(Json(match st.indexers.probe(&target).await {
         Ok(caps) => {
-            // A good answer from the stored connection clears its backoff and a refused key.
-            if let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path) {
+            // A good answer from the stored connection (saved key, saved proxy) clears its
+            // backoff and a refused key.
+            if req.proxy_url.is_none()
+                && let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path)
+            {
                 let now = crate::now();
                 if let Ok(json) = serde_json::to_string(&caps) {
                     db::put_caps(&st.db, row.id, &json, now).await?;

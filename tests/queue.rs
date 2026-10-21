@@ -8,10 +8,12 @@ use std::sync::{Arc, Mutex};
 use common::arr::{self, fixture};
 use predatarr::db::library as lib;
 use predatarr::db::queue as qdb;
+use predatarr::hunt::Event;
 use predatarr::hunt::sync::client_for;
 use predatarr::queue::engine::{self, Report};
 use predatarr::settings::InstanceSettings;
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -257,6 +259,12 @@ impl Q {
 }
 
 const HOUR: i64 = 3600;
+
+/// Whether `queue.updated` went out for `instance` since `rx` subscribed.
+fn queue_updated(rx: &mut broadcast::Receiver<Event>, instance: i64) -> bool {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .any(|e| matches!(e, Event::QueueUpdated { instance_id } if instance_id == instance))
+}
 
 fn on(extra: Value) -> Value {
     let mut base = json!({ "queue_mode": "propose", "queue_blocked_after": 3600 });
@@ -545,11 +553,13 @@ async fn an_import_is_checked_again_just_before_it_runs() {
     qdb::approve(&q.app.state.db, id, predatarr::now()).await.unwrap();
     // Meanwhile the listing changes: the release now names another language.
     q.arr.set(|s| s.listings.get_mut("DL1").unwrap()[0]["languages"] = json!([{ "id": 3, "name": "Spanish" }]));
+    let mut events = q.app.state.hunt.events.subscribe();
     let r = q.scan(on(json!({})), 2 * HOUR + 60).await;
     assert_eq!(r.done, 0);
     assert!(q.arr.posts().is_empty());
     let a = &q.actions().await[0];
     assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("no_longer_better")));
+    assert!(queue_updated(&mut events, q.id), "the page learns the approved import expired");
 }
 
 #[tokio::test]
@@ -568,9 +578,36 @@ async fn off_mode_and_gone_downloads() {
     assert_eq!(q.actions().await[0].state, "proposed");
     // The *arr (or a person) dealt with it meanwhile.
     q.arr.set(|s| s.queue.clear());
+    let mut events = q.app.state.hunt.events.subscribe();
     q.scan(on(json!({})), 7 * HOUR).await;
     let a = &q.actions().await[0];
     assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("gone_from_queue")));
+    assert!(queue_updated(&mut events, q.id), "the page learns the download is gone");
+}
+
+#[tokio::test]
+async fn a_scan_an_auth_error_cuts_short_still_updates_the_page() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1"), german_release(12, 1, "DL2")]);
+    q.scan(on(json!({})), 0).await;
+    q.scan(on(json!({})), 2 * HOUR).await;
+    let proposal = q.actions().await.into_iter().find(|a| a.title == "Release.DL1").unwrap();
+    assert_eq!(proposal.state, "proposed");
+    // DL1 leaves the queue, and the *arr rejects the key once DL2 is judged again.
+    q.arr.set(|s| {
+        s.queue.retain(|r| r["downloadId"] != "DL1");
+        s.listing_status = 401;
+    });
+    let mut events = q.app.state.hunt.events.subscribe();
+    let settings = InstanceSettings::default().patched(&on(json!({}))).unwrap();
+    let inst = lib::get_instance(&q.app.state.db, q.id).await.unwrap().unwrap();
+    let deps = q.app.state.hunt.deps();
+    let client = client_for(deps, &inst).unwrap();
+    let r = engine::run(deps, &inst, &client, &settings, &q.app.state.hunt.events, q.t0 + 3 * HOUR).await;
+    assert!(matches!(&r, Err(e) if e.code() == "instance_auth_failed"), "the scan stops at the auth error");
+    let a = q.actions().await.into_iter().find(|a| a.id == proposal.id).unwrap();
+    assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("gone_from_queue")));
+    assert!(queue_updated(&mut events, q.id), "the page learns the proposal expired");
 }
 
 #[tokio::test]

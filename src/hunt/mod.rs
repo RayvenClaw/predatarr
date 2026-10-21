@@ -128,7 +128,7 @@ pub enum Event {
         instance_id: i64,
         hunt_id: i64,
     },
-    /// Queue automation proposed, ran or closed an action.
+    /// A queue scan finished, or a person approved or dismissed an action.
     QueueUpdated {
         instance_id: i64,
     },

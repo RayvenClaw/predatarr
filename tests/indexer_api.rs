@@ -275,6 +275,28 @@ async fn a_good_test_clears_a_disabled_indexer() {
 }
 
 #[tokio::test]
+async fn a_test_with_an_unsaved_key_or_proxy_leaves_a_disabled_indexer_alone() {
+    let s = setup().await;
+    sqlx::query("UPDATE indexer SET state = 'disabled', last_error = 'indexer_auth_failed', failures = 3")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    let url = s.upstream.uri();
+    for unsaved in [json!({ "api_key": UPSTREAM_KEY }), json!({ "proxy_url": "" })] {
+        let mut body = json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer });
+        body.as_object_mut().unwrap().extend(unsaved.as_object().unwrap().clone());
+        let r = s.app.send(post("/api/v1/indexers/test", body).cookie(&s.cookie)).await;
+        assert_eq!(r.body["ok"], json!(true), "{unsaved}: {}", r.raw);
+        let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+        assert_eq!(
+            (ix.body["state"].clone(), ix.body["last_error"].clone(), ix.body["failures"].clone()),
+            (json!("disabled"), json!("indexer_auth_failed"), json!(3)),
+            "{unsaved}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn links_connect_an_indexer_to_an_instance() {
     let s = setup().await;
     let (n, i, c) = (s.instance, s.indexer, &s.cookie);

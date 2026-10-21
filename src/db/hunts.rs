@@ -314,12 +314,35 @@ pub async fn candidates_with(
     q.build_query_as().fetch_all(db).await
 }
 
-/// Items a user asked to hunt (`queued`), in request order.
-pub async fn queued(db: &SqlitePool, instance_id: i64) -> Result<Vec<Candidate>, sqlx::Error> {
+/// Items a user asked to hunt (`queued`), in request order. An ignored item is
+/// never hunted, even when it was asked for.
+pub async fn queued(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<Candidate>, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
     q.push_bind(instance_id);
+    q.push(" AND (h.ignored_until IS NULL OR h.ignored_until <= ").push_bind(now).push(")");
     q.push(" AND h.state = 'queued' ORDER BY h.updated_at, i.id");
     q.build_query_as().fetch_all(db).await
+}
+
+/// `(item id, *arr id)` of those of a planned search's items it may still cover:
+/// not ignored and, for a manual request, still waiting (`queued`).
+pub async fn still_wanted(
+    db: &SqlitePool,
+    item_ids: &[i64],
+    manual: bool,
+    now: i64,
+) -> Result<Vec<(i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.id, i.arr_id FROM item i LEFT JOIN item_hunt h ON h.item_id = i.id
+         WHERE i.id IN (SELECT value FROM json_each(?))
+           AND (h.ignored_until IS NULL OR h.ignored_until <= ?)
+           AND (? = 0 OR h.state = 'queued')",
+    )
+    .bind(serde_json::to_string(item_ids).unwrap_or_else(|_| "[]".into()))
+    .bind(now)
+    .bind(manual)
+    .fetch_all(db)
+    .await
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -472,8 +495,9 @@ fn in_list<'a>(q: &mut QueryBuilder<'a, Sqlite>, ids: &'a [i64]) {
     sep.push_unseparated(")");
 }
 
-/// Manual hunt: queue the items (picked up ahead of automatic candidates). Like `request_rescan`,
-/// written through `Bulk`: a commit per item, back to back, left other writers no gap to get in.
+/// Manual hunt: queue the items (picked up ahead of automatic candidates). Items being searched or
+/// ignored are skipped (not counted). Like `request_rescan`, written through `Bulk`: a commit per
+/// item, back to back, left other writers no gap to get in.
 pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
     let mut bulk = super::Bulk::new(db);
     let mut n = 0;
@@ -481,11 +505,13 @@ pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
         n += sqlx::query(
             "INSERT INTO item_hunt (item_id, state, updated_at) SELECT ?, 'queued', ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
              ON CONFLICT (item_id) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at
-             WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')",
+             WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')
+               AND (item_hunt.ignored_until IS NULL OR item_hunt.ignored_until <= ?)",
         )
         .bind(id)
         .bind(now)
         .bind(id)
+        .bind(now)
         .execute(bulk.conn().await?)
         .await?
         .rows_affected();

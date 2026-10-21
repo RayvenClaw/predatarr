@@ -15,7 +15,7 @@ use crate::db::library as lib;
 use crate::db::queue::{self as qdb, ActionRow, SeenRow, state};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
-use crate::hunt::Control;
+use crate::hunt::{Control, Event};
 use crate::settings::{InstanceSettings, QueueMode};
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -147,6 +147,8 @@ pub async fn approve_action(
         return Err(ApiError::new(StatusCode::CONFLICT, "not_proposed", "Only a proposed action can be approved."));
     }
     audit(&st, &principal, "queue_action_approved", &action).await?;
+    // Other tabs learn of the decision now; the scan it starts reports what came of it.
+    let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: inst.id });
     st.hunt.send(inst.id, Control::Queue);
     let fresh = load_action(&st, id).await?;
     Ok(Json(action_out(&names(&st).await?, fresh)))
@@ -167,6 +169,7 @@ pub async fn dismiss_action(
         return Err(ApiError::new(StatusCode::CONFLICT, "not_proposed", "Only a proposed action can be dismissed."));
     }
     audit(&st, &principal, "queue_action_dismissed", &action).await?;
+    let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: action.instance_id });
     let fresh = load_action(&st, id).await?;
     Ok(Json(action_out(&names(&st).await?, fresh)))
 }

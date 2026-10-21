@@ -617,11 +617,15 @@ pub async fn set_ignored(
     let mut tx = super::begin_write(db).await?;
     let mut changed = 0;
     for id in item_ids {
+        // Ignoring takes back a manual hunt request still waiting in the queue.
         let res = sqlx::query(
             "INSERT INTO item_hunt (item_id, ignored_until, ignore_reason)
              SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
              ON CONFLICT (item_id) DO UPDATE SET ignored_until = excluded.ignored_until,
-                                                 ignore_reason = excluded.ignore_reason",
+                                                 ignore_reason = excluded.ignore_reason,
+                                                 state = CASE WHEN excluded.ignored_until IS NOT NULL
+                                                               AND item_hunt.state = 'queued'
+                                                          THEN 'idle' ELSE item_hunt.state END",
         )
         .bind(id)
         .bind(until)

@@ -103,6 +103,23 @@ async fn actions_are_listed_filtered_and_decided() {
 }
 
 #[tokio::test]
+async fn a_decision_reaches_every_open_page() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let a = propose(&app, inst, "d:A", "import", "better_download").await;
+    let b = propose(&app, inst, "d:B", "remove", "failed").await;
+    for (id, verb) in [(a, "approve"), (b, "dismiss")] {
+        let mut events = app.state.hunt.events.subscribe();
+        let r = app.send(post(&format!("/api/v1/queue/actions/{id}/{verb}"), json!({})).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{verb}: {}", r.raw);
+        let sent = std::iter::from_fn(|| events.try_recv().ok())
+            .any(|e| matches!(e, predatarr::hunt::Event::QueueUpdated { instance_id } if instance_id == inst));
+        assert!(sent, "{verb} sends queue.updated");
+    }
+}
+
+#[tokio::test]
 async fn approving_needs_queue_automation_to_be_on() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;

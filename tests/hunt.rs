@@ -1562,3 +1562,95 @@ async fn the_log_ring_keeps_failed_requests_under_their_request_id() {
         (Some("GET"), Some("/api/v1/hunts"), Some(400))
     );
 }
+
+#[tokio::test]
+async fn ignored_items_are_never_hunted_even_when_asked_for() {
+    let mut h = Hunt::new(json!({ "batch_missing": 0, "batch_upgrade": 0 })).await;
+    let db = h.app.state.db.clone();
+    let (french, missing) = (h.item("French").await, h.item("Missing").await);
+    let now = predatarr::now();
+    // Ignored first: the request skips it.
+    lib::set_ignored(&db, &[french], Some(now + 3600), None).await.unwrap();
+    assert_eq!(hdb::queue_items(&db, &[french, missing], now).await.unwrap(), 1);
+    assert_eq!(h.hunt_state("French").await.0, "idle");
+    // Asked for first, ignored while it waits: the request is taken back.
+    lib::set_ignored(&db, &[missing], Some(now + 3600), None).await.unwrap();
+    assert_eq!(h.hunt_state("Missing").await.0, "idle");
+    // A request left queued from before is held back while the item is ignored.
+    sqlx::query("UPDATE item_hunt SET state = 'queued' WHERE item_id = ?").bind(french).execute(&db).await.unwrap();
+    assert!(hdb::queued(&db, h.id, now).await.unwrap().is_empty());
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "{:?}", h.arr.posts());
+    // Once the item is no longer ignored, the request goes out.
+    lib::set_ignored(&db, &[french], None, None).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [8]);
+}
+
+#[tokio::test]
+async fn the_hunt_list_names_each_hunts_items_in_its_order() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let db = &h.app.state.db;
+    let (french, missing, dual) = (h.item("French").await, h.item("Missing").await, h.item("Dual").await);
+    let instance_id = h.id;
+    let begin = |items: Vec<i64>| async move {
+        let hunt = hdb::NewHunt {
+            instance_id,
+            command: "MoviesSearch",
+            trigger: "manual",
+            item_ids: &items,
+            series_arr_id: None,
+            season: None,
+            search_units: items.len() as i64,
+            upgrade_items: 0,
+        };
+        hdb::begin_hunt(db, &hunt, predatarr::now()).await.unwrap()
+    };
+    let first = begin(vec![missing, french]).await;
+    let second = begin(vec![dual, missing]).await;
+    // An item deleted since: still counted, no longer named.
+    sqlx::query("UPDATE hunt SET item_ids_json = ? WHERE id = ?")
+        .bind(json!([dual, 999_999, missing]).to_string())
+        .bind(second)
+        .execute(db)
+        .await
+        .unwrap();
+    let list = h.app.send(common::get("/api/v1/hunts").cookie(&cookie)).await.body;
+    let shown = |id: i64| {
+        let hunt = list.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap();
+        let items: Vec<(i64, String)> = hunt["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["id"].as_i64().unwrap(), i["title"].as_str().unwrap().to_owned()))
+            .collect();
+        (items, hunt["item_count"].as_i64().unwrap())
+    };
+    assert_eq!(shown(first), (vec![(missing, "Missing".into()), (french, "French".into())], 2));
+    assert_eq!(shown(second), (vec![(dual, "Dual".into()), (missing, "Missing".into())], 3));
+}
+
+#[tokio::test]
+async fn an_item_ignored_while_its_planned_search_waits_is_left_out() {
+    // The cycle searches Missing (9) alone, and that search keeps running.
+    let mut h = Hunt::new(json!({ "batch_missing": 1, "batch_upgrade": 0 })).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [9]);
+    let db = h.app.state.db.clone();
+    let (french, dual) = (h.item("French").await, h.item("Dual").await);
+    let now = predatarr::now();
+    assert_eq!(hdb::queue_items(&db, &[french, dual], now).await.unwrap(), 2);
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1, "planned, but held back while the first search runs");
+    // French is ignored while its request waits in the plan.
+    lib::set_ignored(&db, &[french], Some(now + 3600), None).await.unwrap();
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    let posts = h.arr.posts();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(movie_ids(&posts[1]), [2], "the ignored movie is left out");
+    let hunt = &h.hunts().await[0];
+    assert_eq!((hunt.trigger.as_str(), hunt.item_ids(), hunt.search_units), ("manual", vec![dual], 1));
+    assert_eq!(h.hunt_state("French").await.0, "idle");
+}
