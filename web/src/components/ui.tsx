@@ -15,7 +15,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { formatCount } from "../lib/format";
 import s from "./ui.module.css";
 
 export { s as ui };
@@ -43,6 +44,10 @@ export function buttonClass(variant: Variant = "secondary", size: "sm" | "md" = 
   );
 }
 
+/**
+ * A button. While `busy` it shows a spinner and ignores clicks (and so does not submit its form),
+ * but stays focusable: a disabled button would drop keyboard focus to <body> mid-action.
+ */
 export function Button({
   variant = "secondary",
   size = "md",
@@ -52,15 +57,18 @@ export function Button({
   children,
   disabled,
   type = "button",
+  onClick,
   ...rest
 }: ButtonProps) {
   return (
     <button
       type={type}
       className={cx(buttonClass(variant, size), icon && s.iconButton, className)}
-      disabled={disabled || busy}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       {...rest}
+      onClick={busy ? (e) => e.preventDefault() : onClick}
     >
       {busy && <span className={s.spinner} aria-hidden="true" />}
       {children}
@@ -90,6 +98,20 @@ export function Chip({
         </span>
       )}
       {children}
+    </span>
+  );
+}
+
+/**
+ * A count on a filter button. Assistive tech hears it after the label as "Status, 2 selected"
+ * rather than run into it ("Status2").
+ */
+export function Badge({ count, label = "selected" }: { count: number; label?: string }) {
+  const n = formatCount(count);
+  return (
+    <span className={s.badge}>
+      <span aria-hidden="true">{n}</span>
+      <span className="visually-hidden">{`, ${n} ${label}`}</span>
     </span>
   );
 }
@@ -217,19 +239,22 @@ export function ErrorState({
   return (
     <div className={s.state} role="alert">
       <span className={s.stateTitle}>{title}</span>
-      <span>{error instanceof ApiError ? error.message : "Something went wrong."}</span>
+      <span>{errorMessage(error)}</span>
       <RequestId error={error} />
       {onRetry && <Button onClick={onRetry}>Retry</Button>}
     </div>
   );
 }
 
-/** Inline error under a form or action. */
+/**
+ * Inline error under a form or action: the server's message and request id. Anything else (a
+ * bug in the page, not a server answer) gets a generic message, as in ErrorState.
+ */
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return (
     <p className={s.errorText} role="alert">
-      <span>{error instanceof ApiError ? error.message : String(error)}</span>
+      <span>{errorMessage(error)}</span>
       <RequestId error={error} />
     </p>
   );
@@ -370,16 +395,25 @@ function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
 
 /**
  * A modal `<dialog>`, mounted while open. The browser keeps focus inside it, makes the page
- * behind it inert and asks to close it on Escape; a click on the backdrop closes it too unless
- * `dismissable` is false. Closing puts focus back on what opened it.
+ * behind it inert and asks to close it on Escape; a click on the backdrop asks too unless
+ * `dismissable` is false. It opens with focus on the element marked `data-autofocus`, else on
+ * the first focusable one. Closing puts focus back on what opened it, or on the page when it
+ * closed because the user went to another page.
  */
 export function Dialog({
   onClose,
+  onClosed,
   dismissable = true,
   children,
   ...rest
 }: {
+  /** Asked to close (Escape, or the backdrop); the owner may refuse by keeping it mounted. */
   onClose: () => void;
+  /**
+   * The browser closed it regardless: Chrome does not let a page refuse a second Escape without
+   * a click in between. The owner must unmount it. Defaults to `onClose`.
+   */
+  onClosed?: () => void;
   dismissable?: boolean;
   children: ReactNode;
 } & HTMLAttributes<HTMLDialogElement>) {
@@ -390,13 +424,18 @@ export function Dialog({
     const dialog = ref.current;
     if (!dialog) return;
     const opener = document.activeElement;
+    const page = () => window.location.pathname + window.location.search;
+    const from = page();
     dialog.showModal();
+    // showModal focuses the first focusable element, which in a Modal is its ✕.
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => {
       dialog.close();
       // Once this commit is done: what it removed may have been the opener (a revoked key's
-      // row), and then focus stays in the page rather than dropping to <body>.
+      // row), and then focus stays in the page rather than dropping to <body>. After a link in
+      // it (the nav drawer, Go to) the user is on a new page, which takes focus.
       setTimeout(() => {
-        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+        if (page() === from && opener instanceof HTMLElement && opener.isConnected) opener.focus();
         else document.getElementById("main")?.focus();
       });
     };
@@ -409,6 +448,7 @@ export function Dialog({
       {...rest}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
+        if (!e.cancelable) return (onClosed ?? onClose)();
         e.preventDefault();
         onClose();
       }}
@@ -426,6 +466,8 @@ export function Dialog({
   );
 }
 
+const DISCARD_MESSAGE = "Close without saving? Your changes will be lost.";
+
 /** Modal dialog with a title, optional description and footer. */
 export function Modal({
   open,
@@ -435,6 +477,8 @@ export function Modal({
   children,
   footer,
   wide = false,
+  dismissable = true,
+  dirty = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -443,12 +487,21 @@ export function Modal({
   children?: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** False: a click beside it (on the backdrop) does nothing. Escape and ✕ still close it. */
+  dismissable?: boolean;
+  /** It holds unsaved input: the backdrop does nothing and Escape or ✕ ask before discarding. */
+  dirty?: boolean;
 }) {
   const id = useId();
   if (!open) return null;
+  const requestClose = () => {
+    if (!dirty || window.confirm(DISCARD_MESSAGE)) onOpenChange(false);
+  };
   return (
     <Dialog
-      onClose={() => onOpenChange(false)}
+      onClose={requestClose}
+      onClosed={() => onOpenChange(false)}
+      dismissable={dismissable && !dirty}
       className={cx(s.dialog, wide && s.dialogWide)}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-desc` : undefined}
@@ -462,13 +515,7 @@ export function Modal({
             </p>
           )}
         </div>
-        <Button
-          variant="ghost"
-          icon
-          size="sm"
-          aria-label="Close"
-          onClick={() => onOpenChange(false)}
-        >
+        <Button variant="ghost" icon size="sm" aria-label="Close" onClick={requestClose}>
           ✕
         </Button>
       </div>
@@ -479,13 +526,16 @@ export function Modal({
 }
 
 /**
- * Destructive confirmation. `onConfirm` may throw; the error stays in the dialog.
+ * Confirmation of a consequential action, destructive unless `confirmVariant` says otherwise.
+ * `onConfirm` may throw; the error stays in the dialog. While it runs, Cancel and Escape do
+ * nothing, since they could not undo it.
  */
 export function Confirm({
   trigger,
   title,
   description,
   confirmLabel,
+  confirmVariant = "danger",
   onConfirm,
 }: {
   /** The button that opens it; it gets an `onClick`. */
@@ -493,6 +543,8 @@ export function Confirm({
   title: string;
   description: ReactNode;
   confirmLabel: string;
+  /** "primary" for an action that destroys nothing, e.g. undoing a block. */
+  confirmVariant?: "danger" | "primary";
   onConfirm: () => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
@@ -511,7 +563,10 @@ export function Confirm({
         <Dialog
           role="alertdialog"
           dismissable={false}
-          onClose={() => setOpen(false)}
+          onClose={() => {
+            if (!busy) setOpen(false);
+          }}
+          onClosed={() => setOpen(false)}
           className={s.dialog}
           aria-labelledby={`${id}-title`}
           aria-describedby={`${id}-desc`}
@@ -524,9 +579,11 @@ export function Confirm({
           </div>
           <ErrorText error={error} />
           <div className={s.dialogFooter}>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
             <Button
-              variant="danger"
+              variant={confirmVariant}
               busy={busy}
               onClick={() => {
                 setBusy(true);
@@ -539,6 +596,8 @@ export function Confirm({
                   (e: unknown) => {
                     setBusy(false);
                     setError(e);
+                    // The browser may have closed it meanwhile; the failure must still show.
+                    setOpen(true);
                   },
                 );
               }}
@@ -563,7 +622,11 @@ export function Progress({ value, max, label }: { value: number; max: number; la
       aria-valuemax={max || undefined}
       aria-valuenow={max > 0 ? value : undefined}
     >
-      <div className={s.progressBar} style={{ width: max > 0 ? `${pct}%` : "30%" }} />
+      {max > 0 ? (
+        <div className={s.progressBar} style={{ width: `${pct}%` }} />
+      ) : (
+        <div className={cx(s.progressBar, s.progressIndeterminate)} />
+      )}
     </div>
   );
 }

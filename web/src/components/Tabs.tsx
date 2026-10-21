@@ -1,11 +1,14 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ui as s } from "./ui";
 
 export interface TabItem<T extends string> {
   value: T;
   label: ReactNode;
   panel: ReactNode;
-  /** Keep the panel in the page while another tab shows, e.g. so it keeps unsaved edits. */
+  /**
+   * Keep the panel in the page while another tab shows, e.g. so it keeps unsaved edits. It
+   * still mounts only when first shown.
+   */
   keepMounted?: boolean;
 }
 
@@ -28,6 +31,10 @@ export function Tabs<T extends string>({
 }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
+  // Tabs shown so far: a kept-mounted panel mounts on its first visit, not with the page.
+  const [seen, setSeen] = useState<ReadonlySet<T>>(() => new Set([value]));
+  if (!seen.has(value)) setSeen(new Set(seen).add(value));
+  const mounted = (t: TabItem<T>) => t.value === value || (!!t.keepMounted && seen.has(t.value));
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const at = tabs.findIndex((t) => t.value === value);
@@ -51,7 +58,7 @@ export function Tabs<T extends string>({
             role="tab"
             id={`${id}-tab-${t.value}`}
             aria-selected={t.value === value}
-            aria-controls={`${id}-panel-${t.value}`}
+            aria-controls={mounted(t) ? `${id}-panel-${t.value}` : undefined}
             tabIndex={t.value === value ? 0 : -1}
             className={s.tab}
             onClick={() => onChange(t.value)}
@@ -62,7 +69,7 @@ export function Tabs<T extends string>({
       </div>
       {tabs.map(
         (t) =>
-          (t.value === value || t.keepMounted) && (
+          mounted(t) && (
             <div
               key={t.value}
               role="tabpanel"

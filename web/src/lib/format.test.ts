@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatDateTime, formatMs, formatShare, isForever } from "./format";
+import {
+  formatCount,
+  formatDate,
+  formatDateTime,
+  formatMs,
+  formatShare,
+  isForever,
+  plural,
+} from "./format";
 
 // The server's `ignored_until` for "ignore forever", 4611686018427387903 (i64::MAX / 2), as
 // JSON.parse reads it.
@@ -47,5 +55,14 @@ describe("formatShare", () => {
     expect(formatShare(1, 3)).toBe("33%");
     expect(formatShare(3, 3)).toBe("100%");
     expect(formatShare(0, 0)).toBe("—");
+  });
+});
+
+describe("count formatting", () => {
+  it("groups digits in the browser's locale, as a fresh formatter would", () => {
+    expect(formatCount(1_234_567)).toBe(new Intl.NumberFormat().format(1_234_567));
+    expect(formatCount(12_345)).toBe("12,345");
+    expect(plural(12_345, "title")).toBe("12,345 titles");
+    expect(plural(1, "title")).toBe("1 title");
   });
 });

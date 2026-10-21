@@ -1,5 +1,5 @@
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
-import { ui as s } from "./ui";
+import { Badge, ui as s } from "./ui";
 
 /** A dropdown of checkboxes for a multi-value filter. */
 export function CheckMenu({
@@ -23,7 +23,7 @@ export function CheckMenu({
         children: (
           <>
             {label}
-            {value.length > 0 && <span className={s.badge}>{value.length}</span>}
+            {value.length > 0 && <Badge count={value.length} />}
             <span aria-hidden="true">▾</span>
           </>
         ),

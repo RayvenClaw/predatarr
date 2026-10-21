@@ -3,6 +3,7 @@
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const relFmt = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const countFmt = new Intl.NumberFormat();
 
 /** The latest second a JavaScript `Date` holds; `Intl` throws on anything past it. */
 const MAX_DATE_SECONDS = 8.64e12;
@@ -85,7 +86,8 @@ export function formatShare(part: number, whole: number): string {
   return `${Math.round((part / whole) * 100)}%`;
 }
 
-export const formatCount = (n: number) => new Intl.NumberFormat().format(n);
+/** 12345 → "12,345" in the browser's locale. */
+export const formatCount = (n: number) => countFmt.format(n);
 
 /** 1 → "1 hunt", 3 → "3 hunts"; `many` for irregular plurals. */
 export function plural(n: number, one: string, many = `${one}s`): string {

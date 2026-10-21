@@ -80,6 +80,16 @@ describe("menu", () => {
     expect(document.activeElement).toBe(renamed);
   });
 
+  it("finds the checked item by its first letter too", () => {
+    render(<Fruit />);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Fruit: apple" }), { key: "ArrowDown" });
+    const menu = screen.getByRole("menu");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(focused()).toBe("banana");
+    fireEvent.keyDown(menu, { key: "a" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "apple" }));
+  });
+
   it("keeps a checkbox menu open while picking, and Clear closes it", () => {
     render(<Colours />);
     fireEvent.click(screen.getByRole("button", { name: "Colour" }));
@@ -88,7 +98,7 @@ describe("menu", () => {
     expect(
       screen.getAllByRole("menuitemcheckbox").map((i) => i.getAttribute("aria-checked")),
     ).toEqual(["true", "true"]);
-    expect(screen.getByRole("button", { name: "Colour2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Colour, 2 selected" })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "Clear" }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByRole("button", { name: "Colour" })).toBeTruthy();

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import { keys, type Instance } from "../api/queries";
-import { formatRelative, label, PHASE_LABEL, syncErrorText } from "../lib/format";
+import { formatCount, formatRelative, label, PHASE_LABEL, syncErrorText } from "../lib/format";
 import { Alert, Button, Chip, ErrorText, Progress, ui } from "./ui";
 
 /** A one-word state with icon + text. */
@@ -88,7 +88,7 @@ export function SyncProgress({ inst }: { inst: Instance }) {
     <div className={ui.field}>
       <span className={ui.hint}>
         {label(PHASE_LABEL, phase ?? "connecting")}
-        {total > 0 && ` · ${done} / ${total}`}
+        {total > 0 && ` · ${formatCount(done)} / ${formatCount(total)}`}
       </span>
       <Progress value={done} max={total} label={`Sync progress for ${inst.name}`} />
     </div>

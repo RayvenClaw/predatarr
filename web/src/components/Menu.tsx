@@ -16,6 +16,15 @@ const CloseMenu = createContext<() => void>(() => {});
 
 const ITEMS = '[role^="menuitem"]';
 
+/** An item's text as first-letter search sees it: without hidden marks such as the ✓. */
+const itemText = (item: HTMLElement) =>
+  [...item.childNodes]
+    .filter((n) => !(n instanceof Element && n.getAttribute("aria-hidden") === "true"))
+    .map((n) => n.textContent)
+    .join("")
+    .trim()
+    .toLowerCase();
+
 /**
  * A menu button (the WAI-ARIA pattern). The menu opens below the button, or above it when there
  * is no room; it takes the arrow keys, Home, End and first letters, and closes on Escape, Tab or
@@ -95,7 +104,7 @@ export function Menu({
     } else if (e.key.length === 1) {
       const key = e.key.toLowerCase();
       const next = [...items.slice(at + 1), ...items.slice(0, at + 1)];
-      to = next.find((i) => i.textContent?.trim().toLowerCase().startsWith(key));
+      to = next.find((i) => itemText(i).startsWith(key));
     } else return;
     e.preventDefault();
     to?.focus();

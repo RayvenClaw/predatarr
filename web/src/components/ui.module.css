@@ -24,15 +24,15 @@
     transform 0.1s var(--ease);
 }
 
-.button:active:not(:disabled) {
+.button:active:not(:disabled, [aria-disabled="true"]) {
   transform: translateY(1px);
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-hover);
 }
 
-.button:disabled {
+.button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -44,7 +44,7 @@
   color: var(--accent-contrast);
 }
 
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -55,7 +55,7 @@
   color: var(--danger);
 }
 
-.danger:hover:not(:disabled) {
+.danger:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--danger-bg);
 }
 
@@ -73,6 +73,8 @@
 .iconButton {
   padding: 0;
   width: var(--control-h);
+  /* A square target: a long title beside it in a flex row must not squeeze it. */
+  flex: none;
 }
 
 .iconButton.sm {
@@ -188,7 +190,7 @@
   width: 100%;
   min-height: var(--control-h);
   padding: 0 var(--sp-3);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
@@ -587,6 +589,24 @@ textarea.input {
   transition: width 0.3s;
 }
 
+/* No total yet: a band slides through instead of a share that means nothing. When it does not
+   slide (reduced motion), it rests outside the track. */
+.progressIndeterminate {
+  width: 40%;
+  transform: translateX(-100%);
+  animation: indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
 .meta {
   margin: 0;
   display: grid;
@@ -674,12 +694,25 @@ textarea.input {
   padding: 0 var(--sp-2);
 }
 
+/* iOS zooms the page into any focused field under 16px and stays zoomed; touch screens get 16px. */
+@media (pointer: coarse) {
+  .input,
+  .select,
+  .toolbar .input,
+  .toolbar .select,
+  .inline select {
+    font-size: 1rem;
+  }
+}
+
 .activeFilter {
   border-color: var(--accent);
   color: var(--accent-text);
 }
 
 .badge {
+  /* Holds its visually hidden label, which would otherwise escape a scrolling toolbar. */
+  position: relative;
   display: inline-grid;
   place-items: center;
   min-width: 1.15rem;

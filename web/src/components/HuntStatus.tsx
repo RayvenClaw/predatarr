@@ -39,7 +39,7 @@ export function Meter({
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={Math.min(value, max)}
-        aria-valuetext={`${value} of ${max} ${unit}`}
+        aria-valuetext={`${formatCount(value)} of ${formatCount(max)} ${unit}`}
       >
         <div className={cx(s.bar, level)} style={{ width: `${pct}%` }} />
       </div>
@@ -124,7 +124,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
               : inst.run.next_cycle_at
                 ? formatRelative(inst.run.next_cycle_at)
                 : "not scheduled"}
-            {inst.run.planned > 0 && ` · ${inst.run.planned} planned`}
+            {inst.run.planned > 0 && ` · ${formatCount(inst.run.planned)} planned`}
           </dd>
         </div>
         {inst.settings.window_mode !== "always" && (

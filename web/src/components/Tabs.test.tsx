@@ -55,4 +55,27 @@ describe("tabs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Beta" }));
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" }).value).toBe("x");
   });
+
+  it("mounts a kept-mounted panel on its first visit, and points tabs only at panels there", () => {
+    const { container } = render(<Sections />);
+    const draft = () => container.querySelector('input[aria-label="Draft"]');
+    const dangling = () =>
+      screen.getAllByRole("tab").filter((t) => {
+        const panel = t.getAttribute("aria-controls");
+        return panel !== null && !document.getElementById(panel);
+      });
+    const controls = (name: string) =>
+      screen.getByRole("tab", { name }).getAttribute("aria-controls");
+
+    expect(draft()).toBeNull();
+    expect(controls("Beta")).toBeNull();
+    expect(dangling()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Beta" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
+    expect(draft()).not.toBeNull();
+    expect(controls("Beta")).not.toBeNull();
+    expect(controls("Alpha")).toBeNull();
+    expect(dangling()).toEqual([]);
+  });
 });

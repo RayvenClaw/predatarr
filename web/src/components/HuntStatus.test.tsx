@@ -1,9 +1,9 @@
-import { screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { instance } from "../test/fixtures";
 import { mockApi } from "../test/mockApi";
 import { renderPage } from "../test/render";
-import { HuntStatusBlock } from "./HuntStatus";
+import { HuntStatusBlock, Meter } from "./HuntStatus";
 
 describe("hunt status block", () => {
   it("shows the caps as meters, queue, outstanding command, cycle error and recent hunts", async () => {
@@ -95,5 +95,15 @@ describe("hunt status schedule", () => {
     renderPage(<HuntStatusBlock inst={quiet} recent={false} />);
     expect(screen.getByText("Schedule")).toBeTruthy();
     expect(screen.getByText(/quiet hours: automatic searches wait · resumes/)).toBeTruthy();
+  });
+});
+
+describe("meter", () => {
+  it("groups the digits of large numbers, in its text and for assistive tech", () => {
+    render(<Meter label="Searches today" value={1234} max={2000} />);
+    expect(screen.getByText("1,234 / 2,000")).toBeTruthy();
+    expect(
+      screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuetext"),
+    ).toBe("1,234 of 2,000 search units");
   });
 });
