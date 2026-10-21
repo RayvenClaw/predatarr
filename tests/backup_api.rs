@@ -159,6 +159,37 @@ async fn restore_rejects_bad_input_and_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_backup_past_the_general_body_cap_still_restores() {
+    let c = Ctx::new().await;
+    let mut backup = c.get("/api/v1/backup/config").await.body;
+    // A few hundred title aliases already put an export past 64 KiB, the cap on every other body.
+    let alias = |i: u32| {
+        json!({ "instance": "Elsewhere", "instance_kind": "radarr", "media_kind": "movie", "tvdb_id": null,
+                "tmdb_id": i, "imdb_id": null, "item_title": format!("Some film number {i}"),
+                "alias": format!("Ein ziemlich langer Filmtitel Nummer {i}"), "blocked": false })
+    };
+    backup["title_aliases"] = (1..=600).map(alias).collect();
+    assert!(backup.to_string().len() > 100 * 1024);
+
+    let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", backup.clone()).await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.raw);
+    assert_eq!(dry.body["title_aliases_skipped"], 600);
+    // Only there: the same body anywhere else is too large, as is a restore past 4 MiB.
+    let elsewhere = c.send(Method::POST, "/api/v1/targets", backup.clone()).await;
+    assert_eq!((elsewhere.status, elsewhere.code()), (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
+    // A Content-Length past the cap is refused before routing, unread.
+    let body = backup.to_string();
+    for (method, path) in [(Method::PUT, "/api/v1/backup/config"), (Method::POST, "/api/v1/backup/config/x")] {
+        let declared = req(method.clone(), path).body(body.clone()).header("content-length", &body.len().to_string());
+        let r = c.app.send(declared.cookie(&c.cookie)).await;
+        assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{method} {path}");
+    }
+    backup["discovery_settings"] = json!({ "padding": "x".repeat(4 * 1024 * 1024) });
+    let huge = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", backup).await;
+    assert_eq!((huge.status, huge.code()), (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
+}
+
+#[tokio::test]
 async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;

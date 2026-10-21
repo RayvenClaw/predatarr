@@ -200,7 +200,7 @@ Three API endpoints (session cookie or `X-Api-Key`):
 | Endpoint | What it gives you |
 |---|---|
 | `GET /api/v1/backup/config` | JSON with targets, per-instance settings and tag assignments, discovery settings and rules. No API keys, password hashes or sessions, so it is safe to keep in git. |
-| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. Bodies are limited to 64 KiB. |
+| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. The file may be up to 4 MiB (every other request body is limited to 64 KiB). |
 | `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions and predatarr API keys. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
 
 ```sh

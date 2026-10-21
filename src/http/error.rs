@@ -48,7 +48,11 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, "invalid_credentials", "The current password is wrong.");
     pub const NOT_LOCAL_USER: Self =
         Self::new(StatusCode::FORBIDDEN, "not_a_local_user", "Only users signed in with a password can do this.");
-    pub const CSRF: Self = Self::new(StatusCode::FORBIDDEN, "origin_rejected", "The request origin is not allowed.");
+    pub const CSRF: Self = Self::new(
+        StatusCode::FORBIDDEN,
+        "origin_rejected",
+        "The request origin is not allowed. Behind a reverse proxy, set PREDATARR_PUBLIC_ORIGIN to the address in your browser.",
+    );
     pub const SETUP_REQUIRED: Self = Self::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "setup_required",
@@ -66,7 +70,8 @@ impl ApiError {
     );
     pub const PAYLOAD_TOO_LARGE: Self =
         Self::new(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", "The request body is too large.");
-    pub const TIMEOUT: Self = Self::new(StatusCode::REQUEST_TIMEOUT, "timeout", "The request took too long.");
+    /// 504, not 408: a 408 says the client was slow to send, and browsers resend the request.
+    pub const TIMEOUT: Self = Self::new(StatusCode::GATEWAY_TIMEOUT, "timeout", "The request took too long.");
     pub const INVALID_REQUEST: Self = Self::invalid("The request is not valid.");
     pub const INTERNAL: Self =
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong. See the logs.");
@@ -92,7 +97,7 @@ impl ApiError {
             StatusCode::UNAUTHORIZED => Self::UNAUTHORIZED,
             StatusCode::NOT_FOUND => Self::NOT_FOUND,
             StatusCode::METHOD_NOT_ALLOWED => Self::METHOD_NOT_ALLOWED,
-            StatusCode::REQUEST_TIMEOUT => Self::TIMEOUT,
+            StatusCode::GATEWAY_TIMEOUT => Self::TIMEOUT,
             StatusCode::PAYLOAD_TOO_LARGE => Self::PAYLOAD_TOO_LARGE,
             StatusCode::UNSUPPORTED_MEDIA_TYPE => Self::UNSUPPORTED_MEDIA_TYPE,
             s if s.is_client_error() => Self { status: s, ..Self::INVALID_REQUEST },

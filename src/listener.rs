@@ -2,8 +2,9 @@
 //!
 //! Radarr and Sonarr reject predatarr's self-signed certificate by default, so the port also
 //! answers plain http, but only to peers inside a private-network allow-list, and only for the
-//! indexer proxy (the `plain_guard` middleware refuses everything else with 421). The first byte
-//! of each connection tells which one it is: a TLS handshake starts with 0x16.
+//! indexer proxy and the health probe (the `plain_guard` middleware sends a browser's GET/HEAD of
+//! a GUI page to https with 307 and refuses everything else with 421). The first byte of each
+//! connection tells which one it is: a TLS handshake starts with 0x16.
 
 use std::collections::HashSet;
 use std::future::Future;

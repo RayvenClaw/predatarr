@@ -8,7 +8,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
-RUN npm run build
+# Brotli and gzip copies next to each bundle file; the server sends them as they are.
+RUN npm run build && node scripts/precompress.mjs dist
 
 FROM rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa AS build
 RUN apk add --no-cache musl-dev

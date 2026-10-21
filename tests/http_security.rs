@@ -5,7 +5,10 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::*;
+use predatarr::logs::{BufferLayer, LogBuffer};
 use serde_json::{Value, json};
+use tracing::Level;
+use tracing_subscriber::layer::SubscriberExt;
 
 const PUBLIC: &[(&str, &str)] = &[("post", "/api/v1/auth/login"), ("get", "/api/v1/health")];
 
@@ -198,9 +201,19 @@ async fn csrf_requires_json_and_same_origin() {
 
     let no_origin = app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).without("origin")).await;
     assert_eq!((no_origin.status, no_origin.code()), (StatusCode::FORBIDDEN, "origin_rejected"));
+    let logs = tracing::subscriber::set_default(tracing_subscriber::registry().with(BufferLayer));
     let evil =
         app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).header("origin", "https://evil.example")).await;
+    drop(logs);
     assert_eq!(evil.status, StatusCode::FORBIDDEN);
+    // A reverse proxy that rewrites Host lands every sign-in here: the answer names the fix, and
+    // the log says what was compared.
+    let message = evil.body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("PREDATARR_PUBLIC_ORIGIN"), "{message}");
+    let logged = LogBuffer::global().query(Level::WARN, Some("evil.example"), None, 10);
+    let entry = logged.iter().find(|e| e.message.starts_with("request origin rejected")).expect("logged");
+    assert_eq!((&entry.fields["origin"], &entry.fields["expected"]), (&json!("https://evil.example"), &json!(HOST)));
+    assert!(!format!("{:?}", entry.fields).contains(cookie.split_once('=').unwrap().1), "no session token");
     let form =
         app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).header("content-type", "text/plain")).await;
     assert_eq!(form.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -358,6 +371,9 @@ async fn errors_use_the_envelope_and_headers_are_hardened() {
     assert_eq!(r.headers["cache-control"], "no-store");
     assert_eq!(r.headers["x-content-type-options"], "nosniff");
     assert_eq!(r.headers["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers["cross-origin-opener-policy"], "same-origin");
+    // It would cover every port on the host, other plain-http services included (SPEC §8.2).
+    assert!(r.headers.get("strict-transport-security").is_none(), "HSTS is deliberately not sent");
     let csp = r.headers["content-security-policy"].to_str().unwrap();
     assert!(csp.contains("default-src 'self'") && csp.contains("frame-ancestors 'none'"));
 
@@ -377,6 +393,15 @@ async fn request_bodies_are_capped() {
     let r = app.send(post("/api/v1/auth/login", big)).await;
     assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(r.code(), "payload_too_large");
+
+    // A configuration restore gets 4 MiB (tests/backup_api.rs), under the base path too; it still
+    // needs credentials like everything else.
+    let app = app_with_user(&[("PREDATARR_BASE_PATH", "/predatarr")]).await;
+    let body = "x".repeat(100 * 1024);
+    let sized =
+        |path: &str| post(path, Value::Null).body(body.clone()).header("content-length", &body.len().to_string());
+    assert_eq!(app.send(sized("/predatarr/api/v1/backup/config")).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.send(sized("/predatarr/api/v1/targets")).await.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]

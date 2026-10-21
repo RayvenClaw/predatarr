@@ -8,13 +8,14 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HOST, LOCATION};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
+use tower::ServiceExt;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::Instrument;
@@ -38,8 +39,15 @@ use error::ErrorInfo;
 pub use error::{ApiError, ApiJson, ErrorBody, ErrorDetail};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+/// A configuration restore takes back a whole export: thousands of title aliases and hundreds of
+/// indexers with their links don't fit in `MAX_BODY_BYTES`.
+pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const STREAM_RECHECK: Duration = Duration::from_secs(60);
+/// Plain http redirects a browser to https only for a `Host` (a DNS name is ≤ 253, plus a port)
+/// and a target up to these lengths.
+const MAX_HOST: usize = 260;
+const MAX_LOCATION: usize = 4096;
 const CSP: &str =
     "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
@@ -280,7 +288,6 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .merge(routes::torznab::router())
         .merge(protected)
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // API responses are never cached, unless a handler says otherwise (posters).
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(state.clone());
@@ -321,8 +328,15 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("no-referrer"),
     ))
+    // A site that opened the GUI in a new window keeps no handle to it, so it can't later point
+    // that tab at a look-alike sign-in page. The GUI opens no window that needs its opener.
+    .layer(SetResponseHeaderLayer::overriding(
+        HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    ))
+    // No Strict-Transport-Security, on purpose (SPEC §8.2).
     .layer(from_fn(timeout_except_streams))
-    .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
+    .layer(from_fn_with_state(state.clone(), body_limit))
     .layer(from_fn_with_state(state.clone(), plain_guard))
     .layer(from_fn(request_context))
 }
@@ -333,7 +347,9 @@ pub fn arrived_in_clear(st: &AppState, ext: &axum::http::Extensions) -> bool {
 }
 
 /// Plain http on the shared port serves the indexer proxy and the liveness probe, nothing else:
-/// no session, no API, no GUI ever travels in clear (docs/specs/indexer-proxy.md §9.4).
+/// no session, no API, no GUI ever travels in clear (docs/specs/indexer-proxy.md §9.4). A browser
+/// that opened a GUI page over http is sent to the same page over https instead, unless it came
+/// through a proxy; other clients get the JSON error, which says why.
 async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     if arrived_in_clear(&st, req.extensions()) {
         let base = st.cfg.base_path.trim_end_matches('/');
@@ -342,11 +358,92 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
         let health = path.strip_prefix(base) == Some("/api/v1/health");
         let safe = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
         if !(safe && (proxy || health)) {
-            return ApiError::new(StatusCode::MISDIRECTED_REQUEST, "https_required", "Use https for this.")
-                .into_response();
+            // A TLS-terminating proxy forwarding in clear would send the browser's https request
+            // straight back here: a redirect loop. The error names the setting that fixes it.
+            let proxied = via_proxy(&st, &req);
+            if let Some(location) = (safe && !proxied).then(|| https_location(&st, &req)).flatten() {
+                // Temporary: a cached permanent redirect would outlive switching TLS off.
+                let headers = [(LOCATION, location), (CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+                return (StatusCode::TEMPORARY_REDIRECT, headers).into_response();
+            }
+            let message = if proxied {
+                "Use https for this. Behind a TLS proxy, set PREDATARR_TLS=off or proxy to https."
+            } else {
+                "Use https for this."
+            };
+            return ApiError::new(StatusCode::MISDIRECTED_REQUEST, "https_required", message).into_response();
         }
     }
     next.run(req).await
+}
+
+/// Headers a reverse proxy adds; one of them means the `Host` is not where the browser can reach
+/// predatarr over https.
+const PROXY_HEADERS: [&str; 6] =
+    ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"];
+
+/// Whether a request came through a reverse proxy: it carries a proxy's header, or the peer is
+/// in `PREDATARR_TRUSTED_PROXIES`.
+fn via_proxy(st: &AppState, req: &Request) -> bool {
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
+    PROXY_HEADERS.iter().any(|h| req.headers().contains_key(*h)) || peer.is_some_and(|ip| st.cfg.is_trusted_proxy(ip))
+}
+
+/// The https address of a GUI page a browser asked for directly over plain http (its `Accept`
+/// names `text/html`): a path under the base path, outside `/api` and `/torznab`, on
+/// `PREDATARR_PUBLIC_ORIGIN` or else the `Host` the browser used. `None` for any other request or
+/// path, or a `Host` that is not a plain `host[:port]`.
+fn https_location(st: &AppState, req: &Request) -> Option<HeaderValue> {
+    let accept = req.headers().get(ACCEPT).map(HeaderValue::as_bytes).unwrap_or_default();
+    if !accept.windows(9).any(|w| w.eq_ignore_ascii_case(b"text/html")) {
+        return None;
+    }
+    let base = st.cfg.base_path.trim_end_matches('/');
+    let rest = req.uri().path().strip_prefix(base)?;
+    let under = |prefix: &str| rest.strip_prefix(prefix).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+    if !under("") || under("/api") || under("/torznab") {
+        return None;
+    }
+    let origin = match &st.cfg.public_origin {
+        Some(origin) => origin.clone(),
+        None => {
+            let host = req.headers().get(HOST)?.to_str().ok()?;
+            let authority: axum::http::uri::Authority = host.parse().ok()?;
+            if host.len() > MAX_HOST || authority.as_str().contains('@') {
+                return None;
+            }
+            format!("https://{authority}")
+        }
+    };
+    let location = format!("{origin}{}", req.uri().path_and_query().map_or("/", |p| p.as_str()));
+    (location.len() <= MAX_LOCATION).then(|| HeaderValue::from_str(&location).ok()).flatten()
+}
+
+/// Every request body is capped before routing: at `MAX_BODY_BYTES`, or `RESTORE_MAX_BYTES` for
+/// `POST {base}/api/v1/backup/config`. A longer `Content-Length` is refused unread, a longer
+/// chunked body stops at the cap, and `Json`/`ApiJson` read no further either.
+async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let restore = req.method() == axum::http::Method::POST
+        && req.uri().path().strip_prefix(st.cfg.base_path.trim_end_matches('/')) == Some("/api/v1/backup/config");
+    let limit = if restore { RESTORE_MAX_BYTES } else { MAX_BODY_BYTES };
+    let limited = tower::ServiceBuilder::new()
+        .layer(RequestBodyLimitLayer::new(limit))
+        .map_request(axum_body)
+        .layer(DefaultBodyLimit::max(limit))
+        .service(next);
+    match limited.oneshot(req).await {
+        Ok(resp) => resp.map(Body::new),
+        Err(never) => match never {},
+    }
+}
+
+/// `RequestBodyLimit` hands on its own body type; the stack behind it takes axum's.
+fn axum_body<B>(req: axum::http::Request<B>) -> Request
+where
+    B: axum::body::HttpBody<Data = axum::body::Bytes> + Send + 'static,
+    B::Error: Into<axum::BoxError>,
+{
+    req.map(Body::new)
 }
 
 /// A 30 s limit on producing the response head, except for the SSE stream,
@@ -355,10 +452,14 @@ async fn timeout_except_streams(req: Request, next: Next) -> Response {
     if req.uri().path().ends_with("/api/v1/events") {
         return next.run(req).await;
     }
-    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
-        Ok(resp) => resp,
-        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
-    }
+    within(REQUEST_TIMEOUT, next.run(req)).await
+}
+
+/// `resp`, or a 504 once `limit` passes (the handler is dropped where it stands). Not 408: that
+/// one blames the client, and a browser resends the request on a reused connection, so a slow
+/// POST would run twice.
+async fn within(limit: Duration, resp: impl Future<Output = Response>) -> Response {
+    tokio::time::timeout(limit, resp).await.unwrap_or_else(|_| ApiError::TIMEOUT.into_response())
 }
 
 /// Outermost layer: assigns a request id, logs the request (method, path,
@@ -409,4 +510,27 @@ fn envelope(resp: Response, info: ErrorInfo, request_id: &str) -> Response {
     parts.headers.remove(CONTENT_LENGTH);
     parts.headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Response::from_parts(parts, Body::from(body.to_string())).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_handler_past_the_limit_answers_504_not_408() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            "late"
+        };
+        let app = Router::new()
+            .route("/slow", get(slow))
+            .layer(from_fn(|req: Request, next: Next| within(Duration::from_millis(20), next.run(req))))
+            .layer(from_fn(request_context));
+        let req = axum::http::Request::builder().uri("/slow").body(Body::empty()).unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "timeout");
+    }
 }

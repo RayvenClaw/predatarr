@@ -369,7 +369,7 @@ back; the *arr's own automatic search stays the only thing that grabs.
 | Concern | Choice |
 |---|---|
 | Language | Rust stable, edition 2024, single binary crate |
-| HTTP server | `axum` + `tower-http` (limits, timeouts, compression, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS via `axum-server` + rustls |
+| HTTP server | `axum` + `tower-http` (limits, timeouts, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS via `axum-server` + rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and `ServeDir` sends those copies; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
 | Outbound | `reqwest`, `rustls-tls` only, `redirect::Policy::none()`, https-only unless the instance opts in |
 | Storage | SQLite via `sqlx` (WAL, `foreign_keys=ON`, embedded migrations, offline query data committed) |
 | Serialization | `serde`, `serde_json` |
@@ -468,7 +468,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 
 - **Errors:** `{"error":{"code":"instance_unreachable","message":"Could not reach the instance.","request_id":"…"}}`.
   The cause is logged under the same `request_id`.
-- **Request bodies:** ≤ 64 KiB, `Content-Type: application/json` required, DTOs use
+- **Request bodies:** ≤ 64 KiB (4 MiB for `POST /backup/config`, which takes back a whole export),
+  checked before routing; `Content-Type: application/json` required, DTOs use
   `#[serde(deny_unknown_fields)]`.
 
 ### 7.6 *arr client behaviour
@@ -590,7 +591,7 @@ and the indexers table.
 | Auth | §8.1 |
 | Transport | Outbound https with verification. `allow_http` per instance is an explicit, UI-flagged opt-in for same-host/docker-network *arrs. Browser access from another machine needs TLS: built-in or a reverse proxy. The `Secure` cookie enforces it. |
 | Errors | Generic message + `request_id` to the client. Details to logs, scrubbed. |
-| Headers | `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. HSTS when TLS is in-process. |
+| Headers | `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`. No HSTS: it covers every port on the host (it would force other plain-http services on the same name to https) and browsers ignore it with the default self-signed certificate; a TLS-terminating proxy owns it. |
 | Containers | §10 |
 | Supply chain | `Cargo.lock` and `web/package-lock.json` committed. `cargo deny check` (advisories, licenses, sources) and `npm audit --omit=dev` gate releases. Images pinned by tag + digest. |
 

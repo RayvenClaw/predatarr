@@ -210,10 +210,28 @@ pub async fn csrf_guard(State(st): State<AppState>, req: Request, next: Next) ->
             return Err(ApiError::UNSUPPORTED_MEDIA_TYPE);
         }
         if !req.headers().contains_key(API_KEY_HEADER) && !origin_allowed(&st.cfg, &req) {
+            // A reverse proxy that rewrites `Host` sends every sign-in here: log what was compared,
+            // so the admin can see the fix. Neither value is secret.
+            let expected = st.cfg.public_origin.as_deref().or_else(|| request_host(&req));
+            tracing::warn!(
+                origin = %loggable(req.headers().get(ORIGIN).and_then(|v| v.to_str().ok())),
+                expected = %loggable(expected),
+                "request origin rejected; behind a reverse proxy, set PREDATARR_PUBLIC_ORIGIN"
+            );
             return Err(ApiError::CSRF);
         }
     }
     Ok(next.run(req).await)
+}
+
+/// The `Host` header, or the URI's authority (HTTP/2).
+fn request_host(req: &Request) -> Option<&str> {
+    req.headers().get(HOST).and_then(|v| v.to_str().ok()).or_else(|| req.uri().authority().map(|a| a.as_str()))
+}
+
+/// A request value for the log: at most 256 characters, `-` when absent.
+fn loggable(value: Option<&str>) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| v.chars().take(256).collect())
 }
 
 fn is_json(headers: &HeaderMap) -> bool {
@@ -232,9 +250,7 @@ fn origin_allowed(cfg: &Config, req: &Request) -> bool {
     if let Some(expected) = &cfg.public_origin {
         return origin == *expected;
     }
-    let host =
-        req.headers().get(HOST).and_then(|v| v.to_str().ok()).or_else(|| req.uri().authority().map(|a| a.as_str()));
-    let Some(host) = host else { return false };
+    let Some(host) = request_host(req) else { return false };
     let authority = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
     authority.is_some_and(|a| a.eq_ignore_ascii_case(host))
 }

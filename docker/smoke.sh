@@ -31,6 +31,16 @@ echo "ok   POST /api/v1/auth/login with the bootstrap password -> 200 + hardened
 page=$(wget -S -q -O- "$base/" 2>&1)
 echo "$page" | grep -q '<base href="/"' || fail "GUI index not served"
 echo "$page" | grep -qi "content-security-policy: default-src 'self'" || fail "CSP header missing"
-echo "ok   GET / serves the GUI with CSP"
+echo "$page" | grep -qi "cross-origin-opener-policy: same-origin" || fail "COOP header missing"
+echo "ok   GET / serves the GUI with CSP and COOP"
+
+entry=$(echo "$page" | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -n 1)
+[ -n "$entry" ] || fail "no entry chunk in the page"
+asset=$(wget -S -q -O /dev/null --header "Accept-Encoding: gzip" "$base/$entry" 2>&1)
+echo "$asset" | grep -qi 'content-encoding: gzip' || fail "$entry is not sent gzipped"
+echo "$asset" | grep -qi 'cache-control: public, max-age=31536000, immutable' || fail "$entry is not cached for good"
+echo "ok   GET /$entry -> precompressed, immutable"
+[ "$(status "$base/assets/index-missing.js")" = 404 ] || fail "a missing chunk is not 404"
+echo "ok   GET a missing chunk -> 404"
 
 echo "smoke: all checks passed"
