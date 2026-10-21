@@ -488,7 +488,8 @@ async fn request_context(mut req: Request, next: Next) -> Response {
         resp.headers_mut().insert("x-request-id", v);
     }
     span.in_scope(|| {
-        tracing::info!(status = status.as_u16(), latency_ms = start.elapsed().as_millis() as u64, "request");
+        let latency_ms = start.elapsed().as_millis() as u64;
+        tracing::info!(target: crate::logs::ACCESS_TARGET, status = status.as_u16(), latency_ms, "request");
     });
     resp
 }

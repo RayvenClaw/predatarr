@@ -1530,3 +1530,35 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
     h.tick(true).await;
     assert_eq!(h.arr.posts().len(), 1);
 }
+
+#[tokio::test]
+async fn the_log_ring_keeps_failed_requests_under_their_request_id() {
+    use predatarr::logs::{ACCESS_TARGET, BufferLayer, LogBuffer};
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+    // The server's subscriber, for the whole test binary: one set for this thread only
+    // misses the callsites another test's thread reached first.
+    let subscriber = tracing_subscriber::registry().with(LevelFilter::INFO).with(BufferLayer);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let logged = |r: &common::Resp| {
+        let id = r.headers["x-request-id"].to_str().unwrap().to_owned();
+        LogBuffer::global().query(tracing::Level::TRACE, Some(&id), None, 10)
+    };
+
+    let ok = app.send(common::get("/api/v1/hunts").cookie(&cookie)).await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(logged(&ok).len(), 0, "a successful request stays out of the ring");
+
+    let bad = app.send(common::get("/api/v1/hunts?state=nope").cookie(&cookie)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let lines = logged(&bad);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let f = &lines[0].fields;
+    assert_eq!(lines[0].target, ACCESS_TARGET);
+    assert_eq!(
+        (f["method"].as_str(), f["path"].as_str(), f["status"].as_u64()),
+        (Some("GET"), Some("/api/v1/hunts"), Some(400))
+    );
+}
