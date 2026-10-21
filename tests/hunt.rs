@@ -348,6 +348,29 @@ async fn failed_downloads_count_until_exhausted() {
 }
 
 #[tokio::test]
+async fn a_history_event_is_refetched_once_though_the_reads_overlap() {
+    async fn refetches(h: &Hunt) -> usize {
+        h.server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/v3/movie/8").count()
+    }
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    mount_movie(&h, 8).await;
+    let now = rfc3339(predatarr::now() + 1);
+    let grab = json!({ "id": 1, "eventType": "grabbed", "date": now, "movieId": 8, "data": { "indexer": "NZBdemo" } });
+    h.arr.set(|s| s.history = vec![grab]);
+    h.tick(false).await;
+    assert_eq!(refetches(&h).await, 1);
+    // Every read overlaps the last, so the grab comes back: it is not refetched again.
+    h.tick(false).await;
+    h.tick(false).await;
+    assert_eq!(refetches(&h).await, 1);
+    // A new event is.
+    h.arr.set(|s| s.history.push(json!({ "id": 2, "eventType": "downloadFolderImported", "date": now, "movieId": 8 })));
+    h.tick(false).await;
+    assert_eq!(refetches(&h).await, 2);
+}
+
+#[tokio::test]
 async fn a_refused_post_is_not_counted_and_items_stay_eligible() {
     let mut h = Hunt::new(json!({})).await;
     h.arr.set(|s| s.post_status = 500);

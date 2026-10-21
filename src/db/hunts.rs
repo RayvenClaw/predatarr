@@ -79,7 +79,7 @@ pub struct NewHunt<'a> {
 /// Step 1 of a crash-safe dispatch: record the hunt as `dispatching` and mark
 /// its items, before anything is sent.
 pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i64, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let id = sqlx::query(
         "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, series_arr_id, season, search_units, state,
                            created_at, upgrade_items)
@@ -145,7 +145,7 @@ pub async fn mark_dispatched(db: &SqlitePool, hunt_id: i64, arr_command_id: i64,
 
 /// The *arr refused the POST: nothing ran, so the items go back to idle.
 pub async fn mark_dispatch_failed(db: &SqlitePool, hunt_id: i64, now: i64, error: &str) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("UPDATE hunt SET state = 'dispatch_failed', finished_at = ?, outcome_json = ? WHERE id = ?")
         .bind(now)
         .bind(serde_json::json!({ "error": error }).to_string())
@@ -168,7 +168,7 @@ pub async fn mark_dispatch_unknown(
     now: i64,
     cooldown_until: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("UPDATE hunt SET state = 'dispatch_unknown', finished_at = ? WHERE id = ?")
         .bind(now)
         .bind(hunt_id)
@@ -187,7 +187,7 @@ pub async fn mark_dispatch_unknown(
 
 /// The command finished in the *arr. Search items move from dispatched to searched.
 pub async fn finish_hunt(db: &SqlitePool, hunt_id: i64, state: &str, now: i64) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("UPDATE hunt SET state = ?, finished_at = ? WHERE id = ?")
         .bind(state)
         .bind(now)
@@ -472,8 +472,10 @@ fn in_list<'a>(q: &mut QueryBuilder<'a, Sqlite>, ids: &'a [i64]) {
     sep.push_unseparated(")");
 }
 
-/// Manual hunt: queue the items (picked up ahead of automatic candidates).
+/// Manual hunt: queue the items (picked up ahead of automatic candidates). Like `request_rescan`,
+/// written through `Bulk`: a commit per item, back to back, left other writers no gap to get in.
 pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    let mut bulk = super::Bulk::new(db);
     let mut n = 0;
     for id in item_ids {
         n += sqlx::query(
@@ -484,10 +486,11 @@ pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
         .bind(id)
         .bind(now)
         .bind(id)
-        .execute(db)
+        .execute(bulk.conn().await?)
         .await?
         .rows_affected();
     }
+    bulk.commit().await?;
     Ok(n)
 }
 
@@ -504,6 +507,7 @@ pub async fn reset_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
 }
 
 pub async fn request_rescan(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    let mut bulk = super::Bulk::new(db);
     let mut n = 0;
     for id in item_ids {
         n += sqlx::query(
@@ -513,10 +517,11 @@ pub async fn request_rescan(db: &SqlitePool, item_ids: &[i64], now: i64) -> Resu
         .bind(id)
         .bind(now)
         .bind(id)
-        .execute(db)
+        .execute(bulk.conn().await?)
         .await?
         .rows_affected();
     }
+    bulk.commit().await?;
     Ok(n)
 }
 
@@ -659,7 +664,7 @@ pub async fn mark_dispatched_local(db: &SqlitePool, hunt_id: i64, now: i64) -> R
 
 /// Shrink a hunt to the items that were really sent; the rest go back to idle.
 pub async fn trim_hunt(db: &SqlitePool, hunt_id: i64, keep: &[i64], now: i64) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let Some(all) = sqlx::query_scalar::<_, String>("SELECT item_ids_json FROM hunt WHERE id = ?")
         .bind(hunt_id)
         .fetch_optional(&mut *tx)

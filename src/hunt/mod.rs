@@ -1,7 +1,7 @@
 //! Per-instance workers: sync → evaluate (SPEC §5). M1 runs full syncs on
 //! schedule and on demand; hunting (select/dispatch/track) arrives in M2.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -156,6 +156,8 @@ struct Shared {
     next_sync_at: AtomicI64,
     next_cycle_at: AtomicI64,
     planned: std::sync::atomic::AtomicUsize,
+    /// History events already refetched (see `cycle::track`).
+    refetched: Mutex<HashSet<i64>>,
 }
 
 struct Worker {
@@ -404,7 +406,11 @@ impl Supervisor {
         let _guard = lock.lock().await;
         let now = crate::now();
         let client = sync::client_for(&self.deps, inst)?;
-        let report = cycle::track(&self.deps, inst, &client, settings, now).await?;
+        let shared = self.shared_for(inst.id);
+        let mut refetched = std::mem::take(&mut *shared.refetched.lock().unwrap_or_else(|e| e.into_inner()));
+        let tracked = cycle::track(&self.deps, inst, &client, settings, &mut refetched, now).await;
+        *shared.refetched.lock().unwrap_or_else(|e| e.into_inner()) = refetched;
+        let report = tracked?;
         if report.items_changed || report.grabbed + report.imported + report.failed > 0 {
             self.emit(Event::ItemsUpdated { instance_id: inst.id });
         }

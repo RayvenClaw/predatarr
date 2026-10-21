@@ -16,7 +16,6 @@ const LABEL_WINDOW: i64 = 900;
 const TTF_ROWS: i64 = 200_000;
 
 /// Open and close outcomes to match the findings just written for `instance_id`.
-/// Runs inside the transaction that wrote them.
 pub async fn sync_outcomes(tx: &mut SqliteConnection, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
     // Fixed: the finding is ok now.
     sqlx::query(

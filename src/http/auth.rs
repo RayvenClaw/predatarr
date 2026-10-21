@@ -165,8 +165,12 @@ async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principa
         db::delete_session(&st.db, session.id).await?;
         return Ok(None);
     }
-    if now - session.last_seen_at >= SESSION_TOUCH_SECS {
-        db::touch_session(&st.db, session.id, now).await?;
+    // Best effort: a missed touch only lets the session go idle sooner, which
+    // is no reason to fail the request.
+    if now - session.last_seen_at >= SESSION_TOUCH_SECS
+        && let Err(e) = db::touch_session(&st.db, session.id, now).await
+    {
+        tracing::warn!(error = %e, "recording session activity failed");
     }
     Ok(Some(Principal::User { id: session.user_id, username: session.username, session_id: session.id }))
 }

@@ -164,11 +164,17 @@ pub struct TrackReport {
 
 /// Recover crashed dispatches, follow outstanding commands, read history,
 /// refetch changed items, and move tracked items through §5.4.
+///
+/// `refetched` holds the ids of history events whose file change was already
+/// refetched. Every read overlaps the last by `HISTORY_OVERLAP`, and a busy
+/// worker ticks every few seconds, so without it each event refetched and
+/// re-evaluated the whole instance a few dozen times.
 pub async fn track(
     deps: &Deps,
     inst: &InstanceRow,
     client: &ArrClient,
     settings: &InstanceSettings,
+    refetched: &mut HashSet<i64>,
     now: i64,
 ) -> Result<TrackReport, SyncError> {
     let mut report = TrackReport::default();
@@ -231,6 +237,7 @@ pub async fn track(
 
     let mut touched_movies: HashSet<i64> = HashSet::new();
     let mut touched_series: HashSet<i64> = HashSet::new();
+    let mut touching: HashSet<i64> = HashSet::new();
     let mut imported: HashSet<i64> = HashSet::new();
     let mut failed: HashSet<i64> = HashSet::new();
     for ev in &events {
@@ -240,6 +247,10 @@ pub async fn track(
             _ => continue,
         };
         if ev.touches_file() {
+            touching.extend(ev.id);
+        }
+        // An event without an id is refetched every time it is read.
+        if ev.touches_file() && ev.id.is_none_or(|id| !refetched.contains(&id)) {
             match (inst.kind.as_str(), ev.movie_id, ev.series_id) {
                 ("radarr", Some(m), _) => {
                     touched_movies.insert(m);
@@ -284,6 +295,8 @@ pub async fn track(
             .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
         report.items_changed = true;
     }
+    // Only ids still within the read window can come back.
+    *refetched = touching;
 
     // 4. Imports: resolved if the new file meets the target, else a failed attempt.
     let imported: Vec<i64> = imported.into_iter().collect();

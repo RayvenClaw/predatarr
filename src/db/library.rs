@@ -1,6 +1,10 @@
 //! Instances, targets, assignments, items, findings, checkpoints.
 
+use std::collections::HashMap;
+
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+use super::Bulk;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct InstanceRow {
@@ -50,7 +54,7 @@ pub async fn insert_instance(
     encrypt: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let res = sqlx::query(
         "INSERT INTO instance (kind, name, base_url, api_key_enc, allow_http, enabled, settings_json, created_at, updated_at)
          VALUES (?, ?, ?, x'', ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
@@ -111,7 +115,17 @@ pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<(), 
     Ok(())
 }
 
+/// Delete an instance with everything of it. The tables that grow with its library or its age go
+/// first, in batches: the instance row alone cascaded through all of them in one statement.
 pub async fn delete_instance(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    for sql in [
+        "DELETE FROM item WHERE id IN (SELECT id FROM item WHERE instance_id = ? LIMIT ?)",
+        "DELETE FROM media_title WHERE id IN (SELECT id FROM media_title WHERE instance_id = ? LIMIT ?)",
+        "DELETE FROM hunt WHERE id IN (SELECT id FROM hunt WHERE instance_id = ? LIMIT ?)",
+        "DELETE FROM queue_action WHERE id IN (SELECT id FROM queue_action WHERE instance_id = ? LIMIT ?)",
+    ] {
+        super::delete_batched(db, sql, |q| q.bind(id)).await?;
+    }
     let res = sqlx::query("DELETE FROM instance WHERE id = ?").bind(id).execute(db).await?;
     Ok(res.rows_affected() > 0)
 }
@@ -204,7 +218,7 @@ pub async fn assignments(db: &SqlitePool, instance_id: i64) -> Result<Vec<Assign
 }
 
 pub async fn set_assignments(db: &SqlitePool, instance_id: i64, rows: &[AssignmentRow]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("DELETE FROM assignment WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
     for (position, row) in rows.iter().enumerate() {
         sqlx::query("INSERT INTO assignment (instance_id, position, arr_tag_id, target_id) VALUES (?, ?, ?, ?)")
@@ -263,9 +277,10 @@ pub async fn existing_files(db: &SqlitePool, instance_id: i64, kind: &str) -> Re
     Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
 }
 
-/// Replace the instance's library with `items` in one transaction. Items not in
-/// `items` are deleted, except episodes of `keep_series` (series whose fetch
-/// failed this time and must not lose their rows).
+/// Replace the instance's library with `items`. Items not in `items` are
+/// deleted, except episodes of `keep_series` (series whose fetch failed this
+/// time and must not lose their rows). A library is too large for one
+/// transaction, so readers see the rows change batch by batch.
 pub async fn replace_items(
     db: &SqlitePool,
     instance_id: i64,
@@ -273,20 +288,18 @@ pub async fn replace_items(
     keep_series: &[i64],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
-    upsert(&mut tx, instance_id, items, now).await?;
-    let mut del: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE instance_id = ");
-    del.push_bind(instance_id).push(" AND synced_at < ").push_bind(now);
+    upsert(db, instance_id, items, now).await?;
+    let mut sql =
+        String::from("DELETE FROM item WHERE id IN (SELECT id FROM item WHERE instance_id = ? AND synced_at < ?");
     if !keep_series.is_empty() {
-        del.push(" AND NOT (kind = 'episode' AND series_arr_id IN (");
-        let mut sep = del.separated(", ");
-        for s in keep_series {
-            sep.push_bind(*s);
-        }
-        sep.push_unseparated("))");
+        sql.push_str(" AND NOT (kind = 'episode' AND series_arr_id IN (");
+        sql.push_str(&vec!["?"; keep_series.len()].join(", "));
+        sql.push_str("))");
     }
-    del.build().execute(&mut *tx).await?;
-    tx.commit().await
+    sql.push_str(" LIMIT ?)");
+    super::delete_batched(db, &sql, |q| keep_series.iter().fold(q.bind(instance_id).bind(now), |q, s| q.bind(*s)))
+        .await?;
+    Ok(())
 }
 
 /// Insert or update items without touching others (incremental refetch).
@@ -296,9 +309,7 @@ pub async fn upsert_items(
     items: &[ItemRecord],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
-    upsert(&mut tx, instance_id, items, now).await?;
-    tx.commit().await
+    upsert(db, instance_id, items, now).await
 }
 
 /// Remove one movie, or the episodes of `series` not in `keep` (refetch saw them gone).
@@ -331,12 +342,8 @@ pub async fn delete_series_except(
     Ok(())
 }
 
-async fn upsert(
-    tx: &mut sqlx::Transaction<'_, Sqlite>,
-    instance_id: i64,
-    items: &[ItemRecord],
-    now: i64,
-) -> Result<(), sqlx::Error> {
+async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i64) -> Result<(), sqlx::Error> {
+    let mut bulk = Bulk::new(db);
     for it in items {
         sqlx::query(
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
@@ -378,10 +385,10 @@ async fn upsert(
         .bind(&it.sub_langs)
         .bind(&it.quality_name)
         .bind(now)
-        .execute(&mut **tx)
+        .execute(bulk.conn().await?)
         .await?;
     }
-    Ok(())
+    bulk.commit().await
 }
 
 /// What the evaluator reads per item.
@@ -418,23 +425,64 @@ pub struct FindingRecord {
     pub media_info_missing: bool,
 }
 
-/// Replace all findings of an instance's items.
+/// A finding as stored, to compare with a fresh evaluation.
+#[derive(sqlx::FromRow)]
+struct StoredFinding {
+    item_id: i64,
+    target_id: Option<i64>,
+    status: String,
+    kinds: i64,
+    inferred: bool,
+    blocked_reason: Option<String>,
+    warnings_json: String,
+    media_info_missing: bool,
+}
+
+impl StoredFinding {
+    fn same(&self, f: &FindingRecord) -> bool {
+        self.target_id == f.target_id
+            && self.status == f.status
+            && self.kinds == i64::from(f.kinds)
+            && self.inferred == f.inferred
+            && self.blocked_reason.as_deref() == f.blocked_reason
+            && self.warnings_json == f.warnings_json
+            && self.media_info_missing == f.media_info_missing
+    }
+}
+
+/// Make the findings of an instance's items match `findings`; items left out
+/// lose theirs. Only rows that differ are written (`evaluated_at` is when a
+/// finding last changed): most evaluations follow a refetch of a few items, and
+/// rewriting every finding of a large library held the write lock for seconds.
+/// Callers hold the instance's lock, so the stored rows stay as read.
 pub async fn write_findings(
     db: &SqlitePool,
     instance_id: i64,
     findings: &[FindingRecord],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
-    sqlx::query("DELETE FROM finding WHERE item_id IN (SELECT id FROM item WHERE instance_id = ?)")
-        .bind(instance_id)
-        .execute(&mut *tx)
-        .await?;
+    let stored: Vec<StoredFinding> = sqlx::query_as(
+        "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, f.warnings_json,
+                f.media_info_missing
+         FROM finding f JOIN item i ON i.id = f.item_id WHERE i.instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await?;
+    let mut stored: HashMap<i64, StoredFinding> = stored.into_iter().map(|s| (s.item_id, s)).collect();
+    let mut bulk = Bulk::new(db);
     for f in findings {
+        if stored.remove(&f.item_id).is_some_and(|s| s.same(f)) {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at,
                                   media_info_missing)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)",
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+             ON CONFLICT (item_id) DO UPDATE SET target_id = excluded.target_id, status = excluded.status,
+               kinds = excluded.kinds, inferred = excluded.inferred, blocked_reason = excluded.blocked_reason,
+               warnings_json = excluded.warnings_json, evaluated_at = excluded.evaluated_at,
+               media_info_missing = excluded.media_info_missing",
         )
         .bind(f.item_id)
         .bind(f.target_id)
@@ -446,9 +494,14 @@ pub async fn write_findings(
         .bind(now)
         .bind(f.media_info_missing)
         .bind(f.item_id)
-        .execute(&mut *tx)
+        .execute(bulk.conn().await?)
         .await?;
     }
+    for item_id in stored.into_keys() {
+        sqlx::query("DELETE FROM finding WHERE item_id = ?").bind(item_id).execute(bulk.conn().await?).await?;
+    }
+    bulk.commit().await?;
+    let mut tx = super::begin_write(db).await?;
     super::outcomes::sync_outcomes(&mut tx, instance_id, now).await?;
     tx.commit().await
 }
@@ -561,7 +614,7 @@ pub async fn set_ignored(
     until: Option<i64>,
     reason: Option<&str>,
 ) -> Result<u64, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let mut changed = 0;
     for id in item_ids {
         let res = sqlx::query(

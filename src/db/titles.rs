@@ -1,36 +1,35 @@
 //! Storage for the language titles (docs/specs/language-titles.md §4). Every query binds its
 //! parameters.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sqlx::{Row, SqlitePool};
 
+use super::Bulk;
 use crate::titles::index::{AliasInput, MediaInput, MediaKind};
 use crate::titles::library::LibraryTitle;
 use crate::titles::normalize;
-
-/// Chunk size for statements with many bound ids (SQLite's default limit is 32 766 variables).
-const CHUNK: usize = 500;
 
 fn big(n: Option<u64>) -> Option<i64> {
     n.and_then(|n| i64::try_from(n).ok())
 }
 
 /// Store the library of one instance: upsert every record, replace its `arr` aliases, remove the
-/// records that are gone. Manual aliases and other sources' aliases of a kept record stay.
+/// records that are gone. Manual aliases and other sources' aliases of a kept record stay. A
+/// library is written in short transactions ([`Bulk`]), each record together with its aliases;
+/// the sync holds the instance's lock, so the records read first stay as read.
 pub async fn replace_library(
     db: &SqlitePool,
     instance_id: i64,
     titles: &[LibraryTitle],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
-    let existing: Vec<(i64,)> = sqlx::query_as("SELECT id FROM media_title WHERE instance_id = ?")
-        .bind(instance_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let existing: Vec<(i64,)> =
+        sqlx::query_as("SELECT id FROM media_title WHERE instance_id = ?").bind(instance_id).fetch_all(db).await?;
     let mut gone: HashSet<i64> = existing.into_iter().map(|r| r.0).collect();
+    let mut bulk = Bulk::new(db);
     for t in titles {
+        let conn = bulk.conn().await?;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO media_title (instance_id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year,
                 original_title, original_lang, synced_at)
@@ -52,10 +51,13 @@ pub async fn replace_library(
         .bind(&t.original_title)
         .bind(&t.original_lang)
         .bind(now)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await?;
         gone.remove(&id);
-        sqlx::query("DELETE FROM title_alias WHERE media_id = ? AND source = 'arr'").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM title_alias WHERE media_id = ? AND source = 'arr'")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
         for alt in &t.alternates {
             sqlx::query(
                 "INSERT INTO title_alias (media_id, title, source, role, fetched_at)
@@ -64,14 +66,14 @@ pub async fn replace_library(
             .bind(id)
             .bind(alt)
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
         }
     }
     for id in gone {
-        sqlx::query("DELETE FROM media_title WHERE id = ?").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM media_title WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
     }
-    tx.commit().await
+    bulk.commit().await
 }
 
 #[derive(sqlx::FromRow)]
@@ -172,8 +174,9 @@ pub struct FoundAlias {
     pub region: Option<String>,
 }
 
-/// Replace what `source` knows about the given items (and only theirs) in one transaction.
-/// `touched` are the items the source was asked about: those with no alias now lose old ones.
+/// Replace what `source` knows about the given items (and only theirs). `touched` are the items
+/// the source was asked about: those with no alias now lose old ones. Written in short
+/// transactions ([`Bulk`]), each item's aliases together.
 pub async fn replace_source_aliases(
     db: &SqlitePool,
     source: &str,
@@ -181,31 +184,40 @@ pub async fn replace_source_aliases(
     found: &[FoundAlias],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
-    for chunk in touched.chunks(CHUNK) {
-        let marks = vec!["?"; chunk.len()].join(",");
-        let sql = format!("DELETE FROM title_alias WHERE source = ? AND media_id IN ({marks})");
-        let mut q = sqlx::query(&sql).bind(source);
-        for id in chunk {
-            q = q.bind(id);
-        }
-        q.execute(&mut *tx).await?;
+    // Per item: whether it was asked about, and what was found for it.
+    let mut items: BTreeMap<i64, (bool, Vec<&FoundAlias>)> = BTreeMap::new();
+    for &id in touched {
+        items.entry(id).or_default().0 = true;
     }
     for f in found {
-        sqlx::query(
-            "INSERT INTO title_alias (media_id, title, source, role, region, fetched_at)
-             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        )
-        .bind(f.media_id)
-        .bind(&f.title)
-        .bind(source)
-        .bind(f.role)
-        .bind(&f.region)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
+        items.entry(f.media_id).or_default().1.push(f);
     }
-    tx.commit().await
+    let mut bulk = Bulk::new(db);
+    for (media_id, (asked, aliases)) in items {
+        let conn = bulk.conn().await?;
+        if asked {
+            sqlx::query("DELETE FROM title_alias WHERE source = ? AND media_id = ?")
+                .bind(source)
+                .bind(media_id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        for f in aliases {
+            sqlx::query(
+                "INSERT INTO title_alias (media_id, title, source, role, region, fetched_at)
+                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            )
+            .bind(f.media_id)
+            .bind(&f.title)
+            .bind(source)
+            .bind(f.role)
+            .bind(&f.region)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    bulk.commit().await
 }
 
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
@@ -303,7 +315,7 @@ pub async fn put_gaps(
     result: &str,
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut bulk = Bulk::new(db);
     for id in media_ids {
         sqlx::query(
             "INSERT INTO title_gap (media_id, source, checked_at, result) VALUES (?, ?, ?, ?)
@@ -313,10 +325,10 @@ pub async fn put_gaps(
         .bind(source)
         .bind(now)
         .bind(result)
-        .execute(&mut *tx)
+        .execute(bulk.conn().await?)
         .await?;
     }
-    tx.commit().await
+    bulk.commit().await
 }
 
 // ---- the API's reads and writes -----------------------------------------------------------------
@@ -433,7 +445,7 @@ pub enum Added {
 
 /// Add the user's own alias. A manual block of the same title is replaced by it.
 pub async fn add_manual_alias(db: &SqlitePool, media_id: i64, title: &str, now: i64) -> Result<Added, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
         .bind(media_id)
         .fetch_one(&mut *tx)
@@ -486,7 +498,7 @@ pub enum Removed {
 /// Remove an alias for the user: their own is deleted (a block of theirs is lifted); one a source
 /// found is blocked, since a refresh would bring it back.
 pub async fn remove_alias(db: &SqlitePool, media_id: i64, alias_id: i64, now: i64) -> Result<Removed, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT title, source FROM title_alias WHERE id = ? AND media_id = ?")
             .bind(alias_id)

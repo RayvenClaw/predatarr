@@ -416,6 +416,9 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `release_check` | `item_id` PK, `checked_at`, `file_id`, `verdict`, counts, `detail_json` (§6.4) |
 | `item_outcome`, `grab` | when findings opened and closed, searches spent, who fixed them, and the indexer of each grab (§7.10) |
 
+Every foreign key has an index that starts with its child columns (a partial index does not
+count), so deleting a parent row never scans a child table per row; `tests/db_writes.rs` checks it.
+
 ### 7.4 Configuration (env; everything else is in the UI and stored in SQLite)
 
 | Variable | Default | Rule |

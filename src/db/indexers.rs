@@ -86,7 +86,7 @@ pub async fn insert(
     encrypt_key: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
 ) -> Result<i64, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
             timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, created_at, updated_at)
@@ -127,7 +127,7 @@ pub async fn update(
     connection_changed: bool,
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
             priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
@@ -160,16 +160,23 @@ pub async fn update(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("DELETE FROM cache_entry WHERE indexer_id = ?").bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     if connection_changed {
+        // The cache goes after the commit, in batches: a busy indexer's cache is too large for one
+        // statement under the write lock. Until it is gone, an old answer may still be served; if
+        // dropping it fails, the update stands and the entries expire on their own.
         crate::indexers::service::cache_changed();
+        if let Err(e) = cache_purge(db, Some(id), None).await {
+            tracing::warn!(indexer = id, error = %e, "dropping the old connection's cache failed");
+        }
     }
     Ok(())
 }
 
+/// Delete an indexer. Its cache goes first, in batches (see `update`).
 pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    cache_purge(db, Some(id), None).await?;
     Ok(sqlx::query("DELETE FROM indexer WHERE id = ?").bind(id).execute(db).await?.rows_affected() > 0)
 }
 
@@ -414,7 +421,7 @@ pub async fn cache_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<C
 /// Record served hits in one transaction: `(key, how many, when last)`. Reads never write; the
 /// service batches these (a write per hit would make the single writer the bottleneck).
 pub async fn cache_touch_many(db: &SqlitePool, hits: &[([u8; 32], i64, i64)]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     for (key, n, last) in hits {
         sqlx::query("UPDATE cache_entry SET hits = hits + ?, last_hit_at = MAX(last_hit_at, ?) WHERE key = ?")
             .bind(n)
@@ -428,7 +435,7 @@ pub async fn cache_touch_many(db: &SqlitePool, hits: &[([u8; 32], i64, i64)]) ->
 
 /// Add to the informational counters of several (indexer, day, column) at once.
 pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     for (id, day, column, n) in adds {
         let col = match *column {
             "cache_hits" | "stale_served" | "errors" => *column,
@@ -500,14 +507,15 @@ pub async fn cache_stats(db: &SqlitePool) -> Result<CacheStats, sqlx::Error> {
     .await
 }
 
-/// Delete the entries matching the filters (all `None` = everything). Returns how many.
+/// Delete the entries matching the filters (all `None` = everything), in batches. Returns how many.
 pub async fn cache_purge(db: &SqlitePool, indexer_id: Option<i64>, kind: Option<&str>) -> Result<u64, sqlx::Error> {
-    let n = sqlx::query("DELETE FROM cache_entry WHERE (?1 IS NULL OR indexer_id = ?1) AND (?2 IS NULL OR kind = ?2)")
-        .bind(indexer_id)
-        .bind(kind)
-        .execute(db)
-        .await?
-        .rows_affected();
+    let n = super::delete_batched(
+        db,
+        "DELETE FROM cache_entry WHERE key IN (SELECT key FROM cache_entry
+           WHERE (?1 IS NULL OR indexer_id = ?1) AND (?2 IS NULL OR kind = ?2) LIMIT ?3)",
+        |q| q.bind(indexer_id).bind(kind),
+    )
+    .await?;
     crate::indexers::service::cache_changed();
     Ok(n)
 }
@@ -534,23 +542,30 @@ pub async fn cache_purge_terms(db: &SqlitePool, indexer_ids: &[i64], terms: &[St
 }
 
 /// Housekeeping: drop expired entries, then least recently hit ones until under `max_bytes`.
+/// Both steps delete in batches through `Bulk`, so the other writers keep getting the lock.
 pub async fn cache_trim(db: &SqlitePool, max_bytes: i64, now: i64) -> Result<u64, sqlx::Error> {
-    let mut removed =
-        sqlx::query("DELETE FROM cache_entry WHERE stale_until <= ?").bind(now).execute(db).await?.rows_affected();
+    let mut removed = super::delete_batched(
+        db,
+        "DELETE FROM cache_entry WHERE key IN (SELECT key FROM cache_entry WHERE stale_until <= ? LIMIT ?)",
+        |q| q.bind(now),
+    )
+    .await?;
     let stats = cache_stats(db).await?;
     if stats.bytes > max_bytes {
         let target = max_bytes / 10 * 9;
         let mut excess = stats.bytes - target;
         let victims: Vec<(Vec<u8>, i64)> =
             sqlx::query_as("SELECT key, bytes FROM cache_entry ORDER BY last_hit_at").fetch_all(db).await?;
+        let mut bulk = super::Bulk::new(db);
         for (key, bytes) in victims {
             if excess <= 0 {
                 break;
             }
-            sqlx::query("DELETE FROM cache_entry WHERE key = ?").bind(key).execute(db).await?;
+            sqlx::query("DELETE FROM cache_entry WHERE key = ?").bind(key).execute(bulk.conn().await?).await?;
             excess -= bytes;
             removed += 1;
         }
+        bulk.commit().await?;
     }
     Ok(removed)
 }
@@ -780,7 +795,12 @@ pub async fn file_put(
 }
 
 pub async fn file_trim(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query("DELETE FROM file_cache WHERE expires_at <= ?").bind(now).execute(db).await?.rows_affected())
+    super::delete_batched(
+        db,
+        "DELETE FROM file_cache WHERE key IN (SELECT key FROM file_cache WHERE expires_at <= ? LIMIT ?)",
+        |q| q.bind(now),
+    )
+    .await
 }
 
 /// Forget usage older than `before_day` (a year is plenty for the charts).
@@ -805,7 +825,7 @@ pub type CallKey = (i64, i64, &'static str, &'static str, i64);
 
 /// Add counted calls in one transaction (the service batches them like the usage counters).
 pub async fn calls_add_many(db: &SqlitePool, adds: &[(CallKey, CallAdd)]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     for ((id, day, kind, outcome, bucket), a) in adds {
         sqlx::query(
             "INSERT INTO indexer_call (indexer_id, day, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty)

@@ -80,6 +80,41 @@ async fn radarr_extrafiles_are_cached_for_a_day() {
 }
 
 #[tokio::test]
+async fn re_evaluation_writes_only_the_findings_that_changed() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::radarr().await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let mut want = arr::findings(&app.state, id).await;
+    want.remove("Eng Only");
+
+    // Every row written long ago; one spoilt, one lost, one item no longer evaluable.
+    sqlx::query("UPDATE finding SET evaluated_at = 0").execute(db).await.unwrap();
+    let item = |title: &'static str| async move {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM item WHERE title = ?").bind(title).fetch_one(db).await.unwrap()
+    };
+    sqlx::query("UPDATE finding SET status = 'ok', kinds = 0 WHERE item_id = ?")
+        .bind(item("French").await)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM finding WHERE item_id = ?").bind(item("Dual").await).execute(db).await.unwrap();
+    sqlx::query("UPDATE item SET file_json = '{' WHERE id = ?").bind(item("Eng Only").await).execute(db).await.unwrap();
+    app.state.hunt.evaluate(id).await.unwrap();
+
+    assert_eq!(arr::findings(&app.state, id).await, want, "repaired, and the unevaluable item's finding is gone");
+    let written: Vec<String> = sqlx::query_scalar(
+        "SELECT i.title FROM finding f JOIN item i ON i.id = f.item_id WHERE f.evaluated_at > 0 ORDER BY i.title",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(written, ["Dual", "French"], "unchanged findings are not rewritten");
+}
+
+#[tokio::test]
 async fn sonarr_library_and_partial_failures() {
     let app = common::app_with_user(&[]).await;
     let server = arr::sonarr(false).await;

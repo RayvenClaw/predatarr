@@ -44,7 +44,7 @@ pub async fn load_seen(db: &SqlitePool, instance_id: i64) -> Result<Vec<SeenRow>
 
 /// Store exactly these entries: rows for entries that left the queue go.
 pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("DELETE FROM queue_seen WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
     for r in rows {
         sqlx::query(

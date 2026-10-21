@@ -535,6 +535,8 @@ pub struct MediaManagement {
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRecord {
     #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
     pub event_type: String,
     #[serde(default)]
     pub date: Option<String>,

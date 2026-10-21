@@ -371,7 +371,7 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `anime_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `via`, `confidence`, `detail_json` (per-source answers), `checked_at`; INDEX(`tvdb_id`) |
 | `anime_manual_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `set_by`, `set_at` |
 | `anime_relation` | `anilist_id` PK, `prequels_json`, `fetched_at` (prequel-walk cache) |
-| `discovery_decision` | `anilist_id` PK, `rule_id`, `instance_id`, `state` (CHECK), `reason`, `plan_json`, `sonarr_series_id`, `warnings_json`, `trace_json`, `decided_by`, `acted_at` (daily cap), `updated_at`; INDEX(`state`, `updated_at`), INDEX(`acted_at`) |
+| `discovery_decision` | `anilist_id` PK, `rule_id`, `instance_id`, `state` (CHECK), `reason`, `plan_json`, `sonarr_series_id`, `warnings_json`, `trace_json`, `decided_by`, `acted_at` (daily cap), `updated_at`; INDEX(`state`, `updated_at`), INDEX(`acted_at`), INDEX(`rule_id`), INDEX(`instance_id`) |
 | `discovery_run` | `id`, `started_at`, `finished_at`, `source`, `outcome` (`ok`, `partial`, `truncated`, `failed`), `report_json` |
 | `id_list` | `name` PK, `etag`, `sha256`, `entries`, `fetched_at`, `changed_at` |
 

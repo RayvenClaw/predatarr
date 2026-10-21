@@ -141,6 +141,25 @@ async fn idle_and_absolute_session_expiry() {
 }
 
 #[tokio::test]
+async fn a_failed_session_touch_does_not_fail_the_request() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    // The session is due for a touch, and the write fails (as when a bulk write holds the lock).
+    sqlx::query("UPDATE session SET last_seen_at = ?")
+        .bind(predatarr::now() - 120)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_touch BEFORE UPDATE ON session BEGIN SELECT RAISE(FAIL, 'database is locked'); END",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(app.send(get("/api/v1/auth/me").cookie(&cookie)).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn wrong_password_and_unknown_user_look_the_same() {
     let app = app_with_user(&[]).await;
     let wrong =
