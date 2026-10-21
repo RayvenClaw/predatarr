@@ -94,6 +94,17 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   await expect(page).not.toHaveURL(/\/targets\/\d+/);
 });
 
+test("targets: Tab leaves a language field for the next control", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/targets/new");
+  const alt = page.getByRole("region", { name: "Alternative 1" });
+  await alt.getByRole("combobox", { name: "Audio languages" }).focus();
+  await expect(alt.getByRole("listbox", { name: "Audio languages" })).toBeVisible();
+  // The open list scrolls, and a scroll box gets a Tab stop that the input's blur then hides.
+  await page.keyboard.press("Tab");
+  await expect(alt.getByRole("checkbox", { name: "Require subtitles" })).toBeFocused();
+});
+
 test("an edited target asks before a link leaves it", async ({ page }) => {
   await signIn(page);
   await page.goto("/targets");

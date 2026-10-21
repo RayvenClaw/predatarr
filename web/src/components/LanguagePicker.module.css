@@ -93,8 +93,9 @@
   margin: 0.25rem 0 0;
   padding: var(--sp-1);
   list-style: none;
-  max-height: 16rem;
+  max-height: min(16rem, var(--room, 16rem));
   overflow-y: auto;
+  color: inherit;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -103,6 +104,13 @@
 
 .list[hidden] {
   display: none;
+}
+
+/* Open as a popover: in the top layer, fixed beside the control by place(). */
+.list:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
 }
 
 .option {
