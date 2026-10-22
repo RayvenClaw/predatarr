@@ -1,11 +1,15 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useNavigate } from "react-router";
-import { describe, expect, it } from "vitest";
-import { item } from "../../test/fixtures";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { formatCount, formatDateTime } from "../../lib/format";
+import { instance, item } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
-import { buildEntries } from "./FindingsTable";
+import type { ItemSummary } from "../../api/queries";
+import { buildEntries, FindingsTable } from "./FindingsTable";
 import { FindingsPage } from "./FindingsPage";
+import { IgnoreDialog } from "./IgnoreDialog";
 
 const ITEMS = [item(1), item(2), item(3), item(4)];
 const FACETS = {
@@ -64,6 +68,123 @@ function rowFor(title: string) {
   return row;
 }
 
+/**
+ * Holds back the requests `hold` picks until `release()`, after the mock API's fetch is in place.
+ * An aborted one rejects, as fetch does. Every request is kept in `requests`.
+ */
+function holdRequests(hold: (req: Request) => boolean) {
+  const inner = globalThis.fetch;
+  const requests: Request[] = [];
+  const held: (() => void)[] = [];
+  vi.stubGlobal("fetch", (req: Request) => {
+    requests.push(req);
+    if (!hold(req)) return inner(req);
+    return new Promise<Response>((resolve, reject) => {
+      req.signal.addEventListener("abort", () => reject(req.signal.reason as Error));
+      held.push(() => resolve(inner(req)));
+    });
+  });
+  return { requests, release: () => held.splice(0).forEach((go) => go()) };
+}
+
+const isList = (req: Request) => new URL(req.url).pathname.endsWith("/api/v1/items");
+
+/**
+ * What jsdom does not lay out: rows `row` px tall (48 by default) under a 41 px header, so the
+ * grid renders only a window of a long list, and a grid that scrolls when told to.
+ */
+function rowHeights(row = 48) {
+  const proto = HTMLElement.prototype;
+  const stubs: Record<string, PropertyDescriptor> = {
+    offsetHeight: {
+      get(this: HTMLElement) {
+        if (this.hasAttribute("data-index")) return row;
+        return this.getAttribute("role") === "row" ? 41 : 0;
+      },
+    },
+    scrollHeight: {
+      get(this: HTMLElement) {
+        return this.getAttribute("role") === "grid" ? 100_000 : 0;
+      },
+    },
+    scrollTo: {
+      value(this: HTMLElement, to: ScrollToOptions) {
+        this.scrollTop = to.top ?? this.scrollTop;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    },
+  };
+  for (const [prop, stub] of Object.entries(stubs)) {
+    const own = Object.getOwnPropertyDescriptor(proto, prop);
+    Object.defineProperty(proto, prop, { configurable: true, ...stub });
+    onTestFinished(() => {
+      if (own) Object.defineProperty(proto, prop, own);
+      else Reflect.deleteProperty(proto, prop);
+    });
+  }
+}
+
+/** A phone-sized screen, where the table shows cards. */
+function narrowScreen() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 639px)",
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
+describe("findings cards", () => {
+  it("show each item's hunt state and last search", async () => {
+    narrowScreen();
+    const at = Math.floor(Date.now() / 1000) - 2 * 86400;
+    server({
+      "GET /items": {
+        status: 200,
+        body: {
+          items: [item(1, { hunt_state: "exhausted", attempts: 3, last_searched_at: at })],
+          next_cursor: null,
+        },
+      },
+    });
+    renderFindings();
+    await grid();
+    const card = rowFor("Movie 1 (2020)");
+    expect(within(card).getByText("Exhausted")).toBeTruthy();
+    expect(within(card).getByText("Hunt")).toBeTruthy();
+    expect(within(card).getByText("2 days ago").getAttribute("title")).toBe(formatDateTime(at));
+  });
+
+  it("selects an item from a tap beside its small checkbox", async () => {
+    narrowScreen();
+    server();
+    renderFindings();
+    await grid();
+    const box = screen.getByLabelText("Select Movie 2 (2020)");
+    const target = box.parentElement;
+    if (!target || target === box) throw new Error("no target around the checkbox");
+    fireEvent.click(target);
+    expect(rowFor("Movie 2 (2020)").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(currentLocation()).toBe("/findings");
+  });
+
+  it("can select every loaded item without a header row", async () => {
+    narrowScreen();
+    server();
+    renderFindings();
+    await grid();
+    expect(screen.queryByRole("columnheader", { name: "Title" })).toBeNull();
+    fireEvent.click(screen.getByText("Select all"));
+    expect(screen.getByText("4 selected")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Select all loaded items").checked).toBe(true);
+  });
+});
+
 describe("findings table actions", () => {
   it("ignores the selected rows with one POST to /items/actions", async () => {
     const api = server({
@@ -88,6 +209,49 @@ describe("findings table actions", () => {
     expect(call?.body).toEqual({ action: "ignore", item_ids: [1, 3], reason: "fan dub only" });
     expect(await screen.findByText("Ignored 2 items.")).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("2 selected")).toBeNull());
+  });
+
+  it("takes the ignore reason on one line and sends it as one", async () => {
+    const api = server({
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    const field = within(dialog).getByLabelText("Reason (optional)");
+    expect(field.tagName).toBe("INPUT");
+    // A tab survives a paste into a text field; the server takes no control characters.
+    fireEvent.change(field, { target: { value: "fan dub\tonly" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
+    expect(api.find("POST", "/items/actions")[0]?.body).toEqual({
+      action: "ignore",
+      item_ids: [2],
+      reason: "fan dub only",
+    });
+  });
+
+  it("opens the Ignore dialog on its reason and keeps a typed one from a stray close", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    server();
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    const field = within(dialog).getByLabelText("Reason (optional)");
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "fan dub only" } });
+    // What a browser fires on Escape (jsdom has no modal dialogs).
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Ignore 1 item" })).toBe(dialog);
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("selects a range with shift-click and unignores it", async () => {
@@ -126,6 +290,48 @@ describe("findings table actions", () => {
     expect(screen.getByText("1 selected")).toBeTruthy();
   });
 
+  it("keeps the selection when only the sort changes", async () => {
+    server();
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "-title" } });
+    await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title"));
+    await grid();
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Select Movie 2 (2020)").checked).toBe(true);
+  });
+
+  it("counts and acts on selected items only while they are in the list", async () => {
+    let gone = false;
+    const api = server({
+      "GET /items": () => ({
+        status: 200,
+        body: { items: gone ? ITEMS.slice(1) : ITEMS, next_cursor: null },
+      }),
+      "GET /items/{id}": { status: 200, body: DETAIL },
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    renderFindings("/findings?item=1");
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    // An action in the drawer refreshes the list, which no longer has Movie 1.
+    gone = true;
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText("1 selected")).toBeTruthy();
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(2));
+    expect(api.find("POST", "/items/actions")[1]?.body).toEqual({
+      action: "rescan",
+      item_ids: [2],
+    });
+  });
+
   it("says visibly what a bulk action did, skipped items included, and blocks a second one", async () => {
     server({ "POST /items/actions": { status: 200, body: { affected: 1 } } });
     renderFindings();
@@ -137,10 +343,22 @@ describe("findings table actions", () => {
     // While it runs, no other action can start.
     expect(within(bar).getByRole("button", { name: "Reset" })).toHaveProperty("disabled", true);
     const note = await screen.findByText(
-      "Queued a hunt for 1 item. 1 item skipped: a search for it is still running.",
+      "Queued a hunt for 1 item. 1 item skipped: ignored, or a search for it is still running.",
     );
     expect(note.closest(".visually-hidden")).toBeNull();
     expect(note.getAttribute("role")).toBe("status");
+  });
+
+  it("does not bring an old result note back when a later selection is cleared", async () => {
+    server({ "POST /items/actions": { status: 200, body: { affected: 1 } } });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText("Requested a rescan of 1 item.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("Requested a rescan of 1 item.")).toBeNull();
   });
 
   it("shows the server's error and request id when an action fails", async () => {
@@ -162,6 +380,39 @@ describe("findings table actions", () => {
     expect(alert.textContent).toContain("req-77");
   });
 
+  it("keeps focus in the grid when the refreshed list drops the focused row", async () => {
+    let ignored = false;
+    server({
+      "GET /items": () => ({
+        status: 200,
+        body: { items: ignored ? ITEMS.filter((i) => i.id !== 2) : ITEMS, next_cursor: null },
+      }),
+      "POST /items/actions": () => {
+        ignored = true;
+        return { status: 200, body: { affected: 1 } };
+      },
+    });
+    let armed = false;
+    const { release } = holdRequests((req) => armed && isList(req));
+    // Ignored items leave a list of violations.
+    renderFindings("/findings?status=violation");
+    await grid();
+    const row = rowFor("Movie 2 (2020)");
+    row.focus();
+    fireEvent.keyDown(row, { key: " " });
+    armed = true;
+    const ignore = screen.getByRole("button", { name: "Ignore…" });
+    ignore.focus();
+    fireEvent.click(ignore);
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(document.activeElement).toBe(rowFor("Movie 2 (2020)")));
+    armed = false;
+    release();
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Movie 2 (2020)" })).toBeNull());
+    expect(document.activeElement).toBe(rowFor("Movie 3 (2020)"));
+  });
+
   it("moves with the arrow keys, toggles with Space and opens the drawer with Enter", async () => {
     server({
       "GET /items/{id}": { status: 404, body: apiError("not_found", "Not found.") },
@@ -176,6 +427,396 @@ describe("findings table actions", () => {
     expect(rowFor("Movie 2 (2020)").getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(g, { key: "Enter" });
     await waitFor(() => expect(currentLocation()).toBe("/findings?item=2"));
+  });
+});
+
+describe("findings keyboard", () => {
+  const qc = new QueryClient();
+  const table = (items: ItemSummary[], onSelectedChange: (ids: Set<number>) => void) => (
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <FindingsTable
+          items={items}
+          group={false}
+          narrow={false}
+          selected={new Set()}
+          onSelectedChange={onSelectedChange}
+          itemLink={(id) => `?item=${id}`}
+          onOpen={() => {}}
+          hasMore={false}
+          loadingMore={false}
+          loadError={null}
+          fetching={false}
+          onLoadMore={() => {}}
+          restoreKey="default"
+        />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+
+  it("acts on the focused row after a refresh drops a row above it", () => {
+    const onSelectedChange = vi.fn();
+    const { rerender } = render(table(ITEMS, onSelectedChange));
+    rowFor("Movie 3 (2020)").focus();
+    rerender(table(ITEMS.slice(1), onSelectedChange));
+    const row = rowFor("Movie 3 (2020)");
+    expect(document.activeElement).toBe(row);
+    expect(row.tabIndex).toBe(0);
+    fireEvent.keyDown(row, { key: " " });
+    expect(onSelectedChange).toHaveBeenLastCalledWith(new Set([3]));
+  });
+
+  it("leaves Space and Enter on the select-all checkbox to the checkbox", async () => {
+    server();
+    renderFindings();
+    await grid();
+    const all = screen.getByLabelText("Select all loaded items");
+    all.focus();
+    expect(fireEvent.keyDown(all, { key: " " })).toBe(true);
+    expect(fireEvent.keyDown(all, { key: "Enter" })).toBe(true);
+    // Neither selected a row nor opened one.
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("scrolls a row reached with the arrow keys wholly into view below the header", async () => {
+    rowHeights();
+    const many = Array.from({ length: 100 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderFindings();
+    const g = await grid();
+    rowFor("Movie 1 (2020)").focus();
+    for (let i = 2; i <= 20; i++) {
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" });
+      await waitFor(() => expect(document.activeElement).toBe(rowFor(`Movie ${i} (2020)`)));
+    }
+    expect(g.scrollTop).toBeGreaterThan(0);
+    // Row 20 ends below the 41 px header and 20 rows of 48 px; the grid shows 800 px.
+    expect(41 + 20 * 48).toBeLessThanOrEqual(g.scrollTop + 800);
+  });
+
+  it("keeps a row in the tab order when the active one is scrolled out of the window", async () => {
+    rowHeights();
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderFindings();
+    const g = await grid();
+    g.scrollTop = 125 * 48;
+    fireEvent.scroll(g);
+    await waitFor(() =>
+      expect(within(g).queryByRole("link", { name: "Movie 1 (2020)" })).toBeNull(),
+    );
+    const stops = g.querySelectorAll('[role="row"][tabindex="0"]');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.textContent).toContain("Movie 126 (2020)");
+  });
+});
+
+describe("returning to findings", () => {
+  /** Findings, and an instance page it links to whose Back button returns to it. */
+  function renderWithInstance(gcTime = Infinity) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/findings"]}>
+          <Routes>
+            <Route
+              path="/findings"
+              element={
+                <>
+                  <Link to="/instances/1">Radarr</Link>
+                  <FindingsPage />
+                </>
+              }
+            />
+            <Route path="/instances/:id" element={<BackButton />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The title in the row at the top of the grid's view, just below its header. */
+  function topRow(g: HTMLElement) {
+    const rows = [...g.querySelectorAll<HTMLElement>('[role="row"][data-index]')];
+    const top = rows.find((r) => {
+      const y = Number(/translateY\((-?[\d.]+)px\)/.exec(r.style.transform)?.[1]);
+      return y <= g.scrollTop && g.scrollTop < y + r.offsetHeight;
+    });
+    return top?.querySelector("a")?.textContent;
+  }
+
+  it("puts the list back where it was scrolled", async () => {
+    rowHeights();
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderWithInstance();
+    const before = await grid();
+    before.scrollTop = 1000;
+    fireEvent.scroll(before);
+    fireEvent.click(screen.getByRole("link", { name: "Radarr" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browser back" }));
+    const after = await grid();
+    expect(after).not.toBe(before);
+    await waitFor(() => expect(after.scrollTop).toBe(1000));
+  });
+
+  it("keeps the place as long as the list, though it was first saved long before", async () => {
+    // The query cache's garbage collection timers (this gcTime), held to be run by hand.
+    const GC = 123_457;
+    const gc = new Map<unknown, () => void>();
+    const { setTimeout: set, clearTimeout: clear } = globalThis;
+    vi.stubGlobal("setTimeout", (run: () => void, ms?: number) => {
+      if (ms !== GC) return set(run, ms);
+      const id = {};
+      gc.set(id, run);
+      return id;
+    });
+    vi.stubGlobal("clearTimeout", (id: ReturnType<typeof setTimeout>) => {
+      if (!gc.delete(id)) clear(id);
+    });
+    rowHeights();
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({
+      "GET /items": { status: 200, body: { items: many, next_cursor: null } },
+      "GET /items/{id}": { status: 200, body: DETAIL },
+    });
+    renderWithInstance(GC);
+    const before = await grid();
+    before.scrollTop = 1000;
+    fireEvent.scroll(before);
+    // Opening a drawer saves the list's place under its entry; closing it returns there.
+    fireEvent.click(within(before).getByRole("link", { name: "Movie 25 (2020)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const running = [...gc.keys()];
+    // Much later the user leaves, which saves the place again, and the first save's time is up.
+    fireEvent.click(screen.getByRole("link", { name: "Radarr" }));
+    await screen.findByRole("button", { name: "Browser back" });
+    act(() => {
+      for (const id of running) {
+        const run = gc.get(id);
+        gc.delete(id);
+        run?.();
+      }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    const after = await grid();
+    await waitFor(() => expect(after.scrollTop).toBe(1000));
+  });
+
+  it("puts phone cards back at the same card, though they are taller than estimated", async () => {
+    narrowScreen();
+    rowHeights(200);
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderWithInstance();
+    const before = await grid();
+    // The first cards, laid out (and measured) when the list appears, are 200 px each.
+    before.scrollTop = 2000;
+    fireEvent.scroll(before);
+    const top = topRow(before);
+    expect(top).toBe("Movie 11 (2020)");
+    fireEvent.click(screen.getByRole("link", { name: "Radarr" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browser back" }));
+    const after = await grid();
+    await waitFor(() => expect(topRow(after)).toBe(top));
+  });
+});
+
+describe("findings requests", () => {
+  it("cancels the list request of a sort the user has already left", async () => {
+    server();
+    const { requests } = holdRequests(
+      (req) => isList(req) && !new URL(req.url).search.includes("sort"),
+    );
+    renderFindings();
+    await waitFor(() => expect(requests.filter(isList)).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "-title" } });
+    await grid();
+    const [left, current] = requests.filter(isList);
+    expect(left?.signal.aborted).toBe(true);
+    expect(current?.signal.aborted).toBe(false);
+  });
+
+  it("loads the next page after a running refresh instead of cancelling it", async () => {
+    rowHeights();
+    const many = Array.from({ length: 100 }, (_, i) => item(i + 1));
+    const api = server({
+      "GET /items": (call: Call) => ({
+        status: 200,
+        body: call.url.searchParams.get("cursor")
+          ? { items: [item(101)], next_cursor: null }
+          : { items: many, next_cursor: "c2" },
+      }),
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    let armed = false;
+    const { requests, release } = holdRequests((req) => armed && isList(req));
+    const nextPages = () => api.calls.filter((c) => c.url.searchParams.has("cursor"));
+    renderFindings();
+    const g = await grid();
+    expect(nextPages()).toHaveLength(0);
+
+    // An action refreshes the list; the user scrolls to its end while that runs.
+    armed = true;
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(requests.filter(isList)).toHaveLength(2));
+    g.scrollTop = 100 * 48;
+    fireEvent.scroll(g);
+    await within(g).findByRole("button", { name: "Load more" });
+    const refresh = requests.filter(isList)[1];
+    expect(refresh?.signal.aborted).toBe(false);
+    expect(nextPages()).toHaveLength(0);
+
+    armed = false;
+    release();
+    await waitFor(() => expect(nextPages()).toHaveLength(1));
+    expect(refresh?.signal.aborted).toBe(false);
+  });
+});
+
+describe("findings times", () => {
+  it("give the exact time of a relative one, in the list and in the drawer", async () => {
+    const at = Math.floor(Date.now() / 1000) - 3 * 3600;
+    server({
+      "GET /items": {
+        status: 200,
+        body: { items: [item(1, { last_searched_at: at })], next_cursor: null },
+      },
+      "GET /items/{id}": {
+        status: 200,
+        body: { ...DETAIL, hunt: { state: "idle", attempts: 1, last_searched_at: at } },
+      },
+    });
+    renderFindings("/findings?item=1");
+    await grid();
+    const cell = within(rowFor("Movie 1 (2020)")).getByText("3 hours ago");
+    expect(cell.tagName).toBe("TIME");
+    expect(cell.getAttribute("title")).toBe(formatDateTime(at));
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const searched = (await within(dialog).findByText("Last searched")).nextElementSibling;
+    expect(searched?.querySelector("time")?.getAttribute("title")).toBe(formatDateTime(at));
+  });
+});
+
+describe("findings counts", () => {
+  it("are grouped like every other count, as in the Ignore dialog's title", () => {
+    render(
+      <IgnoreDialog
+        count={1500}
+        open
+        onOpenChange={() => {}}
+        onConfirm={() => {}}
+        busy={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByRole("dialog", { name: `Ignore ${formatCount(1500)} items` })).toBeTruthy();
+  });
+});
+
+describe("findings loading", () => {
+  it("tells screen readers the list and the details are loading", async () => {
+    server({ "GET /items/{id}": { status: 200, body: DETAIL } });
+    const { release } = holdRequests(
+      (req) => isList(req) || new URL(req.url).pathname.endsWith("/items/1"),
+    );
+    renderFindings("/findings?item=1");
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").map((el) => el.textContent)).toContain(
+        "Loading findings…",
+      ),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Item" });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("status").textContent).toBe("Loading details…"),
+    );
+    release();
+    await grid();
+    await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+  });
+});
+
+describe("findings errors", () => {
+  it("keeps the loaded rows when the next page fails, and retries it on request", async () => {
+    let fail = true;
+    const api = server({
+      "GET /items": (call: Call) =>
+        !call.url.searchParams.get("cursor")
+          ? { status: 200, body: { items: ITEMS, next_cursor: "c2" } }
+          : fail
+            ? { status: 502, body: apiError("unavailable", "The server is busy.", "req-9") }
+            : { status: 200, body: { items: [item(5)], next_cursor: null } },
+    });
+    const nextPages = () => api.calls.filter((c) => c.url.searchParams.has("cursor"));
+    renderFindings();
+    const g = await grid();
+    const alert = await within(g).findByRole("alert");
+    expect(alert.textContent).toContain("The server is busy.");
+    expect(alert.textContent).toContain("req-9");
+    expect(within(g).getByRole("link", { name: "Movie 4 (2020)" })).toBeTruthy();
+    // It waits for the user instead of asking again by itself.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(nextPages()).toHaveLength(1);
+
+    fail = false;
+    fireEvent.click(within(g).getByRole("button", { name: "Retry" }));
+    expect(await within(g).findByRole("link", { name: "Movie 5 (2020)" })).toBeTruthy();
+    expect(within(g).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a failed next page's error in the table while a later refresh runs", async () => {
+    server({
+      "GET /items": (call: Call) =>
+        call.url.searchParams.get("cursor")
+          ? { status: 502, body: apiError("unavailable", "The server is busy.", "req-9") }
+          : { status: 200, body: { items: ITEMS, next_cursor: "c2" } },
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    let armed = false;
+    const { requests, release } = holdRequests((req) => armed && isList(req));
+    renderFindings();
+    const g = await grid();
+    await within(g).findByRole("alert");
+    // An action refreshes the list, which takes a while.
+    armed = true;
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(requests.filter(isList)).toHaveLength(3));
+    // Still the next page's error, where it was, and not given as a failed refresh.
+    expect(within(g).getByRole("alert").textContent).toContain("The server is busy.");
+    expect(within(g).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getAllByRole("alert").filter((a) => !g.contains(a))).toEqual([]);
+    armed = false;
+    release();
+    await waitFor(() => expect(requests.filter(isList).length).toBeGreaterThan(3));
+  });
+
+  it("keeps the table when a refresh fails, with the error and a retry above it", async () => {
+    let fail = false;
+    const api = server({
+      "GET /items": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Something went wrong.", "req-5") }
+          : { status: 200, body: { items: ITEMS, next_cursor: null } },
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    renderFindings();
+    const g = await grid();
+    fail = true;
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    const alert = await screen.findByText("Request ID: req-5");
+    expect(screen.getByRole("grid", { name: "Findings" })).toBe(g);
+    expect(g.contains(alert)).toBe(false);
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Request ID: req-5")).toBeNull());
+    expect(api.find("GET", "/items").length).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -302,9 +943,27 @@ describe("item drawer", () => {
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt now" }));
     expect(
-      await within(dialog).findByText("1 item skipped: a search for it is still running."),
+      await within(dialog).findByText(
+        "1 item skipped: ignored, or a search for it is still running.",
+      ),
     ).toBeTruthy();
     expect(within(dialog).queryByText(/Hunt queued/)).toBeNull();
+  });
+
+  it("does not blame a running search when a reset found nothing to reset", async () => {
+    server({
+      "GET /items/{id}": { status: 200, body: DETAIL },
+      "POST /items/actions": { status: 200, body: { affected: 0 } },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset" }));
+    expect(
+      await within(dialog).findByText(
+        "1 item had nothing to reset or is being searched right now.",
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText("Hunt state reset.")).toBeNull();
   });
 
   it("shows an item ignored forever as such instead of crashing", async () => {
@@ -387,6 +1046,71 @@ describe("findings filters", () => {
     const [facets] = api.find("GET", "/items/facets");
     expect(facets?.url.searchParams.get("sort")).toBeNull();
     expect(screen.getByRole("button", { name: "Remove filter Kind: Subtitles" })).toBeTruthy();
+  });
+
+  it("names how many values each filter button holds", async () => {
+    server();
+    renderFindings("/findings?status=violation,ok&media=movie&audio_lacks=deu");
+    await grid();
+    expect(screen.getByRole("button", { name: "Status, 2 selected" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Kind" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More filters, 2 active" })).toBeTruthy();
+  });
+
+  it("starts a new sort at the top of the list", async () => {
+    server();
+    renderFindings();
+    const before = await grid();
+    before.scrollTop = 2000;
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "-title" } });
+    await waitFor(() => expect(screen.getByRole("grid", { name: "Findings" })).not.toBe(before));
+    expect(screen.getByRole("grid", { name: "Findings" }).scrollTop).toBe(0);
+  });
+
+  it("announces the match count, not each page of rows loaded", async () => {
+    server({
+      "GET /items": (call: Call) => ({
+        status: 200,
+        body: call.url.searchParams.get("cursor")
+          ? { items: [item(5)], next_cursor: null }
+          : { items: ITEMS, next_cursor: "c2" },
+      }),
+      "GET /items/facets": { status: 200, body: { ...FACETS, total: 10 } },
+    });
+    renderFindings();
+    const count = await screen.findByText("10 items match");
+    expect(await screen.findByText("· 5 loaded")).toBeTruthy();
+    expect(count.getAttribute("role")).toBe("status");
+    expect(count.textContent).toBe("10 items match");
+  });
+
+  it("marks the previous result as stale while a new filter loads", async () => {
+    server();
+    const { release } = holdRequests((req) => {
+      const url = new URL(req.url);
+      return /\/items(\/facets)?$/.test(url.pathname) && !url.searchParams.has("kind");
+    });
+    renderFindings("/findings?kind=audio");
+    const g = await grid();
+    expect(await screen.findByText("4 items match")).toBeTruthy();
+    const card = g.closest("section");
+    expect(card?.getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Kind: Audio" }));
+    await waitFor(() => expect(card?.getAttribute("aria-busy")).toBe("true"));
+    expect(screen.getByText("Counting…")).toBeTruthy();
+    release();
+    await waitFor(() => expect(card?.getAttribute("aria-busy")).toBeNull());
+    expect(screen.getByText("4 items match")).toBeTruthy();
+  });
+
+  it("clears the filters from an empty result, keeping the sort and the grouping", async () => {
+    server({
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /instances": { status: 200, body: [instance()] },
+    });
+    renderFindings("/findings?kind=audio&sort=-title&group=series");
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title&group=series"));
   });
 
   it("writes filter changes back into the URL", async () => {

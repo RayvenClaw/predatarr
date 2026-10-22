@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
 import { Button, ErrorText, Field, Modal, ui } from "../../components/ui";
+import { plural } from "../../lib/format";
 import { dateToUnix, REASON_MAX, tomorrow, type IgnoreOptions } from "./actions";
 import s from "./Findings.module.css";
 
@@ -41,8 +42,9 @@ export function IgnoreDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title={`Ignore ${count} ${count === 1 ? "item" : "items"}`}
+      title={`Ignore ${plural(count, "item")}`}
       description="Ignored items stay visible under the Ignored status but are never hunted."
+      dirty={reason !== "" || !forever}
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -53,16 +55,18 @@ export function IgnoreDialog({
       }
     >
       <form id={`${id}-form`} className={s.dialogForm} onSubmit={submit} noValidate>
+        {/* One line: the server takes no line breaks, and Enter then submits as elsewhere. */}
         <Field
           label="Reason (optional)"
           hint={`${reason.length} / ${REASON_MAX} characters`}
           error={reasonError}
         >
           {(p) => (
-            <textarea
+            <input
               {...p}
+              data-autofocus
               className={ui.input}
-              rows={3}
+              type="text"
               maxLength={REASON_MAX}
               value={reason}
               onChange={(e) => setReason(e.target.value)}

@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
-import { Alert, Button, ErrorText, Spinner, ui } from "../../components/ui";
-import { formatBytes, formatRelative, SYNC_ERROR_LABEL } from "../../lib/format";
+import { Alert, Button, ErrorText, RelTime, Spinner, ui } from "../../components/ui";
+import { formatBytes, formatCount, SYNC_ERROR_LABEL } from "../../lib/format";
 import s from "./Findings.module.css";
 
 type Check = ItemDetail["release_check"];
@@ -61,7 +61,7 @@ function Result({ last, arr }: { last: Last; arr: string }) {
             <ul className={s.tracks}>
               {last.rejections.map((r) => (
                 <li key={r.reason}>
-                  {r.reason} <span className={ui.muted}>({r.count.toLocaleString()}×)</span>
+                  {r.reason} <span className={ui.muted}>({formatCount(r.count)}×)</span>
                 </li>
               ))}
             </ul>
@@ -144,7 +144,7 @@ export function ReleaseCheck({
           <Result last={check.last} arr={arr} />
           <Best last={check.last} />
           <p className={ui.hint}>
-            Checked {formatRelative(check.last.checked_at)}.
+            Checked <RelTime at={check.last.checked_at} />.
             {check.last.current
               ? " Hunts use this result while it is recent."
               : " Out of date: hunts ignore it."}

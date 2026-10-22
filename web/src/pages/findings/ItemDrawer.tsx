@@ -12,7 +12,9 @@ import {
   ErrorState,
   ErrorText,
   Lang,
+  RelTime,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
 import {
@@ -20,12 +22,12 @@ import {
   HUNT_NOTE_LABEL,
   formatBytes,
   formatDateTime,
-  formatRelative,
   isForever,
   itemTitle,
   label,
   WARNING_LABEL,
 } from "../../lib/format";
+import { useLiveStatus } from "../../lib/events";
 import { skippedText, useItemAction, type ItemActionName } from "./actions";
 import { HuntTimeline } from "./HuntTimeline";
 import { HuntStateChip } from "../../components/HuntChips";
@@ -429,7 +431,9 @@ function Body({ detail }: { detail: ItemDetail }) {
           <dt>Attempts</dt>
           <dd>{hunt.attempts}</dd>
           <dt>Last searched</dt>
-          <dd>{formatRelative(hunt.last_searched_at)}</dd>
+          <dd>
+            <RelTime at={hunt.last_searched_at} />
+          </dd>
           {hunt.note && (
             <>
               <dt>Last attempt</dt>
@@ -502,12 +506,15 @@ function Body({ detail }: { detail: ItemDetail }) {
 
 /** The item detail as a side sheet; open state lives in `?item=<id>`. */
 export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const live = useLiveStatus() === "open";
   const detail = useQuery({
     queryKey: keys.item(id ?? 0),
-    queryFn: () => unwrap(api.GET("/api/v1/items/{id}", { params: { path: { id: id ?? 0 } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/items/{id}", { params: { path: { id: id ?? 0 } }, signal })),
     enabled: id !== null,
-    // A release check runs in the background; follow it until it ends.
-    refetchInterval: (q) => (q.state.data?.release_check.running ? 2_000 : false),
+    // A release check runs in the background; follow it until it ends. With the live stream
+    // open its end arrives as an event (item.updated), so polling is only a slow safety net.
+    refetchInterval: (q) => (q.state.data?.release_check.running ? (live ? 15_000 : 2_000) : false),
   });
   const title = detail.data ? itemTitle(detail.data.item) : "Item";
   const titleId = useId();
@@ -524,11 +531,11 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
         </Button>
       </div>
       {detail.isPending && (
-        <div className={s.drawerBody} aria-busy="true">
+        <Skeletons className={s.drawerBody} label="Loading details…">
           <Skeleton height="10rem" />
           <Skeleton height="6rem" />
           <Skeleton height="6rem" />
-        </div>
+        </Skeletons>
       )}
       {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
       {/* Keyed: a note or error about one item must not show on the next. */}

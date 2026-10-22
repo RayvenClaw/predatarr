@@ -73,6 +73,12 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transition: opacity 150ms var(--ease);
+}
+
+/* A new filter's rows are on their way: the previous ones stay, dimmed. */
+.dimmed {
+  opacity: 0.6;
 }
 
 .skeletons {
@@ -308,7 +314,45 @@
   color: var(--text-muted);
 }
 
+.loadError,
+.refreshError {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+}
+
+.loadError {
+  justify-content: center;
+}
+
 /* Cards below 640 px */
+
+/* The cards' header: no columns, only the select-all box, which touch has no other way to. */
+.cardHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+
+.selectAll {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 var(--sp-3);
+  cursor: pointer;
+}
+
+.selectAll input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
 
 .narrow .row {
   display: block;
@@ -329,6 +373,18 @@
 
 .cardTop input {
   margin-top: 0.2rem;
+}
+
+/* 44 px to tap (WCAG 2.5.8 asks 24) around the 16 px box, laid out about as the box alone:
+   the negative margins reach up to the card's edges and into the gap beside the title. */
+.cardSelect {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: calc(-1 * var(--sp-3)) -0.875rem -0.875rem calc(-1 * var(--sp-3));
+  cursor: pointer;
 }
 
 .cardTitle {

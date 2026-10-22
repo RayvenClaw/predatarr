@@ -9,8 +9,8 @@ import s from "./Findings.module.css";
 export function HuntTimeline({ itemId }: { itemId: number }) {
   const q = useQuery({
     queryKey: ["hunts", { item: itemId }],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/hunts", { params: { query: { item: itemId, limit: 20 } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/hunts", { params: { query: { item: itemId, limit: 20 } }, signal })),
   });
   if (q.isError) return <ErrorText error={q.error} />;
   if (!q.data) return <p className={ui.hint}>Loading…</p>;

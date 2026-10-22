@@ -155,6 +155,11 @@ export function toQuery(f: Filters): ItemQuery {
   return q;
 }
 
+/** No filters, in the same view: sort and grouping are how the list is shown, not filters. */
+export function clearFilters(f: Filters): Filters {
+  return { ...EMPTY_FILTERS, sort: f.sort, group: f.group };
+}
+
 export function activeFilterCount(f: Filters): number {
   return (
     f.status.length +

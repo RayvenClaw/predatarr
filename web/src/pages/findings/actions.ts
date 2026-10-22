@@ -1,19 +1,35 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap } from "../../api/client";
+import { api, ApiError, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
+import { formatCount } from "../../lib/format";
 
 const MAX_IDS = 1000;
 export const REASON_MAX = 200;
 
 export type ItemActionName = "ignore" | "unignore" | "hunt" | "reset" | "rescan";
 
-/** Why the server left items out: hunt and reset skip items whose search is still running. */
+/**
+ * An ignore reason as the server takes it: one line without control characters. A tab or a
+ * pasted line break becomes a space instead of a refused request.
+ */
+const oneLine = (text: string) => text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+
+/**
+ * Why the server left items out. Hunt skips ignored items and those whose search is still
+ * running; reset skips items never hunted (no hunt state to clear) and those being searched.
+ */
 export function skippedText(action: ItemActionName, skipped: number): string {
   if (skipped <= 0) return "";
-  const what = skipped === 1 ? "1 item" : `${skipped.toLocaleString()} items`;
-  return action === "hunt" || action === "reset"
-    ? `${what} skipped: a search for ${skipped === 1 ? "it" : "them"} is still running.`
-    : `${what} already had this state.`;
+  const one = skipped === 1;
+  const what = one ? "1 item" : `${formatCount(skipped)} items`;
+  switch (action) {
+    case "hunt":
+      return `${what} skipped: ignored, or a search for ${one ? "it" : "them"} is still running.`;
+    case "reset":
+      return `${what} had nothing to reset or ${one ? "is" : "are"} being searched right now.`;
+    default:
+      return `${what} already had this state.`;
+  }
 }
 
 /** Above this many items a manual hunt asks for confirmation. */
@@ -25,7 +41,10 @@ export interface IgnoreOptions {
   until?: number;
 }
 
-/** POST /items/actions in chunks of 1000 ids; resolves to the number of affected items. */
+/**
+ * POST /items/actions in chunks of 1000 ids; resolves to the number of affected items. A chunk
+ * that fails after others went through says how far it got: those stay applied.
+ */
 export function useItemAction() {
   const qc = useQueryClient();
   return useMutation({
@@ -47,16 +66,28 @@ export function useItemAction() {
           until?: number;
         } = { action, item_ids: ids.slice(i, i + MAX_IDS) };
         if (action === "ignore") {
-          const reason = options.reason?.trim();
+          const reason = oneLine(options.reason ?? "");
           if (reason) body.reason = reason;
           if (options.until !== undefined) body.until = options.until;
         }
-        const out = await unwrap(api.POST("/api/v1/items/actions", { body }));
-        affected += out.affected;
+        try {
+          const out = await unwrap(api.POST("/api/v1/items/actions", { body }));
+          affected += out.affected;
+        } catch (e) {
+          if (i === 0 || !(e instanceof ApiError)) throw e;
+          const done = `${formatCount(i)} of ${formatCount(ids.length)} items were done`;
+          throw new ApiError(
+            e.status,
+            e.code,
+            `${done} before this failed: ${e.message}`,
+            e.requestId,
+          );
+        }
       }
       return affected;
     },
-    onSuccess: () => {
+    // Also after a failure: earlier chunks may have changed items.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.items });
       void qc.invalidateQueries({ queryKey: keys.facets });
       void qc.invalidateQueries({ queryKey: keys.stats });

@@ -1,6 +1,8 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useQueryClient } from "@tanstack/react-query";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import {
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -8,17 +10,36 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Link } from "react-router";
 import type { ItemSummary } from "../../api/queries";
 import { StatusChips } from "../../components/StatusChips";
-import { Button, cx, Lang, Spinner } from "../../components/ui";
+import { Button, cx, ErrorText, Lang, RelTime, Spinner } from "../../components/ui";
 import { HuntStateChip } from "../../components/HuntChips";
-import { formatRelative, itemTitle } from "../../lib/format";
+import { itemTitle, plural } from "../../lib/format";
 import s from "./Findings.module.css";
 
 /** Marks a drawer opened from this list, so closing it can step back instead of adding an entry. */
 const DRAWER_STATE = { drawer: true };
+
+/**
+ * Where the list was scrolled, per history entry: coming Back to Findings (from an instance or
+ * target the drawer linked to, or to an earlier filter) puts the list where it was. Kept in the
+ * query cache beside the list itself, so it lives as long as the rows it refers to (garbage
+ * collected with them, cleared on sign-out) and nowhere else.
+ */
+const scrollKey = (entry: string) => ["findings-scroll", entry] as const;
+
+/**
+ * The offset, and the sizes of the rows measured on the way to it. Rows above the offset are
+ * not drawn again, so without their sizes they would count at the estimate, and a phone card
+ * taller than that would put the offset that many cards further down.
+ */
+interface SavedScroll {
+  offset: number;
+  sizes: VirtualItem[];
+}
 
 type Entry =
   | { type: "item"; key: string; item: ItemSummary }
@@ -181,11 +202,21 @@ const COLUMNS: { id: string; header: string; cell?: (item: ItemSummary) => React
   {
     id: "searched",
     header: "Last searched",
-    cell: (item) => formatRelative(item.last_searched_at),
+    cell: (item) => <RelTime at={item.last_searched_at} />,
   },
 ];
 
+/** The row that holds the grid's tab stop. */
+const tabStopRow = (grid: HTMLElement | null) =>
+  grid?.querySelector<HTMLElement>('[role="row"][tabindex="0"]');
+
+export interface FindingsTableHandle {
+  /** Focus the row that holds the grid's tab stop (after the control that had focus went). */
+  focusRow: () => void;
+}
+
 export function FindingsTable({
+  ref,
   items,
   group,
   narrow,
@@ -195,8 +226,12 @@ export function FindingsTable({
   onOpen,
   hasMore,
   loadingMore,
+  loadError,
+  fetching,
   onLoadMore,
+  restoreKey,
 }: {
+  ref?: Ref<FindingsTableHandle>;
   items: ItemSummary[];
   group: boolean;
   narrow: boolean;
@@ -207,18 +242,42 @@ export function FindingsTable({
   onOpen: (id: number) => void;
   hasMore: boolean;
   loadingMore: boolean;
+  /** Why the last next-page request failed; the table then waits for a Retry. */
+  loadError: unknown;
+  /** The list is being fetched (a refresh, or the next page): the next page waits for it. */
+  fetching: boolean;
   onLoadMore: () => void;
+  /** The history entry showing this list (location.key), under which its scroll is kept. */
+  restoreKey: string;
 }) {
+  const qc = useQueryClient();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const entries = useMemo(() => buildEntries(items, group, collapsed), [items, group, collapsed]);
-  const [active, setActive] = useState(0);
+  // The row that keeps the roving tab stop, by key: a refresh that adds or drops rows above it
+  // must not hand it to a neighbour. Its last position is the fallback once it is gone.
+  const [active, setActive] = useState<{ key: string | null; index: number }>({
+    key: null,
+    index: 0,
+  });
   // The item a Shift-click range starts from. An id, not a position: positions mean nothing
   // once the filter or sort changes the list.
   const anchor = useRef<number | null>(null);
   const wantFocus = useRef(false);
+  // Whether focus is in the grid. A refresh that drops the focused row (ignored under a status
+  // filter, or fixed) takes the focus with it, to <body>, and React passes on no blur for that.
+  const holdsFocus = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  // The sticky header sits in the scroller above the rows. The virtualizer counts it in, as a
+  // scroll margin, so a row it scrolls to (arrow keys) lands wholly in view below the header.
+  const [head, setHead] = useState(0);
+  useLayoutEffect(() => {
+    setHead(headRef.current?.offsetHeight ?? 0);
+  }, [narrow]);
 
   const count = entries.length + (hasMore ? 1 : 0);
+  // Read once: the virtualizer takes both when it is made.
+  const [saved] = useState(() => qc.getQueryData<SavedScroll>(scrollKey(restoreKey)));
   // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -228,16 +287,55 @@ export function FindingsTable({
     getItemKey: (i) => entries[i]?.key ?? "more",
     overscan: 12,
     initialRect: { width: 1024, height: 800 },
+    initialOffset: saved?.offset ?? 0,
+    initialMeasurementsCache: saved?.sizes ?? [],
+    scrollMargin: head,
+    scrollPaddingStart: head,
   });
   const virtualItems = virtualizer.getVirtualItems();
+  useEffect(
+    () => () => {
+      // A new cache entry each time: writing to the old one would leave its garbage collection
+      // timed from the first save, which can be long before the list itself goes unused.
+      qc.removeQueries({ queryKey: scrollKey(restoreKey), exact: true });
+      qc.setQueryData<SavedScroll>(scrollKey(restoreKey), {
+        offset: virtualizer.scrollOffset ?? 0,
+        sizes: virtualizer.takeSnapshot(),
+      });
+    },
+    [qc, restoreKey, virtualizer],
+  );
 
-  // Fetch the next page when the last rendered row comes near the end.
+  // Fetch the next page when the last rendered row comes near the end, once no other fetch runs.
+  // Not again by itself after a failure: that would repeat a failing request without end.
   const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? 0;
+  const failed = !!loadError;
   useEffect(() => {
-    if (hasMore && !loadingMore && lastIndex >= entries.length - 15) onLoadMore();
-  }, [hasMore, loadingMore, lastIndex, entries.length, onLoadMore]);
+    if (hasMore && !fetching && !failed && lastIndex >= entries.length - 15) onLoadMore();
+  }, [hasMore, fetching, failed, lastIndex, entries.length, onLoadMore]);
 
-  const activeIndex = Math.min(active, Math.max(0, entries.length - 1));
+  const activeIndex = useMemo(() => {
+    const found = active.key === null ? -1 : entries.findIndex((e) => e.key === active.key);
+    return found >= 0 ? found : Math.min(active.index, Math.max(0, entries.length - 1));
+  }, [active, entries]);
+  const activate = (index: number) => setActive({ key: entries[index]?.key ?? null, index });
+  // Scrolled away from the active row (mouse, touch, browse mode), the grid still needs one
+  // row in the tab order: the first one in view.
+  const tabStop = virtualItems.some((v) => v.index === activeIndex)
+    ? activeIndex
+    : (virtualItems.find(
+        (v) => v.start >= (virtualizer.scrollOffset ?? 0) + head && entries[v.index],
+      )?.index ?? activeIndex);
+
+  useImperativeHandle(ref, () => ({ focusRow: () => tabStopRow(scrollRef.current)?.focus() }), []);
+
+  // The row that took the place of a focused row a refresh dropped gets the focus instead.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (holdsFocus.current && (!at || at === document.body)) {
+      tabStopRow(scrollRef.current)?.focus({ preventScroll: true });
+    }
+  }, [entries]);
 
   // Move DOM focus to the active row after keyboard navigation (it may render a frame later).
   useLayoutEffect(() => {
@@ -251,6 +349,18 @@ export function FindingsTable({
 
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
   const someSelected = !allSelected && items.some((i) => selected.has(i.id));
+  // In the header row, or above the cards on a phone, where no header is shown.
+  const selectAll = (
+    <input
+      type="checkbox"
+      aria-label="Select all loaded items"
+      checked={allSelected}
+      ref={(el) => {
+        if (el) el.indeterminate = someSelected;
+      }}
+      onChange={() => onSelectedChange(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
+    />
+  );
 
   function toggle(item: ItemSummary, range: boolean) {
     const next = new Set(selected);
@@ -281,27 +391,33 @@ export function FindingsTable({
 
   function go(i: number) {
     const to = Math.max(0, Math.min(i, entries.length - 1));
-    setActive(to);
+    activate(to);
     wantFocus.current = true;
     virtualizer.scrollToIndex(to, { align: "auto" });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const entry = entries[activeIndex];
+    // The row the key was pressed in, read from the DOM: rows are keyed, so after a refresh the
+    // focused one carries its new position. Keys on the header checkbox or Load more are theirs.
+    // The grid itself (a focusable scroller in some browsers) acts for the active row.
+    const target = e.target as HTMLElement;
+    const row = target.closest<HTMLElement>('[role="row"][data-index]');
+    const index = target === e.currentTarget ? activeIndex : row ? Number(row.dataset.index) : -1;
+    const entry = entries[index];
     if (!entry) return;
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 48) - 1);
     switch (e.key) {
       case "ArrowDown":
-        go(activeIndex + 1);
+        go(index + 1);
         break;
       case "ArrowUp":
-        go(activeIndex - 1);
+        go(index - 1);
         break;
       case "PageDown":
-        go(activeIndex + page);
+        go(index + page);
         break;
       case "PageUp":
-        go(activeIndex - page);
+        go(index - page);
         break;
       case "Home":
         go(0);
@@ -381,17 +497,20 @@ export function FindingsTable({
     return (
       <div role="gridcell" className={s.card}>
         <div className={s.cardTop}>
-          <input
-            type="checkbox"
-            tabIndex={-1}
-            aria-label={`Select ${title}`}
-            checked={selected.has(item.id)}
-            onChange={() => {}}
-            onClick={(e: MouseEvent<HTMLInputElement>) => {
-              e.stopPropagation();
-              toggle(item, e.shiftKey);
-            }}
-          />
+          {/* A finger-sized target around the small box; a near miss must not open the item. */}
+          <label className={s.cardSelect}>
+            <input
+              type="checkbox"
+              tabIndex={-1}
+              aria-label={`Select ${title}`}
+              checked={selected.has(item.id)}
+              onChange={() => {}}
+              onClick={(e: MouseEvent<HTMLInputElement>) => {
+                e.stopPropagation();
+                toggle(item, e.shiftKey);
+              }}
+            />
+          </label>
           <Link
             to={{ search: itemLink(item.id) }}
             state={DRAWER_STATE}
@@ -424,6 +543,14 @@ export function FindingsTable({
           </dd>
           <dt>Instance</dt>
           <dd>{item.instance_name}</dd>
+          <dt>Hunt</dt>
+          <dd>
+            <Hunt item={item} />
+          </dd>
+          <dt>Searched</dt>
+          <dd>
+            <RelTime at={item.last_searched_at} />
+          </dd>
         </dl>
       </div>
     );
@@ -438,23 +565,29 @@ export function FindingsTable({
       aria-rowcount={count + 1}
       aria-multiselectable="true"
       onKeyDown={onKeyDown}
+      onFocus={() => {
+        holdsFocus.current = true;
+      }}
+      onBlur={(e) => {
+        const to = e.relatedTarget;
+        if (!(to instanceof Node && e.currentTarget.contains(to))) holdsFocus.current = false;
+      }}
     >
-      {!narrow && (
-        <div className={s.headRow} role="row" aria-rowindex={1}>
+      {narrow ? (
+        <div ref={headRef} className={s.cardHead} role="row" aria-rowindex={1}>
+          <div role="columnheader">
+            <label className={s.selectAll}>
+              {selectAll}
+              Select all
+            </label>
+          </div>
+        </div>
+      ) : (
+        <div ref={headRef} className={s.headRow} role="row" aria-rowindex={1}>
           {COLUMNS.map(({ id, header }) =>
             id === "select" ? (
               <div role="columnheader" key={id} className={s.cellSelect}>
-                <input
-                  type="checkbox"
-                  aria-label="Select all loaded items"
-                  checked={allSelected}
-                  ref={(el) => {
-                    if (el) el.indeterminate = someSelected;
-                  }}
-                  onChange={() =>
-                    onSelectedChange(allSelected ? new Set() : new Set(items.map((i) => i.id)))
-                  }
-                />
+                {selectAll}
               </div>
             ) : (
               <div
@@ -475,17 +608,31 @@ export function FindingsTable({
             "data-index": vi.index,
             ref: virtualizer.measureElement,
             "aria-rowindex": vi.index + 2,
-            tabIndex: vi.index === activeIndex ? 0 : -1,
-            onFocus: () => setActive(vi.index),
-            style: { transform: `translateY(${vi.start}px)` },
+            tabIndex: vi.index === tabStop ? 0 : -1,
+            onFocus: () => activate(vi.index),
+            style: { transform: `translateY(${vi.start - head}px)` },
           };
           if (!entry) {
             return (
-              <div key={vi.key} role="row" {...common} tabIndex={-1} className={s.more}>
+              <div
+                key={vi.key}
+                role="row"
+                {...common}
+                tabIndex={-1}
+                onFocus={undefined}
+                className={s.more}
+              >
                 <div role="gridcell">
                   {loadingMore ? (
                     <span className={s.loading}>
                       <Spinner /> Loading more…
+                    </span>
+                  ) : loadError ? (
+                    <span className={s.loadError}>
+                      <ErrorText error={loadError} />
+                      <Button size="sm" onClick={onLoadMore}>
+                        Retry
+                      </Button>
                     </span>
                   ) : (
                     <Button size="sm" onClick={onLoadMore}>
@@ -507,7 +654,7 @@ export function FindingsTable({
                 aria-level={entry.type === "series" ? 1 : 2}
                 className={cx(s.groupRow, entry.type === "season" && s.seasonRow)}
                 onClick={() => {
-                  setActive(vi.index);
+                  activate(vi.index);
                   toggleGroup(entry.key);
                 }}
               >
@@ -525,9 +672,7 @@ export function FindingsTable({
                       {entry.season === 0 ? "Specials" : `Season ${entry.season ?? "?"}`}
                     </strong>
                   )}
-                  <span className={s.groupMeta}>
-                    {entry.count} loaded {entry.count === 1 ? "episode" : "episodes"}
-                  </span>
+                  <span className={s.groupMeta}>{plural(entry.count, "loaded episode")}</span>
                 </div>
               </div>
             );
@@ -545,8 +690,8 @@ export function FindingsTable({
                 entry.type === "item" && group && entry.item.media === "episode" && s.indented,
               )}
               onClick={(e) => {
-                setActive(vi.index);
-                if ((e.target as HTMLElement).closest("a, input, button")) return;
+                activate(vi.index);
+                if ((e.target as HTMLElement).closest("a, input, button, label")) return;
                 onOpen(entry.item.id);
               }}
             >

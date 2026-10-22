@@ -1,11 +1,12 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import {
+  Badge,
   Button,
   buttonClass,
   Card,
@@ -17,6 +18,7 @@ import {
   Modal,
   Select,
   Skeleton,
+  Skeletons,
   PageHeader,
   ui,
 } from "../../components/ui";
@@ -25,7 +27,7 @@ import { useMediaQuery } from "../../lib/hooks";
 import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
   activeFilterCount,
-  EMPTY_FILTERS,
+  clearFilters,
   LANG_FILTER_LABEL,
   LANG_FILTERS,
   parseFilters,
@@ -36,7 +38,7 @@ import {
   type Filters,
   type Sort,
 } from "./filters";
-import { FindingsTable } from "./FindingsTable";
+import { FindingsTable, type FindingsTableHandle } from "./FindingsTable";
 import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ItemDrawer } from "./ItemDrawer";
@@ -66,7 +68,7 @@ function MultiMenu({
         children: (
           <>
             {label}
-            {value.length > 0 && <span className={ui.badge}>{value.length}</span>}
+            {value.length > 0 && <Badge count={value.length} />}
             <span aria-hidden="true">▾</span>
           </>
         ),
@@ -151,7 +153,7 @@ function MoreFilters({
     <>
       <Button size="sm" className={n ? ui.activeFilter : undefined} onClick={() => setOpen(true)}>
         More filters
-        {n > 0 && <span className={ui.badge}>{n}</span>}
+        {n > 0 && <Badge count={n} label="active" />}
       </Button>
       <Modal
         open={open}
@@ -277,11 +279,7 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
         </li>
       ))}
       <li>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onChange({ ...EMPTY_FILTERS, sort: filters.sort, group: filters.group })}
-        >
+        <Button size="sm" variant="ghost" onClick={() => onChange(clearFilters(filters))}>
           Clear all
         </Button>
       </li>
@@ -295,6 +293,9 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   const [confirmHunt, setConfirmHunt] = useState(false);
   const [running, setRunning] = useState<ItemActionName | null>(null);
   const [note, setNote] = useState("");
+  // The note answers the last action. A new selection begins the next one, so clearing that
+  // selection must not bring the old note (and its announcement) back.
+  if (ids.length > 0 && note) setNote("");
   const done = (name: ItemActionName, verb: string) => (affected: number) => {
     const skipped = skippedText(name, ids.length - affected);
     setNote(
@@ -427,10 +428,11 @@ export function FindingsPage() {
 
   const items = useInfiniteQuery({
     queryKey: [...keys.items, query],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/items", {
           params: { query: { ...query, limit: PAGE, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
         }),
       ),
     initialPageParam: "",
@@ -444,22 +446,51 @@ export function FindingsPage() {
   }, [query]);
   const facets = useQuery({
     queryKey: [...keys.facets, facetQuery],
-    queryFn: () => unwrap(api.GET("/api/v1/items/facets", { params: { query: facetQuery } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/items/facets", { params: { query: facetQuery }, signal })),
     placeholderData: keepPreviousData,
   });
 
   const rows = useMemo(() => items.data?.pages.flatMap((p) => p.items) ?? [], [items.data]);
 
-  // Selection belongs to one result set; a new filter starts empty.
+  // Selection belongs to one filter: a new filter starts empty, a new sort of it keeps it.
+  const selectionKey = JSON.stringify(facetQuery);
   const [selection, setSelection] = useState<{ key: string; ids: Set<number> }>({
-    key: queryKey,
+    key: selectionKey,
     ids: new Set(),
   });
-  const selected = selection.key === queryKey ? selection.ids : new Set<number>();
-  const setSelected = useCallback(
-    (ids: Set<number>) => setSelection({ key: queryKey, ids }),
-    [queryKey],
+  const selected = useMemo(
+    () => (selection.key === selectionKey ? selection.ids : new Set<number>()),
+    [selection, selectionKey],
   );
+  const setSelected = useCallback(
+    (ids: Set<number>) => setSelection({ key: selectionKey, ids }),
+    [selectionKey],
+  );
+  // Only loaded rows count and are acted on: a refresh can drop a selected item (fixed, or
+  // ignored elsewhere), and a new sort may not have loaded it yet.
+  const selectedIds = useMemo(
+    () => rows.filter((r) => selected.has(r.id)).map((r) => r.id),
+    [rows, selected],
+  );
+
+  // A finished bulk action and Clear selection remove the bar, and with it the focused button
+  // (or a dialog's opener). Focus goes back to the grid instead of <body>: on a timer, after a
+  // closing dialog's own attempt to restore it, and only if nothing else took it meanwhile.
+  const table = useRef<FindingsTableHandle>(null);
+  const [cleared, setCleared] = useState(0);
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.id === "main") table.current?.focusRow();
+    });
+    return () => clearTimeout(timer);
+  }, [cleared]);
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    setCleared((n) => n + 1);
+  }, [setSelected]);
 
   const withItem = useCallback(
     (id: number) => {
@@ -504,21 +535,34 @@ export function FindingsPage() {
     );
   };
 
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = items;
-  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
-  const total = facets.data?.total;
+  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetching } = items;
+  // Which request the error came from. A refresh started after a failed next page no longer
+  // says it was the next page, but the error stays until the refresh settles: it still belongs
+  // in the table's last row, not above it as a failed refresh.
+  const [pageError, setPageError] = useState<Error | null>(null);
+  if (items.isFetchNextPageError && pageError !== items.error) setPageError(items.error);
+  const nextPageFailed = items.isError && items.error === pageError;
+  // A running refresh is not cancelled for the next page: that would drop the refresh, and the
+  // table asks again once it is done.
+  const loadMore = useCallback(() => void fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
+  // The previous filter's count and rows stay up while the new ones load: the count is not
+  // given as the new one, and the rows are dimmed (as on History) until they are replaced.
+  const total = facets.isPlaceholderData ? undefined : facets.data?.total;
+  const dimmed = items.isFetching && items.isPlaceholderData;
   const noInstances = instances.data?.length === 0;
 
   let content: ReactNode;
   if (items.isPending) {
     content = (
-      <div className={s.skeletons} aria-busy="true">
+      <Skeletons className={s.skeletons} label="Loading findings…">
         {Array.from({ length: 8 }, (_, i) => (
           <Skeleton key={i} height="2.5rem" />
         ))}
-      </div>
+      </Skeletons>
     );
-  } else if (items.isError) {
+  } else if (items.isError && !items.data) {
+    // Only a first load that failed has nothing to show; a failed refresh or next page keeps
+    // the rows loaded so far (see below and the table's last row).
     content = <ErrorState error={items.error} onRetry={() => void items.refetch()} />;
   } else if (rows.length === 0) {
     content = noInstances ? (
@@ -537,9 +581,7 @@ export function FindingsPage() {
         title={activeFilterCount(filters) ? "Nothing matches these filters" : "No findings yet"}
         action={
           activeFilterCount(filters) ? (
-            <Button onClick={() => update({ ...EMPTY_FILTERS, sort: filters.sort })}>
-              Clear filters
-            </Button>
+            <Button onClick={() => update(clearFilters(filters))}>Clear filters</Button>
           ) : undefined
         }
       >
@@ -547,8 +589,12 @@ export function FindingsPage() {
       </EmptyState>
     );
   } else {
+    // One table per result set: a new filter or sort starts at the top, with no active row,
+    // range anchor or collapsed group carried over from the last one.
     content = (
       <FindingsTable
+        key={queryKey}
+        ref={table}
         items={rows}
         group={filters.group}
         narrow={narrow}
@@ -558,7 +604,10 @@ export function FindingsPage() {
         onOpen={openDrawer}
         hasMore={!!hasNextPage}
         loadingMore={isFetchingNextPage}
+        loadError={nextPageFailed ? items.error : null}
+        fetching={isFetching}
         onLoadMore={loadMore}
+        restoreKey={location.key}
       />
     );
   }
@@ -568,14 +617,18 @@ export function FindingsPage() {
       <PageHeader
         title="Findings"
         description={
-          <span role="status">
-            {total === undefined
-              ? "Counting…"
-              : `${formatCount(total)} ${total === 1 ? "item" : "items"} match${total === 1 ? "es" : ""}`}
-            {rows.length > 0 && total !== undefined && rows.length < total
-              ? ` · ${formatCount(rows.length)} loaded`
-              : ""}
-          </span>
+          <>
+            {/* Announced: the result of a filter. Not the rows loaded, which change with every
+                page scrolled in and would interrupt reading the list. */}
+            <span role="status">
+              {total === undefined
+                ? "Counting…"
+                : `${formatCount(total)} ${total === 1 ? "item" : "items"} match${total === 1 ? "es" : ""}`}
+            </span>
+            {rows.length > 0 && total !== undefined && rows.length < total && (
+              <span> · {formatCount(rows.length)} loaded</span>
+            )}
+          </>
         }
       />
 
@@ -637,10 +690,20 @@ export function FindingsPage() {
       </div>
 
       <ActiveChips filters={filters} onChange={(f) => update(f)} />
-      <BulkBar ids={[...selected]} onClear={() => setSelected(new Set())} />
+      <BulkBar ids={selectedIds} onClear={clearSelection} />
       {facets.isError && <ErrorText error={facets.error} />}
+      {items.isRefetchError && !nextPageFailed && (
+        <div className={s.refreshError}>
+          <ErrorText error={items.error} />
+          <Button size="sm" onClick={() => void items.refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
-      <Card className={s.tableCard}>{content}</Card>
+      <Card className={cx(s.tableCard, dimmed && s.dimmed)} aria-busy={dimmed || undefined}>
+        {content}
+      </Card>
       <p className={s.keys}>
         <kbd className={ui.kbd}>↑</kbd> <kbd className={ui.kbd}>↓</kbd> move ·{" "}
         <kbd className={ui.kbd}>Space</kbd> select (<kbd className={ui.kbd}>Shift</kbd> for a range)

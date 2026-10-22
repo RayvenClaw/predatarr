@@ -1,7 +1,11 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { connectEvents } from "../../lib/events";
+import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { item } from "../../test/fixtures";
-import { mockApi } from "../../test/mockApi";
+import { formatCount } from "../../lib/format";
+import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { FindingsPage } from "./FindingsPage";
 
@@ -73,6 +77,82 @@ describe("bulk hunting actions", () => {
     };
     expect(body.action).toBe("hunt");
     expect(body.item_ids).toHaveLength(60);
+  });
+});
+
+describe("a bulk action over more than one request", () => {
+  it("says how far it got when a later request fails, and refreshes the list", async () => {
+    // Rows 48 px tall, so the grid renders a window of the list and not all of it.
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.hasAttribute("data-index") ? 48 : 0;
+      },
+    });
+    onTestFinished(() => {
+      if (own) Object.defineProperty(HTMLElement.prototype, "offsetHeight", own);
+    });
+    const many = Array.from({ length: 1001 }, (_, i) => item(i + 1));
+    let posts = 0;
+    const api = server(many, {
+      "POST /items/actions": () =>
+        ++posts === 1
+          ? { status: 200, body: { affected: 1000 } }
+          : { status: 500, body: apiError("internal", "The database is busy.", "req-3") },
+    });
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    const alert = await within(bar).findByRole("alert");
+    expect(alert.textContent).toContain(
+      `${formatCount(1000)} of ${formatCount(1001)} items were done before this failed: The database is busy.`,
+    );
+    expect(alert.textContent).toContain("req-3");
+    await waitFor(() => expect(api.find("GET", "/items")).toHaveLength(2));
+  });
+});
+
+describe("focus after a bulk action", () => {
+  /** Focus is on a row of the Findings grid. */
+  const onRow = () => {
+    const at = document.activeElement;
+    return at?.getAttribute("role") === "row" && !!at.closest('[role="grid"]');
+  };
+
+  it("returns to the grid when the bar and its button go", async () => {
+    server();
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
+    const rescan = screen.getByRole("button", { name: "Rescan" });
+    rescan.focus();
+    fireEvent.click(rescan);
+    expect(await screen.findByText("Requested a rescan of 1 item.")).toBeTruthy();
+    await waitFor(() => expect(onRow()).toBe(true));
+  });
+
+  it("returns to the grid after the Ignore dialog, whose opener went with the bar", async () => {
+    server();
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
+    const ignore = screen.getByRole("button", { name: "Ignore…" });
+    ignore.focus();
+    fireEvent.click(ignore);
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    expect(await screen.findByText("Ignored 1 item.")).toBeTruthy();
+    await waitFor(() => expect(onRow()).toBe(true));
+  });
+
+  it("returns to the grid from Clear selection", async () => {
+    server();
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
+    const clear = screen.getByRole("button", { name: "Clear selection" });
+    clear.focus();
+    fireEvent.click(clear);
+    await waitFor(() => expect(onRow()).toBe(true));
   });
 });
 
@@ -200,6 +280,27 @@ describe("item drawer release check", () => {
     expect(within(dialog).getByText(/NZBdemo · WEBDL-1080p · German, English/)).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(within(dialog).getByText(/Hunts use this result while it is recent/)).toBeTruthy();
+  });
+
+  it("follows a running check by polling only while the live stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const stop = connectEvents(new QueryClient());
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    const api = server([item(1)], {
+      "GET /items/{id}": detail({ running: true, error: null, last: null }),
+    });
+    const reads = () => api.find("GET", "/items/1").length;
+    renderFindings("/findings?item=1");
+    await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    await waitFor(() => expect(reads()).toBe(1));
+    // The end of the check comes as an event: no reason to ask every 2 s.
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(reads()).toBe(1);
+    act(() => MockEventSource.latest().fail());
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(reads()).toBeGreaterThan(1);
   });
 
   it("explains rejections and marks an out-of-date result", async () => {
