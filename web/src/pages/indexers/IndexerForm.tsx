@@ -12,6 +12,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
+import { plural } from "../../lib/format";
 import { indexerKeys, INDEXER_ERROR, wholeError, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
@@ -78,7 +79,10 @@ export function IndexerForm({
   onOpenChange: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState(() => initial(indexer, prefill));
+  const [start] = useState(() => initial(indexer, prefill));
+  const [draft, setDraft] = useState(start);
+  // A typed key or any other edit is not dropped by a stray Escape or click beside the dialog.
+  const dirty = JSON.stringify(draft) !== JSON.stringify(start);
   const [touched, setTouched] = useState(false);
   const [testTried, setTestTried] = useState(false);
   const set = (patch: Partial<Draft>) => {
@@ -214,6 +218,7 @@ export function IndexerForm({
       open={open}
       onOpenChange={onOpenChange}
       title={indexer ? `Edit ${indexer.name}` : "Add an indexer"}
+      dirty={dirty}
       description="A Newznab (usenet) or Torznab (torrent) indexer. predatarr keeps its key; the instances only get predatarr's own address and key."
       wide
       footer={
@@ -236,6 +241,7 @@ export function IndexerForm({
                 className={ui.input}
                 maxLength={NAME_MAX}
                 autoComplete="off"
+                data-autofocus
                 value={draft.name}
                 onChange={(e) => set({ name: e.target.value })}
               />
@@ -439,8 +445,8 @@ export function IndexerForm({
       <div aria-live="polite">
         {test.data?.ok && (
           <Chip tone="ok" icon="✓">
-            Works · {test.data.caps?.modes.join(", ")} · {test.data.caps?.categories.length ?? 0}{" "}
-            categories
+            Works · {test.data.caps?.modes.join(", ")} ·{" "}
+            {plural(test.data.caps?.categories.length ?? 0, "category", "categories")}
           </Chip>
         )}
         {test.data && !test.data.ok && (

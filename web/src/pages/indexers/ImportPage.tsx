@@ -12,6 +12,7 @@ import {
   PageHeader,
   ui,
 } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import { IndexerForm, type Prefill } from "./IndexerForm";
 import { useIndexers } from "./queries";
 import s from "./Indexers.module.css";
@@ -111,9 +112,10 @@ export function ImportPage() {
         <Card aria-label="Prowlarr's indexers">
           <div className={s.stack}>
             <p role="status">
-              {data.portable} of {data.items.length} can move to predatarr.
+              {formatCount(data.portable)} of {formatCount(data.items.length)} can move to
+              predatarr.
               {data.blocked > 0
-                ? ` ${data.blocked} cannot: keep Prowlarr for those, or find a Torznab source for them.`
+                ? ` ${formatCount(data.blocked)} cannot: keep Prowlarr for those, or find a Torznab source for them.`
                 : ""}
             </p>
             {data.items.length === 0 && (
@@ -121,66 +123,70 @@ export function ImportPage() {
                 <span>Prowlarr has no indexers.</span>
               </Alert>
             )}
-            <table className={ui.table} aria-label="Indexers in Prowlarr">
-              <thead>
-                <tr>
-                  <th>Indexer</th>
-                  <th>Type</th>
-                  <th>Can move?</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((i: Item) => {
-                  const added = i.already_added || taken.has(i.name.toLowerCase());
-                  return (
-                    <tr key={`${i.implementation}-${i.name}`}>
-                      <td>
-                        {i.name}
-                        {!i.enabled && (
-                          <>
-                            {" "}
-                            <Chip tone="neutral">off in Prowlarr</Chip>
-                          </>
-                        )}
-                      </td>
-                      <td>{i.protocol === "usenet" ? "Usenet" : "Torrent"}</td>
-                      <td>
-                        {i.portable ? (
-                          <Chip tone="ok" icon="✓">
-                            Yes
-                          </Chip>
-                        ) : (
-                          <span>
-                            <Chip tone="warn">No</Chip> {REASON[i.reason ?? "native"]}
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        {i.portable &&
-                          (added ? (
-                            <Chip tone="neutral">Already added</Chip>
+            <div className={ui.tableWrap}>
+              <table className={ui.table} aria-label="Indexers in Prowlarr">
+                <thead>
+                  <tr>
+                    <th scope="col">Indexer</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Can move?</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((i: Item) => {
+                    const added = i.already_added || taken.has(i.name.toLowerCase());
+                    return (
+                      <tr key={`${i.implementation}-${i.name}`}>
+                        <td>
+                          {i.name}
+                          {!i.enabled && (
+                            <>
+                              {" "}
+                              <Chip tone="neutral">off in Prowlarr</Chip>
+                            </>
+                          )}
+                        </td>
+                        <td>{i.protocol === "usenet" ? "Usenet" : "Torrent"}</td>
+                        <td>
+                          {i.portable ? (
+                            <Chip tone="ok" icon="✓">
+                              Yes
+                            </Chip>
                           ) : (
-                            <Button
-                              aria-label={`Add ${i.name}`}
-                              onClick={() =>
-                                setAdding({
-                                  name: i.name,
-                                  protocol: i.protocol === "usenet" ? "usenet" : "torrent",
-                                  url: i.base_url ?? "",
-                                  apiPath: i.api_path ?? "/api",
-                                })
-                              }
-                            >
-                              Add
-                            </Button>
-                          ))}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            <span>
+                              <Chip tone="warn">No</Chip> {REASON[i.reason ?? "native"]}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {i.portable &&
+                            (added ? (
+                              <Chip tone="neutral">Already added</Chip>
+                            ) : (
+                              <Button
+                                aria-label={`Add ${i.name}`}
+                                onClick={() =>
+                                  setAdding({
+                                    name: i.name,
+                                    protocol: i.protocol === "usenet" ? "usenet" : "torrent",
+                                    url: i.base_url ?? "",
+                                    apiPath: i.api_path ?? "/api",
+                                  })
+                                }
+                              >
+                                Add
+                              </Button>
+                            ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </Card>
       )}

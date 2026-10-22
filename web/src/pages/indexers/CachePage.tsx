@@ -18,35 +18,41 @@ import {
   ui,
   cx,
 } from "../../components/ui";
-import { formatBytes, formatCount } from "../../lib/format";
-import { indexerKeys, STATE_TEXT, useCacheStats, useIndexers } from "./queries";
+import { formatBytes, formatCount, plural } from "../../lib/format";
+import { HealthChip, HealthProblem } from "./Health";
+import { indexerKeys, useCacheStats, useIndexers } from "./queries";
 import s from "./Indexers.module.css";
 
 const KINDS = [
-  { value: "", label: "Every kind" },
-  { value: "rss", label: "RSS polls" },
-  { value: "search", label: "Searches" },
-  { value: "caps", label: "Capabilities" },
+  { value: "", label: "Every kind", what: "cached answers" },
+  { value: "rss", label: "RSS polls", what: "cached RSS polls" },
+  { value: "search", label: "Searches", what: "cached searches" },
+  { value: "caps", label: "Capabilities", what: "cached capabilities" },
 ] as const;
 
 export function CachePage() {
   const qc = useQueryClient();
   const stats = useCacheStats();
-  const indexers = useIndexers();
+  const indexers = useIndexers({ poll: true });
   const [indexer, setIndexer] = useState("");
   const [kind, setKind] = useState("");
   const purge = useMutation({
-    mutationFn: (all: boolean) =>
+    mutationFn: () =>
       unwrap(
         api.POST("/api/v1/cache/purge", {
-          body: all
-            ? {}
-            : { ...(indexer ? { indexer_id: Number(indexer) } : {}), ...(kind ? { kind } : {}) },
+          body: { ...(indexer ? { indexer_id: Number(indexer) } : {}), ...(kind ? { kind } : {}) },
         }),
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.cache }),
   });
   const d = stats.data;
+  // The confirmation names what goes: with nothing chosen, that is the whole cache.
+  const everything = !indexer && !kind;
+  const whose = indexer
+    ? `${indexers.data?.find((i) => String(i.id) === indexer)?.name ?? "this indexer"}'s`
+    : "every indexer's";
+  const what = KINDS.find((k) => k.value === kind)?.what ?? "cached answers";
+  const limits = "The next searches go to the indexers and count against their limits.";
   return (
     <>
       <PageHeader
@@ -73,7 +79,14 @@ export function CachePage() {
           <div className={s.two}>
             <Field label="Indexer">
               {(p) => (
-                <Select {...p} value={indexer} onChange={(e) => setIndexer(e.target.value)}>
+                <Select
+                  {...p}
+                  value={indexer}
+                  onChange={(e) => {
+                    setIndexer(e.target.value);
+                    purge.reset();
+                  }}
+                >
                   <option value="">Every indexer</option>
                   {indexers.data?.map((i) => (
                     <option key={i.id} value={i.id}>
@@ -85,7 +98,14 @@ export function CachePage() {
             </Field>
             <Field label="Kind">
               {(p) => (
-                <Select {...p} value={kind} onChange={(e) => setKind(e.target.value)}>
+                <Select
+                  {...p}
+                  value={kind}
+                  onChange={(e) => {
+                    setKind(e.target.value);
+                    purge.reset();
+                  }}
+                >
                   {KINDS.map((k) => (
                     <option key={k.value} value={k.value}>
                       {k.label}
@@ -98,16 +118,22 @@ export function CachePage() {
           <div className={s.actions}>
             <Confirm
               trigger={<Button variant="danger">Empty selection</Button>}
-              title="Empty these cached answers?"
-              description="The next searches go to the indexers and count against their limits."
+              title={everything ? "Empty every cached answer?" : `Empty ${whose} ${what}?`}
+              description={
+                everything && d
+                  ? `${plural(d.entries, "cached answer")} ${d.entries === 1 ? "is" : "are"} removed. ${limits}`
+                  : limits
+              }
               confirmLabel="Empty"
-              onConfirm={() => purge.mutateAsync(false)}
+              onConfirm={() => purge.mutateAsync()}
             />
-            {purge.data && (
-              <Chip tone="ok" icon="✓">
-                Removed {purge.data.removed}
-              </Chip>
-            )}
+            <span role="status">
+              {purge.data && (
+                <Chip tone="ok" icon="✓">
+                  Removed {formatCount(purge.data.removed)}
+                </Chip>
+              )}
+            </span>
           </div>
           <ErrorText error={purge.error} />
         </div>
@@ -115,6 +141,10 @@ export function CachePage() {
       <Card aria-label="Indexer health">
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Indexer health</h2>
+          {indexers.isPending && <Loading />}
+          {indexers.isError && !indexers.data && (
+            <ErrorState error={indexers.error} onRetry={() => void indexers.refetch()} />
+          )}
           {indexers.data?.length === 0 && <p className={ui.muted}>No indexers yet.</p>}
           <ul className={cx(ui.list, ui.divided)}>
             {indexers.data?.map((i) => (
@@ -129,15 +159,18 @@ export function CachePage() {
                     />
                   ) : null}
                   <span>
-                    Queries today: {i.queries_today}
-                    {i.queries_per_day ? ` of ${i.queries_per_day}` : " (no limit)"} · downloads:{" "}
-                    {i.grabs_today}
-                    {i.grabs_per_day ? ` of ${i.grabs_per_day}` : " (no limit)"}
+                    Queries today: {formatCount(i.queries_today)}
+                    {i.queries_per_day ? ` of ${formatCount(i.queries_per_day)}` : " (no limit)"} ·
+                    downloads: {formatCount(i.grabs_today)}
+                    {i.grabs_per_day ? ` of ${formatCount(i.grabs_per_day)}` : " (no limit)"}
                   </span>
+                  {i.last_error && (
+                    <span className={ui.hint}>
+                      <HealthProblem ix={i} />
+                    </span>
+                  )}
                 </span>
-                <Chip tone={i.state === "ok" ? "ok" : i.state === "degraded" ? "warn" : "danger"}>
-                  {STATE_TEXT[i.state] ?? i.state}
-                </Chip>
+                <HealthChip ix={i} />
               </li>
             ))}
           </ul>

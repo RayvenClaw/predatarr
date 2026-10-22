@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
@@ -9,6 +9,7 @@ import {
   Chip,
   Confirm,
   EmptyState,
+  ErrorState,
   ErrorText,
   Field,
   Loading,
@@ -16,11 +17,14 @@ import {
   ui,
   cx,
 } from "../../components/ui";
+import { useLeaveGuard } from "../../lib/hooks";
 import { indexerKeys, wholeError, type Indexer, type IndexerLink } from "./queries";
 import s from "./Indexers.module.css";
 
 /** The API takes at most this many category ids per link. */
 const MAX_CATEGORIES = 64;
+
+const DISCARD_MESSAGE = "Go back without saving? Your changes will be lost.";
 
 /** The settings of one indexer in one instance. Saving creates the link. */
 function LinkForm({
@@ -28,13 +32,19 @@ function LinkForm({
   inst,
   link,
   onDone,
+  onDirty,
 }: {
   indexer: Indexer;
   inst: Instance;
   link: IndexerLink | undefined;
   onDone: () => void;
+  /** Whether the form now differs from what it opened with. */
+  onDirty: (dirty: boolean) => void;
 }) {
   const qc = useQueryClient();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The Edit or Link button that opened this form is gone; start at its top instead of <body>.
+  useEffect(() => heading.current?.focus(), []);
   const [enabled, setEnabled] = useState(link?.enabled ?? true);
   const [rss, setRss] = useState(link?.enable_rss ?? true);
   const [auto, setAuto] = useState(link?.enable_auto ?? true);
@@ -43,6 +53,16 @@ function LinkForm({
   const [priority, setPriority] = useState(link?.priority != null ? String(link.priority) : "");
   const [cats, setCats] = useState<number[]>(link?.categories ?? []);
   const [tagText, setTagText] = useState((link?.tags ?? []).join(", "));
+  const current = { enabled, rss, auto, interactive, seeders, priority, cats, tagText };
+  const [start] = useState(current);
+  const dirty = JSON.stringify(current) !== JSON.stringify(start);
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+  // The dialog guards its own close; this guards leaving the page, by the description's link to
+  // the sync page or by closing the tab.
+  useLeaveGuard(dirty);
   const tags = tagText.split(/[\s,]+/).filter(Boolean);
   const tagsBad = tags.length > 10 || tags.some((t) => t.length > 32 || !/^[a-z0-9-]+$/.test(t));
 
@@ -97,9 +117,16 @@ function LinkForm({
     e.preventDefault();
     if (!seedersError && !priorityError && !tagsBad && !catsError) save.mutate();
   }
+  /** Leaves without saving, as the dialog's ✕ does: unsaved changes are asked about first. */
+  function back() {
+    if (!dirty || window.confirm(DISCARD_MESSAGE)) onDone();
+  }
 
   return (
     <form className={s.form} onSubmit={submit} noValidate>
+      <h3 ref={heading} tabIndex={-1} className={cx(ui.cardTitle, ui.flush)}>
+        {inst.name}
+      </h3>
       <Checkbox
         label={`Use ${indexer.name} in ${inst.name}`}
         checked={enabled}
@@ -189,6 +216,7 @@ function LinkForm({
       </fieldset>
       <ErrorText error={save.error} />
       <div className={s.actions}>
+        <Button onClick={back}>Back</Button>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save
         </Button>
@@ -219,12 +247,22 @@ export function LinkDialog({
   const instances = useInstances();
   const [pick, setPick] = useState<number | null>(null);
   const inst = instances.data?.find((i) => i.id === pick);
+  const [formDirty, setFormDirty] = useState(false);
+  // Back in the list (Back, Save or Remove), focus returns to the row the form was opened from.
+  const rowButtons = useRef(new Map<number, HTMLButtonElement>());
+  const returnTo = useRef<number | null>(null);
+  useEffect(() => {
+    if (pick !== null || returnTo.current === null) return;
+    rowButtons.current.get(returnTo.current)?.focus();
+    returnTo.current = null;
+  }, [pick]);
 
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
       title={`Instances using ${indexer.name}`}
+      dirty={!!inst && formDirty}
       description={
         <>
           An instance can only use an indexer it is linked to. Use the{" "}
@@ -234,6 +272,9 @@ export function LinkDialog({
       wide
     >
       {instances.isPending && <Loading />}
+      {instances.isError && !instances.data && (
+        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
       {instances.data?.length === 0 && (
         <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
       )}
@@ -257,7 +298,14 @@ export function LinkDialog({
                   </span>
                 </span>
                 <Button
-                  onClick={() => setPick(i.id)}
+                  ref={(el) => {
+                    if (el) rowButtons.current.set(i.id, el);
+                    else rowButtons.current.delete(i.id);
+                  }}
+                  onClick={() => {
+                    returnTo.current = i.id;
+                    setPick(i.id);
+                  }}
                   aria-label={`${link ? "Edit" : "Link"} ${i.name}`}
                 >
                   {link ? "Edit" : "Link"}
@@ -273,6 +321,7 @@ export function LinkDialog({
           inst={inst}
           link={indexer.links.find((l) => l.instance_id === inst.id)}
           onDone={() => setPick(null)}
+          onDirty={setFormDirty}
         />
       )}
     </Modal>

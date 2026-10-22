@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import type { IndexerStats, StatsDay } from "./queries";
@@ -181,6 +181,22 @@ describe("indexer statistics page", () => {
     await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=90&indexer=1"));
   });
 
+  it("gives the exact time of the last answer", async () => {
+    mockApi({
+      "GET /indexers/stats": {
+        status: 200,
+        body: { days: 30, indexers: [stats({ last_ok_at: 1_700_000_000 })] },
+      },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?indexer=1" });
+    const status = await screen.findByRole("region", { name: "Indexer status" });
+    expect(
+      within(status)
+        .getByText(/Last answer/)
+        .querySelector("time")?.dateTime,
+    ).toBe(new Date(1_700_000_000_000).toISOString());
+  });
+
   it("says when an indexer has no calls yet", async () => {
     mockApi({
       "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [quiet] } },
@@ -191,6 +207,15 @@ describe("indexer statistics page", () => {
     expect(screen.getByText("No failed calls in this period.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Failures per day" })).toBeNull();
     expect(screen.getByText("predatarr could not reach the indexer.")).toBeTruthy();
+  });
+
+  it("announces its first load", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    renderPage(<StatsPage />, { path: "/indexers/stats" });
+    const status = await screen.findByRole("status");
+    await waitFor(() => expect(status.textContent).toBe("Loading…"));
+    // aria-busy on a live region would let screen readers hold the announcement back.
+    expect(status.getAttribute("aria-busy")).toBeNull();
   });
 
   it("handles no indexers, a removed indexer and a failed request", async () => {

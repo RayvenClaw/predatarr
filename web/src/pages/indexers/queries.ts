@@ -1,6 +1,7 @@
 /** Data hooks and wording for the indexer pages (docs/specs/indexer-proxy.md §10.1). */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
+import type { Tone } from "../../components/ui";
 
 export type Indexer = Schemas["IndexerOut"];
 export type IndexerLink = Schemas["LinkOut"];
@@ -20,19 +21,33 @@ export const indexerKeys = {
   stats: (days: number) => ["indexer-stats", days] as const,
 };
 
-export function useIndexers() {
+/**
+ * Every indexer with its health, today's counts and links. No live event carries those (state,
+ * backoff, queries today, a link's last sync), so a page showing them passes `poll`; a hidden tab
+ * stays quiet, as TanStack does not poll in the background by default.
+ */
+export function useIndexers({ poll = false }: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: indexerKeys.all,
-    queryFn: () => unwrap(api.GET("/api/v1/indexers")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/indexers", { signal })),
+    refetchInterval: poll ? 30_000 : false,
   });
+}
+
+/** When a backed-off indexer is asked again; null once that time has passed. */
+export function retryAt(ix: Pick<Indexer, "backoff_until">, now = Date.now() / 1000) {
+  return ix.backoff_until && ix.backoff_until > now ? ix.backoff_until : null;
 }
 
 export function useSyncSettings(instanceId: number) {
   return useQuery({
     queryKey: indexerKeys.sync(instanceId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
-        api.GET("/api/v1/instances/{id}/indexer-sync", { params: { path: { id: instanceId } } }),
+        api.GET("/api/v1/instances/{id}/indexer-sync", {
+          params: { path: { id: instanceId } },
+          signal,
+        }),
       ),
   });
 }
@@ -40,15 +55,20 @@ export function useSyncSettings(instanceId: number) {
 export function useProxyKeyStatus(instanceId: number) {
   return useQuery({
     queryKey: indexerKeys.proxyKey(instanceId),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/proxy-key", { params: { path: { id: instanceId } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/proxy-key", {
+          params: { path: { id: instanceId } },
+          signal,
+        }),
+      ),
   });
 }
 
 export function useCacheStats() {
   return useQuery({
     queryKey: indexerKeys.cache,
-    queryFn: () => unwrap(api.GET("/api/v1/cache")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/cache", { signal })),
   });
 }
 
@@ -56,7 +76,8 @@ export function useCacheStats() {
 export function useIndexerStats(days: number) {
   return useQuery({
     queryKey: indexerKeys.stats(days),
-    queryFn: () => unwrap(api.GET("/api/v1/indexers/stats", { params: { query: { days } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/indexers/stats", { params: { query: { days } }, signal })),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
@@ -81,6 +102,26 @@ export const STATE_TEXT: Record<string, string> = {
   degraded: "Backing off",
   disabled: "Disabled",
 };
+
+const STATE_TONE: Record<string, Tone> = { ok: "ok", degraded: "warn", disabled: "danger" };
+const STATE_ICON: Record<string, string> = { ok: "✓", degraded: "!", disabled: "✕" };
+
+/**
+ * An indexer's status chip. Switching it off leaves its health state as it was (only a call
+ * changes that), so "Switched off" comes first.
+ */
+export function indexerStatus(ix: Pick<Indexer, "enabled" | "state">): {
+  tone: Tone;
+  text: string;
+  icon: string;
+} {
+  if (!ix.enabled) return { tone: "neutral", text: "Switched off", icon: "–" };
+  return {
+    tone: STATE_TONE[ix.state] ?? "neutral",
+    text: STATE_TEXT[ix.state] ?? ix.state,
+    icon: STATE_ICON[ix.state] ?? "?",
+  };
+}
 
 export const INDEXER_ERROR: Record<string, string> = {
   indexer_unreachable: "predatarr could not reach the indexer.",

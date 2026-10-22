@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { useInstances } from "../../api/queries";
@@ -14,13 +14,14 @@ import {
   Field,
   Loading,
   PageHeader,
+  RelTime,
   Select,
   Tile,
   Tiles,
   ui,
   cx,
 } from "../../components/ui";
-import { formatCount, formatRelative, plural } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
 import { AliasesDialog } from "./AliasesDialog";
 import {
@@ -47,6 +48,17 @@ function Sources() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: titleKeys.sources }),
   });
   const d = sources.data;
+  // A finished pass has resolved titles: the list and any open item show what it found. (It
+  // writes no renames; those come from matching releases.)
+  const running = !!d?.sources.some((x) => x.running);
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      void qc.invalidateQueries({ queryKey: titleKeys.lists });
+      void qc.invalidateQueries({ queryKey: titleKeys.details });
+    }
+    wasRunning.current = running;
+  }, [running, qc]);
   return (
     <Card aria-label="Sources">
       <div className={s.stack}>
@@ -87,8 +99,12 @@ function Sources() {
                               ? "Up to date"
                               : "Failed"}
                       </Chip>
-                      {src.last_ok_at && <span>Last updated {formatRelative(src.last_ok_at)}</span>}
-                      {src.rows_kept > 0 && <span>{src.rows_kept} titles</span>}
+                      {src.last_ok_at && (
+                        <span>
+                          Last updated <RelTime at={src.last_ok_at} />
+                        </span>
+                      )}
+                      {src.rows_kept > 0 && <span>{plural(src.rows_kept, "title")}</span>}
                     </span>
                     {src.last_error && (
                       <span role="status">
@@ -99,7 +115,7 @@ function Sources() {
                   <Button
                     onClick={() => refresh.mutate(src.source)}
                     disabled={src.running || refresh.isPending}
-                    aria-label={`Update ${SOURCE_NAME[src.source] ?? src.source} now`}
+                    aria-label={`Update now: ${SOURCE_NAME[src.source] ?? src.source}`}
                   >
                     Update now
                   </Button>
@@ -281,6 +297,12 @@ function Items() {
       // A search replaces the entry, so Back does not step through every text typed.
       { replace: key === "q" },
     );
+  const clearFilters = () =>
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      for (const key of ["instance", "status", "q"]) next.delete(key);
+      return next;
+    });
   const [open, setOpen] = useState<TitleItem | null>(null);
   const list = useTitles(filter);
   const pages = list.data?.pages ?? [];
@@ -289,6 +311,8 @@ function Items() {
   const rows = pages.flatMap((p) => p.items).filter((it) => !seen.has(it.id) && !!seen.add(it.id));
   const total = pages.at(-1)?.total ?? 0;
   const names = new Map(instances.data?.map((i) => [i.id, i.name]));
+  // The previous filter's rows stay on screen while the new one loads.
+  const searching = list.isPlaceholderData;
   return (
     <Card aria-label="Library titles">
       <div className={s.stack}>
@@ -321,19 +345,40 @@ function Items() {
           </Field>
           <Search value={text} onChange={(q) => setParam("q", q)} />
         </div>
+        <p className={cx(ui.hint, ui.flush)} role="status">
+          {searching
+            ? "Searching…"
+            : list.data
+              ? `${plural(total, "title")} ${total === 1 ? "matches" : "match"}${
+                  rows.length < total ? ` · ${formatCount(rows.length)} shown` : ""
+                }`
+              : ""}
+        </p>
         {list.isPending && <Loading />}
-        {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+        {/* A failed "Show more" keeps what is loaded and says so at the button. */}
+        {list.isError && !list.isFetchNextPageError && (
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        )}
         {list.data &&
           rows.length === 0 &&
           (instance || status || text ? (
-            <EmptyState title="Nothing matches">Try another search or filter.</EmptyState>
+            <EmptyState
+              title="Nothing matches"
+              action={<Button onClick={clearFilters}>Clear filters</Button>}
+            >
+              Try another search or filter.
+            </EmptyState>
           ) : (
             <EmptyState title="Nothing here">
               Titles appear after an instance has synced its library.
             </EmptyState>
           ))}
         {rows.length > 0 && (
-          <ul className={cx(ui.list, ui.divided)} aria-label="Items">
+          <ul
+            className={cx(ui.list, ui.divided, searching && s.dimmed)}
+            aria-label="Items"
+            aria-busy={searching || undefined}
+          >
             {rows.map((it) => (
               <li key={it.id} className={ui.row}>
                 <span className={ui.rowMain}>
@@ -361,10 +406,11 @@ function Items() {
         {list.hasNextPage && (
           <div className={s.actions}>
             <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-              Show more ({rows.length} of {total})
+              Show more ({formatCount(rows.length)} of {formatCount(total)})
             </Button>
           </div>
         )}
+        {list.isFetchNextPageError && <ErrorText error={list.error} />}
       </div>
       {open && <AliasesDialog item={open} onClose={() => setOpen(null)} />}
     </Card>
@@ -398,7 +444,7 @@ function Report() {
                       {r.applied ? "Renamed" : "Would rename"}
                     </Chip>
                     <InstanceLink id={r.instance_id} names={names} />
-                    <span>{formatRelative(r.at)}</span>
+                    <RelTime at={r.at} />
                   </span>
                   <code>{r.original}</code>
                   <code>→ {r.renamed}</code>

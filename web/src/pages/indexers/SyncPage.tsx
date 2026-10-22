@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { api, ApiError, unwrap } from "../../api/client";
+import { api, ApiError, errorMessage, unwrap } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
 import {
   Alert,
@@ -16,11 +16,16 @@ import {
   Field,
   Loading,
   PageHeader,
+  RelTime,
+  RequestId,
   Select,
+  Skeleton,
+  Skeletons,
   ui,
   cx,
 } from "../../components/ui";
-import { formatRelative } from "../../lib/format";
+import { formatCount } from "../../lib/format";
+import { useLeaveGuard } from "../../lib/hooks";
 import {
   indexerKeys,
   SYNC_ERROR,
@@ -201,15 +206,15 @@ function Plan({ preview }: { preview: SyncPreview }) {
     <div className={s.stack}>
       {preview.actions.length === 0 ? (
         <p>
-          Nothing to change. {preview.in_sync} {preview.in_sync === 1 ? "entry is" : "entries are"}{" "}
-          as wanted.
+          Nothing to change. {formatCount(preview.in_sync)}{" "}
+          {preview.in_sync === 1 ? "entry is" : "entries are"} as wanted.
         </p>
       ) : (
         <table className={ui.table} aria-label="Planned changes">
           <thead>
             <tr>
-              <th>Change</th>
-              <th>Entry</th>
+              <th scope="col">Change</th>
+              <th scope="col">Entry</th>
             </tr>
           </thead>
           <tbody>
@@ -241,8 +246,9 @@ function Result({ result }: { result: SyncResult }) {
   return (
     <div className={s.stack} role="status">
       <p>
-        Added {result.created}, updated {result.updated}, removed {result.deleted}
-        {result.failed > 0 ? `, ${result.failed} failed` : ""}.
+        Added {formatCount(result.created)}, updated {formatCount(result.updated)}, removed{" "}
+        {formatCount(result.deleted)}
+        {result.failed > 0 ? `, ${formatCount(result.failed)} failed` : ""}.
       </p>
       {failed.map((e) => (
         <Alert key={`${e.action}-${e.name}`} tone="danger" icon="✕">
@@ -254,8 +260,38 @@ function Result({ result }: { result: SyncResult }) {
   );
 }
 
-function ProxyKey({ inst }: { inst: Instance }) {
+/**
+ * What happens to the instance's copy of a rotated key at a sync level. Only Full updates
+ * existing entries (src/indexers/sync.rs plan); Add and remove and Off never push a new key.
+ * `undefined`: the settings have not loaded, or failed to, so no level is claimed.
+ */
+function rotation(level: Level | undefined, name: string) {
+  if (level === undefined) {
+    return {
+      before: `The old key stops working at once. Unless index sync is Full, enter the new key in ${name} by hand, or its predatarr indexers stop working.`,
+      after: `Unless index sync is Full, enter this key in ${name}'s predatarr indexers by hand now.`,
+    };
+  }
+  if (level === "full") {
+    return {
+      before: `The old key stops working at once. The next sync, in a few seconds, puts the new one into ${name}.`,
+      after:
+        "The next sync puts it into the instance. Copy it only if you set the indexer up by hand.",
+    };
+  }
+  const why =
+    level === "off"
+      ? "Index sync is off"
+      : "Index sync does not update existing entries at this level";
+  return {
+    before: `The old key stops working at once. ${why}, so enter the new key in ${name} by hand, or its predatarr indexers stop working.`,
+    after: `${why}: enter this key in ${name}'s predatarr indexers by hand now.`,
+  };
+}
+
+function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined }) {
   const qc = useQueryClient();
+  const text = rotation(level, inst.name);
   const status = useProxyKeyStatus(inst.id);
   const rotate = useMutation({
     mutationFn: () =>
@@ -268,26 +304,50 @@ function ProxyKey({ inst }: { inst: Instance }) {
   });
   return (
     <div className={s.stack}>
-      <p>
-        {status.data?.configured
-          ? `Key created ${formatRelative(status.data.rotated_at)}${status.data.last_used_at ? `, last used ${formatRelative(status.data.last_used_at)}` : ", not used yet"}.`
-          : "No key yet. Sync creates one."}
-      </p>
+      {/* "No key yet" only when the server says so, not while it loads or failed to answer. */}
+      {!status.data ? (
+        status.isError ? (
+          <ErrorState
+            title="Could not load the key's state"
+            error={status.error}
+            onRetry={() => void status.refetch()}
+          />
+        ) : (
+          <Skeletons label="Loading the key's state…">
+            <Skeleton width="60%" />
+          </Skeletons>
+        )
+      ) : (
+        <p>
+          {status.data.configured ? (
+            <>
+              Key created <RelTime at={status.data.rotated_at} />
+              {status.data.last_used_at ? (
+                <>
+                  , last used <RelTime at={status.data.last_used_at} />
+                </>
+              ) : (
+                ", not used yet"
+              )}
+              .
+            </>
+          ) : (
+            "No key yet. Sync creates one."
+          )}
+        </p>
+      )}
       {rotate.data && (
         <Alert tone="info" icon="i" role="status">
           <strong>New key (shown once)</strong>
           <span className={s.keyBox}>{rotate.data.proxy_key}</span>
-          <span>
-            With index sync on, the instance already has it. Copy it only if you set the indexer up
-            by hand.
-          </span>
+          <span>{text.after}</span>
         </Alert>
       )}
       <div className={s.actions}>
         <Confirm
-          trigger={<Button aria-label={`Rotate the key of ${inst.name}`}>Rotate key</Button>}
+          trigger={<Button aria-label={`Rotate key of ${inst.name}`}>Rotate key</Button>}
           title="Rotate the key?"
-          description={`The old key stops working at once. ${inst.name} gets the new one on the next sync.`}
+          description={text.before}
           confirmLabel="Rotate key"
           onConfirm={() => rotate.mutateAsync()}
         />
@@ -296,7 +356,14 @@ function ProxyKey({ inst }: { inst: Instance }) {
   );
 }
 
-function InstanceSync({ inst }: { inst: Instance }) {
+function InstanceSync({
+  inst,
+  onUnsaved,
+}: {
+  inst: Instance;
+  /** Whether this card's settings form differs from the saved settings. */
+  onUnsaved: (id: number, unsaved: boolean) => void;
+}) {
   const qc = useQueryClient();
   const settings = useSyncSettings(inst.id);
   const indexers = useIndexers();
@@ -305,6 +372,9 @@ function InstanceSync({ inst }: { inst: Instance }) {
   const [needsConfirm, setNeedsConfirm] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  // What a preview or a sync answers reaches the screen through per-call callbacks: TanStack drops
+  // those once reset() (saving the settings) or a newer call replaces the request, so an answer
+  // about old settings or an older request never shows. The hook-level ones would still run.
   const plan = useMutation({
     mutationFn: () =>
       unwrap(
@@ -312,11 +382,17 @@ function InstanceSync({ inst }: { inst: Instance }) {
           params: { path: { id: inst.id } },
         }),
       ),
-    onSuccess: (p) => {
-      setPreview(p);
-      setResult(null);
-    },
   });
+  const showPlan = () => {
+    // Until this request answers, no plan is on screen to be taken for its answer, or confirmed.
+    setPreview(null);
+    plan.mutate(undefined, {
+      onSuccess: (p) => {
+        setPreview(p);
+        setResult(null);
+      },
+    });
+  };
   const run = useMutation({
     mutationFn: (confirm: boolean) =>
       unwrap(
@@ -325,15 +401,26 @@ function InstanceSync({ inst }: { inst: Instance }) {
           body: { confirm_deletes: confirm },
         }),
       ),
-    onSuccess: (r) => {
-      setResult(r);
-      setPreview(null);
-      setNeedsConfirm(false);
+    // The sync ran even when the page no longer shows its answer: the entries changed.
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: indexerKeys.all });
       void qc.invalidateQueries({ queryKey: indexerKeys.sync(inst.id) });
     },
-    onError: (e) => setNeedsConfirm(e instanceof ApiError && e.code === "sync_confirm_required"),
   });
+  const sync = (confirm: boolean) =>
+    run.mutate(confirm, {
+      onSuccess: (r) => {
+        setResult(r);
+        setPreview(null);
+        setNeedsConfirm(false);
+      },
+      onError: (e) => {
+        const needs = e instanceof ApiError && e.code === "sync_confirm_required";
+        setNeedsConfirm(needs);
+        // Confirming is only offered next to the deletions it confirms.
+        if (needs) showPlan();
+      },
+    });
 
   // The settings form starts over whenever the saved settings change.
   const formKey = settings.data
@@ -342,6 +429,10 @@ function InstanceSync({ inst }: { inst: Instance }) {
   // Preview and sync use the saved settings, so they wait while the form differs from them.
   const [unsavedIn, setUnsavedIn] = useState<string | null>(null);
   const unsaved = unsavedIn === formKey;
+  useEffect(() => {
+    onUnsaved(inst.id, unsaved);
+    return () => onUnsaved(inst.id, false);
+  }, [inst.id, unsaved, onUnsaved]);
 
   const linked = (indexers.data ?? []).flatMap((ix) =>
     ix.links.filter((l) => l.instance_id === inst.id).map((l) => ({ ix, l })),
@@ -369,6 +460,12 @@ function InstanceSync({ inst }: { inst: Instance }) {
               onSaved={() => {
                 setSaved(true);
                 setUnsavedIn(null);
+                // A plan, a result, an error or a confirmation belonged to the old settings.
+                setPreview(null);
+                setResult(null);
+                setNeedsConfirm(false);
+                plan.reset();
+                run.reset();
               }}
               onEdit={(changed) => {
                 setSaved(false);
@@ -379,8 +476,8 @@ function InstanceSync({ inst }: { inst: Instance }) {
               <Button
                 disabled={unsaved}
                 busy={plan.isPending}
-                onClick={() => plan.mutate()}
-                aria-label={`Preview the sync of ${inst.name}`}
+                onClick={showPlan}
+                aria-label={`Preview changes for ${inst.name}`}
               >
                 Preview changes
               </Button>
@@ -388,8 +485,8 @@ function InstanceSync({ inst }: { inst: Instance }) {
                 variant="primary"
                 disabled={unsaved || off}
                 busy={run.isPending}
-                onClick={() => run.mutate(false)}
-                aria-label={`Sync ${inst.name} now`}
+                onClick={() => sync(false)}
+                aria-label={`Sync now for ${inst.name}`}
               >
                 Sync now
               </Button>
@@ -404,34 +501,51 @@ function InstanceSync({ inst }: { inst: Instance }) {
             <ErrorText error={plan.error} />
             {run.error && !needsConfirm && (
               <Alert tone="danger" icon="✕" role="alert">
-                <span>{syncMessage(run.error)}</span>
+                <span>{syncMessage(run.error) ?? errorMessage(run.error)}</span>
+                <RequestId error={run.error} />
               </Alert>
             )}
             {needsConfirm && (
               <Alert tone="warn" icon="!" role="alert">
                 <strong>{SYNC_ERROR.sync_confirm_required}</strong>
                 <span>
-                  Preview the changes, and confirm only if removing them is what you want.
+                  Check the planned changes, and confirm only if removing them is what you want.
                 </span>
+              </Alert>
+            )}
+            {needsConfirm && plan.isPending && <Loading label="Loading the planned changes…" />}
+            {preview && <Plan preview={preview} />}
+            {/* Only next to the plan the latest preview answered, never an older one. */}
+            {needsConfirm && plan.isSuccess && preview && (
+              <div className={s.actions}>
                 <Button
                   variant="danger"
                   disabled={unsaved}
                   busy={run.isPending}
-                  onClick={() => run.mutate(true)}
+                  onClick={() => sync(true)}
                 >
                   Confirm and remove
                 </Button>
-              </Alert>
+              </div>
             )}
-            {preview && <Plan preview={preview} />}
             {result && <Result result={result} />}
             {settings.data.last_run_at && !result && (
-              <p className={ui.hint}>Last sync {formatRelative(settings.data.last_run_at)}.</p>
+              <p className={ui.hint}>
+                Last sync <RelTime at={settings.data.last_run_at} />.
+              </p>
             )}
           </>
         )}
         <h3 className={cx(ui.eyebrow, s.section)}>Linked indexers</h3>
-        {linked.length === 0 ? (
+        {!indexers.data ? (
+          indexers.isError ? (
+            <ErrorState error={indexers.error} onRetry={() => void indexers.refetch()} />
+          ) : (
+            <Skeletons label="Loading the linked indexers…">
+              <Skeleton height="2rem" />
+            </Skeletons>
+          )
+        ) : linked.length === 0 ? (
           <p className={ui.hint}>
             No indexer is linked to {inst.name}. Link one on the{" "}
             <Link to="/indexers">Indexers page</Link>.
@@ -440,9 +554,9 @@ function InstanceSync({ inst }: { inst: Instance }) {
           <table className={ui.table} aria-label={`Indexers linked to ${inst.name}`}>
             <thead>
               <tr>
-                <th>Indexer</th>
-                <th>In the instance</th>
-                <th>Last sync</th>
+                <th scope="col">Indexer</th>
+                <th scope="col">In the instance</th>
+                <th scope="col">Last sync</th>
               </tr>
             </thead>
             <tbody>
@@ -459,10 +573,8 @@ function InstanceSync({ inst }: { inst: Instance }) {
                   <td>
                     {l.last_sync_error ? (
                       <span role="status">{l.last_sync_error}</span>
-                    ) : l.last_synced_at ? (
-                      formatRelative(l.last_synced_at)
                     ) : (
-                      "Never"
+                      <RelTime at={l.last_synced_at} empty="Never" />
                     )}
                   </td>
                 </tr>
@@ -471,7 +583,7 @@ function InstanceSync({ inst }: { inst: Instance }) {
           </table>
         )}
         <h3 className={cx(ui.eyebrow, s.section)}>Key</h3>
-        <ProxyKey inst={inst} />
+        <ProxyKey inst={inst} level={settings.data?.level} />
       </div>
     </Card>
   );
@@ -479,6 +591,22 @@ function InstanceSync({ inst }: { inst: Instance }) {
 
 export function SyncPage() {
   const instances = useInstances();
+  // One poller for every card: a background sync adds entries and sets their last sync.
+  useIndexers({ poll: true });
+  // One leave guard for every card, so leaving asks once however many forms are unsaved.
+  const [unsaved, setUnsaved] = useState<ReadonlySet<number>>(new Set());
+  const onUnsaved = useCallback(
+    (id: number, u: boolean) =>
+      setUnsaved((had) => {
+        if (had.has(id) === u) return had;
+        const next = new Set(had);
+        if (u) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  useLeaveGuard(unsaved.size > 0);
   return (
     <>
       <PageHeader
@@ -497,7 +625,7 @@ export function SyncPage() {
       )}
       <div className={s.stack}>
         {instances.data?.map((i) => (
-          <InstanceSync key={i.id} inst={i} />
+          <InstanceSync key={i.id} inst={i} onUnsaved={onUnsaved} />
         ))}
       </div>
     </>

@@ -12,16 +12,15 @@ import {
   ErrorState,
   Loading,
   PageHeader,
-  type Tone,
+  RelTime,
   ui,
 } from "../../components/ui";
-import { formatRelative } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
 import { LinkDialog } from "./LinkDialog";
-import { indexerKeys, INDEXER_ERROR, STATE_TEXT, useIndexers, type Indexer } from "./queries";
+import { HealthChip, HealthProblem } from "./Health";
+import { indexerKeys, useIndexers, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
-
-const STATE_TONE: Record<string, Tone> = { ok: "ok", degraded: "warn", disabled: "danger" };
 
 function IndexerRow({
   ix,
@@ -47,28 +46,26 @@ function IndexerRow({
             <h2 className={ui.rowTitle}>{ix.name}</h2>
             <span className={ui.rowMeta}>
               <Chip tone="outline">{ix.protocol === "usenet" ? "Usenet" : "Torrent"}</Chip>
-              <Chip tone={ix.enabled ? (STATE_TONE[ix.state] ?? "neutral") : "neutral"}>
-                {ix.enabled ? (STATE_TEXT[ix.state] ?? ix.state) : "Switched off"}
-              </Chip>
-              <span className={ui.hint}>
-                Used by {used} {used === 1 ? "instance" : "instances"}
-              </span>
+              <HealthChip ix={ix} />
+              <span className={ui.hint}>Used by {plural(used, "instance")}</span>
             </span>
             <span className={ui.hint}>{ix.base_url}</span>
             {ix.last_error && (
               <span role="status" className={ui.fieldError}>
-                {INDEXER_ERROR[ix.last_error] ?? ix.last_error}
-                {ix.backoff_until ? ` Retrying ${formatRelative(ix.backoff_until)}.` : ""}
+                <HealthProblem ix={ix} />
               </span>
             )}
             <span className={ui.hint}>
-              Today: {ix.queries_today}
-              {ix.queries_per_day ? ` of ${ix.queries_per_day}` : ""} queries · {ix.grabs_today}
-              {ix.grabs_per_day ? ` of ${ix.grabs_per_day}` : ""} downloads
+              Today: {formatCount(ix.queries_today)}
+              {ix.queries_per_day ? ` of ${formatCount(ix.queries_per_day)}` : ""} queries ·{" "}
+              {formatCount(ix.grabs_today)}
+              {ix.grabs_per_day ? ` of ${formatCount(ix.grabs_per_day)}` : ""} downloads
               {ix.proxy_url_set ? " · through a proxy" : ""}
             </span>
             {ix.last_ok_at && (
-              <span className={ui.hint}>Last answered {formatRelative(ix.last_ok_at)}</span>
+              <span className={ui.hint}>
+                Last answered <RelTime at={ix.last_ok_at} />
+              </span>
             )}
           </div>
           <div className={s.actions}>
@@ -97,7 +94,7 @@ function IndexerRow({
 }
 
 export function IndexersPage() {
-  const list = useIndexers();
+  const list = useIndexers({ poll: true });
   const [editing, setEditing] = useState<Indexer | "new" | null>(null);
   const [linking, setLinking] = useState<number | null>(null);
   const linked = list.data?.find((i) => i.id === linking);
@@ -119,7 +116,10 @@ export function IndexersPage() {
         }
       />
       {list.isPending && <Loading />}
-      {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+      {/* A failed poll keeps the list; only a first load that failed has nothing to show. */}
+      {list.isError && !list.data && (
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      )}
       {list.data?.length === 0 && (
         <Card>
           <EmptyState

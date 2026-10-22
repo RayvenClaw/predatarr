@@ -1,16 +1,52 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { indexer, instance } from "../../test/fixtures";
+import { ui } from "../../components/ui";
 import { apiError, mockApi } from "../../test/mockApi";
 import { IndexersCard } from "../instances/IndexersCard";
-import { renderApp, renderPage } from "../../test/render";
+import { currentLocation, renderApp, renderPage } from "../../test/render";
 import { CachePage } from "./CachePage";
 import { ImportPage } from "./ImportPage";
 import { IndexerForm } from "./IndexerForm";
 import { IndexersPage } from "./IndexersPage";
+import {
+  useCacheStats,
+  useIndexers,
+  useIndexerStats,
+  useProxyKeyStatus,
+  useSyncSettings,
+} from "./queries";
 import { SyncPage } from "./SyncPage";
 
 const KEY = "UPSTREAM-SECRET-KEY";
+
+/** WCAG 2.5.3 Label in Name: a button's accessible name contains the text it shows. */
+function expectLabelsInNames(root: HTMLElement) {
+  const buttons = within(root).getAllByRole("button");
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const b of buttons) {
+    const name = b.getAttribute("aria-label");
+    if (!name) continue;
+    const copy = b.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    const shown = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (/\p{L}/u.test(shown)) expect(name).toContain(shown);
+  }
+}
+
+/** Holds `method path` requests until the returned function is called. */
+function hold(api: ReturnType<typeof mockApi>, method: string, path: string) {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const answer = api.fetch.getMockImplementation();
+  if (!answer) throw new Error("mockApi has no fetch implementation");
+  api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (req.method === method && new URL(req.url).pathname.endsWith(`/api/v1${path}`)) await gate;
+    return answer(req);
+  });
+  return () => release();
+}
 
 const link = (over = {}) => ({
   indexer_id: 1,
@@ -100,6 +136,70 @@ describe("indexers page", () => {
     expect(within(list).getByText("Backing off")).toBeTruthy();
     expect(within(list).getByText("Switched off")).toBeTruthy();
     expect(document.body.textContent).not.toContain(KEY);
+    expectLabelsInNames(document.body);
+    // A relative time also gives the exact one.
+    const answered = within(list)
+      .getByText(/Last answered/)
+      .querySelector("time");
+    expect(answered?.getAttribute("dateTime")).toBe(new Date(100_000).toISOString());
+    const retry = within(list)
+      .getByText(/Retrying/)
+      .querySelector("time");
+    expect(retry?.getAttribute("dateTime")).toBe(new Date(4_000_000_000_000).toISOString());
+  });
+
+  it("does not say a backoff that has passed is still retrying", async () => {
+    mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [
+          indexer({ state: "degraded", last_error: "indexer_unreachable", backoff_until: 100 }),
+        ],
+      },
+    });
+    renderPage(<IndexersPage />);
+    const error = await screen.findByText(/could not reach the indexer/);
+    expect(error.textContent).not.toMatch(/Retrying/);
+    expect(error.textContent).toMatch(/Retries with the next request\./);
+  });
+
+  it("polls indexer health while a page shows it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /cache": { status: 200, body: { entries: 0, bytes: 0, max_bytes: 1, hits: 0 } },
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+      "GET /instances/{id}/proxy-key": { status: 200, body: { configured: false } },
+    });
+    for (const page of [<IndexersPage key="i" />, <CachePage key="c" />, <SyncPage key="s" />]) {
+      api.calls.length = 0;
+      const view = renderPage(page);
+      await waitFor(() => expect(api.find("GET", "/indexers").length).toBeGreaterThan(0));
+      // Every part of the page has mounted and read the list once.
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      const loaded = api.find("GET", "/indexers").length;
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(api.find("GET", "/indexers")).toHaveLength(loaded + 1);
+      view.unmount();
+    }
+  });
+
+  it("keeps the list when a poll fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lists = 0;
+    mockApi({
+      "GET /indexers": () =>
+        ++lists === 1
+          ? { status: 200, body: [indexer()] }
+          : { status: 500, body: apiError("internal") },
+    });
+    renderPage(<IndexersPage />);
+    const list = await screen.findByRole("list", { name: "Indexer list" });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(lists).toBe(2);
+    expect(within(list).getByText("NZBs")).toBeTruthy();
+    expect(screen.queryByText("Could not load this")).toBeNull();
   });
 
   it("explains an empty list and offers to add the first indexer", async () => {
@@ -195,7 +295,7 @@ describe("indexers page", () => {
     expect(screen.getByText("A key is stored. Enter a new one to replace it.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
-    expect(await screen.findByText(/Works · search, movie-search · 1 categories/)).toBeTruthy();
+    expect(await screen.findByText(/Works · search, movie-search · 1 category$/)).toBeTruthy();
     expect(api.find("POST", "/indexers/test")[0]?.body).toEqual({
       base_url: "https://nzbs.example.com",
       api_path: "/api",
@@ -351,6 +451,177 @@ describe("links between the pages", () => {
   });
 });
 
+describe("loading and failures", () => {
+  it("offers a retry in the link dialog when the instances fail to load", async () => {
+    let fail = true;
+    mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /instances": () =>
+        fail
+          ? { status: 500, body: apiError("internal") }
+          : { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    const retry = await within(dialog).findByRole("button", { name: "Retry" });
+    expect(within(dialog).getByRole("alert")).toBeTruthy();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await within(dialog).findByRole("button", { name: "Link Movies" })).toBeTruthy();
+  });
+
+  it("does not claim nothing is linked or no key exists when they fail to load", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "GET /indexers": { status: 500, body: apiError("internal") },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+      "GET /instances/{id}/proxy-key": { status: 500, body: apiError("internal") },
+    });
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await waitFor(() =>
+      expect(within(card).getAllByRole("button", { name: "Retry" })).toHaveLength(2),
+    );
+    expect(within(card).getByText("Could not load the key's state")).toBeTruthy();
+    expect(within(card).queryByText(/No indexer is linked/)).toBeNull();
+    expect(within(card).queryByText(/No key yet/)).toBeNull();
+  });
+
+  it("says it is loading the links and the key instead of that there are none", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+    });
+    // The indexers and the key never answer.
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (r: Request) =>
+      /\/(indexers|proxy-key)$/.test(new URL(r.url).pathname)
+        ? new Promise<Response>(() => {})
+        : real(r),
+    );
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByText("Loading the linked indexers…");
+    await within(card).findByText("Loading the key's state…");
+    expect(within(card).queryByText(/No indexer is linked/)).toBeNull();
+    expect(within(card).queryByText(/No key yet/)).toBeNull();
+  });
+
+  it("offers a retry when the cache page cannot load the indexers", async () => {
+    mockApi({
+      "GET /cache": { status: 200, body: { entries: 0, bytes: 0, max_bytes: 1, hits: 0 } },
+      "GET /indexers": { status: 500, body: apiError("internal") },
+    });
+    renderPage(<CachePage />);
+    const health = await screen.findByRole("region", { name: "Indexer health" });
+    expect(await within(health).findByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+});
+
+describe("link form", () => {
+  const routes = (put: () => void = () => {}) => ({
+    "GET /indexers": { status: 200, body: [indexer()] },
+    "GET /instances": {
+      status: 200,
+      body: [instance({ id: 1, name: "Movies" }), instance({ id: 2, name: "Shows" })],
+    },
+    "PUT /instances/{id}/indexers/{indexer_id}": () => {
+      put();
+      return { status: 200, body: link() };
+    },
+  });
+
+  it("goes back to the list without saving, and keeps the keyboard's place", async () => {
+    const api = mockApi(routes());
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Link Shows" }));
+    // The form says which instance it edits, and holds focus.
+    const heading = await within(dialog).findByRole("heading", { name: "Shows" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    const back = await within(dialog).findByRole("button", { name: "Link Shows" });
+    await waitFor(() => expect(document.activeElement).toBe(back));
+    expect(api.find("PUT", "/instances/2/indexers/1")).toHaveLength(0);
+  });
+
+  it("returns focus to the instance's row after saving", async () => {
+    mockApi(routes());
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Link Movies" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^(Link|Edit) Movies$/),
+    );
+  });
+});
+
+describe("unsaved input", () => {
+  it("opens the indexer form on its name and asks before dropping a typed indexer", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    mockApi({ "GET /indexers": { status: 200, body: [] } });
+    renderPage(<IndexersPage />);
+    const [add] = await screen.findAllByRole("button", { name: "Add indexer" });
+    fireEvent.click(add as HTMLElement);
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByLabelText("Name");
+    expect(document.activeElement).toBe(name);
+
+    // Nothing typed yet: closing asks nothing.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+
+    fireEvent.click(add as HTMLElement);
+    const again = await screen.findByRole("dialog");
+    fireEvent.change(within(again).getByLabelText("Indexer API key"), { target: { value: KEY } });
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBe(again);
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before the link dialog, Back or a link drop an edited link", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+    });
+    renderPage(<IndexersPage />, { path: "/indexers", route: "/indexers" });
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Link Movies" }));
+    fireEvent.change(await within(dialog).findByLabelText("Tags"), { target: { value: "fast" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    // The description's link leaves the page, and the dialog with it.
+    fireEvent.click(within(dialog).getByRole("link", { name: "sync page" }));
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(currentLocation()).toBe("/indexers");
+    expect(within(dialog).getByLabelText("Tags")).toBeTruthy();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(await within(dialog).findByRole("button", { name: "Link Movies" })).toBeTruthy();
+    // Back in the list nothing is unsaved, so the dialog closes without asking.
+    confirm.mockClear();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(0);
+  });
+});
+
 describe("link removal", () => {
   it("removes a link only after a confirmation", async () => {
     const api = mockApi({
@@ -375,6 +646,10 @@ describe("link removal", () => {
     const again = await screen.findByRole("alertdialog");
     fireEvent.click(within(again).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(api.find("DELETE", "/instances/1/indexers/1")).toHaveLength(1));
+    // Focus goes back to the instance's row, not to the page behind the dialog.
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^(Link|Edit) Movies$/),
+    );
   });
 });
 
@@ -403,7 +678,7 @@ describe("index sync page", () => {
     renderPage(<SyncPage />);
     const form = await screen.findByRole("form", { name: "Sync settings for Movies" });
     expect(
-      (screen.getByRole("button", { name: "Sync Movies now" }) as HTMLButtonElement).disabled,
+      (screen.getByRole("button", { name: "Sync now for Movies" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "full" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
@@ -469,15 +744,18 @@ describe("index sync page", () => {
       },
     });
     renderPage(<SyncPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Preview the sync of Movies" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview changes for Movies" }));
     const plan = await screen.findByRole("table", { name: "Planned changes" });
     expect(within(plan).getByText("NZBs (predatarr)")).toBeTruthy();
+    expect(within(plan).getByRole("columnheader", { name: "Entry" }).getAttribute("scope")).toBe(
+      "col",
+    );
     expect(within(plan).getByText("Remove")).toBeTruthy();
     expect(
       screen.getByText(/Not made by predatarr, so never touched: ok \(Prowlarr\)/),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sync Movies now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync now for Movies" }));
     const result = await screen.findByText(/Added 0, updated 0, removed 1, 1 failed/);
     expect(result).toBeTruthy();
     expect(screen.getByText(/no results in the configured categories/)).toBeTruthy();
@@ -485,6 +763,13 @@ describe("index sync page", () => {
       confirm_deletes: false,
     });
   });
+
+  const REMOVALS = {
+    level: "full",
+    in_sync: 0,
+    unmanaged: [],
+    actions: [{ action: "delete", name: "Old (predatarr)", indexer_id: 9, arr_id: 4 }],
+  };
 
   it("asks for a confirmation when a sync would remove most entries", async () => {
     let calls = 0;
@@ -494,23 +779,177 @@ describe("index sync page", () => {
         status: 200,
         body: { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" },
       },
+      "GET /instances/{id}/indexer-sync/preview": { status: 200, body: REMOVALS },
       "POST /instances/{id}/indexer-sync": () => {
         calls += 1;
         return calls === 1
           ? { status: 409, body: apiError("sync_confirm_required", "x") }
-          : { status: 200, body: { created: 0, updated: 0, deleted: 5, failed: 0, entries: [] } };
+          : {
+              status: 200,
+              body: { created: 0, updated: 0, deleted: 1205, failed: 0, entries: [] },
+            };
       },
     });
     renderPage(<SyncPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sync Movies now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
     const confirm = await screen.findByRole("button", { name: "Confirm and remove" });
     expect(screen.getByText(/would delete most of the entries/)).toBeTruthy();
+    // What it removes is listed before the button, without a separate Preview.
+    const plan = screen.getByRole("table", { name: "Planned changes" });
+    expect(within(plan).getByText("Old (predatarr)")).toBeTruthy();
+    expect(plan.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(api.find("GET", "/instances/1/indexer-sync/preview")).toHaveLength(1);
     fireEvent.click(confirm);
-    expect(await screen.findByText(/removed 5/)).toBeTruthy();
+    expect(await screen.findByText(/removed 1,205/)).toBeTruthy();
     expect(api.find("POST", "/instances/1/indexer-sync").map((c) => c.body)).toEqual([
       { confirm_deletes: false },
       { confirm_deletes: true },
     ]);
+  });
+
+  it("offers no confirmation while the deletions it confirms cannot be shown", async () => {
+    let previews = 0;
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" },
+      },
+      // The first preview answers; the one the refused sync asks for fails.
+      "GET /instances/{id}/indexer-sync/preview": () =>
+        ++previews === 1
+          ? { status: 200, body: REMOVALS }
+          : {
+              status: 502,
+              body: apiError("instance_unreachable", "Could not reach the instance."),
+            },
+      "POST /instances/{id}/indexer-sync": {
+        status: 409,
+        body: apiError("sync_confirm_required", "x"),
+      },
+    });
+    renderPage(<SyncPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview changes for Movies" }));
+    expect(await screen.findByRole("table", { name: "Planned changes" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sync now for Movies" }));
+    expect(await screen.findByText("Could not reach the instance.")).toBeTruthy();
+    expect(previews).toBe(2);
+    expect(screen.getByText(/would delete most of the entries/)).toBeTruthy();
+    // The earlier plan is not what this sync would do: it goes, and nothing offers to confirm.
+    expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+  });
+
+  it("drops a plan or a sync answer that arrives after the settings are saved", async () => {
+    let stored = { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" };
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": () => ({ status: 200, body: stored }),
+      "PUT /instances/{id}/indexer-sync": (c) => {
+        stored = { ...stored, ...(c.body as object) };
+        return { status: 200, body: stored };
+      },
+      "GET /instances/{id}/indexer-sync/preview": { status: 200, body: REMOVALS },
+      "POST /instances/{id}/indexer-sync": {
+        status: 409,
+        body: apiError("sync_confirm_required", "x"),
+      },
+    });
+    // Radarr answers slowly: the preview and the sync wait until the test lets them through.
+    const releasePlan = hold(api, "GET", "/instances/1/indexer-sync/preview");
+    const releaseSync = hold(api, "POST", "/instances/1/indexer-sync");
+    renderPage(<SyncPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview changes for Movies" }));
+    const syncNow = screen.getByRole("button", { name: "Sync now for Movies" });
+    fireEvent.click(syncNow);
+    await waitFor(() => expect(syncNow.getAttribute("aria-busy")).toBe("true"));
+
+    const form = screen.getByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.change(within(form).getByLabelText(/Check for changes every/), {
+      target: { value: "12" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+
+    // Both answers are about the old settings: neither a plan nor a confirmation shows.
+    releasePlan();
+    releaseSync();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
+    expect(screen.queryByText(/would delete most of the entries/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+    expect(api.find("GET", "/instances/1/indexer-sync/preview")).toHaveLength(1);
+  });
+
+  it("drops an old plan, error and confirmation once the settings are saved", async () => {
+    let stored = { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" };
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": () => ({ status: 200, body: stored }),
+      "PUT /instances/{id}/indexer-sync": (c) => {
+        stored = { ...stored, ...(c.body as object) };
+        return { status: 200, body: stored };
+      },
+      "GET /instances/{id}/indexer-sync/preview": { status: 200, body: REMOVALS },
+      "POST /instances/{id}/indexer-sync": {
+        status: 409,
+        body: apiError("sync_confirm_required", "x"),
+      },
+    });
+    renderPage(<SyncPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
+    expect(await screen.findByRole("button", { name: "Confirm and remove" })).toBeTruthy();
+
+    const form = screen.getByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.change(within(form).getByLabelText(/Check for changes every/), {
+      target: { value: "12" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
+    expect(screen.queryByText(/would delete most of the entries/)).toBeNull();
+  });
+
+  it("asks before leaving the page with unsaved sync settings", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+    });
+    renderPage(<SyncPage />, { path: "/indexers/sync", route: "/indexers/sync" });
+    const form = await screen.findByRole("form", { name: "Sync settings for Movies" });
+    const card = screen.getByLabelText("Index sync for Movies");
+    fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "full" } });
+    fireEvent.click(within(card).getByRole("link", { name: "Movies" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(currentLocation()).toBe("/indexers/sync");
+
+    // Back to what is saved: nothing to lose, so the link just works.
+    fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "off" } });
+    fireEvent.click(within(card).getByRole("link", { name: "Movies" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances/1"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a sync failed, with the request id", async () => {
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" },
+      },
+      "POST /instances/{id}/indexer-sync": {
+        status: 502,
+        body: apiError("instance_unreachable", "x", "req-42"),
+      },
+    });
+    renderPage(<SyncPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("predatarr could not reach the instance.");
+    expect(alert.textContent).toContain("Request ID: req-42");
   });
 
   it("waits for unsaved settings before previewing or syncing", async () => {
@@ -530,8 +969,8 @@ describe("index sync page", () => {
     renderPage(<SyncPage />);
     const form = await screen.findByRole("form", { name: "Sync settings for Movies" });
     const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-    const preview = () => button("Preview the sync of Movies");
-    const sync = () => button("Sync Movies now");
+    const preview = () => button("Preview changes for Movies");
+    const sync = () => button("Sync now for Movies");
     expect(sync().disabled).toBe(true);
     expect(screen.getByText("Choose a level other than Off to sync.")).toBeTruthy();
 
@@ -558,6 +997,74 @@ describe("index sync page", () => {
     );
   });
 
+  it("names every button after the label it shows", async () => {
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" },
+      },
+    });
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByRole("button", { name: "Rotate key of Movies" });
+    await within(card).findByRole("button", { name: "Sync now for Movies" });
+    expectLabelsInNames(card);
+  });
+
+  it("warns that a rotated key must be entered by hand unless the sync is Full", async () => {
+    for (const [level, said] of [
+      ["off", /Index sync is off, so enter the new key in Movies by hand/],
+      ["add_remove", /does not update existing entries.*by hand/],
+      ["full", /The next sync, in a few seconds, puts the new one into Movies/],
+    ] as const) {
+      mockApi({
+        ...base,
+        "GET /instances/{id}/indexer-sync": {
+          status: 200,
+          body: { ...SYNC_OFF, level, proxy_url: "http://predatarr:9797" },
+        },
+        "POST /instances/{id}/proxy-key/rotate": {
+          status: 200,
+          body: { proxy_key: "k".repeat(64), rotated_at: 300 },
+        },
+      });
+      const view = renderPage(<SyncPage />);
+      await screen.findByRole("form", { name: "Sync settings for Movies" });
+      fireEvent.click(screen.getByRole("button", { name: "Rotate key of Movies" }));
+      const confirm = await screen.findByRole("alertdialog", { name: "Rotate the key?" });
+      expect(confirm.textContent).toMatch(said);
+      fireEvent.click(within(confirm).getByRole("button", { name: "Rotate key" }));
+      const shown = await screen.findByText("New key (shown once)");
+      expect(shown.parentElement?.textContent).toMatch(level === "full" ? /next sync/ : /by hand/);
+      view.unmount();
+    }
+  });
+
+  it("claims no sync level for a rotated key while the settings are not there", async () => {
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": { status: 500, body: apiError("internal") },
+      "POST /instances/{id}/proxy-key/rotate": {
+        status: 200,
+        body: { proxy_key: "k".repeat(64), rotated_at: 300 },
+      },
+    });
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    expect(await within(card).findByText("Could not load this")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Rotate key of Movies" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Rotate the key?" });
+    expect(confirm.textContent).not.toMatch(/at this level|is off/);
+    expect(confirm.textContent).toMatch(
+      /Unless index sync is Full, enter the new key in Movies by hand/,
+    );
+    fireEvent.click(within(confirm).getByRole("button", { name: "Rotate key" }));
+    const shown = await screen.findByText("New key (shown once)");
+    expect(shown.parentElement?.textContent).not.toMatch(/at this level|is off/);
+    expect(shown.parentElement?.textContent).toMatch(/Unless index sync is Full/);
+  });
+
   it("shows a rotated proxy key once and never loads it again", async () => {
     const api = mockApi({
       ...base,
@@ -568,9 +1075,18 @@ describe("index sync page", () => {
       },
     });
     renderPage(<SyncPage />);
-    expect(await screen.findByText(/Key created .*last used/)).toBeTruthy();
+    const created = await screen.findByText(/Key created .*last used/);
+    // Each relative time also gives the exact one.
+    expect([...created.querySelectorAll("time")].map((t) => t.dateTime)).toEqual([
+      new Date(100_000).toISOString(),
+      new Date(200_000).toISOString(),
+    ]);
+    const linked = screen.getByRole("table", { name: "Indexers linked to Movies" });
+    expect(within(linked).getAllByRole("cell")[2]?.querySelector("time")?.dateTime).toBe(
+      new Date(100_000).toISOString(),
+    );
     expect(document.body.textContent).not.toContain("k".repeat(64));
-    fireEvent.click(screen.getByRole("button", { name: "Rotate the key of Movies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rotate key of Movies" }));
     fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
     expect(await screen.findByText("k".repeat(64))).toBeTruthy();
     expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(1);
@@ -588,7 +1104,7 @@ describe("cache page", () => {
         status: 200,
         body: [indexer(), indexer({ id: 2, name: "Tracker", state: "degraded" })],
       },
-      "POST /cache/purge": { status: 200, body: { removed: 3 } },
+      "POST /cache/purge": { status: 200, body: { removed: 1234 } },
     });
     renderPage(<CachePage />);
     const stats = await screen.findByLabelText("Cache size");
@@ -602,8 +1118,75 @@ describe("cache page", () => {
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "search" } });
     fireEvent.click(screen.getByRole("button", { name: "Empty selection" }));
     fireEvent.click(await screen.findByRole("button", { name: "Empty" }));
-    expect(await screen.findByText("Removed 3")).toBeTruthy();
+    expect(await screen.findByText("Removed 1,234")).toBeTruthy();
     expect(api.find("POST", "/cache/purge")[0]?.body).toEqual({ indexer_id: 2, kind: "search" });
+  });
+
+  it("names the scope before emptying, and announces what went", async () => {
+    const api = mockApi({
+      "GET /cache": {
+        status: 200,
+        body: { entries: 12, bytes: 2048, max_bytes: 1073741824, hits: 40 },
+      },
+      "GET /indexers": {
+        status: 200,
+        body: [indexer(), indexer({ id: 2, name: "Tracker" })],
+      },
+      "POST /cache/purge": { status: 200, body: { removed: 3 } },
+    });
+    renderPage(<CachePage />);
+    await screen.findByLabelText("Cache size");
+    await screen.findByRole("option", { name: "Tracker" });
+    // Nothing chosen empties everything, and the confirmation says so.
+    fireEvent.click(screen.getByRole("button", { name: "Empty selection" }));
+    let confirm = await screen.findByRole("alertdialog", { name: "Empty every cached answer?" });
+    expect(confirm.textContent).toContain("12 cached answers are removed.");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    fireEvent.change(screen.getByLabelText("Indexer"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "rss" } });
+    fireEvent.click(screen.getByRole("button", { name: "Empty selection" }));
+    confirm = await screen.findByRole("alertdialog", { name: "Empty Tracker's cached RSS polls?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Empty" }));
+    const removed = await screen.findByText("Removed 3");
+    expect(removed.closest("[role=status]")).toBeTruthy();
+    expect(api.find("POST", "/cache/purge")[0]?.body).toEqual({ indexer_id: 2, kind: "rss" });
+
+    // A new selection is not what was emptied.
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "" } });
+    expect(screen.queryByText("Removed 3")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Empty selection" }));
+    expect(
+      await screen.findByRole("alertdialog", { name: "Empty Tracker's cached answers?" }),
+    ).toBeTruthy();
+  });
+
+  it("words an indexer's health as the indexer list does", async () => {
+    mockApi({
+      "GET /cache": { status: 200, body: { entries: 0, bytes: 0, max_bytes: 1, hits: 0 } },
+      "GET /indexers": {
+        status: 200,
+        body: [
+          indexer({ id: 3, name: "Off", enabled: false }),
+          indexer({
+            id: 4,
+            name: "Refused",
+            state: "disabled",
+            last_error: "indexer_auth_failed",
+          }),
+        ],
+      },
+    });
+    renderPage(<CachePage />);
+    const health = await screen.findByRole("region", { name: "Indexer health" });
+    const row = (name: string) => within(health).getByText(name).closest("li") as HTMLElement;
+    await within(health).findByText("Off");
+    // Switched off keeps its "ok" state; it must not read as working.
+    expect(within(row("Off")).getByText("Switched off")).toBeTruthy();
+    expect(within(row("Off")).queryByText("Working")).toBeNull();
+    expect(within(row("Refused")).getByText("Disabled")).toBeTruthy();
+    expect(within(row("Refused")).getByText(/refused the API key/)).toBeTruthy();
   });
 });
 
@@ -651,6 +1234,25 @@ describe("limits, proxy and tags", () => {
     renderPage(<IndexersPage />);
     expect(
       await screen.findByText(/Today: 12 of 100 queries · 3 of 20 downloads · through a proxy/),
+    ).toBeTruthy();
+  });
+
+  it("groups the digits of large counts", async () => {
+    mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ queries_per_day: 20_000, queries_today: 12_345, grabs_today: 1_500 })],
+      },
+      "GET /cache": { status: 200, body: { entries: 1, bytes: 1, max_bytes: 2, hits: 0 } },
+    });
+    const view = renderPage(<IndexersPage />);
+    expect(
+      await screen.findByText(/Today: 12,345 of 20,000 queries · 1,500 downloads/),
+    ).toBeTruthy();
+    view.unmount();
+    renderPage(<CachePage />);
+    expect(
+      await screen.findByText(/Queries today: 12,345 of 20,000 · downloads: 1,500 \(no limit\)/),
     ).toBeTruthy();
   });
 
@@ -825,6 +1427,13 @@ describe("prowlarr import page", () => {
       "the key field is cleared",
     ).toBe("");
     const table = screen.getByRole("table", { name: "Indexers in Prowlarr" });
+    // Four columns of chips and buttons scroll inside their own box on a phone.
+    expect(table.parentElement?.classList.contains(ui.tableWrap as string)).toBe(true);
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.getAttribute("scope")),
+    ).toEqual(["col", "col", "col", "col"]);
     expect(within(table).getByText(/predatarr cannot reach it/)).toBeTruthy();
     expect(within(table).getByText(/scrapes this site/)).toBeTruthy();
     expect(within(table).getByText("Already added")).toBeTruthy();
@@ -981,5 +1590,37 @@ describe("whole numbers", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
     expect(await within(form).findByText("A whole number from 1 to 168.")).toBeTruthy();
     expect(api.find("PUT", "/instances/1/indexer-sync")).toHaveLength(0);
+  });
+});
+
+describe("indexer queries", () => {
+  it("cancel their requests once nothing on screen reads them any more", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    function Readers() {
+      useIndexers();
+      useSyncSettings(1);
+      useProxyKeyStatus(1);
+      useCacheStats();
+      useIndexerStats(30);
+      return null;
+    }
+    const view = renderPage(<Readers />);
+    const paths = [
+      "/indexers",
+      "/instances/1/indexer-sync",
+      "/instances/1/proxy-key",
+      "/cache",
+      "/indexers/stats",
+    ];
+    const requests = () =>
+      paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
+    await waitFor(() => expect(requests().every(Boolean)).toBe(true));
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => false));
+    view.unmount();
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => true));
   });
 });

@@ -1,15 +1,30 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useNavigate } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
+import { useRenames, useTitle, useTitles, useTitleSources } from "./queries";
 import { TitlesPage } from "./TitlesPage";
 
 /** The browser's Back button. */
 function BackButton() {
   const navigate = useNavigate();
   return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+/** WCAG 2.5.3 Label in Name: a button's accessible name contains the text it shows. */
+function expectLabelsInNames(root: HTMLElement) {
+  const buttons = within(root).getAllByRole("button");
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const b of buttons) {
+    const name = b.getAttribute("aria-label");
+    if (!name) continue;
+    const copy = b.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    const shown = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (/\p{L}/u.test(shown)) expect(name).toContain(shown);
+  }
 }
 
 const value = (el: HTMLElement) => (el as HTMLInputElement | HTMLSelectElement).value;
@@ -94,11 +109,38 @@ describe("language titles page", () => {
     expect(within(src).getByText("IMDb dataset")).toBeTruthy();
     expect(within(src).getByText("Up to date")).toBeTruthy();
     expect(within(src).getByText("Not run yet")).toBeTruthy();
+    // A relative time also gives the exact one.
+    expect(
+      within(src)
+        .getByText(/Last updated/)
+        .querySelector("time")?.dateTime,
+    ).toBe(new Date(100_000).toISOString());
     const items = await screen.findByRole("list", { name: "Items" });
     expect(within(items).getByText("The Godfather (1972)")).toBeTruthy();
     expect(within(items).getByText("Der Pate")).toBeTruthy();
     expect(within(items).getByText("1 alternative title")).toBeTruthy();
     expect(within(items).getByText("No alternative title")).toBeTruthy();
+  });
+
+  it("groups the digits of large counts", async () => {
+    mockApi(
+      base({
+        "GET /titles/sources": {
+          status: 200,
+          body: sources({
+            sources: [{ ...sources().sources[0], rows_kept: 48_211 }],
+          }),
+        },
+        "GET /titles": {
+          status: 200,
+          body: { total: 1_234, items: [item()] },
+        },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const src = await screen.findByRole("list", { name: "Sources" });
+    expect(within(src).getByText("48,211 titles")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Show more (1 of 1,234)" })).toBeTruthy();
   });
 
   it("explains a failed source in words and keeps the old titles in view", async () => {
@@ -138,12 +180,81 @@ describe("language titles page", () => {
     expect(screen.getByText(/The service asked for fewer requests/)).toBeTruthy();
   });
 
+  it("names every button after the label it shows", async () => {
+    mockApi(base());
+    renderPage(<TitlesPage />);
+    await screen.findByRole("list", { name: "Sources" });
+    await screen.findByRole("list", { name: "Items" });
+    expectLabelsInNames(document.body);
+  });
+
   it("updates a source on request", async () => {
     const api = mockApi(base({ "POST /titles/refresh": { status: 202 } }));
     renderPage(<TitlesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Update IMDb dataset now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Update now: IMDb dataset" }));
     await waitFor(() => expect(api.find("POST", "/titles/refresh")).toHaveLength(1));
     expect(api.find("POST", "/titles/refresh")[0]?.body).toEqual({ source: "imdb" });
+  });
+
+  it("refreshes the list when a source pass finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let running = true;
+    const api = mockApi(
+      base({
+        "GET /titles/sources": () => ({
+          status: 200,
+          body: sources({
+            sources: sources().sources.map((s) => (s.source === "imdb" ? { ...s, running } : s)),
+          }),
+        }),
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const src = await screen.findByRole("list", { name: "Sources" });
+    expect(within(src).getByText("Running")).toBeTruthy();
+    await screen.findByRole("list", { name: "Items" });
+    expect(api.find("GET", "/titles")).toHaveLength(1);
+
+    // Still running: the list stays as it is.
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    expect(api.find("GET", "/titles")).toHaveLength(1);
+
+    running = false;
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await within(src).findByText("Up to date");
+    await waitFor(() => expect(api.find("GET", "/titles")).toHaveLength(2));
+    expect(api.find("GET", "/titles/renames")).toHaveLength(1);
+  });
+
+  it("says how many titles match, and that a new filter is loading", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const api = mockApi(
+      base({
+        "GET /titles": (call) =>
+          call.url.searchParams.get("status") === "gap"
+            ? { status: 200, body: { total: 1, items: [item({ id: 2, status: "gap" })] } }
+            : { status: 200, body: { total: 120, items: [item(), item({ id: 2 })] } },
+      }),
+    );
+    // A "Without one" answer waits until the test lets it through.
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (new URL(r.url).searchParams.get("status") === "gap") await held;
+      return api.fetch(r);
+    });
+    renderPage(<TitlesPage />);
+    const region = await screen.findByRole("region", { name: "Library titles" });
+    const status = await within(region).findByText("120 titles match · 2 shown");
+    expect(status.getAttribute("role")).toBe("status");
+
+    fireEvent.change(within(region).getByLabelText("Show"), { target: { value: "gap" } });
+    await waitFor(() => expect(status.textContent).toBe("Searching…"));
+    const items = within(region).getByRole("list", { name: "Items" });
+    expect(items.getAttribute("aria-busy")).toBe("true");
+
+    release();
+    await waitFor(() => expect(status.textContent).toBe("1 title matches"));
+    expect(items.getAttribute("aria-busy")).toBeNull();
   });
 
   it("filters the list by instance, status and text", async () => {
@@ -200,6 +311,27 @@ describe("language titles page", () => {
     await waitFor(() => expect(currentLocation()).toBe("/titles"));
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(currentLocation()).toBe("/indexers"));
+  });
+
+  it("clears every filter from an empty result", async () => {
+    const api = mockApi(
+      base({
+        "GET /titles": (call) =>
+          call.url.searchParams.has("q")
+            ? { status: 200, body: { total: 0, items: [] } }
+            : { status: 200, body: { total: 1, items: [item()] } },
+      }),
+    );
+    renderPage(<TitlesPage />, { path: "/titles?status=gap&instance=1&q=nix", route: "/titles" });
+    const region = await screen.findByRole("region", { name: "Library titles" });
+    expect(await within(region).findByText("Nothing matches")).toBeTruthy();
+    fireEvent.click(within(region).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(currentLocation()).toBe("/titles"));
+    expect(await within(region).findByText("The Godfather (1972)")).toBeTruthy();
+    expect(value(within(region).getByLabelText("Search"))).toBe("");
+    expect(value(within(region).getByLabelText("Show"))).toBe("");
+    const last = api.find("GET", "/titles").at(-1)?.url.searchParams;
+    expect([...(last?.keys() ?? [])]).toEqual(["limit"]);
   });
 
   it("labels the search box and hints at what it searches", async () => {
@@ -272,6 +404,42 @@ describe("language titles page", () => {
     expect(calls.every((p) => p.get("limit") === "50")).toBe(true);
   });
 
+  it("shows a failed Show more at the button and keeps the loaded rows", async () => {
+    let fail = true;
+    mockApi(
+      base({
+        "GET /titles": (call) => {
+          const offset = Number(call.url.searchParams.get("offset") ?? 0);
+          if (offset > 0 && fail) {
+            return { status: 503, body: apiError("unavailable", "Try again later.", "req-7") };
+          }
+          return {
+            status: 200,
+            body: {
+              total: 3,
+              items: offset > 0 ? [item({ id: 3, title: "Heat" })] : [item(), item({ id: 2 })],
+            },
+          };
+        },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const region = await screen.findByRole("region", { name: "Library titles" });
+    const more = await within(region).findByRole("button", { name: "Show more (2 of 3)" });
+    fireEvent.click(more);
+    const error = await within(region).findByText("Try again later.");
+    // Next to the button, not above the list, and the list stays.
+    expect(more.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(region).getByText("Request ID: req-7")).toBeTruthy();
+    expect(within(region).queryByText("Could not load this")).toBeNull();
+    expect(within(region).getAllByRole("button", { name: /^Titles of/ })).toHaveLength(2);
+
+    fail = false;
+    fireEvent.click(more);
+    expect(await within(region).findByText("Heat (1972)")).toBeTruthy();
+    expect(within(region).queryByText("Try again later.")).toBeNull();
+  });
+
   it("shows an item's titles by source and adds one of the user's own", async () => {
     let detail = { ...item(), aliases: [alias()] };
     const api = mockApi(
@@ -309,6 +477,64 @@ describe("language titles page", () => {
     expect(api.find("POST", "/titles/1/aliases")[0]?.body).toEqual({ title: "Pate, Der" });
   });
 
+  it("patches the item's row after an alias change instead of refetching every page", async () => {
+    let detail = { ...item({ alias_count: 1 }), aliases: [alias()] };
+    const api = mockApi(
+      base({
+        "GET /titles": (call) => {
+          const offset = Number(call.url.searchParams.get("offset") ?? 0);
+          return {
+            status: 200,
+            body: {
+              total: 60,
+              items:
+                offset === 0
+                  ? [
+                      item(),
+                      ...Array.from({ length: 49 }, (_, i) => item({ id: i + 2, title: `M ${i}` })),
+                    ]
+                  : Array.from({ length: 10 }, (_, i) => item({ id: i + 60, title: `N ${i}` })),
+            },
+          };
+        },
+        "GET /titles/{id}": () => ({ status: 200, body: detail }),
+        "POST /titles/{id}/aliases": () => {
+          detail = {
+            ...detail,
+            alias_count: 2,
+            aliases: [alias({ id: 11, title: "Pate", source: "manual" }), ...detail.aliases],
+          };
+          return { status: 200, body: detail };
+        },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    fireEvent.click(await screen.findByText("Show more (50 of 60)"));
+    await screen.findByText("N 9 (1972)");
+    fireEvent.click(screen.getByRole("button", { name: "Titles of The Godfather" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("IMDb");
+    const count = (path: string) => api.find("GET", path).length;
+    const before = {
+      list: count("/titles"),
+      detail: count("/titles/1"),
+      renames: count("/titles/renames"),
+    };
+
+    fireEvent.change(within(dialog).getByLabelText("Add a title"), { target: { value: "Pate" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add title" }));
+    expect(await within(dialog).findByText("Yours")).toBeTruthy();
+    const items = screen.getByRole("list", { name: "Items" });
+    expect(await within(items).findByText("2 alternative titles")).toBeTruthy();
+    // Only the coverage is asked again.
+    await waitFor(() => expect(count("/titles/sources")).toBeGreaterThan(1));
+    expect({
+      list: count("/titles"),
+      detail: count("/titles/1"),
+      renames: count("/titles/renames"),
+    }).toEqual(before);
+  });
+
   it("blocks a fetched title after a confirmation, and deletes the user's own", async () => {
     const api = mockApi(
       base({
@@ -323,7 +549,18 @@ describe("language titles page", () => {
             ],
           },
         },
-        "DELETE /titles/{id}/aliases/{alias_id}": { status: 200, body: { ...item(), aliases: [] } },
+        // The answer is the item's detail after the change.
+        "DELETE /titles/{id}/aliases/{alias_id}": {
+          status: 200,
+          body: {
+            ...item(),
+            aliases: [
+              alias({ blocked: true }),
+              alias({ id: 11, title: "Meiner", source: "manual", region: null }),
+              alias({ id: 12, title: "Falsch", blocked: true }),
+            ],
+          },
+        },
       }),
     );
     renderPage(<TitlesPage />);
@@ -335,6 +572,28 @@ describe("language titles page", () => {
     expect(within(dialog).getByRole("button", { name: "Delete Meiner" })).toBeTruthy();
     // A blocked title's button is named for what it does.
     expect(within(dialog).getByRole("button", { name: "Lift block on Falsch" })).toBeTruthy();
+  });
+
+  it("asks to lift a block with a primary button, not a red one", async () => {
+    const api = mockApi(
+      base({
+        "GET /titles/{id}": {
+          status: 200,
+          body: { ...item(), aliases: [alias({ id: 12, title: "Falsch", blocked: true })] },
+        },
+        "DELETE /titles/{id}/aliases/{alias_id}": { status: 200, body: { ...item(), aliases: [] } },
+      }),
+    );
+    renderPage(<TitlesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Titles of The Godfather" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Lift block on Falsch" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Lift this block?" });
+    const lift = within(confirm).getByRole("button", { name: "Lift block" });
+    expect(lift.className).toMatch(/primary/);
+    expect(lift.className).not.toMatch(/danger/);
+    fireEvent.click(lift);
+    await waitFor(() => expect(api.find("DELETE", "/titles/1/aliases/12")).toHaveLength(1));
   });
 
   it("shows why a title was refused", async () => {
@@ -486,5 +745,34 @@ describe("language titles page", () => {
     expect(within(list).getByText("Renamed")).toBeTruthy();
     expect(within(list).getByText("Would rename")).toBeTruthy();
     expect(within(list).getByText("Der.Pate.1972-GRP")).toBeTruthy();
+    expect([...list.querySelectorAll("time")].map((t) => t.dateTime)).toEqual([
+      new Date(1_700_000_000_000).toISOString(),
+      new Date(1_700_000_100_000).toISOString(),
+    ]);
+  });
+});
+
+describe("titles queries", () => {
+  it("cancel their requests once nothing on screen reads them any more", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    function Readers() {
+      useTitles({ instance: "", status: "", text: "" });
+      useTitle(1);
+      useTitleSources();
+      useRenames();
+      return null;
+    }
+    const view = renderPage(<Readers />);
+    const paths = ["/titles", "/titles/1", "/titles/sources", "/titles/renames"];
+    const requests = () =>
+      paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
+    await waitFor(() => expect(requests().every(Boolean)).toBe(true));
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => false));
+    view.unmount();
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => true));
   });
 });

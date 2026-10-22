@@ -9,14 +9,16 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  RelTime,
   Select,
   Skeleton,
+  Skeletons,
   Tile,
   Tiles,
   ui,
 } from "../../components/ui";
 import { dayLabel } from "../../lib/chart";
-import { formatCount, formatMs, formatRelative, formatShare, plural } from "../../lib/format";
+import { formatCount, formatMs, formatShare, plural } from "../../lib/format";
 import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
@@ -175,7 +177,9 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
         <div className={s.actions}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>{i.name}</h2>
           <StateChip i={i} />
-          <span className={ui.muted}>Last answer {formatRelative(i.last_ok_at)}</span>
+          <span className={ui.muted}>
+            Last answer <RelTime at={i.last_ok_at} />
+          </span>
           {i.last_error && i.state !== "ok" && (
             <span className={ui.muted}>{INDEXER_ERROR[i.last_error] ?? i.last_error}</span>
           )}
@@ -363,10 +367,10 @@ export function StatsPage() {
         </label>
       </div>
       {stats.isPending && (
-        <div className={s.stack} aria-busy="true">
+        <Skeletons className={s.stack}>
           <Skeleton height="5rem" />
           <Skeleton height="16rem" />
-        </div>
+        </Skeletons>
       )}
       {stats.isError && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
       {stats.data && (

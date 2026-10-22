@@ -4,13 +4,16 @@ import { api, unwrap, type Schemas } from "../../api/client";
 
 export type TitleItem = Schemas["TitleItem"];
 export type TitleDetail = Schemas["TitleDetail"];
+export type TitleList = Schemas["TitleList"];
 export type TitleSources = Schemas["SourcesOut"];
 export type MatchResult = Schemas["MatchOut"];
 export type RenameRow = Schemas["RenameOut"];
 
 export const titleKeys = {
   all: ["titles"] as const,
+  lists: ["titles", "list"] as const,
   list: (f: ListFilter) => ["titles", "list", f] as const,
+  details: ["titles", "detail"] as const,
   detail: (id: number) => ["titles", "detail", id] as const,
   sources: ["titles", "sources"] as const,
   renames: ["titles", "renames"] as const,
@@ -29,7 +32,7 @@ export const PAGE = 50;
 export function useTitles(f: ListFilter) {
   return useInfiniteQuery({
     queryKey: titleKeys.list(f),
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/titles", {
           params: {
@@ -41,6 +44,7 @@ export function useTitles(f: ListFilter) {
               ...(pageParam ? { offset: pageParam } : {}),
             },
           },
+          signal,
         }),
       ),
     initialPageParam: 0,
@@ -55,14 +59,15 @@ export function useTitles(f: ListFilter) {
 export function useTitle(id: number) {
   return useQuery({
     queryKey: titleKeys.detail(id),
-    queryFn: () => unwrap(api.GET("/api/v1/titles/{id}", { params: { path: { id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/titles/{id}", { params: { path: { id } }, signal })),
   });
 }
 
 export function useTitleSources() {
   return useQuery({
     queryKey: titleKeys.sources,
-    queryFn: () => unwrap(api.GET("/api/v1/titles/sources")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/titles/sources", { signal })),
     refetchInterval: (q) => (q.state.data?.sources.some((s) => s.running) ? 2_000 : false),
   });
 }
@@ -70,7 +75,8 @@ export function useTitleSources() {
 export function useRenames() {
   return useQuery({
     queryKey: titleKeys.renames,
-    queryFn: () => unwrap(api.GET("/api/v1/titles/renames", { params: { query: {} } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/titles/renames", { params: { query: {} }, signal })),
   });
 }
 
