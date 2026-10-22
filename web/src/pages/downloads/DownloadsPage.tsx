@@ -469,13 +469,13 @@ export function DownloadsPage() {
   });
 
   // The card leaves with the button that opened its dialog: focus goes to the proposals'
-  // heading, or to the page once none is left, rather than to <body>. On a timer, so it comes
-  // after the dialog's own attempt to put focus back on that button.
+  // heading, or to the page once none is left, rather than to <body>. The dialog, closed before
+  // the card left or with it, takes none back: its opener is disabled or gone.
   useEffect(() => {
     const id = refocus.current;
     if (id === null || proposed.data?.some((a) => a.id === id)) return;
     refocus.current = null;
-    setTimeout(() => (proposalsHeading.current ?? document.getElementById("main"))?.focus());
+    (proposalsHeading.current ?? document.getElementById("main"))?.focus();
   }, [decision, proposed.data]);
   const decisionText =
     decision && !decision.error

@@ -87,7 +87,8 @@ export const shortcutLabel = () =>
 /** The list and its input. Mounted only while open, so instances and targets load on demand. */
 function Palette({ onDone }: { onDone: () => void }) {
   const navigate = useNavigate();
-  const here = useLocation().pathname;
+  const location = useLocation();
+  const here = location.pathname + location.search;
   const instances = useInstances();
   const targets = useTargets();
   const [query, setQuery] = useState("");
@@ -121,8 +122,11 @@ function Palette({ onDone }: { onDone: () => void }) {
 
   const go = (j: Jump | undefined) => {
     if (!j) return;
-    // Like a link (useLeaveGuard), a jump to another page asks before dropping unsaved changes.
-    const leave = new URL(j.to, window.location.origin).pathname === here || confirmLeave();
+    // Like a link (useLeaveGuard), a jump asks before dropping unsaved changes. Only one to the
+    // very same address does not: a dialog held in the query string (?add=1, ?edit=1) closes
+    // when only that changes.
+    const to = new URL(j.to, window.location.origin);
+    const leave = to.pathname + to.search === here || confirmLeave();
     onDone();
     if (leave) void navigate(j.to);
   };

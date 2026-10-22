@@ -311,6 +311,12 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
     action.mutate({ action: name, ids }, { onSuccess: done(name, verb) });
   };
   const hunt = () => run("hunt", "Queued a hunt for");
+  // Closing a dialog drops the error it showed. Not a running action: the browser can close the
+  // dialog regardless (Chrome, on a second Escape), and a reset then would detach the action's
+  // own done(), so its items would change while the selection stayed and no note told of it.
+  const closed = (open: boolean) => {
+    if (!open && !action.isPending) action.reset();
+  };
   return (
     <>
       {ids.length > 0 && (
@@ -372,13 +378,16 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
           open={confirmHunt}
           onOpenChange={(o) => {
             setConfirmHunt(o);
-            if (!o) action.reset();
+            closed(o);
           }}
           title={`Hunt ${formatCount(ids.length)} items?`}
           description="They are queued ahead of the regular cycle. Manual hunts still obey the hourly and daily search caps, so a large batch is sent over several cycles."
+          busy={action.isPending}
           footer={
             <>
-              <Button onClick={() => setConfirmHunt(false)}>Cancel</Button>
+              <Button disabled={action.isPending} onClick={() => setConfirmHunt(false)}>
+                Cancel
+              </Button>
               <Button variant="primary" busy={action.isPending} onClick={hunt}>
                 Hunt {formatCount(ids.length)} items
               </Button>
@@ -394,7 +403,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
           open={ignoring}
           onOpenChange={(o) => {
             setIgnoring(o);
-            if (!o) action.reset();
+            closed(o);
           }}
           busy={action.isPending}
           error={action.error}
@@ -475,17 +484,14 @@ export function FindingsPage() {
   );
 
   // A finished bulk action and Clear selection remove the bar, and with it the focused button
-  // (or a dialog's opener). Focus goes back to the grid instead of <body>: on a timer, after a
-  // closing dialog's own attempt to restore it, and only if nothing else took it meanwhile.
+  // (or a dialog's opener). Focus goes back to the grid instead of <body>, unless something else
+  // took it. A closing dialog leaves it there; if its hand-off came first, focus is on the page.
   const table = useRef<FindingsTableHandle>(null);
   const [cleared, setCleared] = useState(0);
   useEffect(() => {
     if (!cleared) return;
-    const timer = setTimeout(() => {
-      const at = document.activeElement;
-      if (!at || at === document.body || at.id === "main") table.current?.focusRow();
-    });
-    return () => clearTimeout(timer);
+    const at = document.activeElement;
+    if (!at || at === document.body || at.id === "main") table.current?.focusRow();
   }, [cleared]);
   const clearSelection = useCallback(() => {
     setSelected(new Set());

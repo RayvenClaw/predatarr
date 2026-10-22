@@ -199,12 +199,10 @@ function RestoreSection() {
   });
   const plan = preview.data;
 
-  // The confirmation's opener (Apply) is gone with the plan, so it hands focus to the top of the
-  // page once it closes. Its result takes focus instead, after that hand-off.
+  // The confirmation's opener (Apply) is gone with the plan, so its result takes focus. The
+  // confirmation has closed by then (it closes as the restore resolves) and leaves focus there.
   useEffect(() => {
-    if (!restored) return;
-    const t = setTimeout(() => doneRef.current?.focus());
-    return () => clearTimeout(t);
+    if (restored) doneRef.current?.focus();
   }, [restored]);
 
   async function pick(file: File | undefined) {

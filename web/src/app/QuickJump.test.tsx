@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Modal } from "../components/ui";
 import { useLeaveGuard } from "../lib/hooks";
 import { instance } from "../test/fixtures";
 import { mockApi } from "../test/mockApi";
@@ -177,6 +178,51 @@ describe("quick jump", () => {
     it("does not ask for a jump to the page it is on", async () => {
       const confirm = vi.spyOn(window, "confirm");
       await jump("new target");
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    /** A form in a dialog held in the query string, as "Add an instance" is, with input typed. */
+    function DirtyDialog() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <Modal open onOpenChange={() => {}} title="Add an instance" dirty>
+            <input aria-label="API key" defaultValue="abc" />
+          </Modal>
+          <QuickJump open={open} onOpenChange={setOpen} />
+        </>
+      );
+    }
+
+    async function jumpFromDialog(query: string) {
+      mockApi({
+        "GET /instances": { status: 200, body: [] },
+        "GET /targets": { status: 200, body: [] },
+      });
+      renderPage(<DirtyDialog />, { path: "/instances?add=1" });
+      const box = await screen.findByRole("combobox", { name: "Go to" });
+      fireEvent.change(box, { target: { value: query } });
+      fireEvent.keyDown(box, { key: "Enter" });
+    }
+
+    it("asks before a jump drops a dialog's unsaved input", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      await jumpFromDialog("dashboard");
+      expect(confirm).toHaveBeenCalledOnce();
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull());
+      expect(currentLocation()).toBe("/instances?add=1");
+    });
+
+    it("asks before a jump to the same page drops the query string that holds a dialog", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      await jumpFromDialog("instances");
+      expect(confirm).toHaveBeenCalledOnce();
+      await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    });
+
+    it("does not ask for a jump to the very address it is on", async () => {
+      const confirm = vi.spyOn(window, "confirm");
+      await jumpFromDialog("add an instance");
       expect(confirm).not.toHaveBeenCalled();
     });
   });

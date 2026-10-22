@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useNavigationType, useParams } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys, useLanguages, type Target } from "../../api/queries";
 import {
@@ -17,6 +17,7 @@ import {
   Select,
   ui,
   buttonClass,
+  useLateText,
   type Crumb,
 } from "../../components/ui";
 import { AlternativeEditor } from "./AlternativeEditor";
@@ -82,10 +83,27 @@ function Editor({ target }: { target?: Target }) {
     const headings = alts.current?.querySelectorAll<HTMLElement>("[data-alt-heading]");
     (headings?.[at] ?? addAlt.current)?.focus();
   }, [model.alternatives]);
-  // Creating navigates to /targets/:id, which mounts a fresh editor: the
-  // confirmation travels in the location state.
-  const arrived = useLocation().state as { saved?: unknown } | null;
-  const [saved, setSaved] = useState(typeof arrived?.saved === "string" ? arrived.saved : "");
+  // Creating navigates to /targets/:id, which mounts a fresh editor: the confirmation travels in
+  // the location state. Its status is inserted with the editor, so the text comes a moment later
+  // to be read out, and stays until the first edit. Only on that redirect (a REPLACE): Back,
+  // Forward and a reload return to the same history entry, state and all, and must neither say
+  // it again nor take the focus.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [arrived] = useState(() => {
+    if (navigationType !== "REPLACE") return "";
+    const state = location.state as { saved?: unknown } | null;
+    return typeof state?.saved === "string" ? state.saved : "";
+  });
+  const welcome = useLateText(arrived);
+  const [edited, setEdited] = useState(false);
+  const [saved, setSaved] = useState("");
+  // Focus went down with the form that created it; it goes on to Save, where it was.
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (arrived && (!at || at === document.body)) saveButton.current?.focus();
+  }, [arrived]);
   const problems = validate(model);
   const invalid = hasProblems(problems);
   const def = toDef(model);
@@ -97,6 +115,7 @@ function Editor({ target }: { target?: Target }) {
 
   const update = (fn: (m: TargetModel) => TargetModel) => {
     setSaved("");
+    setEdited(true);
     // An edit answers a failed save; one still running keeps its busy button.
     if (save.isError) save.reset();
     setModel(fn);
@@ -358,11 +377,12 @@ function Editor({ target }: { target?: Target }) {
             <ErrorText error={nameTaken ? null : save.error} />
             <span className={ui.hint} role="status">
               {saved ||
+                (edited ? "" : welcome) ||
                 (invalid
                   ? (problems.form ?? problems.name ?? "Some alternatives need attention.")
                   : "")}
             </span>
-            <Button type="submit" variant="primary" busy={save.isPending}>
+            <Button ref={saveButton} type="submit" variant="primary" busy={save.isPending}>
               {target ? "Save target" : "Create target"}
             </Button>
           </div>

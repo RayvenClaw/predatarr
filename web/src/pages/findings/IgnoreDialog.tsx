@@ -45,9 +45,12 @@ export function IgnoreDialog({
       title={`Ignore ${plural(count, "item")}`}
       description="Ignored items stay visible under the Ignored status but are never hunted."
       dirty={reason !== "" || !forever}
+      busy={busy}
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button disabled={busy} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
           <Button type="submit" form={`${id}-form`} variant="primary" busy={busy}>
             Ignore
           </Button>

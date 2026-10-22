@@ -17,6 +17,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { ApiError, errorMessage } from "../api/client";
 import { formatCount, formatDateTime, formatRelative } from "../lib/format";
+import { useDirtyGuard } from "../lib/hooks";
 import s from "./ui.module.css";
 
 export { s as ui };
@@ -242,7 +243,7 @@ const ANNOUNCE_AFTER_MS = 100;
  * not what it holds when it is inserted, so a status that mounts with its message often stays
  * silent; and a load done sooner than this is not worth announcing.
  */
-function useLateText(text: string) {
+export function useLateText(text: string) {
   const [shown, setShown] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setShown(text), ANNOUNCE_AFTER_MS);
@@ -427,14 +428,18 @@ export function Checkbox({
   checked,
   onChange,
   disabled,
+  describedBy,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** Ids of text elsewhere that also describes it, heard after its hint: a warning, an error. */
+  describedBy?: string;
 }) {
   const id = useId();
+  const described = [hint ? `${id}-hint` : null, describedBy].filter(Boolean).join(" ");
   return (
     <div className={s.field}>
       <label className={s.check} htmlFor={id}>
@@ -443,7 +448,7 @@ export function Checkbox({
           type="checkbox"
           checked={checked}
           disabled={disabled}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-describedby={described || undefined}
           onChange={(e) => onChange(e.target.checked)}
         />
         <span>{label}</span>
@@ -457,6 +462,10 @@ export function Checkbox({
   );
 }
 
+/** What can take focus with a click or Tab. */
+const FOCUSABLE =
+  'button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
 /** True when a click on a `<dialog>` landed on its backdrop rather than on the dialog. */
 function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
   if (e.target !== e.currentTarget) return false;
@@ -468,9 +477,11 @@ function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
  * A modal `<dialog>`, mounted while open. The browser keeps focus inside it, makes the page
  * behind it inert and asks to close it on Escape; a click on the backdrop asks too unless
  * `dismissable` is false. It opens with focus on the element marked `data-autofocus`, else on
- * the first focusable one. Closing puts focus back on what opened it, or on the page when it
- * closed because the user went to another page. A dialog held in the query string (a drawer's
- * `?item=`, an editor's `?edit=1`) changes only that on closing, so it returns to its opener.
+ * the first focusable one. Closing puts focus back on what opened it while that can take it.
+ * Otherwise focus stays where the page put it meanwhile (a result, or the new page after a link
+ * in the dialog), and goes to the page itself (or into a dialog still open beneath this one) only
+ * when it went down with the dialog. A dialog held in the query string (a drawer's `?item=`, an
+ * editor's `?edit=1`) changes only that on closing, so it returns to its opener.
  */
 export function Dialog({
   onClose,
@@ -506,11 +517,33 @@ export function Dialog({
     return () => {
       dialog.close();
       // Once this commit is done: what it removed may have been the opener (a revoked key's
-      // row), and then focus stays in the page rather than dropping to <body>. After a link in
-      // it (the nav drawer, Go to) the user is on a new page, which takes focus.
+      // row), or disabled it (a decision made), and the page may have moved focus itself. After
+      // a link in it (the nav drawer, Go to) the user is on a new page, which takes focus.
       setTimeout(() => {
-        if (page() === from && opener instanceof HTMLElement && opener.isConnected) opener.focus();
-        else document.getElementById("main")?.focus();
+        const at = document.activeElement;
+        // Nothing holds focus: it went down with the dialog, or dropped to <body>.
+        const lost = !at || at === document.body || dialog.contains(at);
+        // <body> is no opener: nothing had focus, as when the dialog opened with the page the
+        // user arrived on (a link to /findings?item=N, which went with the page it was on).
+        if (
+          page() === from &&
+          opener instanceof HTMLElement &&
+          opener !== document.body &&
+          opener.isConnected &&
+          !opener.matches(":disabled")
+        ) {
+          opener.focus();
+          if (document.activeElement === opener) return;
+        }
+        if (!lost) return;
+        // A dialog still open beneath this one (a Confirm in a Modal) keeps the page inert, so
+        // focus goes back into that dialog: its first field, else its first control.
+        const beneath = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
+        const target = beneath
+          ? (beneath.querySelector<HTMLElement>("[data-autofocus]") ??
+            beneath.querySelector<HTMLElement>(FOCUSABLE))
+          : document.getElementById("main");
+        target?.focus();
       });
     };
   }, []);
@@ -553,6 +586,7 @@ export function Modal({
   wide = false,
   dismissable = true,
   dirty = false,
+  busy = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -565,17 +599,25 @@ export function Modal({
   dismissable?: boolean;
   /** It holds unsaved input: the backdrop does nothing and Escape or ✕ ask before discarding. */
   dirty?: boolean;
+  /**
+   * Its action runs (a save): Escape, ✕ and the backdrop do nothing, as in Confirm, since closing
+   * could not stop it. A footer's own Cancel should be disabled meanwhile.
+   */
+  busy?: boolean;
 }) {
   const id = useId();
+  // Navigating away (the quick-jump palette) would drop it with the page: ask first there too.
+  useDirtyGuard(open && dirty);
   if (!open) return null;
   const requestClose = () => {
+    if (busy) return;
     if (!dirty || window.confirm(DISCARD_MESSAGE)) onOpenChange(false);
   };
   return (
     <Dialog
       onClose={requestClose}
       onClosed={() => onOpenChange(false)}
-      dismissable={dismissable && !dirty}
+      dismissable={dismissable && !dirty && !busy}
       className={cx(s.dialog, wide && s.dialogWide)}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-desc` : undefined}
@@ -589,7 +631,14 @@ export function Modal({
             </p>
           )}
         </div>
-        <Button variant="ghost" icon size="sm" aria-label="Close" onClick={requestClose}>
+        <Button
+          variant="ghost"
+          icon
+          size="sm"
+          aria-label="Close"
+          disabled={busy}
+          onClick={requestClose}
+        >
           ✕
         </Button>
       </div>

@@ -211,6 +211,63 @@ describe("findings table actions", () => {
     await waitFor(() => expect(screen.queryByText("2 selected")).toBeNull());
   });
 
+  it("cannot be cancelled while the ignore runs, so its result still shows", async () => {
+    const api = server({
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    const reply = api.fetch.getMockImplementation();
+    if (!reply) throw new Error("mockApi answers through its implementation");
+    let answer: (() => void) | undefined;
+    api.fetch.mockImplementation((input, init) => {
+      const method = input instanceof Request ? input.method : (init?.method ?? "GET");
+      if (method !== "POST") return reply(input, init);
+      return new Promise<Response>((r) => (answer = () => r(reply(input, init))));
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(answer).toBeDefined());
+    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    expect(cancel.disabled).toBe(true);
+    fireEvent.click(cancel);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("dialog", { name: "Ignore 1 item" })).toBe(dialog);
+    answer?.();
+    expect(await screen.findByText("Ignored 1 item.")).toBeTruthy();
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("still reports an ignore whose dialog the browser closed while it ran", async () => {
+    const api = server({
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    const reply = api.fetch.getMockImplementation();
+    if (!reply) throw new Error("mockApi answers through its implementation");
+    let answer: (() => void) | undefined;
+    api.fetch.mockImplementation((input, init) => {
+      const method = input instanceof Request ? input.method : (init?.method ?? "GET");
+      if (method !== "POST") return reply(input, init);
+      return new Promise<Response>((r) => (answer = () => r(reply(input, init))));
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(answer).toBeDefined());
+    // Chrome's second Escape, which the page cannot refuse.
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    answer?.();
+    expect(await screen.findByText("Ignored 1 item.")).toBeTruthy();
+    expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
   it("takes the ignore reason on one line and sends it as one", async () => {
     const api = server({
       "POST /items/actions": { status: 200, body: { affected: 1 } },

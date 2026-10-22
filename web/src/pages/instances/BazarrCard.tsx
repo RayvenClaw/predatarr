@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import {
@@ -48,6 +48,7 @@ function BazarrForm({
   // The server's own "enter the key" (the connection changed meanwhile, e.g. in another tab).
   const [serverKeyError, setServerKeyError] = useState<string | null>(null);
   const keyInput = useRef<HTMLInputElement>(null);
+  const httpWarning = useId();
   const url = draft.url.trim();
   const key = draft.key.trim();
   let urlError: string | undefined;
@@ -91,7 +92,6 @@ function BazarrForm({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.instances });
       setDraft((d) => ({ ...d, key: "" }));
-      onOpenChange(false);
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === "api_key_required") setServerKeyError(e.message);
@@ -107,7 +107,9 @@ function BazarrForm({
   function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!urlError && !keyError) save.mutate();
+    // Per call: TanStack drops it once the form is reset or unmounted, so a save that lands after
+    // the browser closed the dialog regardless does not close whatever is open by then.
+    if (!urlError && !keyError) save.mutate(undefined, { onSuccess: () => onOpenChange(false) });
   }
   // Like Save, Test stays usable and a click on it marks what is wrong, instead of a disabled
   // button that cannot say why. A test needs both fields, so it marks them as Save does.
@@ -134,6 +136,7 @@ function BazarrForm({
       }}
       title={current.configured ? "Edit the Bazarr connection" : "Connect Bazarr"}
       dirty={dirty}
+      busy={save.isPending}
       description={`Bazarr downloads the missing subtitle itself, so ${inst.name} does not have to fetch a whole new release.`}
       footer={
         <>
@@ -196,13 +199,15 @@ function BazarrForm({
           label="Allow plain HTTP"
           checked={draft.http}
           onChange={(v) => set({ http: v })}
+          describedBy={draft.http ? httpWarning : undefined}
         />
         {/* Always rendered, so ticking the box announces the warning (the reason the opt-in
-            exists) to a screen reader, which otherwise hears only "checked". */}
+            exists) to a screen reader, which otherwise hears only "checked". Coming back to
+            the box, it is heard as the box's description. */}
         <div aria-live="polite" className={draft.http ? undefined : "visually-hidden"}>
           {draft.http && (
             <Alert tone="warn" icon="⚠">
-              <span>
+              <span id={httpWarning}>
                 Plain HTTP sends the API key unencrypted. Use it only for a Bazarr on the same host
                 or the same Docker network.
               </span>

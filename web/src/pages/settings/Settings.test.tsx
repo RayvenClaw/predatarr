@@ -624,8 +624,11 @@ describe("settings page", () => {
       "Title aliases and blocks not put back (instance not set up here, or title not in the library)":
         "2; add or sync the instance, then restore again",
     });
-    // Focus follows the result, not the vanished Apply button to the top of the page.
+    // Focus follows the result, not the vanished Apply button to the top of the page, and stays
+    // there once the closed confirmation has handed focus on.
     await waitFor(() => expect(done.contains(document.activeElement)).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(done.contains(document.activeElement)).toBe(true);
     const applied = api.find("POST", "/backup/config")[1];
     expect(applied?.url.searchParams.has("dry_run")).toBe(false);
     expect(applied?.body).toEqual(doc);

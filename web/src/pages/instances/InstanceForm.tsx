@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import {
@@ -82,6 +82,7 @@ export function InstanceForm({
   const [serverNameError, setServerNameError] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
+  const httpWarning = useId();
   const errors = validate(draft, instance);
   const hasErrors = Object.keys(errors).length > 0;
 
@@ -149,8 +150,6 @@ export function InstanceForm({
       void qc.invalidateQueries({ queryKey: keys.instances });
       void qc.invalidateQueries({ queryKey: keys.stats });
       setDraft((d) => ({ ...d, api_key: "" }));
-      onOpenChange(false);
-      onSaved?.(inst);
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === "api_key_required") setServerKeyError(e.message);
@@ -169,7 +168,16 @@ export function InstanceForm({
   function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!hasErrors) save.mutate();
+    // Closing and moving on belong to this dialog only: TanStack drops per-call callbacks once
+    // the form is reset or unmounted (the browser closed it regardless), while the hook-level
+    // ones would still run and close or navigate away from whatever is open by then.
+    if (!hasErrors)
+      save.mutate(undefined, {
+        onSuccess: (inst) => {
+          onOpenChange(false);
+          onSaved?.(inst);
+        },
+      });
   }
 
   // A test needs only the URL and key. Like Save, the button stays usable and a click on it
@@ -204,6 +212,7 @@ export function InstanceForm({
       title={instance ? `Edit ${instance.name}` : "Add an instance"}
       description="predatarr reads the library through the *arr's API (v3)."
       dirty={dirty}
+      busy={save.isPending}
       footer={
         <>
           <Button busy={test.isPending} onClick={runTest}>
@@ -293,13 +302,15 @@ export function InstanceForm({
           label="Allow plain HTTP"
           checked={draft.allow_http}
           onChange={(v) => set("allow_http", v)}
+          describedBy={draft.allow_http ? httpWarning : undefined}
         />
         {/* Always rendered, so ticking the box announces the warning (the reason the opt-in
-            exists) to a screen reader, which otherwise hears only "checked". */}
+            exists) to a screen reader, which otherwise hears only "checked". Coming back to
+            the box, it is heard as the box's description. */}
         <div aria-live="polite" className={draft.allow_http ? undefined : "visually-hidden"}>
           {draft.allow_http && (
             <Alert tone="warn" icon="⚠">
-              <span>
+              <span id={httpWarning}>
                 Plain HTTP sends the API key unencrypted. Use it only for an *arr on the same host
                 or the same Docker network.
               </span>

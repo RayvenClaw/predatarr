@@ -40,22 +40,40 @@ export function confirmLeave(): boolean {
 }
 
 /**
+ * While `dirty`, confirmLeave asks; links and the tab are left alone. For unsaved input in a
+ * dialog (Modal's `dirty`): the page behind it is inert and the dialog asks before it closes
+ * itself, but a quick jump would take it down with the page.
+ */
+export function useDirtyGuard(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    dirtyGuards++;
+    return () => {
+      dirtyGuards--;
+    };
+  }, [dirty]);
+}
+
+/**
  * While `dirty`, leaving asks first: closing or reloading the tab gets the browser's own prompt,
  * and a link to another page a confirmation. (The router cannot hold Back without a data router,
  * so Back still leaves.)
  */
 export function useLeaveGuard(dirty: boolean) {
+  useDirtyGuard(dirty);
   // This page's path as links spell it, base path included.
   const here = useHref(useLocation().pathname);
   useEffect(() => {
     if (!dirty) return;
-    dirtyGuards++;
     const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
       if (!(a instanceof HTMLAnchorElement) || a.target === "_blank") return;
-      // Another site opens elsewhere; the same page (a tab, a dialog, a skip link) keeps the form.
+      // A fragment (the skip link) stays in this document; its pathname says otherwise, as
+      // <base href> resolves "#main" against the app's root.
+      if (a.getAttribute("href")?.startsWith("#")) return;
+      // Another site opens elsewhere; the same page (a tab, a dialog) keeps the form.
       if (a.origin !== window.location.origin || a.pathname === here) return;
       // Each guard listens on its own; the first answer stands for all of them.
       if (asked.has(e)) return;
@@ -69,7 +87,6 @@ export function useLeaveGuard(dirty: boolean) {
     // Capture: runs before the router's own click handler.
     document.addEventListener("click", onClick, true);
     return () => {
-      dirtyGuards--;
       window.removeEventListener("beforeunload", onUnload);
       document.removeEventListener("click", onClick, true);
     };

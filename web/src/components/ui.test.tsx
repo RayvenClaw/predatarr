@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, useSearchParams } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
 import {
   Button,
+  Checkbox,
   Confirm,
   Dialog,
   ErrorText,
@@ -149,7 +150,15 @@ describe("running confirmation", () => {
   });
 });
 
-function Editor({ dismissable, dirty }: { dismissable?: boolean; dirty?: boolean }) {
+function Editor({
+  dismissable,
+  dirty,
+  busy,
+}: {
+  dismissable?: boolean;
+  dirty?: boolean;
+  busy?: boolean;
+}) {
   const [open, setOpen] = useState(true);
   return (
     <>
@@ -161,6 +170,7 @@ function Editor({ dismissable, dirty }: { dismissable?: boolean; dirty?: boolean
         description="Change the name."
         dismissable={dismissable}
         dirty={dirty}
+        busy={busy}
       >
         <Confirm
           trigger={<Button>Delete</Button>}
@@ -240,6 +250,24 @@ describe("modal dialog", () => {
 
     confirm.mockReturnValue(true);
     pressEscape(dialog);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("ignores Escape, its close button and the backdrop while its action runs", () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<Editor dirty busy />);
+    const dialog = screen.getByRole("dialog");
+    pressEscape(dialog);
+    pressBackdrop(dialog);
+    const close = screen.getByRole<HTMLButtonElement>("button", { name: "Close" });
+    expect(close.disabled).toBe(true);
+    fireEvent.click(close);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    // Not even asked: there is nothing to discard that the running save would not keep.
+    expect(confirm).not.toHaveBeenCalled();
+    // Chrome's forced close (a second Escape) still wins.
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -364,6 +392,36 @@ function Drawer() {
   );
 }
 
+/**
+ * A confirmed action that takes its button away and shows its result, focused, as a restore
+ * does; or, with `keep`, leaves the button in place but disabled, as a decision made does.
+ */
+function Apply({ keep = false }: { keep?: boolean }) {
+  const [done, setDone] = useState(false);
+  const result = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (done && !keep) result.current?.focus();
+  }, [done, keep]);
+  return (
+    <main id="main" tabIndex={-1}>
+      {done && !keep ? (
+        <h2 ref={result} tabIndex={-1}>
+          Applied
+        </h2>
+      ) : (
+        <Confirm
+          trigger={<Button disabled={done}>Apply</Button>}
+          title="Apply it?"
+          description="It changes things."
+          confirmLabel="Apply it"
+          confirmVariant="primary"
+          onConfirm={async () => setDone(true)}
+        />
+      )}
+    </main>
+  );
+}
+
 /** A dialog held in the URL, like the findings drawer's ?item= or an editor's ?edit=1. */
 function Filters() {
   const [params, setParams] = useSearchParams();
@@ -409,9 +467,87 @@ describe("dialog focus", () => {
     );
 
     clickButton("Menu");
-    fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+    clickButton("Elsewhere");
     await waitFor(() => expect(document.activeElement?.id).toBe("main"));
     window.history.replaceState({}, "", start);
+  });
+
+  it("leaves focus where the page put it once its opener is gone", async () => {
+    render(<Apply />);
+    clickButton("Apply");
+    clickButton("Apply it");
+    const done = await screen.findByRole("heading", { name: "Applied" });
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    // Past the dialog's own hand-off, which used to take focus to the top of the page.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(done);
+  });
+
+  it("gives focus to the page when its opener can no longer take it", async () => {
+    render(<Apply keep />);
+    clickButton("Apply");
+    clickButton("Apply it");
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true),
+    );
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+  });
+
+  it("keeps focus in the dialog beneath when what a nested one removed was its trigger", async () => {
+    // Titles → an item's aliases → Delete one: the row goes, with the Confirm and its trigger.
+    function Aliases() {
+      const [rows, setRows] = useState([1, 2]);
+      return (
+        <main id="main" tabIndex={-1}>
+          <Modal open onOpenChange={() => {}} title="Titles of Heat">
+            <ul>
+              {rows.map((r) => (
+                <li key={r}>
+                  <Confirm
+                    trigger={<Button>Delete title {r}</Button>}
+                    title={`Delete title ${r}?`}
+                    description="It is no longer used."
+                    confirmLabel="Delete"
+                    onConfirm={async () => setRows((rs) => rs.filter((x) => x !== r))}
+                  />
+                </li>
+              ))}
+            </ul>
+          </Modal>
+        </main>
+      );
+    }
+    render(<Aliases />);
+    const outer = screen.getByRole("dialog", { name: "Titles of Heat" });
+    clickButton("Delete title 1");
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete title 1?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // The page behind both is inert in a browser: #main cannot take it, the open dialog can.
+    await waitFor(() => expect(outer.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).toBe(within(outer).getByRole("button", { name: "Close" }));
+  });
+
+  it("gives focus to the page when nothing had it as the dialog opened", async () => {
+    // A dialog held in the URL that opens with the page the user arrives on (a link to
+    // /findings?item=N): the link that had focus went with the page it was on.
+    function Arrived() {
+      const [open, setOpen] = useState(true);
+      return (
+        <main id="main" tabIndex={-1}>
+          {open && (
+            <Dialog onClose={() => setOpen(false)} aria-label="Item">
+              <Button onClick={() => setOpen(false)}>Close item</Button>
+            </Dialog>
+          )}
+        </main>
+      );
+    }
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    render(<Arrived />);
+    clickButton("Close item");
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
   });
 
   it("returns to its opener when it lived in the query string, filters and all", async () => {
@@ -478,6 +614,34 @@ describe("skeletons", () => {
     const status = screen.getByRole("status");
     expect(status.textContent).toBe("");
     await waitFor(() => expect(status.textContent).toBe("Loading findings…"));
+  });
+});
+
+describe("checkbox", () => {
+  it("is described by its hint and then by text elsewhere it is told of", () => {
+    const box = (describedBy?: string) => (
+      <>
+        <Checkbox
+          label="Allow plain HTTP"
+          hint="For the same host."
+          checked
+          onChange={() => {}}
+          describedBy={describedBy}
+        />
+        <p id="warning">The key goes unencrypted.</p>
+      </>
+    );
+    const { rerender } = render(box("warning"));
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Allow plain HTTP",
+        description: "For the same host. The key goes unencrypted.",
+      }),
+    ).toBeTruthy();
+    rerender(box());
+    expect(
+      screen.getByRole("checkbox", { name: "Allow plain HTTP", description: "For the same host." }),
+    ).toBeTruthy();
   });
 });
 

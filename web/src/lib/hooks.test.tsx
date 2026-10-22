@@ -78,6 +78,25 @@ describe("leave guard", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("lets the skip link through without asking", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const skip = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <MemoryRouter initialEntries={["/form"]}>
+        {/* The shell's, which <base href> resolves to the app's root. */}
+        <a href="#main" onClick={skip}>
+          Skip to content
+        </a>
+        <Routes>
+          <Route path="/form" element={<Form dirty />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Skip to content" }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(skip).toHaveBeenCalledOnce();
+  });
+
   it("does not ask while nothing is unsaved", () => {
     const confirm = vi.spyOn(window, "confirm");
     renderForm(false);

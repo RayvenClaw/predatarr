@@ -53,12 +53,15 @@ function RuleEditor({
   rule,
   onChange,
   languages,
+  describedBy,
   children,
 }: {
   title: "Audio" | "Subtitles";
   rule: RuleModel;
   onChange: (r: RuleModel) => void;
   languages: Language[];
+  /** The alternative's error, while it shows. */
+  describedBy?: string;
   children?: ReactNode;
 }) {
   return (
@@ -67,6 +70,7 @@ function RuleEditor({
         label={<strong>Require {title.toLowerCase()}</strong>}
         checked={rule.enabled}
         onChange={(enabled) => onChange({ ...rule, enabled })}
+        describedBy={describedBy}
       />
       {rule.enabled && (
         <div className={s.ruleBody}>
@@ -82,6 +86,7 @@ function RuleEditor({
             max={MAX_LANGS}
             value={rule.langs}
             invalid={rule.langs.length === 0}
+            describedBy={describedBy}
             hint={
               rule.mode === "any_of"
                 ? "Passes if the file has at least one of these."
@@ -114,6 +119,9 @@ export function AlternativeEditor({
   onRemove: () => void;
 }) {
   const headingId = useId();
+  const errorId = `${headingId}-error`;
+  // The error is the whole alternative's, so its controls take it as their description.
+  const describedBy = error ? errorId : undefined;
   const subs = alt.subtitles;
   return (
     <section className={s.alt} aria-labelledby={headingId}>
@@ -136,12 +144,14 @@ export function AlternativeEditor({
         title="Audio"
         rule={alt.audio}
         languages={languages}
+        describedBy={describedBy}
         onChange={(audio) => onChange({ ...alt, audio })}
       />
       <RuleEditor
         title="Subtitles"
         rule={subs}
         languages={languages}
+        describedBy={describedBy}
         onChange={(r) => onChange({ ...alt, subtitles: { ...subs, ...r } })}
       >
         <div className={s.subOptions}>
@@ -196,7 +206,7 @@ export function AlternativeEditor({
       </RuleEditor>
       {/* Focusable from script: a blocked save may take focus here. */}
       {error && (
-        <p className={ui.fieldError} tabIndex={-1} data-alt-error>
+        <p id={errorId} className={ui.fieldError} tabIndex={-1} data-alt-error>
           {error}
         </p>
       )}

@@ -589,6 +589,45 @@ describe("unsaved input", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("keeps another indexer's dialog open when a save it was closed on lands", async () => {
+    const api = mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [indexer(), indexer({ id: 2, name: "Tracker", protocol: "torrent" })],
+      },
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+    });
+    const release = hold(api, "PUT", "/indexers/1");
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit NZBs" }));
+    const first = await screen.findByRole("dialog", { name: "Edit NZBs" });
+    fireEvent.change(within(first).getByLabelText("Name"), { target: { value: "NZBs 2" } });
+    fireEvent.click(within(first).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(within(first).getByRole("button", { name: "Save" }).getAttribute("aria-busy")).toBe(
+        "true",
+      ),
+    );
+    // While it saves, Escape does nothing, not even ask; Chrome's second Escape closes it
+    // regardless.
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent(first, new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("dialog")).toBe(first);
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent(first, new Event("cancel", { cancelable: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Tracker" }));
+    const second = await screen.findByRole("dialog", { name: "Edit Tracker" });
+    fireEvent.change(within(second).getByLabelText("Name"), { target: { value: "Tracker 2" } });
+    release();
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getByRole("dialog")).toBe(second);
+    expect(within(second).getByLabelText<HTMLInputElement>("Name").value).toBe("Tracker 2");
+  });
+
   it("asks before the link dialog, Back or a link drop an edited link", async () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);

@@ -190,16 +190,15 @@ export function IndexerForm({
             }),
           )
         : unwrap(api.POST("/api/v1/indexers", { body: body() })),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: indexerKeys.all });
-      onOpenChange(false);
-    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.all }),
   });
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!invalid) save.mutate();
+    // Per call: TanStack drops it once the form is unmounted (the browser closed it regardless),
+    // so a late save cannot close another indexer's dialog opened meanwhile.
+    if (!invalid) save.mutate(undefined, { onSuccess: () => onOpenChange(false) });
   }
   // A test needs only the connection fields. Like Save, the button stays usable and a click on
   // it marks what is wrong, instead of a disabled button that cannot say why.
@@ -219,6 +218,7 @@ export function IndexerForm({
       onOpenChange={onOpenChange}
       title={indexer ? `Edit ${indexer.name}` : "Add an indexer"}
       dirty={dirty}
+      busy={save.isPending}
       description="A Newznab (usenet) or Torznab (torrent) indexer. predatarr keeps its key; the instances only get predatarr's own address and key."
       wide
       footer={

@@ -53,6 +53,7 @@ export function LanguagePicker({
   allowOriginal = false,
   hint,
   invalid = false,
+  describedBy,
 }: {
   label: string;
   languages: Language[];
@@ -63,8 +64,11 @@ export function LanguagePicker({
   allowOriginal?: boolean;
   hint?: string;
   invalid?: boolean;
+  /** Ids of text elsewhere that also describes it, heard after its hint: an error, say. */
+  describedBy?: string;
 }) {
   const id = useId();
+  const described = [hint ? `${id}-hint` : null, describedBy].filter(Boolean).join(" ");
   const inputRef = useRef<HTMLInputElement>(null);
   const controlRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -280,7 +284,7 @@ export function LanguagePicker({
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={open && options.length > 0 ? optionId(activeIndex) : undefined}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-describedby={described || undefined}
           aria-invalid={invalid || undefined}
           autoComplete="off"
           spellCheck={false}

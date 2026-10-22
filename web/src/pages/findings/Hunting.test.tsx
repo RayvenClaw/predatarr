@@ -78,6 +78,31 @@ describe("bulk hunting actions", () => {
     expect(body.action).toBe("hunt");
     expect(body.item_ids).toHaveLength(60);
   });
+
+  it("still reports a hunt whose dialog the browser closed while it ran", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => item(i + 1));
+    const api = server(many);
+    const reply = api.fetch.getMockImplementation();
+    if (!reply) throw new Error("mockApi answers through its implementation");
+    let answer: (() => void) | undefined;
+    api.fetch.mockImplementation((input, init) => {
+      const method = input instanceof Request ? input.method : (init?.method ?? "GET");
+      if (method !== "POST") return reply(input, init);
+      return new Promise<Response>((r) => (answer = () => r(reply(input, init))));
+    });
+    renderFindings();
+    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt 60 items" }));
+    await waitFor(() => expect(answer).toBeDefined());
+    // Chrome's second Escape, which the page cannot refuse.
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    answer?.();
+    expect(await screen.findByText("Queued a hunt for 60 items.")).toBeTruthy();
+    expect(screen.queryByText("60 selected")).toBeNull();
+  });
 });
 
 describe("a bulk action over more than one request", () => {

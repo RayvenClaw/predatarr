@@ -135,10 +135,14 @@ describe("instance form", () => {
     expect(await screen.findByText(/Plain HTTP needs/)).toBeTruthy();
     // The warning lands in a live region that was there before the tick, so it is announced.
     const regions = [...document.querySelectorAll("[aria-live]")];
-    fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
+    const http = screen.getByLabelText("Allow plain HTTP");
+    expect(description(http)).toBe("");
+    fireEvent.click(http);
     const warning = screen.getByText(/sends the API key unencrypted/);
     expect(warning.textContent).toContain("same host or the same Docker network");
     expect(regions).toContain(warning.closest("[aria-live]"));
+    // Heard again with the box, not only once as it appears.
+    expect(description(http)).toContain("sends the API key unencrypted");
   });
 
   it("opens on Name when editing, as the kind cannot change", () => {
@@ -455,6 +459,53 @@ describe("instances pages", () => {
     // The failed refresh keeps the page instead of replacing it with an error.
     expect(screen.getByRole("heading", { level: 1, name: "Movies" })).toBeTruthy();
     expect(screen.queryByText("Instance not found")).toBeNull();
+  });
+
+  it("stays open while it adds, and does not open an instance it was closed on", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "POST /instances": { status: 201, body: INST },
+    });
+    // The *arr check takes a while: the POST answers when the test says so.
+    const reply = api.fetch.getMockImplementation();
+    if (!reply) throw new Error("mockApi answers through its implementation");
+    let answer: (() => void) | undefined;
+    api.fetch.mockImplementation((input, init) => {
+      const method = input instanceof Request ? input.method : (init?.method ?? "GET");
+      if (method !== "POST") return reply(input, init);
+      return new Promise<Response>((r) => (answer = () => r(reply(input, init))));
+    });
+    renderPage(
+      <Routes>
+        <Route path="/instances" element={<InstancesPage />} />
+        <Route path="/instances/:id" element={<InstanceDetailPage />} />
+      </Routes>,
+      { path: "/instances?add=1" },
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add an instance" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Movies" } });
+    fireEvent.change(within(dialog).getByLabelText("Base URL"), {
+      target: { value: "https://radarr.example.com" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add instance" }));
+    await waitFor(() => expect(answer).toBeDefined());
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    pressEscape(dialog);
+    pressBackdrop(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+
+    // Chrome closes it regardless on a second Escape; the request goes on.
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    answer?.();
+    await waitFor(() => expect(api.find("POST", "/instances")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(currentLocation()).toBe("/instances");
   });
 
   it("deletes an instance without leaving its address in the history", async () => {
@@ -911,12 +962,14 @@ describe("Bazarr connection", () => {
     });
     expect(await within(dialog).findByText(/Plain HTTP needs/)).toBeTruthy();
     const regions = [...dialog.querySelectorAll("[aria-live]")];
-    fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
+    const http = within(dialog).getByLabelText("Allow plain HTTP");
+    fireEvent.click(http);
     expect(regions).toContain(
       within(dialog)
         .getByText(/sends the API key unencrypted/)
         .closest("[aria-live]"),
     );
+    expect(description(http)).toContain("sends the API key unencrypted");
     fireEvent.change(within(dialog).getByLabelText("Bazarr API key"), {
       target: { value: "0123456789abcdef" },
     });

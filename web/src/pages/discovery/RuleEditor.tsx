@@ -184,6 +184,7 @@ export function RuleEditor({
       open={open}
       onOpenChange={onOpenChange}
       dirty={editable !== opened}
+      busy={save.isPending}
       wide
       title={rule ? `Edit "${rule.definition.name}"` : "New discovery rule"}
       description="Which upcoming shows match, and what happens in Sonarr."

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
-import { Link, Route, Routes } from "react-router";
+import { Link, Route, Routes, useNavigate } from "react-router";
 import { renderPage } from "../../test/render";
 import { formatDateTime } from "../../lib/format";
 import { fromDef, GERMAN_HOUSEHOLD, toDef, validate } from "./model";
@@ -176,6 +176,62 @@ describe("target builder", () => {
     expect(screen.getByText('Saved "x".')).toBeTruthy();
   });
 
+  it("says it created the target once the new editor is in place, with focus on Save", async () => {
+    routes();
+    renderNew();
+    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    // A browser focuses the button it clicks.
+    const create = screen.getByRole("button", { name: "Create target" });
+    create.focus();
+    fireEvent.click(create);
+    const save = await screen.findByRole("button", { name: "Save target" });
+    // The status mounted with the new editor, empty; the text comes after, to be read out.
+    const status = within(save.parentElement as HTMLElement).getByRole("status");
+    expect(status.textContent).toBe("");
+    // The form that had focus went; focus goes on to Save instead of dropping to <body>.
+    await waitFor(() => expect(document.activeElement).toBe(save));
+    await waitFor(() => expect(status.textContent).toBe('Saved "x".'));
+    // An edit answers it.
+    fireEvent.click(screen.getByLabelText("Use the *arr's cutoff"));
+    expect(status.textContent).toBe("");
+  });
+
+  it("says nothing and leaves focus alone on coming back to a created target", async () => {
+    routes();
+    function Away() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => void navigate(-1)}>
+          Back
+        </button>
+      );
+    }
+    renderPage(
+      <>
+        <Link to="/elsewhere">Elsewhere</Link>
+        <Routes>
+          <Route path="/targets/:id" element={<TargetEditorPage />} />
+          <Route path="/elsewhere" element={<Away />} />
+        </Routes>
+      </>,
+      { path: "/targets/new" },
+    );
+    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    // Back goes with the page it was on, and focus with it, to <body>.
+    const back = await screen.findByRole("button", { name: "Back" });
+    back.focus();
+    fireEvent.click(back);
+    // The entry the create left still carries its "Saved" state; a POP is no create.
+    const save = await screen.findByRole("button", { name: "Save target" });
+    const status = within(save.parentElement as HTMLElement).getByRole("status");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(status.textContent).toBe("");
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("builds the definition from alternatives, modes, $original and subtitle options", async () => {
     const api = routes();
     renderNew();
@@ -290,6 +346,44 @@ describe("target builder", () => {
       ),
     );
     expect(api.find("POST", "/targets")).toHaveLength(0);
+  });
+
+  it("describes an alternative's Require boxes by its error while it shows", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const alt2 = alternative(2);
+    const audio = within(alt2).getByRole("checkbox", { name: "Require audio" });
+    expect(audio.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.click(audio);
+    fireEvent.click(within(alt2).getByRole("checkbox", { name: "Require subtitles" }));
+    const error = "Require audio, subtitles, or both in this alternative.";
+    for (const name of ["Require audio", "Require subtitles"]) {
+      expect(within(alt2).getByRole("checkbox", { name, description: error })).toBeTruthy();
+    }
+    fireEvent.click(audio);
+    expect(within(alt2).queryByText(error)).toBeNull();
+    expect(audio.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("describes a language picker by its alternative's error while it shows", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const alt1 = alternative(1);
+    await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
+    const audio = within(alt1).getByRole("combobox", { name: "Audio languages" });
+    const ids = () => (audio.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    const said = () => ids().map((id) => document.getElementById(id)?.textContent);
+    expect(said()).not.toContain("Pick at least one audio language.");
+    fireEvent.keyDown(audio, { key: "Backspace" });
+    // The error, after the picker's own hint.
+    expect(said()).toEqual([
+      "Passes if the file has at least one of these.",
+      "Pick at least one audio language.",
+    ]);
+    pickLanguage(alt1, "Audio languages", "eng", "English");
+    expect(ids()).toHaveLength(1);
   });
 
   it("operates the language picker from the keyboard", async () => {

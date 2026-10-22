@@ -373,11 +373,11 @@ describe("downloads page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
 
     await waitFor(() => expect(card.isConnected).toBe(false));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("heading", { name: "Needs your decision" }),
-      ),
-    );
+    const heading = screen.getByRole("heading", { name: "Needs your decision" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    // And it stays there once the closed dialog has handed focus on.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(heading);
     expect(status.textContent).toBe(
       "Approved “French.2021.German.1080p”; it runs in a moment, and History shows how it went.",
     );
