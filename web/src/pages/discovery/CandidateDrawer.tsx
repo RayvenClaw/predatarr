@@ -8,13 +8,16 @@ import {
   ErrorState,
   ErrorText,
   Field,
+  RelTime,
   Select,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, formatRelative } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import {
   FORMAT_LABEL,
+  NATIVE_LANG,
   STATE_LABEL,
   STATE_TONE,
   WARNING_TEXT,
@@ -108,7 +111,13 @@ function MapPicker({ detail }: { detail: CandidateDetail }) {
           )}
         </Field>
       )}
-      <Button size="sm" disabled={!chosen} onClick={() => setAsked(true)}>
+      {/* Again after a failure (the lookup allows one a second) or for a fresh answer. */}
+      <Button
+        size="sm"
+        disabled={!chosen}
+        busy={suggestions.isFetching}
+        onClick={() => (asked ? void suggestions.refetch() : setAsked(true))}
+      >
         Find on TVDB by title
       </Button>
       {suggestions.isError && <ErrorText error={suggestions.error} />}
@@ -128,7 +137,7 @@ function MapPicker({ detail }: { detail: CandidateDetail }) {
                 {sug.year ? ` (${sug.year})` : ""}
               </button>
               <span className={ui.hint}>
-                TVDB {sug.tvdb_id} · {sug.seasons} seasons
+                TVDB {sug.tvdb_id} · {plural(sug.seasons, "season")}
                 {sug.in_library && " · in Sonarr"}
               </span>
             </li>
@@ -198,10 +207,14 @@ function Body({ detail }: { detail: CandidateDetail }) {
       <div className={s.drawerTop}>
         <Cover id={detail.anilist_id} has={detail.has_cover} title={detail.title} />
         <div className={s.facts}>
-          {detail.titles.native && <span lang="ja">{detail.titles.native}</span>}
+          {detail.titles.native && (
+            <span lang={detail.country ? NATIVE_LANG[detail.country] : undefined}>
+              {detail.titles.native}
+            </span>
+          )}
           <span>
             {formatPartialDate(detail.start)} · {FORMAT_LABEL[detail.format] ?? detail.format}
-            {detail.episodes ? ` · ${detail.episodes} episodes` : ""}
+            {detail.episodes ? ` · ${plural(detail.episodes, "episode")}` : ""}
           </span>
           {detail.studios.length > 0 && <span>{detail.studios.join(", ")}</span>}
           {detail.genres.length > 0 && <span>{detail.genres.join(", ")}</span>}
@@ -229,12 +242,19 @@ function Body({ detail }: { detail: CandidateDetail }) {
               <Chip tone={STATE_TONE[d.state]}>{STATE_LABEL[d.state]}</Chip> {reasonText(d.reason)}
             </p>
             {d.plan && <p>Plan: {planText(d.plan)}</p>}
+            {d.state === "approved" && (
+              <p className={ui.hint}>
+                Waiting to be added to Sonarr, within the daily cap of changes.
+              </p>
+            )}
             {d.warnings.map((w) => (
               <Alert key={w} tone="warn">
                 {WARNING_TEXT[w] ?? w}
               </Alert>
             ))}
-            <p className={ui.hint}>updated {formatRelative(d.updated_at)}</p>
+            <p className={ui.hint}>
+              updated <RelTime at={d.updated_at} />
+            </p>
           </>
         ) : (
           <p className={ui.hint}>Not decided yet.</p>
@@ -245,12 +265,12 @@ function Body({ detail }: { detail: CandidateDetail }) {
               {d.state === "failed" ? "Retry" : "Add to Sonarr"}
             </Button>
           )}
-          {d &&
-            !["rejected", "adding", "added", "season_monitored", "approved"].includes(d.state) && (
-              <Button disabled={action.isPending} onClick={() => act("reject")}>
-                Reject
-              </Button>
-            )}
+          {/* An approved show can wait days behind the daily cap; rejecting it cancels that. */}
+          {d && !["rejected", "adding", "added", "season_monitored"].includes(d.state) && (
+            <Button disabled={action.isPending} onClick={() => act("reject")}>
+              {d.state === "approved" ? "Cancel approval" : "Reject"}
+            </Button>
+          )}
           {d && !["adding", "approved", "pending"].includes(d.state) && (
             <Button variant="ghost" disabled={action.isPending} onClick={() => act("reset")}>
               Reset
@@ -319,10 +339,10 @@ export function CandidateDrawer({ id, onClose }: { id: number | null; onClose: (
         </Button>
       </div>
       {detail.isPending && (
-        <div className={s.drawerBody} aria-busy="true">
+        <Skeletons className={s.drawerBody} label="Loading the show…">
           <Skeleton height="10rem" />
           <Skeleton height="6rem" />
-        </div>
+        </Skeletons>
       )}
       {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
       {detail.data && <Body detail={detail.data} />}

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { SearchBox } from "../../components/SearchBox";
+import { Tabs } from "../../components/Tabs";
 import {
-  Alert,
   Button,
   Card,
   Chip,
@@ -9,16 +10,19 @@ import {
   ErrorState,
   ErrorText,
   PageHeader,
+  RelTime,
   Select,
   Skeleton,
+  Skeletons,
+  cx,
   ui,
 } from "../../components/ui";
-import { formatCount, formatRelative } from "../../lib/format";
-import { useDebounced } from "../../lib/hooks";
+import { formatCount, plural } from "../../lib/format";
 import { CandidateDrawer, Cover } from "./CandidateDrawer";
 import {
   FORMAT_LABEL,
   STATE_LABEL,
+  SEASONS_AHEAD_MAX,
   STATE_TONE,
   VIEWS,
   formatPartialDate,
@@ -32,6 +36,14 @@ import {
 import { useCandidates, useDiscoveryAction, useDiscoveryStatus, useRunNow } from "./queries";
 import s from "./Discovery.module.css";
 
+/** The longest search the box takes (and the URL is trusted with). */
+const Q_MAX = 200;
+
+const BULK_VERB = { approve: "Approved", reject: "Rejected", reset: "Reset" } as const;
+
+/** The formats the filter offers: music and "other" are never series. */
+const FORMATS = Object.keys(FORMAT_LABEL).filter((k) => k !== "OTHER" && k !== "MUSIC");
+
 function StatusBar() {
   const status = useDiscoveryStatus();
   const run = useRunNow();
@@ -43,11 +55,15 @@ function StatusBar() {
         {st && (
           <>
             <span>
-              {st.running
-                ? "Checking AniList now…"
-                : st.last_run
-                  ? `Last checked ${formatRelative(st.last_run.started_at)}`
-                  : "Never checked"}
+              {st.running ? (
+                "Checking AniList now…"
+              ) : st.last_run ? (
+                <>
+                  Last checked <RelTime at={st.last_run.started_at} />
+                </>
+              ) : (
+                "Never checked"
+              )}
             </span>
             {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (
               <Chip tone={st.last_run.outcome === "failed" ? "danger" : "warn"}>
@@ -55,7 +71,13 @@ function StatusBar() {
               </Chip>
             )}
             <span className={ui.hint}>
-              {st.enabled ? `next ${formatRelative(st.next_run_at)}` : "automatic checks are off"}
+              {st.enabled ? (
+                <>
+                  next <RelTime at={st.next_run_at} />
+                </>
+              ) : (
+                "automatic checks are off"
+              )}
               {" · "}
               {st.writes_last_24h}/{st.max_adds_per_day} Sonarr changes today
             </span>
@@ -104,7 +126,7 @@ function Row({
         </button>
         <span className={ui.hint}>
           {formatPartialDate(c.start)} · {FORMAT_LABEL[c.format] ?? c.format}
-          {c.episodes ? ` · ${c.episodes} eps` : ""}
+          {c.episodes ? ` · ${plural(c.episodes, "ep")}` : ""}
           {c.studios.length > 0 && ` · ${c.studios.join(", ")}`}
           {c.source === "anilist" && ` · ${formatCount(c.popularity)} on lists`}
         </span>
@@ -135,32 +157,79 @@ export function UpcomingPage() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.find((v) => v.key === params.get("view"))?.key ?? "proposed") as ViewKey;
   const season = params.get("season") ?? "";
-  const format = params.get("format") ?? "";
-  const [q, setQ] = useState(params.get("q") ?? "");
-  const debouncedQ = useDebounced(q.trim(), 300);
-  const seasons = useMemo(() => quarters(new Date(), 4), []);
+  // From the URL, so only a format the filter offers reaches the API.
+  const format = FORMATS.find((f) => f === params.get("format")) ?? "";
+  // The URL holds the search as typed (SearchBox follows it back and forward); the API gets it
+  // trimmed.
+  const q = (params.get("q") ?? "").slice(0, Q_MAX);
+  // The current season and every one the window can reach, whatever the setting is now: shows
+  // found under a larger setting stay listed.
+  const seasons = useMemo(() => quarters(new Date(), SEASONS_AHEAD_MAX + 1), []);
   const quarter = seasons.find((x) => x.key === season);
 
   const states = VIEWS.find((v) => v.key === view)?.states ?? [];
   const list = useCandidates({
     state: states.join(","),
-    q: debouncedQ || undefined,
+    q: q.trim() || undefined,
     format: format || undefined,
     from: quarter?.from,
     to: quarter?.to,
   });
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [open, setOpen] = useState<number | null>(null);
+  // What a bulk action acts on: the ticked shows still listed. One ticked while a new search
+  // loaded, or one a refresh moved out of this view, is off the screen and out of it.
+  const picked = items.filter((i) => selected.has(i.anilist_id)).map((i) => i.anilist_id);
   const action = useDiscoveryAction();
+  // What the last bulk action did, shown where the bar was: the selection, and the bar with it,
+  // is gone after an action.
+  const [note, setNote] = useState("");
 
-  const setParam = (key: string, value: string) => {
+  // The open show is ?show=, so it can be linked and survives a reload. Opening it from the
+  // list adds one history entry, so Back closes it (on a phone the sheet fills the screen);
+  // closing removes that entry again. One reached through a link is closed by replacing it.
+  const showParam = Number(params.get("show"));
+  const open = Number.isSafeInteger(showParam) && showParam > 0 ? showParam : null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openedHere = (location.state as { drawer?: boolean } | null)?.drawer === true;
+  const openDrawer = (id: number) => {
+    const switching = params.has("show");
     const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    setParams(next, { replace: true });
-    setSelected(new Set());
+    next.set("show", String(id));
+    setParams(next, { replace: switching, state: switching ? location.state : { drawer: true } });
   };
+  const closeDrawer = () => {
+    if (openedHere) {
+      void navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete("show");
+    setParams(next, { replace: true });
+  };
+
+  /** Set (or with "" drop) URL parameters; the list they filter starts a new selection. */
+  const setFilters = (patch: Record<string, string>, replace = false) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    // A replace keeps the entry's marker: a search that settles just after a show was opened
+    // lands on the show's entry, and closing it must still go back.
+    setParams(next, { replace, state: replace ? location.state : undefined });
+    setSelected(new Set());
+    // The last action's result and error belong to the list it was taken on. One still running
+    // is left to finish, so what it did, or that it failed, is still told.
+    setNote("");
+    if (!action.isPending) action.reset();
+  };
+  // Back undoes a season or format filter, as on the other list pages. A search does not step
+  // back through what was typed, and the views switch like the instance page's tabs.
+  const setParam = (key: string, value: string) =>
+    setFilters({ [key]: value }, key === "q" || key === "view");
+  const filtered = q.trim() !== "" || !!quarter || !!format;
   const toggle = (id: number) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -168,49 +237,39 @@ export function UpcomingPage() {
       else next.add(id);
       return next;
     });
-  const bulk = (kind: "approve" | "reject" | "reset") =>
+  const bulk = (kind: "approve" | "reject" | "reset") => {
+    setNote("");
+    const ids = picked;
     action.mutate(
-      { action: kind, ids: [...selected] },
-      { onSuccess: () => setSelected(new Set()) },
+      { action: kind, ids },
+      {
+        onSuccess: (r) => {
+          const left = r.skipped.length;
+          setNote(
+            `${BULK_VERB[kind]} ${plural(r.affected.length, "show")}.` +
+              (left > 0
+                ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB pick first.`
+                : ""),
+          );
+          // Only the shows sent: ones ticked since, under a new view or filter, stay ticked.
+          const done = new Set(ids);
+          setSelected((prev) => new Set([...prev].filter((id) => !done.has(id))));
+        },
+      },
     );
+  };
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.anilist_id));
 
-  return (
+  // Every view shows the same filters and list, over its own decision states.
+  const panel = (
     <>
-      <PageHeader
-        title="Upcoming anime"
-        description="Announced shows that match your discovery rules. Pick what goes to Sonarr."
-      />
-      <StatusBar />
-
-      <div className={ui.tabs} role="tablist" aria-label="Show">
-        {VIEWS.map((v) => (
-          <button
-            key={v.key}
-            type="button"
-            role="tab"
-            aria-selected={v.key === view}
-            className={ui.tab}
-            onClick={() => setParam("view", v.key === "proposed" ? "" : v.key)}
-          >
-            {v.label}
-          </button>
-        ))}
-      </div>
-
       <div className={s.filters}>
-        <input
-          className={ui.input}
-          type="search"
-          data-page-search
-          aria-label="Search titles"
+        <SearchBox
+          id="upcoming-search"
+          label="Search titles"
           placeholder="Search titles"
-          maxLength={200}
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setParam("q", e.target.value.trim());
-          }}
+          onChange={(v) => setParam("q", v.trim() ? v.slice(0, Q_MAX) : "")}
         />
         <Select
           aria-label="Season"
@@ -230,19 +289,17 @@ export function UpcomingPage() {
           onChange={(e) => setParam("format", e.target.value)}
         >
           <option value="">All formats</option>
-          {Object.entries(FORMAT_LABEL)
-            .filter(([k]) => k !== "OTHER" && k !== "MUSIC")
-            .map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
-              </option>
-            ))}
+          {FORMATS.map((k) => (
+            <option key={k} value={k}>
+              {FORMAT_LABEL[k]}
+            </option>
+          ))}
         </Select>
       </div>
 
-      {selected.size > 0 && (
+      {picked.length > 0 && (
         <div className={s.bulk} role="region" aria-label="Selection">
-          <span>{selected.size} selected</span>
+          <span>{formatCount(picked.length)} selected</span>
           <Button
             variant="primary"
             size="sm"
@@ -267,29 +324,42 @@ export function UpcomingPage() {
           </Button>
         </div>
       )}
-      {action.data && action.data.skipped.length > 0 && (
-        <Alert tone="info" icon="i">
-          {action.data.skipped.length} of the selected shows were left as they are (their state
-          doesn&apos;t allow that action; a conflict needs a TVDB pick first).
-        </Alert>
-      )}
+      <p className={cx(ui.hint, s.note)} role="status">
+        {picked.length === 0 ? note : ""}
+      </p>
       <ErrorText error={action.error} />
 
       {list.isPending && (
-        <div className={s.list}>
+        <Skeletons className={s.list} label="Loading shows…">
           <Skeleton height="5rem" />
           <Skeleton height="5rem" />
           <Skeleton height="5rem" />
-        </div>
+        </Skeletons>
       )}
-      {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+      {/* A failed Load more is told at its button, and Retry there loads that page only. */}
+      {list.isError && !list.isFetchNextPageError && (
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      )}
       {list.isSuccess && items.length === 0 && (
         <Card>
-          <EmptyState title="Nothing here">
-            {view === "proposed"
-              ? "No shows wait for review. Check your discovery rules, or check AniList now."
-              : "No shows in this view."}
-          </EmptyState>
+          {filtered ? (
+            <EmptyState
+              title="Nothing here"
+              action={
+                <Button onClick={() => setFilters({ q: "", season: "", format: "" })}>
+                  Clear filters
+                </Button>
+              }
+            >
+              No shows in this view match the search and filters.
+            </EmptyState>
+          ) : (
+            <EmptyState title="Nothing here">
+              {view === "proposed"
+                ? "No shows wait for review. Check your discovery rules, or check AniList now."
+                : "No shows in this view."}
+            </EmptyState>
+          )}
         </Card>
       )}
       {items.length > 0 && (
@@ -302,7 +372,7 @@ export function UpcomingPage() {
                 setSelected(allSelected ? new Set() : new Set(items.map((i) => i.anilist_id)))
               }
             />
-            Select all shown ({items.length})
+            Select all shown ({formatCount(items.length)})
           </label>
           <ul className={s.list}>
             {items.map((c) => (
@@ -311,7 +381,7 @@ export function UpcomingPage() {
                 c={c}
                 selected={selected.has(c.anilist_id)}
                 onToggle={() => toggle(c.anilist_id)}
-                onOpen={() => setOpen(c.anilist_id)}
+                onOpen={() => openDrawer(c.anilist_id)}
               />
             ))}
           </ul>
@@ -320,9 +390,27 @@ export function UpcomingPage() {
               Load more
             </Button>
           )}
+          {list.isFetchNextPageError && <ErrorText error={list.error} />}
         </>
       )}
-      <CandidateDrawer id={open} onClose={() => setOpen(null)} />
+    </>
+  );
+
+  return (
+    <>
+      <PageHeader
+        title="Upcoming anime"
+        description="Announced shows that match your discovery rules. Pick what goes to Sonarr."
+      />
+      <StatusBar />
+      <Tabs
+        label="Show"
+        value={view}
+        onChange={(v) => setParam("view", v === "proposed" ? "" : v)}
+        panelClassName={s.viewPanel}
+        tabs={VIEWS.map((v) => ({ value: v.key, label: v.label, panel }))}
+      />
+      <CandidateDrawer id={open} onClose={closeDrawer} />
     </>
   );
 }

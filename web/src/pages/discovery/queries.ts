@@ -1,9 +1,16 @@
 /** Server state for the discovery pages. */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type Schemas } from "../../api/client";
+import { ApiError, api, unwrap, type Schemas } from "../../api/client";
 import { useLiveStatus } from "../../lib/events";
+import { plural } from "../../lib/format";
 import type { RuleDef } from "./model";
 
+/**
+ * Discovery state lives under "discovery", which its events and mutations refetch as a whole.
+ * What Sonarr answers (folders and profiles, the rate-limited TVDB lookup) stays outside that
+ * family on purpose: a run or an approval does not change it, and refetching it then would hit
+ * Sonarr again (and the lookup's one-a-second limit) for nothing.
+ */
 export const dkeys = {
   all: ["discovery"] as const,
   status: ["discovery", "status"] as const,
@@ -11,9 +18,8 @@ export const dkeys = {
   rules: ["discovery", "rules"] as const,
   candidates: (filter: CandidateFilter) => ["discovery", "candidates", filter] as const,
   candidate: (id: number) => ["discovery", "candidate", id] as const,
-  options: (instanceId: number) => ["discovery", "options", instanceId] as const,
-  suggestions: (id: number, instanceId: number) =>
-    ["discovery", "suggest", id, instanceId] as const,
+  options: (instanceId: number) => ["sonarr-options", instanceId] as const,
+  suggestions: (id: number, instanceId: number) => ["tvdb-suggest", id, instanceId] as const,
 };
 
 export interface CandidateFilter {
@@ -35,7 +41,7 @@ export function useDiscoveryStatus() {
   const live = useLiveStatus() === "open";
   return useQuery({
     queryKey: dkeys.status,
-    queryFn: () => unwrap(api.GET("/api/v1/discovery/status")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/discovery/status", { signal })),
     refetchInterval: (q) => (live ? false : q.state.data?.running ? 5_000 : 30_000),
   });
 }
@@ -43,7 +49,7 @@ export function useDiscoveryStatus() {
 export function useCandidates(filter: CandidateFilter) {
   return useInfiniteQuery({
     queryKey: dkeys.candidates(filter),
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/discovery/candidates", {
           params: {
@@ -57,18 +63,28 @@ export function useCandidates(filter: CandidateFilter) {
               limit: PAGE,
             },
           },
+          signal,
         }),
       ),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    // A new search or filter keeps the list in place until its answer is in. Another view does
+    // not: its tab would show the last view's rows, ready to be ticked.
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[2].state === filter.state ? prev : undefined,
   });
 }
 
 export function useCandidate(id: number | null) {
   return useQuery({
     queryKey: dkeys.candidate(id ?? 0),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/discovery/candidates/{id}", { params: { path: { id: id ?? 0 } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/discovery/candidates/{id}", {
+          params: { path: { id: id ?? 0 } },
+          signal,
+        }),
+      ),
     enabled: id !== null,
   });
 }
@@ -76,23 +92,26 @@ export function useCandidate(id: number | null) {
 export function useRules() {
   return useQuery({
     queryKey: dkeys.rules,
-    queryFn: () => unwrap(api.GET("/api/v1/discovery/rules")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/discovery/rules", { signal })),
   });
 }
 
 export function useDiscoverySettings() {
   return useQuery({
     queryKey: dkeys.settings,
-    queryFn: () => unwrap(api.GET("/api/v1/discovery/settings")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/discovery/settings", { signal })),
   });
 }
 
 export function useSonarrOptions(instanceId: number) {
   return useQuery({
     queryKey: dkeys.options(instanceId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
-        api.GET("/api/v1/discovery/sonarr/{id}/options", { params: { path: { id: instanceId } } }),
+        api.GET("/api/v1/discovery/sonarr/{id}/options", {
+          params: { path: { id: instanceId } },
+          signal,
+        }),
       ),
     enabled: instanceId > 0,
     staleTime: 60_000,
@@ -102,10 +121,11 @@ export function useSonarrOptions(instanceId: number) {
 export function useSuggestions(id: number, instanceId: number, enabled: boolean) {
   return useQuery({
     queryKey: dkeys.suggestions(id, instanceId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/discovery/candidates/{id}/tvdb-suggestions", {
           params: { path: { id }, query: { instance_id: instanceId } },
+          signal,
         }),
       ),
     enabled: enabled && instanceId > 0,
@@ -120,7 +140,8 @@ const MAX_ACTION_IDS = 200;
 
 /**
  * approve / reject / reset / map, in calls of at most 200 ids so a larger selection is not cut
- * short; everything discovery-related is refetched after.
+ * short; the discovery family is refetched after. A call failing after earlier ones went through
+ * says how many shows those changed, since they stay changed.
  */
 export function useDiscoveryAction() {
   const qc = useQueryClient();
@@ -128,11 +149,18 @@ export function useDiscoveryAction() {
     mutationFn: async (body: ActionBody) => {
       const out: Schemas["DiscoveryActionResult"] = { affected: [], skipped: [] };
       for (let i = 0; i < body.ids.length; i += MAX_ACTION_IDS) {
-        const part = await unwrap(
-          api.POST("/api/v1/discovery/actions", {
-            body: { ...body, ids: body.ids.slice(i, i + MAX_ACTION_IDS) },
-          }),
-        );
+        let part: Schemas["DiscoveryActionResult"];
+        try {
+          part = await unwrap(
+            api.POST("/api/v1/discovery/actions", {
+              body: { ...body, ids: body.ids.slice(i, i + MAX_ACTION_IDS) },
+            }),
+          );
+        } catch (e) {
+          if (i === 0 || !(e instanceof ApiError)) throw e;
+          const done = `${plural(out.affected.length, "show")} changed before this failed.`;
+          throw new ApiError(e.status, e.code, `${e.message} ${done}`, e.requestId);
+        }
         out.affected.push(...part.affected);
         out.skipped.push(...part.skipped);
       }

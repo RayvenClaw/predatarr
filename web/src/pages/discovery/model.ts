@@ -113,6 +113,17 @@ export const FORMAT_LABEL: Record<string, string> = {
   OTHER: "Other",
 };
 
+/**
+ * The language of a native title by the show's country of origin, for `lang`, so screen readers
+ * pick the right voice. Unknown countries get none rather than a wrong one.
+ */
+export const NATIVE_LANG: Record<string, string> = {
+  JP: "ja",
+  CN: "zh-Hans",
+  TW: "zh-Hant",
+  KR: "ko",
+};
+
 export const SERIES_FORMATS = ["TV", "TV_SHORT", "ONA", "OVA", "SPECIAL"] as const;
 
 /** AniList's fixed genre vocabulary (the server rejects anything else). */
@@ -179,6 +190,9 @@ export function mappingText(m: Candidate["mapping"]): string {
   const season = m.season != null ? ` · S${m.season}` : "";
   return `TVDB ${m.tvdb_id}${season}`;
 }
+
+/** The largest "Seasons ahead" the server takes (src/discover/settings.rs). */
+export const SEASONS_AHEAD_MAX = 4;
 
 export interface Quarter {
   key: string;

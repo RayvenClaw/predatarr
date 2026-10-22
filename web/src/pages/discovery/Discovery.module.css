@@ -14,10 +14,23 @@
   flex-wrap: wrap;
 }
 
+/* The views' shared panel: filters, selection and list, spaced like the page around it. */
+.viewPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  outline: none;
+}
+
 .filters {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) auto auto;
   gap: var(--sp-2);
+}
+
+/* The search fills its column here; beside other toolbar controls it is capped. */
+.filters > :first-child {
+  max-width: none;
 }
 
 @media (max-width: 40rem) {
@@ -38,6 +51,14 @@
   background: var(--accent-soft);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/*
+ * The bulk action's status line. Empty, it leaves the flow (no gap in the panel) but stays a
+ * live region, which display: none would not.
+ */
+.note:empty {
+  position: absolute;
 }
 
 .selectAll {

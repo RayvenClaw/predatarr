@@ -1,9 +1,22 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useNavigate } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { formatDateTime } from "../../lib/format";
 import { instance } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
-import { renderApp } from "../../test/render";
+import { installEventSource, MockEventSource } from "../../test/mockEventSource";
+import { currentLocation, renderApp, renderPage } from "../../test/render";
 import { formatPartialDate, planText, quarters, toDraft, type Candidate } from "./model";
+import {
+  useCandidate,
+  useCandidates,
+  useDiscoverySettings,
+  useDiscoveryStatus,
+  useRules,
+  useSonarrOptions,
+  useSuggestions,
+} from "./queries";
+import { UpcomingPage } from "./UpcomingPage";
 
 const ME = { kind: "user", name: "admin" };
 // The first render of a lazily loaded page waits for its chunk; give it time under load.
@@ -63,6 +76,35 @@ const STATUS = {
   max_adds_per_day: 25,
   counts: { proposed: 2 },
 };
+
+/** What a browser fires on Escape (jsdom has no modal dialogs). */
+const pressEscape = (dialog: HTMLElement) =>
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+/** A press on the backdrop lands on the <dialog> itself, outside its box. */
+const pressBackdrop = (dialog: HTMLElement) => {
+  fireEvent.pointerDown(dialog, { clientX: 5, clientY: 5 });
+  fireEvent.click(dialog, { clientX: 5, clientY: 5 });
+};
+
+/** The browser's Back button. */
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+/** Upcoming on its own, after `before` in the history. */
+const renderUpcoming = (path = "/upcoming", before: string[] = []) =>
+  renderPage(
+    <>
+      <BackButton />
+      <UpcomingPage />
+    </>,
+    { path, route: "/upcoming", before },
+  );
+
+/** Lets requests started by the last update reach the mock server. */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
 
 const SETTINGS = {
   discovery_enabled: false,
@@ -134,6 +176,122 @@ describe("model", () => {
   });
 });
 
+describe("discovery queries", () => {
+  it("cancel their requests once nothing on screen reads them any more", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    function Readers() {
+      useDiscoveryStatus();
+      useCandidates({ state: "proposed" });
+      useCandidate(1);
+      useRules();
+      useDiscoverySettings();
+      useSonarrOptions(2);
+      useSuggestions(1, 2, true);
+      return null;
+    }
+    const view = renderPage(<Readers />);
+    const paths = [
+      "/discovery/status",
+      "/discovery/candidates",
+      "/discovery/candidates/1",
+      "/discovery/rules",
+      "/discovery/settings",
+      "/discovery/sonarr/2/options",
+      "/discovery/candidates/1/tvdb-suggestions",
+    ];
+    const requests = () =>
+      paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
+    await waitFor(() => expect(requests().every(Boolean)).toBe(true));
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => false));
+    view.unmount();
+    expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => true));
+  });
+});
+
+/** The mock server, except that requests for `path` never get an answer. */
+function holding(path: string, extra = {}) {
+  const api = server(extra);
+  vi.stubGlobal("fetch", (r: Request) =>
+    new URL(r.url).pathname.endsWith(`/api/v1${path}`)
+      ? new Promise<Response>(() => {})
+      : api.fetch(r),
+  );
+  return api;
+}
+
+/** The status a first load announces, once it has filled in. */
+const loading = async (label: string) =>
+  (await screen.findByText(label, {}, LOAD)).closest('[role="status"]');
+
+describe("loading states", () => {
+  it("announce what loads on Upcoming, in the drawer and on Discovery", async () => {
+    holding("/discovery/candidates");
+    const page = renderUpcoming();
+    expect(await loading("Loading shows…")).toBeTruthy();
+    page.unmount();
+
+    holding("/discovery/candidates/1");
+    const drawer = renderUpcoming("/upcoming?show=1");
+    expect(await loading("Loading the show…")).toBeTruthy();
+    drawer.unmount();
+
+    holding("/discovery/rules");
+    renderApp("/discovery");
+    expect(await loading("Loading rules…")).toBeTruthy();
+  });
+});
+
+/** The exact time a relative one inside `el` carries. */
+const exactTime = (el: Element | null) => el?.querySelector("time")?.title;
+
+describe("relative times", () => {
+  it("carry the exact time on Upcoming, in the drawer and on Discovery", async () => {
+    server({
+      "GET /discovery/status": {
+        status: 200,
+        body: {
+          ...STATUS,
+          sources: {
+            ...STATUS.sources,
+            kitsu: { last_error: "timed_out", last_error_at: 1_700_000_900 },
+          },
+          lists: [{ name: "ARM", entries: 1234, fetched_at: 1_700_000_500, stale: false }],
+        },
+      },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...candidate(1, "Alpha Show"),
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: {},
+        },
+      },
+    });
+    const page = renderUpcoming("/upcoming?show=1");
+    expect(exactTime(await screen.findByText(/^Last checked/, {}, LOAD))).toBe(
+      formatDateTime(1_700_000_000),
+    );
+    expect(exactTime(screen.getByText(/^next/))).toBe(formatDateTime(1_700_040_000));
+    const sheet = await screen.findByRole("dialog", { name: "Alpha Show" });
+    expect(exactTime(await within(sheet).findByText(/^updated/))).toBe(
+      formatDateTime(1_700_000_000),
+    );
+    page.unmount();
+
+    renderApp("/discovery");
+    const anilist = (await screen.findByText("AniList", {}, LOAD)).closest("tr");
+    expect(exactTime(anilist)).toBe(formatDateTime(1_700_000_000));
+    expect(exactTime(screen.getByText(/^timed out/))).toBe(formatDateTime(1_700_000_900));
+    expect(exactTime(screen.getByText(/entries, fetched/))).toBe(formatDateTime(1_700_000_500));
+  });
+});
+
 describe("upcoming page", () => {
   it("lists proposals and approves the selected ones in one call", async () => {
     const api = server();
@@ -154,6 +312,93 @@ describe("upcoming page", () => {
       ids: [1, 2],
     });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Selection" })).toBeNull());
+    // Said where the bar was.
+    expect((await screen.findByText("Approved 2 shows.")).getAttribute("role")).toBe("status");
+  });
+
+  it("says which shows a bulk action left alone, until the view changes", async () => {
+    server({
+      "POST /discovery/actions": { status: 200, body: { affected: [1], skipped: [2] } },
+    });
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.click(screen.getByLabelText(/Select all shown/));
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(
+      await screen.findByText(/^Rejected 1 show\. 1 left as they are: their state/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Added" }));
+    await waitFor(() => expect(screen.queryByText(/Rejected 1 show/)).toBeNull());
+  });
+
+  it("says how many shows changed before a later part failed", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => candidate(i + 1, `Show ${i + 1}`));
+    server({
+      "GET /discovery/candidates": { status: 200, body: { items: many, next_cursor: null } },
+      "POST /discovery/actions": (c: Call) =>
+        (c.body as { ids: number[] }).ids.length === 200
+          ? { status: 200, body: { affected: (c.body as { ids: number[] }).ids, skipped: [] } }
+          : { status: 500, body: apiError("internal", "Try again.", "req-9") },
+    });
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Show 1" }, LOAD);
+    fireEvent.click(screen.getByLabelText(/Select all shown/));
+    fireEvent.click(screen.getByRole("button", { name: "Add to Sonarr" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Try again. 200 shows changed before this failed.");
+    expect(alert.textContent).toContain("req-9");
+  });
+
+  /** The mock server, except that bulk actions wait for `release` before they answer. */
+  function heldActions(extra = {}) {
+    const api = server(extra);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (r.method === "POST") await held;
+      return api.fetch(r);
+    });
+    return { api, release: () => release() };
+  }
+
+  /** Rejects Alpha Show and changes the format while the action runs. */
+  async function rejectThenFilter() {
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.click(screen.getByLabelText("Select Alpha Show"));
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Reject" }).disabled).toBe(true),
+    );
+    fireEvent.change(screen.getByLabelText("Format"), { target: { value: "ONA" } });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Selection" })).toBeNull());
+  }
+
+  it("still tells a bulk action's failure after the filters changed", async () => {
+    const { release } = heldActions({
+      "POST /discovery/actions": {
+        status: 500,
+        body: apiError("internal", "Try again.", "req-7"),
+      },
+    });
+    renderApp("/upcoming");
+    await rejectThenFilter();
+    release();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Try again.");
+    expect(alert.textContent).toContain("req-7");
+  });
+
+  it("keeps shows ticked while an earlier bulk action ran", async () => {
+    const { api, release } = heldActions();
+    renderApp("/upcoming");
+    await rejectThenFilter();
+    fireEvent.click(await screen.findByLabelText("Select Beta Show"));
+    release();
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(1));
+    await settle();
+    const bar = screen.getByRole("region", { name: "Selection" });
+    expect(within(bar).getByText("1 selected")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Select Beta Show").checked).toBe(true);
   });
 
   it("sends a selection larger than the server's 200-id limit in parts", async () => {
@@ -176,6 +421,54 @@ describe("upcoming page", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Selection" })).toBeNull());
   });
 
+  it("shows a failed Load more at its button and keeps the list", async () => {
+    const api = server({
+      "GET /discovery/candidates": (c: Call) =>
+        c.url.searchParams.has("cursor")
+          ? { status: 500, body: apiError("internal", "Try again.", "req-5") }
+          : { status: 200, body: { items: [candidate(1, "Alpha Show")], next_cursor: "c2" } },
+    });
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const more = screen.getByRole("button", { name: "Load more" });
+    fireEvent.click(more);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Try again.");
+    expect(alert.textContent).toContain("req-5");
+    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.getByRole("button", { name: "Alpha Show" })).toBeTruthy();
+    // Right after the button, not at the top of the page.
+    expect(more.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(more);
+    await waitFor(() =>
+      expect(
+        api.find("GET", "/discovery/candidates").filter((c) => c.url.searchParams.has("cursor")),
+      ).toHaveLength(2),
+    );
+  });
+
+  it("clears the search and filters from an empty view, keeping the view", async () => {
+    const api = server({
+      "GET /discovery/candidates": (c: Call) => ({
+        status: 200,
+        body: {
+          items: c.url.searchParams.has("q") ? [] : [candidate(1, "Alpha Show")],
+          next_cursor: null,
+        },
+      }),
+    });
+    renderUpcoming("/upcoming?view=done&q=zzz&format=ONA");
+    const empty = await screen.findByText(/match the search and filters/, {}, LOAD);
+    fireEvent.click(
+      within(empty.parentElement as HTMLElement).getByRole("button", { name: "Clear filters" }),
+    );
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming?view=done"));
+    expect(await screen.findByRole("button", { name: "Alpha Show" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Search titles").value).toBe("");
+    const last = api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams;
+    expect(last?.has("q") || last?.has("format")).toBe(false);
+  });
+
   it("switches views and filters through the URL", async () => {
     const api = server();
     renderApp("/upcoming");
@@ -194,21 +487,240 @@ describe("upcoming page", () => {
     );
   });
 
-  it("maps a conflict by hand from a TVDB suggestion", async () => {
-    const conflict = candidate(3, "Conflicted Show", {
-      mapping: { tvdb_id: null, season: null, via: "conflict", confidence: "conflict" },
-      decision: {
-        state: "proposed",
-        reason: "conflict",
-        rule_id: 1,
-        instance_id: 2,
-        plan: null,
-        sonarr_series_id: null,
-        warnings: [],
-        updated_at: 1,
+  it("searches once the typing settles, without clearing the selection before", async () => {
+    const api = server();
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.click(screen.getByLabelText("Select Alpha Show"));
+    const box = screen.getByLabelText("Search titles");
+    for (const text of ["a", "al", "alp"]) fireEvent.change(box, { target: { value: text } });
+    // Typing alone neither searches nor drops the selection.
+    expect(screen.getByRole("region", { name: "Selection" })).toBeTruthy();
+    const searched = () =>
+      api.find("GET", "/discovery/candidates").filter((c) => c.url.searchParams.has("q"));
+    await waitFor(() => expect(searched()).toHaveLength(1));
+    expect(searched()[0]?.url.searchParams.get("q")).toBe("alp");
+    await settle();
+    expect(searched()).toHaveLength(1);
+  });
+
+  it("keeps the list in place while a search loads", async () => {
+    const api = server();
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let searching = false;
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (new URL(r.url).searchParams.has("q")) {
+        searching = true;
+        await held;
+      }
+      return api.fetch(r);
+    });
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.change(screen.getByLabelText("Search titles"), { target: { value: "beta" } });
+    await waitFor(() => expect(searching).toBe(true));
+    expect(screen.getByRole("button", { name: "Alpha Show" })).toBeTruthy();
+    release();
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.get("q")).toBe(
+        "beta",
+      ),
+    );
+  });
+
+  it("acts only on shows still listed once a new view or search loaded", async () => {
+    const api = server({
+      "GET /discovery/candidates": (c: Call) => ({
+        status: 200,
+        body: {
+          items: c.url.searchParams.has("q")
+            ? [candidate(2, "Beta Show")]
+            : [candidate(1, "Alpha Show"), candidate(2, "Beta Show")],
+          next_cursor: null,
+        },
+      }),
+    });
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let searching = false;
+    vi.stubGlobal("fetch", async (r: Request) => {
+      const query = new URL(r.url).searchParams;
+      if (query.has("q") || (query.has("state") && query.get("state") !== "proposed")) {
+        searching ||= query.has("q");
+        await held;
+      }
+      return api.fetch(r);
+    });
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    // Another view loads in its own tab, not under this one's rows.
+    fireEvent.click(screen.getByRole("tab", { name: "Added" }));
+    expect(await screen.findByText("Loading shows…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Alpha Show" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "To review" }));
+    await screen.findByRole("button", { name: "Alpha Show" });
+    // A search keeps the rows in place; one ticked meanwhile and then gone is not acted on.
+    fireEvent.change(screen.getByLabelText("Search titles"), { target: { value: "beta" } });
+    await waitFor(() => expect(searching).toBe(true));
+    fireEvent.click(screen.getByLabelText("Select Alpha Show"));
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Alpha Show" })).toBeNull());
+    expect(screen.queryByRole("region", { name: "Selection" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Select Beta Show"));
+    const bar = screen.getByRole("region", { name: "Selection" });
+    expect(within(bar).getByText("1 selected")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(1));
+    expect(api.find("POST", "/discovery/actions")[0]?.body).toEqual({
+      action: "reject",
+      ids: [2],
+    });
+  });
+
+  it("keeps the search box in step with the URL", async () => {
+    const api = server();
+    renderApp("/upcoming?q=alpha");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    expect(api.find("GET", "/discovery/candidates")[0]?.url.searchParams.get("q")).toBe("alpha");
+    const box = screen.getByLabelText<HTMLInputElement>("Search titles");
+    expect(box.value).toBe("alpha");
+    fireEvent.click(screen.getAllByRole("link", { name: /^Upcoming\b/ })[0] as HTMLElement);
+    await waitFor(() => expect(box.value).toBe(""));
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.has("q")).toBe(
+        false,
+      ),
+    );
+  });
+
+  it("steps back through filters but not through views", async () => {
+    server();
+    renderUpcoming("/upcoming", ["/dashboard"]);
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const season = screen.getByLabelText<HTMLSelectElement>("Season");
+    const second = within(season).getAllByRole<HTMLOptionElement>("option")[2]?.value ?? "";
+    fireEvent.change(season, { target: { value: second } });
+    await waitFor(() => expect(currentLocation()).toBe(`/upcoming?season=${second}`));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming"));
+    expect(season.value).toBe("");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Added" }));
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming?view=done"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/dashboard"));
+  });
+
+  it("only takes a format from the URL that the filter offers", async () => {
+    const api = server();
+    const page = renderUpcoming("/upcoming?format=ONA&season=1999-1&view=nope");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const first = api.find("GET", "/discovery/candidates")[0]?.url.searchParams;
+    expect(first?.get("format")).toBe("ONA");
+    expect(first?.get("state")).toBe("proposed");
+    expect(first?.has("from")).toBe(false);
+    page.unmount();
+    renderUpcoming("/upcoming?format=%3Cscript%3E");
+    await waitFor(() => expect(api.find("GET", "/discovery/candidates")).toHaveLength(2));
+    expect(api.find("GET", "/discovery/candidates")[1]?.url.searchParams.has("format")).toBe(false);
+  });
+
+  it("keeps the open show in the URL, and Back closes it", async () => {
+    server({
+      "GET /discovery/candidates/{id}": (_c: Call, p: Record<string, string>) => ({
+        status: 200,
+        body: {
+          ...candidate(Number(p.id), Number(p.id) === 1 ? "Alpha Show" : "Beta Show"),
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: {},
+        },
+      }),
+    });
+    const page = renderUpcoming("/upcoming?season=x", ["/dashboard"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Alpha Show" }, LOAD));
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming?season=x&show=1"));
+    expect(await screen.findByRole("dialog", { name: "Alpha Show" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming?season=x"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    page.unmount();
+
+    // A link opens it directly; closing it then stays on Upcoming.
+    renderUpcoming("/upcoming?show=2", ["/dashboard"]);
+    const sheet = await screen.findByRole("dialog", { name: "Beta Show" }, LOAD);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("still closes a show with Back when a search settled after it opened", async () => {
+    server({
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...candidate(1, "Alpha Show"),
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: {},
+        },
       },
     });
-    const api = server({
+    renderUpcoming("/upcoming", ["/dashboard"]);
+    const row = await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.change(screen.getByLabelText("Search titles"), { target: { value: "alp" } });
+    fireEvent.click(row);
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming?show=1&q=alp"));
+    const sheet = await screen.findByRole("dialog", { name: "Alpha Show" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close details" }));
+    // Back to the list as it was when the show opened, and no entry left behind.
+    await waitFor(() => expect(currentLocation()).toBe("/upcoming"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/dashboard"));
+  });
+
+  it("ignores a show id in the URL that is not one", async () => {
+    const api = server();
+    renderUpcoming("/upcoming?show=1e400");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.calls.some((c) => c.path.startsWith("/discovery/candidates/"))).toBe(false);
+  });
+
+  it("offers every season the discovery window can reach", async () => {
+    server();
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const season = screen.getByLabelText("Season");
+    // All seasons, the current one and four ahead (the largest "Seasons ahead").
+    expect(within(season).getAllByRole("option")).toHaveLength(6);
+  });
+
+  const conflict = candidate(3, "Conflicted Show", {
+    mapping: { tvdb_id: null, season: null, via: "conflict", confidence: "conflict" },
+    decision: {
+      state: "proposed",
+      reason: "conflict",
+      rule_id: 1,
+      instance_id: 2,
+      plan: null,
+      sonarr_series_id: null,
+      warnings: [],
+      updated_at: 1,
+    },
+  });
+  const SUGGESTIONS = {
+    status: 200,
+    body: [
+      { tvdb_id: 430010, title: "Conflicted Show", year: 2027, in_library: false, seasons: 1 },
+    ],
+  };
+  /** One show, a mapping conflict, with its detail and TVDB suggestions. */
+  const conflictServer = (extra = {}) =>
+    server({
       "GET /discovery/candidates": { status: 200, body: { items: [conflict], next_cursor: null } },
       "GET /discovery/candidates/{id}": {
         status: 200,
@@ -220,13 +732,50 @@ describe("upcoming page", () => {
           evidence: { arm: { tvdb_id: 1, season: null }, kometa: { tvdb_id: 2, season: 1 } },
         },
       },
-      "GET /discovery/candidates/{id}/tvdb-suggestions": {
+      "GET /discovery/candidates/{id}/tvdb-suggestions": SUGGESTIONS,
+      ...extra,
+    });
+
+  it("counts one episode or season as one", async () => {
+    const movie = { ...conflict, format: "MOVIE", episodes: 1 };
+    conflictServer({
+      "GET /discovery/candidates": { status: 200, body: { items: [movie], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
         status: 200,
-        body: [
-          { tvdb_id: 430010, title: "Conflicted Show", year: 2027, in_library: false, seasons: 1 },
-        ],
+        body: { ...movie, synonyms: [], prequels: [], trace: [], evidence: {} },
       },
     });
+    renderApp("/upcoming");
+    const title = await screen.findByRole("button", { name: "Conflicted Show" }, LOAD);
+    expect(screen.getByText(/ · 1 ep · /)).toBeTruthy();
+    fireEvent.click(title);
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText(/ · 1 episode$/)).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Find on TVDB by title" }));
+    expect(await within(sheet).findByText("TVDB 430010 · 1 season")).toBeTruthy();
+  });
+
+  it("moves between views with the arrow keys", async () => {
+    const api = server();
+    renderApp("/upcoming");
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const review = screen.getByRole("tab", { name: "To review" });
+    review.focus();
+    fireEvent.keyDown(screen.getByRole("tablist", { name: "Show" }), { key: "ArrowRight" });
+    const added = screen.getByRole("tab", { name: "Added" });
+    await waitFor(() => expect(document.activeElement).toBe(added));
+    expect(added.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1]);
+    expect(screen.getByRole("tabpanel", { name: "Added" })).toBeTruthy();
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.get("state")).toBe(
+        "approved,adding,added,season_monitored",
+      ),
+    );
+  });
+
+  it("maps a conflict by hand from a TVDB suggestion", async () => {
+    const api = conflictServer();
     renderApp("/upcoming");
     fireEvent.click(await screen.findByRole("button", { name: "Conflicted Show" }, LOAD));
     const sheet = await screen.findByRole("dialog");
@@ -248,6 +797,84 @@ describe("upcoming page", () => {
       tvdb_id: 430010,
       tvdb_season: 1,
     });
+    // The show is refetched; the TVDB lookup (one a second, server-side) is not repeated.
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates/3").length).toBeGreaterThan(1),
+    );
+    await settle();
+    expect(api.find("GET", "/discovery/candidates/3/tvdb-suggestions")).toHaveLength(1);
+  });
+
+  it("marks a native title with the language of the show's country", async () => {
+    const korean = candidate(5, "Solo Leveling", {
+      country: "KR",
+      titles: {
+        romaji: "Na Honjaman Level Up",
+        english: "Solo Leveling",
+        native: "나 혼자만 레벨업",
+      },
+    });
+    server({
+      "GET /discovery/candidates": { status: 200, body: { items: [korean], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: { ...korean, synonyms: [], prequels: [], trace: [], evidence: {} },
+      },
+    });
+    renderApp("/upcoming");
+    fireEvent.click(await screen.findByRole("button", { name: "Solo Leveling" }, LOAD));
+    const sheet = await screen.findByRole("dialog");
+    expect((await within(sheet).findByText("나 혼자만 레벨업")).getAttribute("lang")).toBe("ko");
+  });
+
+  it("cancels an approval from the drawer", async () => {
+    const queued = candidate(4, "Queued Show");
+    const approved = {
+      ...queued,
+      decision: queued.decision && { ...queued.decision, state: "approved" as const },
+    };
+    const api = server({
+      "GET /discovery/candidates": { status: 200, body: { items: [approved], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: { ...approved, synonyms: [], prequels: [], trace: [], evidence: {} },
+      },
+    });
+    renderApp("/upcoming");
+    fireEvent.click(await screen.findByRole("button", { name: "Queued Show" }, LOAD));
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText(/Waiting to be added to Sonarr/)).toBeTruthy();
+    expect(within(sheet).queryByRole("button", { name: "Reject" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Cancel approval" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(1));
+    expect(api.find("POST", "/discovery/actions")[0]?.body).toEqual({
+      action: "reject",
+      ids: [4],
+    });
+  });
+
+  it("looks a title up again after the lookup failed", async () => {
+    let calls = 0;
+    const api = conflictServer({
+      "GET /discovery/candidates/{id}/tvdb-suggestions": () =>
+        ++calls === 1
+          ? {
+              status: 429,
+              body: apiError("too_many_requests", "Wait a second between lookups."),
+            }
+          : SUGGESTIONS,
+    });
+    renderApp("/upcoming");
+    fireEvent.click(await screen.findByRole("button", { name: "Conflicted Show" }, LOAD));
+    const sheet = await screen.findByRole("dialog");
+    const find = await within(sheet).findByRole("button", { name: "Find on TVDB by title" });
+    fireEvent.click(find);
+    expect(await within(sheet).findByText("Wait a second between lookups.")).toBeTruthy();
+    fireEvent.click(find);
+    expect(
+      await within(sheet).findByRole("button", { name: "Conflicted Show (2027)" }),
+    ).toBeTruthy();
+    expect(api.find("GET", "/discovery/candidates/3/tvdb-suggestions")).toHaveLength(2);
   });
 });
 
@@ -299,6 +926,132 @@ describe("discovery page", () => {
       monitor: "future",
     });
     expect(body.definition.match).toMatchObject({ countries: ["JP"], title_exclude: ["recap"] });
+  });
+
+  it("opens a new rule on its name and creates it on Enter there", async () => {
+    const api = server({
+      "POST /discovery/rules": (c: Call) => ({
+        status: 201,
+        body: { id: 1, ...(c.body as object), updated_at: 1 },
+      }),
+    });
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+    expect(document.activeElement).toBe(name);
+    fireEvent.change(name, { target: { value: "Seasonal TV" } });
+    // Enter in a field submits its form, through the form's submit button.
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create rule" });
+    expect(save.type).toBe("submit");
+    expect(save.form).toBe(name.form);
+    fireEvent.submit(name.form as HTMLFormElement);
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("takes focus to the first field in error when it refuses to save", async () => {
+    const api = server();
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    const create = within(dialog).getByRole("button", { name: "Create rule" });
+    const press = (button: HTMLElement) => {
+      button.focus();
+      fireEvent.click(button);
+    };
+    press(create);
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText("Name")));
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Seasonal" } });
+    fireEvent.click(within(dialog).getByLabelText("TV"));
+    fireEvent.click(within(dialog).getByLabelText("ONA"));
+    press(within(dialog).getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText("TV")));
+    expect(
+      within(dialog).getByRole("group", {
+        name: "Formats",
+        description: "Pick at least one format.",
+      }),
+    ).toBeTruthy();
+    press(create);
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText("TV")));
+    expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
+    expect(api.find("POST", "/discovery/rules/preview")).toHaveLength(0);
+  });
+
+  it("marks a preview the rule has changed since", async () => {
+    const api = server({
+      "POST /discovery/rules/preview": {
+        status: 200,
+        body: {
+          candidates: 1_300,
+          counts: [{ key: "match", count: 40 }],
+          samples: [],
+          library_known: true,
+        },
+      },
+    });
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Seasonal" } });
+    const preview = within(dialog).getByRole("button", { name: "Preview" });
+    fireEvent.click(preview);
+    expect(await within(dialog).findByText("40 of 1,300 known shows match.")).toBeTruthy();
+    // The name does not change what matches.
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Seasonal TV" } });
+    expect(within(dialog).queryByText(/Changed since this preview/)).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Minimum popularity"), {
+      target: { value: "20000" },
+    });
+    expect(within(dialog).getByText(/Changed since this preview/)).toBeTruthy();
+    fireEvent.click(preview);
+    await waitFor(() => expect(api.find("POST", "/discovery/rules/preview")).toHaveLength(2));
+    await waitFor(() =>
+      expect(within(dialog).queryByText(/Changed since this preview/)).toBeNull(),
+    );
+  });
+
+  it("asks before discarding an edited rule", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    server();
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    const open = async () => {
+      fireEvent.click(newRule);
+      const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+      // Sonarr's folders and profiles fill in defaults; that is not an edit.
+      await within(dialog).findByRole("option", { name: "/tv/anime" });
+      return dialog;
+    };
+    // Untouched, a click beside it closes it without a question.
+    pressBackdrop(await open());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const dialog = await open();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Seasonal" } });
+    pressBackdrop(dialog);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(confirm).not.toHaveBeenCalled();
+    pressEscape(dialog);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 
   // The API's numbers are integers: a decimal would only get "The request is not valid." back.
@@ -389,6 +1142,62 @@ describe("discovery page", () => {
     await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
   });
 
+  it("leaves the Sonarr options alone when discovery changes", async () => {
+    installEventSource();
+    const api = server();
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    const options = () => api.find("GET", "/discovery/sonarr/2/options");
+    expect(options()).toHaveLength(1);
+    const rules = api.find("GET", "/discovery/rules").length;
+    act(() => MockEventSource.latest().emit("discovery.updated", { phase: "decisions" }));
+    await waitFor(() => expect(api.find("GET", "/discovery/rules").length).toBeGreaterThan(rules));
+    await settle();
+    expect(options()).toHaveLength(1);
+  });
+
+  it("marks a rule's Delete as destructive", async () => {
+    const rule = {
+      id: 7,
+      position: 0,
+      definition: {
+        name: "Seasonal",
+        sonarr: { instance_id: 2, root_folder: "/tv/anime", quality_profile_id: 4 },
+      },
+      updated_at: 1,
+    };
+    server({ "GET /discovery/rules": { status: 200, body: [rule] } });
+    renderApp("/discovery");
+    const del = await screen.findByRole("button", { name: "Delete" }, LOAD);
+    expect(del.className).toMatch(/danger/);
+  });
+
+  it("offers a retry when the settings fail to load", async () => {
+    let fail = true;
+    server({
+      "GET /discovery/settings": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Try again.") }
+          : { status: 200, body: SETTINGS },
+    });
+    renderApp("/discovery");
+    expect(await screen.findByText("Try again.", {}, LOAD)).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText("Check AniList automatically")).toBeTruthy();
+  });
+
+  it("scrolls the sources table on its own", async () => {
+    server();
+    renderApp("/discovery");
+    const table = await screen.findByRole("table", {}, LOAD);
+    expect(table.parentElement?.className).toMatch(/tableWrap/);
+  });
+
   it("turns automatic checks on with a partial PATCH", async () => {
     const api = server({
       "PATCH /discovery/settings": (c: Call) => ({
@@ -400,6 +1209,63 @@ describe("discovery page", () => {
     fireEvent.click(await screen.findByLabelText("Check AniList automatically", {}, LOAD));
     await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
     expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({ discovery_enabled: true });
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+  });
+
+  it("saves a number on Enter and says it saved", async () => {
+    const api = server({
+      "PATCH /discovery/settings": (c: Call) => ({
+        status: 200,
+        body: { ...SETTINGS, ...(c.body as object) },
+      }),
+    });
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let patches = 0;
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (r.method === "PATCH") {
+        patches += 1;
+        await held;
+      }
+      return api.fetch(r);
+    });
+    renderApp("/discovery");
+    const input = (await screen.findByLabelText("Seasons ahead", {}, LOAD)) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(patches).toBe(1));
+    // Leaving the field before the answer is in, or Enter again, sends it no second time.
+    fireEvent.blur(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await settle();
+    expect(patches).toBe(1);
+    release();
+    await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
+    expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({ seasons_ahead: 2 });
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    // Nor does leaving it afterwards.
+    fireEvent.blur(input);
+    await settle();
+    expect(patches).toBe(1);
+  });
+
+  it("stops saying it saved once a number is edited again", async () => {
+    server({
+      "PATCH /discovery/settings": (c: Call) => ({
+        status: 200,
+        body: { ...SETTINGS, ...(c.body as object) },
+      }),
+    });
+    renderApp("/discovery");
+    const seasons = await screen.findByLabelText("Seasons ahead", {}, LOAD);
+    fireEvent.change(seasons, { target: { value: "2" } });
+    fireEvent.blur(seasons);
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Automatic adds per check"), {
+      target: { value: "900" },
+    });
+    expect(screen.getByText("Use 0 – 100.")).toBeTruthy();
+    expect(screen.queryByText("Saved.")).toBeNull();
   });
 
   it("puts a number back when saving it fails", async () => {

@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useInstances } from "../../api/queries";
 import { Button, Checkbox, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import {
   GENRES,
   MONITOR_LABEL,
@@ -93,6 +94,18 @@ export function RuleEditor({
   const [countries, setCountries] = useState(def.match.countries.join(", "));
   const [sonarrTags, setSonarrTags] = useState(def.sonarr.tags.join(", "));
   const [touched, setTouched] = useState(false);
+  // Everything the user can change, as opened. The folder and profile a new rule takes from
+  // Sonarr's options are derived below, so their arrival does not count as an edit.
+  const editable = JSON.stringify([
+    def,
+    order,
+    popularity,
+    titleExclude,
+    tagExclude,
+    countries,
+    sonarrTags,
+  ]);
+  const [opened] = useState(editable);
   // A new rule defaults to the first Sonarr and its first folder/profile, derived at render.
   const instanceId = def.sonarr.instance_id || sonarrs[0]?.id || 0;
   const options = useSonarrOptions(instanceId);
@@ -101,6 +114,17 @@ export function RuleEditor({
     def.sonarr.quality_profile_id || (rule ? 0 : (options.data?.quality_profiles[0]?.id ?? 0));
   const save = useSaveRule();
   const preview = usePreviewRule();
+  const formId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  // Bumped by a save or preview the checks stopped; the errors render first, then focus moves.
+  const [refused, setRefused] = useState(0);
+  useEffect(() => {
+    if (refused === 0) return;
+    // The first field in error, or the first box of a group in error (formats). On a long,
+    // scrolled form the buttons alone would seem to do nothing.
+    const invalid = '[aria-invalid="true"], [data-invalid] input';
+    form.current?.querySelector<HTMLElement>(invalid)?.focus();
+  }, [refused]);
 
   // Text fields are parsed into the definition on every keystroke.
   const full: RuleDraft = {
@@ -135,22 +159,31 @@ export function RuleEditor({
 
   const submit = () => {
     setTouched(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0) {
+      setRefused((n) => n + 1);
+      return;
+    }
     save.mutate(
       { id: rule?.id, position, definition: { ...full, name: full.name.trim() } },
       { onSuccess: () => onOpenChange(false) },
     );
   };
+  // What a preview depends on: the match, and the Sonarr library sequels are checked against.
+  const previewed = (d: { match?: unknown; sonarr: { instance_id: number } }) =>
+    JSON.stringify([d.match, d.sonarr.instance_id]);
+  const previewStale = !!preview.variables && previewed(preview.variables) !== previewed(full);
   // The server checks the definition before previewing it; the order does not matter there.
   const runPreview = () => {
     setTouched(true);
-    if (Object.keys(defErrors).length === 0) preview.mutate(full);
+    if (Object.keys(defErrors).length > 0) setRefused((n) => n + 1);
+    else preview.mutate(full);
   };
 
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      dirty={editable !== opened}
       wide
       title={rule ? `Edit "${rule.definition.name}"` : "New discovery rule"}
       description="Which upcoming shows match, and what happens in Sonarr."
@@ -159,18 +192,29 @@ export function RuleEditor({
           <Button onClick={runPreview} busy={preview.isPending}>
             Preview
           </Button>
-          <Button variant="primary" busy={save.isPending} onClick={submit}>
+          <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
             {rule ? "Save rule" : "Create rule"}
           </Button>
         </>
       }
     >
-      <div className={s.editor}>
+      {/* A form, so Enter in a field saves, as in every other dialog. */}
+      <form
+        ref={form}
+        id={formId}
+        className={s.editor}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
         <div className={s.editorRow}>
           <Field label="Name" error={show("name")}>
             {(p) => (
               <input
                 {...p}
+                data-autofocus
                 className={ui.input}
                 maxLength={64}
                 value={def.name}
@@ -331,7 +375,13 @@ export function RuleEditor({
         </Fieldset>
 
         <Fieldset legend="Which shows">
-          <div className={s.checkRow} role="group" aria-label="Formats">
+          <div
+            className={s.checkRow}
+            role="group"
+            aria-label="Formats"
+            aria-describedby={show("formats") ? `${formId}-formats` : undefined}
+            data-invalid={show("formats") ? "" : undefined}
+          >
             {SERIES_FORMATS.map((f) => (
               <Checkbox
                 key={f}
@@ -341,7 +391,11 @@ export function RuleEditor({
               />
             ))}
           </div>
-          {show("formats") && <p className={ui.errorText}>{show("formats")}</p>}
+          {show("formats") && (
+            <p id={`${formId}-formats`} className={ui.errorText}>
+              {show("formats")}
+            </p>
+          )}
           <div className={s.editorRow}>
             <Field label="Countries" hint="Empty = any. JP, CN, KR…" error={show("countries")}>
               {(p) => (
@@ -435,16 +489,17 @@ export function RuleEditor({
 
         {preview.data && (
           <div className={s.preview} role="status">
+            {previewStale && <p>Changed since this preview. Preview again for current counts.</p>}
             <strong>
-              {preview.data.counts.find((c) => c.key === "match")?.count ?? 0} of{" "}
-              {preview.data.candidates} known shows match.
+              {formatCount(preview.data.counts.find((c) => c.key === "match")?.count ?? 0)} of{" "}
+              {formatCount(preview.data.candidates)} known shows match.
             </strong>
             <ul>
               {preview.data.counts
                 .filter((c) => c.key !== "match")
                 .map((c) => (
                   <li key={c.key}>
-                    {c.count} × {reasonText(c.key)}
+                    {formatCount(c.count)} × {reasonText(c.key)}
                   </li>
                 ))}
             </ul>
@@ -466,7 +521,7 @@ export function RuleEditor({
         )}
         <ErrorText error={preview.error} />
         <ErrorText error={save.error} />
-      </div>
+      </form>
     </Modal>
   );
 }

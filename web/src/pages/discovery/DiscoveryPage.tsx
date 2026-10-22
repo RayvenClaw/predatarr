@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useInstances } from "../../api/queries";
 import {
   Alert,
@@ -12,11 +12,13 @@ import {
   ErrorText,
   Field,
   PageHeader,
+  RelTime,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, formatRelative } from "../../lib/format";
-import { toDraft, type DiscoverySettings, type RuleOut } from "./model";
+import { formatCount } from "../../lib/format";
+import { SEASONS_AHEAD_MAX, toDraft, type DiscoverySettings, type RuleOut } from "./model";
 import { RuleEditor } from "./RuleEditor";
 import {
   useDeleteRule,
@@ -37,6 +39,7 @@ function NumberSetting({
   max,
   scale = 1,
   onSave,
+  onEdit,
 }: {
   label: string;
   hint?: string;
@@ -44,8 +47,10 @@ function NumberSetting({
   min: number;
   max: number;
   scale?: number;
-  /** `revert` puts the stored value back when the save fails. */
-  onSave: (v: number, revert: () => void) => void;
+  /** Saves the value; the promise rejects when the save failed. */
+  onSave: (v: number) => Promise<unknown>;
+  /** The text was changed, so it may differ from what was saved. */
+  onEdit: () => void;
 }) {
   const [text, setText] = useState(String(value / scale));
   // Follow the stored value when it changes (a save elsewhere, or this one's answer).
@@ -56,6 +61,20 @@ function NumberSetting({
   }
   const n = Number(text);
   const valid = text !== "" && Number.isInteger(n) && n >= min && n <= max;
+  // The value on its way to the server: leaving the field right after Enter, before the answer
+  // is in, does not send it again.
+  const sending = useRef<number | null>(null);
+  const commit = () => {
+    const v = n * scale;
+    if (!valid || v === value || v === sending.current) return;
+    sending.current = v;
+    void onSave(v)
+      // Put the stored value back when the save fails.
+      .catch(() => setText(String(value / scale)))
+      .finally(() => {
+        if (sending.current === v) sending.current = null;
+      });
+  };
   return (
     <Field label={label} hint={hint} error={valid ? undefined : `Use ${min} – ${max}.`}>
       {(p) => (
@@ -66,10 +85,14 @@ function NumberSetting({
           min={min}
           max={max}
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => {
-            if (valid && n * scale !== value)
-              onSave(n * scale, () => setText(String(value / scale)));
+          onChange={(e) => {
+            setText(e.target.value);
+            onEdit();
+          }}
+          // Saved as the field is left, or on Enter as in a form.
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
           }}
         />
       )}
@@ -79,8 +102,18 @@ function NumberSetting({
 
 function SettingsCard({ settings }: { settings: DiscoverySettings }) {
   const patch = usePatchSettings();
-  const save = (p: Partial<DiscoverySettings>, onError?: () => void) =>
-    patch.mutate(p, { onError });
+  // "Saved." holds until the next edit or save, so it never stands beside a value not yet sent.
+  const [saved, setSaved] = useState(false);
+  const edited = () => setSaved(false);
+  /** Saves `p`; the promise rejects when the save failed (its error shows below). */
+  const save = (p: Partial<DiscoverySettings>) => {
+    setSaved(false);
+    // A per-call onSuccess runs for the latest save only, so an earlier one answering late
+    // says nothing.
+    return patch.mutateAsync(p, { onSuccess: () => setSaved(true) });
+  };
+  // A checkbox follows the stored value, so it has nothing to put back; a failure shows below.
+  const toggle = (p: Partial<DiscoverySettings>) => void save(p).catch(() => {});
   return (
     <Card>
       <h2 className={ui.cardTitle}>Settings</h2>
@@ -88,7 +121,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
         label="Check AniList automatically"
         hint="Off: only “Check now” on the Upcoming page runs discovery."
         checked={settings.discovery_enabled}
-        onChange={(discovery_enabled) => save({ discovery_enabled })}
+        onChange={(discovery_enabled) => toggle({ discovery_enabled })}
       />
       <div className={s.editorRow}>
         <NumberSetting
@@ -97,15 +130,17 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           min={6}
           max={168}
           scale={HOUR}
-          onSave={(fetch_interval, revert) => save({ fetch_interval }, revert)}
+          onSave={(fetch_interval) => save({ fetch_interval })}
+          onEdit={edited}
         />
         <NumberSetting
           label="Seasons ahead"
           hint="0 = the current season only."
           value={settings.seasons_ahead}
           min={0}
-          max={4}
-          onSave={(seasons_ahead, revert) => save({ seasons_ahead }, revert)}
+          max={SEASONS_AHEAD_MAX}
+          onSave={(seasons_ahead) => save({ seasons_ahead })}
+          onEdit={edited}
         />
         <NumberSetting
           label="Automatic adds per check"
@@ -113,7 +148,8 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           value={settings.max_adds_per_run}
           min={0}
           max={100}
-          onSave={(max_adds_per_run, revert) => save({ max_adds_per_run }, revert)}
+          onSave={(max_adds_per_run) => save({ max_adds_per_run })}
+          onEdit={edited}
         />
         <NumberSetting
           label="Sonarr changes per day"
@@ -121,20 +157,25 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           value={settings.max_adds_per_day}
           min={1}
           max={500}
-          onSave={(max_adds_per_day, revert) => save({ max_adds_per_day }, revert)}
+          onSave={(max_adds_per_day) => save({ max_adds_per_day })}
+          onEdit={edited}
         />
       </div>
       <Checkbox
         label="Fall back to Kitsu while AniList is down"
         checked={settings.kitsu_fallback}
-        onChange={(kitsu_fallback) => save({ kitsu_fallback })}
+        onChange={(kitsu_fallback) => toggle({ kitsu_fallback })}
       />
       <Checkbox
         label="Fall back to Jikan (MyAnimeList) as a last resort"
         hint="Unofficial and often slow."
         checked={settings.jikan_fallback}
-        onChange={(jikan_fallback) => save({ jikan_fallback })}
+        onChange={(jikan_fallback) => toggle({ jikan_fallback })}
       />
+      {/* Each change saves at once; this says it did (there is no Save button to watch). */}
+      <p className={ui.hint} role="status">
+        {patch.isPending ? "Saving…" : saved ? "Saved." : ""}
+      </p>
       <ErrorText error={patch.error} />
     </Card>
   );
@@ -160,39 +201,44 @@ function SourcesCard() {
   return (
     <Card>
       <h2 className={ui.cardTitle}>Sources</h2>
-      <table className={ui.table}>
-        <thead>
-          <tr>
-            <th scope="col">Source</th>
-            <th scope="col">Last success</th>
-            <th scope="col">Last error</th>
-          </tr>
-        </thead>
-        <tbody>
-          {SOURCES.map(([key, name]) => {
-            const h = health[key] ?? {};
-            const failing = !!h.last_error_at && (!h.last_ok_at || h.last_error_at > h.last_ok_at);
-            return (
-              <tr key={key}>
-                <td>{name}</td>
-                <td>{formatRelative(h.last_ok_at)}</td>
-                <td>
-                  {h.last_error ? (
-                    <Chip tone={failing ? "danger" : "neutral"}>
-                      {h.last_error.replace(/_/g, " ")} · {formatRelative(h.last_error_at)}
-                    </Chip>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className={ui.tableWrap}>
+        <table className={ui.table}>
+          <thead>
+            <tr>
+              <th scope="col">Source</th>
+              <th scope="col">Last success</th>
+              <th scope="col">Last error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SOURCES.map(([key, name]) => {
+              const h = health[key] ?? {};
+              const failing =
+                !!h.last_error_at && (!h.last_ok_at || h.last_error_at > h.last_ok_at);
+              return (
+                <tr key={key}>
+                  <td>{name}</td>
+                  <td>
+                    <RelTime at={h.last_ok_at} />
+                  </td>
+                  <td>
+                    {h.last_error ? (
+                      <Chip tone={failing ? "danger" : "neutral"}>
+                        {h.last_error.replace(/_/g, " ")} · <RelTime at={h.last_error_at} />
+                      </Chip>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       {st.lists.map((l) => (
         <p key={l.name} className={ui.hint}>
-          {l.name}: {formatCount(l.entries)} entries, fetched {formatRelative(l.fetched_at)}
+          {l.name}: {formatCount(l.entries)} entries, fetched <RelTime at={l.fetched_at} />
           {l.stale && (
             <>
               {" "}
@@ -243,7 +289,7 @@ function RuleRow({
           </Button>
           <Confirm
             trigger={
-              <Button size="sm" variant="ghost">
+              <Button size="sm" variant="danger">
                 Delete
               </Button>
             }
@@ -289,7 +335,11 @@ export function DiscoveryPage() {
       )}
       <div className={s.discoveryGrid}>
         <div className={s.list}>
-          {rules.isPending && <Skeleton height="4rem" />}
+          {rules.isPending && (
+            <Skeletons label="Loading rules…">
+              <Skeleton height="4rem" />
+            </Skeletons>
+          )}
           {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
           {rules.data?.length === 0 && (
             <Card>
@@ -314,7 +364,9 @@ export function DiscoveryPage() {
         </div>
         <div className={s.list}>
           {settings.data && <SettingsCard settings={settings.data} />}
-          {settings.isError && <ErrorState error={settings.error} />}
+          {settings.isError && (
+            <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
+          )}
           <SourcesCard />
         </div>
       </div>
