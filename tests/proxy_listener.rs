@@ -203,6 +203,87 @@ async fn a_browser_behind_a_proxy_on_plain_http_is_told_what_to_set_not_looped()
     assert_eq!(plain(&srv, "GET", "/").await, (421, None));
 }
 
+/// A plain-http navigation to `path` with this `Host` (and `Cookie`), as written on the wire.
+async fn navigate_raw(srv: &Server, path: &str, host: &str, cookie: Option<&str>) -> String {
+    let cookie = cookie.map(|c| format!("Cookie: {c}\r\n")).unwrap_or_default();
+    let mut conn = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    let head =
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {NAVIGATION}\r\n{cookie}Connection: close\r\n\r\n");
+    conn.write_all(head.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), conn.read_to_end(&mut out)).await.unwrap().unwrap();
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The `name=value` of the hop marker a raw response sets, checked for its attributes.
+fn hop_marker(response: &str) -> String {
+    let line = response
+        .split("\r\n")
+        .find_map(|l| l.strip_prefix("set-cookie: predatarr_https_hop="))
+        .unwrap_or_else(|| panic!("no marker: {response}"));
+    let (tag, attrs) = line.split_once(';').unwrap();
+    assert_eq!(attrs, " HttpOnly; SameSite=Lax; Path=/; Max-Age=10", "{response}");
+    assert!(tag.len() == 16 && tag.bytes().all(|b| b.is_ascii_hexdigit()), "{response}");
+    format!("predatarr_https_hop={tag}")
+}
+
+#[tokio::test]
+async fn a_proxy_that_adds_no_headers_gets_one_redirect_not_a_loop() {
+    // nginx's plain `proxy_pass http://predatarr:9797`: no Forwarded/X-Forwarded-*/Via, and the
+    // upstream's own name as Host. Only the public origin tells where the browser should go.
+    let env = [("PREDATARR_PUBLIC_ORIGIN", "https://arr.example.com")];
+    let srv = serve(&common::app_with_user(&env).await, private(), true).await;
+    let first = navigate_raw(&srv, "/findings", "predatarr:9797", None).await;
+    assert!(first.starts_with("HTTP/1.1 307"), "{first}");
+    assert!(first.to_lowercase().contains("location: https://arr.example.com/findings\r\n"), "{first}");
+    let marker = hop_marker(&first);
+    assert!(!marker.contains("arr.example.com") && !marker.contains("findings"), "{marker}");
+    // The browser follows it to the proxy, which forwards it here in clear again, marker and all:
+    // the answer is the error that says what to set, not another redirect.
+    let back = navigate_raw(&srv, "/findings", "predatarr:9797", Some(&format!("other=x; {marker}"))).await;
+    assert!(back.starts_with("HTTP/1.1 421") && !back.to_lowercase().contains("location:"), "{back}");
+    assert!(back.contains("https_required") && back.contains("PREDATARR_TLS=off"), "{back}");
+
+    // The marker of a redirect to another page is no loop: the https leg went somewhere and the
+    // user opened something else since (a certificate warning backed out of, a public origin that
+    // is not the host they typed). Neither is a marker predatarr never set.
+    for (path, cookie) in
+        [("/", marker.clone()), ("/findings?x=1", marker.clone()), ("/findings", "predatarr_https_hop=1".into())]
+    {
+        let again = navigate_raw(&srv, path, "predatarr:9797", Some(&cookie)).await;
+        assert!(again.starts_with("HTTP/1.1 307"), "{path} {cookie}: {again}");
+        assert!(again.contains(&format!("location: https://arr.example.com{path}\r\n")), "{path}: {again}");
+    }
+
+    // Without a proxy the redirect lands on https, which drops the marker: the next plain-http
+    // visit is redirected again.
+    let r = client()
+        .get(format!("https://{}/findings", srv.addr))
+        .header("Accept", NAVIGATION)
+        .header("Cookie", &marker)
+        .send()
+        .await
+        .unwrap();
+    let cleared: Vec<&str> = r.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap()).collect();
+    assert!(cleared.iter().any(|c| c.starts_with("predatarr_https_hop=;") && c.ends_with("Max-Age=0")), "{cleared:?}");
+    let plain = client().get(format!("https://{}/api/v1/health", srv.addr)).send().await.unwrap();
+    assert!(plain.headers().get("set-cookie").is_none(), "nothing to drop without the marker");
+}
+
+#[tokio::test]
+async fn a_hop_marker_for_another_host_is_no_loop() {
+    // No public origin: the redirect goes to the Host the browser typed, so a marker of the
+    // redirect to one name says nothing about a visit under another.
+    let s = setup().await;
+    let srv = serve(&s.app, private(), true).await;
+    let marker = hop_marker(&navigate_raw(&srv, "/findings", "nas.lan:9797", None).await);
+    let other = navigate_raw(&srv, "/findings", "192.168.1.5:9797", Some(&marker)).await;
+    assert!(other.starts_with("HTTP/1.1 307"), "{other}");
+    assert!(other.contains("location: https://192.168.1.5:9797/findings\r\n"), "{other}");
+    let same = navigate_raw(&srv, "/findings", "nas.lan:9797", Some(&marker)).await;
+    assert!(same.starts_with("HTTP/1.1 421"), "{same}");
+}
+
 #[tokio::test]
 async fn peers_outside_the_allowed_networks_get_no_plain_http() {
     let s = setup().await;

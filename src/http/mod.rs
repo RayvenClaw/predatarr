@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HOST, LOCATION};
+use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -364,11 +364,24 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
         let safe = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
         if !(safe && (proxy || health)) {
             // A TLS-terminating proxy forwarding in clear would send the browser's https request
-            // straight back here: a redirect loop. The error names the setting that fixes it.
-            let proxied = via_proxy(&st, &req);
-            if let Some(location) = (safe && !proxied).then(|| https_location(&st, &req)).flatten() {
+            // straight back here: a redirect loop. The error names the setting that fixes it. A
+            // proxy that adds none of the usual headers (nginx's plain `proxy_pass`) still gives
+            // itself away: the browser comes straight back with the marker of the very redirect it
+            // would get again. A marker of a redirect to another host or page proves nothing, and
+            // one of a redirect that never reached predatarr (a certificate warning the user backed
+            // out of) runs out within seconds.
+            let location = safe.then(|| https_location(&st, &req)).flatten().map(|l| (hop_tag(&l), l));
+            let looped = location
+                .as_ref()
+                .is_some_and(|(tag, _)| cookie_values(req.headers(), HOP_COOKIE).any(|v| v == tag.as_str()));
+            let proxied = via_proxy(&st, &req) || looped;
+            if !proxied && let Some((tag, location)) = location {
                 // Temporary: a cached permanent redirect would outlive switching TLS off.
-                let headers = [(LOCATION, location), (CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+                let headers = [
+                    (LOCATION, location),
+                    (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                    (SET_COOKIE, hop_cookie(&st, &tag, HOP_MAX_AGE)),
+                ];
                 return (StatusCode::TEMPORARY_REDIRECT, headers).into_response();
             }
             let message = if proxied {
@@ -378,8 +391,47 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
             };
             return ApiError::new(StatusCode::MISDIRECTED_REQUEST, "https_required", message).into_response();
         }
+        return next.run(req).await;
     }
-    next.run(req).await
+    // The redirect worked: drop its marker, so plain http redirects again the next time.
+    let hop = cookie_values(req.headers(), HOP_COOKIE).next().is_some();
+    let mut resp = next.run(req).await;
+    if hop {
+        resp.headers_mut().append(SET_COOKIE, hop_cookie(&st, "", 0));
+    }
+    resp
+}
+
+/// Set by the plain-http redirect to https, to the `hop_tag` of its `Location`. A plain-http
+/// request that carries the tag of the redirect it would get came back through a proxy that
+/// forwards in clear: redirecting again would loop.
+const HOP_COOKIE: &str = "predatarr_https_hop";
+/// Long enough to follow the redirect at once, short enough that a later visit is not taken for a
+/// loop.
+const HOP_MAX_AGE: i64 = 10;
+
+/// The marker cookie (`max_age` 0 removes it). Not `Secure`: it is set over plain http, and holds
+/// nothing secret.
+fn hop_cookie(st: &AppState, tag: &str, max_age: i64) -> HeaderValue {
+    let cookie = format!("{HOP_COOKIE}={tag}; HttpOnly; SameSite=Lax; Path={}; Max-Age={max_age}", st.cfg.base_path);
+    // The base path is `^/[a-z0-9_/-]*$` (config.rs) and the tag is hex: always a valid header value.
+    HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static("predatarr_https_hop=; Max-Age=0"))
+}
+
+/// What the marker of a redirect to `location` holds: a short digest, so the cookie stays small
+/// and carries none of the address.
+fn hop_tag(location: &HeaderValue) -> String {
+    crate::hex::encode(&crate::secrets::sha256(location.as_bytes())[..8])
+}
+
+/// The values of the cookies named `name` in the `Cookie` header(s).
+fn cookie_values<'a>(headers: &'a axum::http::HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(move |pair| pair.trim().split_once('=').filter(|(n, _)| *n == name).map(|(_, v)| v))
 }
 
 /// Headers a reverse proxy adds; one of them means the `Host` is not where the browser can reach
