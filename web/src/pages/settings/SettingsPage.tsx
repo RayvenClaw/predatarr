@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
-import { api, ApiError, unwrap, type Schemas } from "../../api/client";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
 import {
   Alert,
@@ -15,9 +15,10 @@ import {
   Loading,
   Modal,
   PageHeader,
+  RelTime,
   ui,
 } from "../../components/ui";
-import { formatDateTime, formatRelative } from "../../lib/format";
+import { formatDateTime } from "../../lib/format";
 import s from "./Settings.module.css";
 
 /** The audit log below records what this page does, so its actions refresh it. */
@@ -28,17 +29,23 @@ const PW_MAX = 256;
 const KEY_NAME_MAX = 64;
 const AUDIT_PAGE = 50;
 
-function PasswordCard() {
+/**
+ * maxLength counts UTF-16 units, the server counts characters: a character takes at most two
+ * units, so this never cuts a valid password short, and the check below gives the real limit.
+ */
+const PW_INPUT_MAX = PW_MAX * 2;
+
+function PasswordCard({ username }: { username: string }) {
   const qc = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [touched, setTouched] = useState(false);
   const [done, setDone] = useState("");
+  // Characters (code points), as the server counts them, not UTF-16 units: "😀" is one.
+  const nextLength = [...next].length;
   const nextError =
-    next.length < PW_MIN || next.length > PW_MAX
-      ? `Use ${PW_MIN}–${PW_MAX} characters.`
-      : undefined;
+    nextLength < PW_MIN || nextLength > PW_MAX ? `Use ${PW_MIN}–${PW_MAX} characters.` : undefined;
   const confirmError = confirm !== next ? "The passwords do not match." : undefined;
 
   const change = useMutation({
@@ -57,7 +64,10 @@ function PasswordCard() {
       void qc.invalidateQueries({ queryKey: ["sessions"] });
       void qc.invalidateQueries({ queryKey: AUDIT });
     },
-    onError: () => setCurrent(""),
+    // Only a wrong current password is worth retyping; any other failure keeps it.
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "invalid_credentials") setCurrent("");
+    },
   });
 
   function submit(e: FormEvent) {
@@ -74,6 +84,15 @@ function PasswordCard() {
         Password
       </h2>
       <form className={s.form} onSubmit={submit} noValidate>
+        {/* Tells a password manager which saved sign-in this change belongs to. */}
+        <input
+          type="text"
+          name="username"
+          autoComplete="username"
+          value={username}
+          readOnly
+          hidden
+        />
         <Field label="Current password" error={touched && !current ? "Enter it." : undefined}>
           {(p) => (
             <input
@@ -81,7 +100,7 @@ function PasswordCard() {
               className={ui.input}
               type="password"
               autoComplete="current-password"
-              maxLength={PW_MAX}
+              maxLength={PW_INPUT_MAX}
               value={current}
               onChange={(e) => setCurrent(e.target.value)}
             />
@@ -98,7 +117,7 @@ function PasswordCard() {
               className={ui.input}
               type="password"
               autoComplete="new-password"
-              maxLength={PW_MAX}
+              maxLength={PW_INPUT_MAX}
               value={next}
               onChange={(e) => setNext(e.target.value)}
             />
@@ -111,7 +130,7 @@ function PasswordCard() {
               className={ui.input}
               type="password"
               autoComplete="new-password"
-              maxLength={PW_MAX}
+              maxLength={PW_INPUT_MAX}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />
@@ -131,28 +150,39 @@ function PasswordCard() {
   );
 }
 
+/** Revoke a session or key. One already gone (expired, or revoked elsewhere) is what we wanted. */
+async function revoke(call: Promise<Result<unknown>>) {
+  try {
+    await unwrap(call);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  }
+}
+
 function SessionsCard() {
   const qc = useQueryClient();
   const sessions = useQuery({
     queryKey: ["sessions"],
-    queryFn: () => unwrap(api.GET("/api/v1/sessions")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/sessions", { signal })),
   });
   // This browser first, then the most recently seen.
   const rows = [...(sessions.data ?? [])].sort(
     (a, b) => Number(b.current) - Number(a.current) || b.last_seen_at - a.last_seen_at,
   );
   const others = rows.filter((x) => !x.current);
-  const revokeOthers = async () => {
-    for (const x of others) {
-      try {
-        await unwrap(api.DELETE("/api/v1/sessions/{id}", { params: { path: { id: x.id } } }));
-      } catch (e) {
-        // Already gone (expired or revoked elsewhere) is what we wanted.
-        if (!(e instanceof ApiError && e.status === 404)) throw e;
-      }
-    }
+  // Also after a failure: the list must not keep sessions revoked before it.
+  const refresh = () => {
     void qc.invalidateQueries({ queryKey: AUDIT });
-    await qc.invalidateQueries({ queryKey: ["sessions"] });
+    return qc.invalidateQueries({ queryKey: ["sessions"] });
+  };
+  const revokeSession = (id: number) =>
+    revoke(api.DELETE("/api/v1/sessions/{id}", { params: { path: { id } } }));
+  const revokeOthers = async () => {
+    try {
+      for (const x of others) await revokeSession(x.id);
+    } finally {
+      await refresh();
+    }
   };
   return (
     <Card aria-labelledby="sessions-title">
@@ -205,7 +235,9 @@ function SessionsCard() {
                     )}
                   </td>
                   <td>{formatDateTime(x.created_at)}</td>
-                  <td>{formatRelative(x.last_seen_at)}</td>
+                  <td>
+                    <RelTime at={x.last_seen_at} />
+                  </td>
                   <td>{formatDateTime(x.expires_at)}</td>
                   <td>
                     {x.current ? (
@@ -221,11 +253,11 @@ function SessionsCard() {
                         description={`The browser signed in as ${x.username} on ${formatDateTime(x.created_at)} is signed out at once.`}
                         confirmLabel="Revoke session"
                         onConfirm={async () => {
-                          await unwrap(
-                            api.DELETE("/api/v1/sessions/{id}", { params: { path: { id: x.id } } }),
-                          );
-                          void qc.invalidateQueries({ queryKey: AUDIT });
-                          await qc.invalidateQueries({ queryKey: ["sessions"] });
+                          try {
+                            await revokeSession(x.id);
+                          } finally {
+                            await refresh();
+                          }
                         }}
                       />
                     )}
@@ -251,6 +283,8 @@ function NewKeyDialog({
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const [copied, setCopied] = useState("");
+  /** The key reached the clipboard, so closing the dialog no longer loses it. */
+  const [saved, setSaved] = useState(false);
   const keyRef = useRef<HTMLInputElement>(null);
   const trimmed = name.trim();
   const nameError =
@@ -258,17 +292,29 @@ function NewKeyDialog({
 
   const create = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/api-keys", { body: { name: trimmed } })),
+    // The answer holds the key in plain text: the cache forgets it once the dialog lets go.
+    gcTime: 0,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["api-keys"] });
       void qc.invalidateQueries({ queryKey: AUDIT });
     },
   });
   const created = create.data;
+  const close = () => {
+    create.reset();
+    onOpenChange(false);
+  };
+
+  // The button or field that created it is gone; the key takes focus, and selects itself on focus.
+  useEffect(() => {
+    if (created) keyRef.current?.focus();
+  }, [created]);
 
   async function copy() {
     if (!created) return;
     try {
       await navigator.clipboard.writeText(created.key);
+      setSaved(true);
       setCopied("Copied to the clipboard.");
     } catch {
       keyRef.current?.select();
@@ -279,19 +325,27 @@ function NewKeyDialog({
   return (
     <Modal
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(o) => {
+        if (!o) close();
+      }}
       title={created ? "Your new API key" : "Create an API key"}
+      // The key is shown once: a click beside the dialog never discards it, and Escape or ✕ ask
+      // first until it is copied. While it is being created, closing would lose it unseen.
+      dismissable={!created}
+      dirty={create.isPending || (created !== undefined && !saved)}
       description={
         created ? undefined : "API keys let scripts call predatarr's API with the X-Api-Key header."
       }
       footer={
         created ? (
-          <Button variant="primary" onClick={() => onOpenChange(false)}>
+          <Button variant="primary" onClick={close}>
             I saved it
           </Button>
         ) : (
           <>
-            <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button disabled={create.isPending} onClick={close}>
+              Cancel
+            </Button>
             <Button type="submit" form="new-key-form" variant="primary" busy={create.isPending}>
               Create key
             </Button>
@@ -345,6 +399,7 @@ function NewKeyDialog({
             {(p) => (
               <input
                 {...p}
+                data-autofocus
                 className={ui.input}
                 maxLength={KEY_NAME_MAX}
                 value={name}
@@ -364,7 +419,7 @@ function ApiKeysCard() {
   const [creating, setCreating] = useState(false);
   const keysQ = useQuery({
     queryKey: ["api-keys"],
-    queryFn: () => unwrap(api.GET("/api/v1/api-keys")),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/api-keys", { signal })),
   });
   return (
     <Card aria-labelledby="keys-title">
@@ -398,7 +453,9 @@ function ApiKeysCard() {
                 <tr key={k.id}>
                   <td>{k.name}</td>
                   <td>{formatDateTime(k.created_at)}</td>
-                  <td>{formatRelative(k.last_used_at)}</td>
+                  <td>
+                    <RelTime at={k.last_used_at} />
+                  </td>
                   <td>
                     <Confirm
                       trigger={
@@ -410,11 +467,14 @@ function ApiKeysCard() {
                       description="Requests with this key fail from now on. This cannot be undone."
                       confirmLabel="Revoke key"
                       onConfirm={async () => {
-                        await unwrap(
-                          api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id: k.id } } }),
-                        );
-                        void qc.invalidateQueries({ queryKey: AUDIT });
-                        await qc.invalidateQueries({ queryKey: ["api-keys"] });
+                        try {
+                          await revoke(
+                            api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id: k.id } } }),
+                          );
+                        } finally {
+                          void qc.invalidateQueries({ queryKey: AUDIT });
+                          await qc.invalidateQueries({ queryKey: ["api-keys"] });
+                        }
                       }}
                     />
                   </td>
@@ -446,10 +506,11 @@ function Detail({ value }: { value: Schemas["AuditEntry"]["detail"] }) {
 function AuditCard() {
   const audit = useInfiniteQuery({
     queryKey: AUDIT,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/audit", {
           params: { query: { limit: AUDIT_PAGE, ...(pageParam ? { before: pageParam } : {}) } },
+          signal,
         }),
       ),
     initialPageParam: 0,
@@ -464,7 +525,10 @@ function AuditCard() {
       </h2>
       <p className={ui.hint}>Sign-ins, changes and revocations, newest first.</p>
       {audit.isPending && <Loading />}
-      {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
+      {/* A failed Load more shows beside its button, not up here, and keeps what loaded. */}
+      {audit.isError && !audit.isFetchNextPageError && (
+        <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />
+      )}
       {audit.data && rows.length === 0 && <EmptyState title="Nothing recorded yet" />}
       {rows.length > 0 && (
         <div className={ui.tableWrap}>
@@ -503,6 +567,7 @@ function AuditCard() {
           </Button>
         </div>
       )}
+      {audit.isFetchNextPageError && <ErrorText error={audit.error} />}
     </Card>
   );
 }
@@ -515,7 +580,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" description="Your account, sessions, API keys and audit log." />
       <div className={s.grid}>
         {isUser ? (
-          <PasswordCard />
+          <PasswordCard username={me.data?.name ?? ""} />
         ) : (
           <Card>
             <h2 className={ui.cardTitle}>Password</h2>
