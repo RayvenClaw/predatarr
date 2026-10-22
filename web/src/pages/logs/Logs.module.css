@@ -26,6 +26,11 @@
   font-size: var(--fs-sm);
 }
 
+/* Inside the box: the card clips anything drawn around the list. */
+.list:focus-visible {
+  outline-offset: -2px;
+}
+
 .line {
   display: flex;
   flex-wrap: wrap;

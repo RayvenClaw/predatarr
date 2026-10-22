@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Link } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LogEntry } from "../../api/queries";
 import { mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -8,7 +8,12 @@ import { installEventSource, MockEventSource } from "../../test/mockEventSource"
 import { connectEvents } from "../../lib/events";
 import { levelAtLeast } from "../../lib/format";
 import { QueryClient } from "@tanstack/react-query";
-import { appendLogs, LOG_CAP, LogsPage, matchesQuery } from "./LogsPage";
+import { appendLogs, EMPTY_TAIL, LOG_CAP, LogsPage, matchesQuery, tail } from "./LogsPage";
+
+// Vitest blanks CSS imports and the project has no Node types, so read stylesheets from disk.
+const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
+  readFileSync: (path: string, encoding: "utf8") => string;
+};
 
 const line = (seq: number, over: Partial<LogEntry> = {}): LogEntry => ({
   seq,
@@ -22,13 +27,14 @@ const line = (seq: number, over: Partial<LogEntry> = {}): LogEntry => ({
 
 const renderLogs = (path = "/logs") => renderPage(<LogsPage />, { path, route: "/logs" });
 
-/** The server's answer to GET /logs over `server`, filtered by `level` and `after`. */
+/** The server's answer to GET /logs over `server`: by `level` and `after`, the newest `limit`. */
 const serve = (server: LogEntry[]) => (c: Call) => {
   const level = c.url.searchParams.get("level") ?? "info";
   const after = Number(c.url.searchParams.get("after") ?? -1);
+  const limit = Number(c.url.searchParams.get("limit") ?? 200);
   return {
     status: 200,
-    body: server.filter((e) => e.seq > after && levelAtLeast(e.level, level)),
+    body: server.filter((e) => e.seq > after && levelAtLeast(e.level, level)).slice(-limit),
   };
 };
 
@@ -74,6 +80,89 @@ describe("log buffer", () => {
     expect(appendLogs(buf, [line(5)])).toBe(buf);
   });
 
+  it("holds lines aside while paused and shows them on resuming", () => {
+    const lines = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => line(from + i));
+    let t = tail(EMPTY_TAIL, { type: "seed", lines: lines(1, 10) });
+    t = tail(t, { type: "follow", on: false });
+    const paused = t.shown;
+    t = tail(t, { type: "add", lines: lines(11, 10 + LOG_CAP + 5) });
+    // Pure: React may run it twice and must get the same count.
+    expect(tail(t, { type: "add", lines: [line(5)] })).toBe(t);
+    expect(t.shown).toBe(paused);
+    expect(t.unseen).toBe(LOG_CAP + 5);
+    expect(t.held).toHaveLength(LOG_CAP);
+    t = tail(t, { type: "follow", on: true });
+    expect(t.shown).toHaveLength(LOG_CAP);
+    expect(t.shown[LOG_CAP - 1]?.seq).toBe(10 + LOG_CAP + 5);
+    expect(t.unseen).toBe(0);
+    expect(t.held).toHaveLength(0);
+  });
+
+  it("follows the tail whenever there is nothing on screen to read", () => {
+    let t = tail(EMPTY_TAIL, { type: "seed", lines: [line(1), line(2)] });
+    t = tail(t, { type: "follow", on: false });
+    t = tail(t, { type: "clear" });
+    expect(t.following).toBe(true);
+    // Paused over an empty view, the next line shows instead of waiting unseen.
+    t = tail(t, { type: "follow", on: false });
+    t = tail(t, { type: "add", lines: [line(3)] });
+    expect(t.shown.map((e) => e.seq)).toEqual([3]);
+    expect(t.following).toBe(true);
+    expect(t.unseen).toBe(0);
+    // A filter chosen while paused that has nothing to show yet.
+    t = tail(t, { type: "follow", on: false });
+    expect(tail(t, { type: "seed", lines: [] }).following).toBe(true);
+    expect(tail(t, { type: "seed", lines: [line(4)] }).following).toBe(false);
+  });
+
+  it("tells a restarted server from lines that came while catching up", () => {
+    let t = tail(EMPTY_TAIL, { type: "seed", lines: [line(9), line(10)] });
+    // A debug poll brings lines 11 and 12 while the catch-up asked after line 10 is out.
+    t = tail(t, { type: "add", lines: [line(11), line(12)] });
+    const same = tail(t, {
+      type: "catchUp",
+      lines: [line(9), line(10), line(11)],
+      full: false,
+      since: 10,
+    });
+    expect(same.gap).toBeNull();
+    expect(same.shown.map((e) => e.seq)).toEqual([9, 10, 11, 12]);
+
+    const fresh = [line(1, { ts: 1 }), line(2, { ts: 2 })];
+    const restarted = tail(t, { type: "catchUp", lines: fresh, full: false, since: 10 });
+    expect(restarted.gap).toBe("restarted");
+    expect(restarted.shown).toEqual(fresh);
+    // Seq 10 again, but another line: the new process got that far already.
+    const again = tail(t, {
+      type: "catchUp",
+      lines: [line(10, { ts: 5 }), line(13, { ts: 6 })],
+      full: false,
+      since: 10,
+    });
+    expect(again.gap).toBe("restarted");
+  });
+
+  it("tells a restart after Clear view from another filter's older lines", () => {
+    let t = tail(EMPTY_TAIL, {
+      type: "seed",
+      lines: Array.from({ length: 11 }, (_, i) => line(100 + i)),
+    });
+    t = tail(t, { type: "clear" });
+    // Another filter's newest line: below the cleared one, and written before it.
+    const older = tail(t, { type: "catchUp", lines: [line(50)], full: false, since: -1 });
+    expect(older.gap).toBeNull();
+    expect(older.shown).toHaveLength(0);
+    // The new process's lines: below the cleared one too, but written after it.
+    const fresh = [1, 2, 3].map((seq) => line(seq, { ts: 1_800_000_000_000 + seq }));
+    const restarted = tail(t, { type: "catchUp", lines: fresh, full: false, since: -1 });
+    expect(restarted.gap).toBe("restarted");
+    expect(restarted.shown).toEqual(fresh);
+    // The old mark no longer hides the new process's next line.
+    const next = tail(restarted, { type: "add", lines: [line(4, { ts: 1_800_000_000_004 })] });
+    expect(next.shown.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+  });
+
   it("matches the search in message or target, ignoring case", () => {
     expect(matchesQuery(line(1, { message: "Sync FAILED" }), "failed")).toBe(true);
     expect(matchesQuery(line(1), "hunt")).toBe(true);
@@ -117,6 +206,108 @@ describe("logs page", () => {
     stop();
   });
 
+  it("adds a burst of live lines in one update per frame", async () => {
+    installEventSource();
+    mockApi({ "GET /logs": { status: 200, body: [line(1)] } });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await screen.findByText("line 1");
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => frames.push(cb));
+    onTestFinished(() => raf.mockRestore());
+    act(() => {
+      for (let seq = 2; seq <= 51; seq++) es.emit("log", line(seq));
+    });
+    expect(frames).toHaveLength(1);
+    expect(screen.queryByText("line 2")).toBeNull();
+
+    act(() => frames[0]?.(performance.now()));
+    expect(screen.getByText("line 51")).toBeTruthy();
+    expect(screen.getByRole("log", { name: "Log lines" }).querySelectorAll("li")).toHaveLength(51);
+  });
+
+  it("announces a change of mode, not every new line", async () => {
+    installEventSource();
+    mockApi({ "GET /logs": { status: 200, body: [line(1)] } });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await screen.findByText("line 1");
+    const status = screen.getByText("live");
+    expect(status.getAttribute("role")).toBe("status");
+    act(() => es.emit("log", line(2)));
+    await screen.findByText("line 2");
+    expect(screen.getByText(/^2 lines ·/)).toBeTruthy();
+    expect(screen.getByText("live")).toBe(status);
+
+    act(() => es.fail());
+    await waitFor(() => expect(status.textContent).toBe("refreshing every 5 s"));
+  });
+
+  it("formats a line once, not again for each new line or keystroke", async () => {
+    installEventSource();
+    mockApi({
+      "GET /logs": { status: 200, body: Array.from({ length: 500 }, (_, i) => line(i + 1)) },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await screen.findByText("line 500");
+    // Every line's time goes through an Intl formatter; count how often one is used. `format`
+    // is a getter that returns the bound function, which the DOM types call a method.
+    const proto = Intl.DateTimeFormat.prototype as unknown as { format: unknown };
+    const format = vi.spyOn(proto, "format", "get");
+    onTestFinished(() => format.mockRestore());
+
+    act(() => es.emit("log", line(501)));
+    await screen.findByText("line 501");
+    fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "lin" } });
+    expect(format.mock.calls.length).toBeGreaterThan(0);
+    expect(format.mock.calls.length).toBeLessThan(10);
+  });
+
+  it("dates a line from another day and gives each line its exact time", async () => {
+    const now = Date.now();
+    const before = now - 2 * 86_400_000;
+    mockApi({
+      "GET /logs": {
+        status: 200,
+        body: [
+          line(1, { ts: before, message: "older" }),
+          line(2, { ts: now, message: "newer" }),
+          // A safe integer, but past what a Date holds.
+          line(3, { ts: 9_000_000_000_000_000, message: "no time" }),
+        ],
+      },
+    });
+    renderLogs();
+    const timeOf = async (message: string) =>
+      (await screen.findByText(message)).closest("li")?.querySelector("time");
+    const fmt = (o: Intl.DateTimeFormatOptions, ms: number) =>
+      new Intl.DateTimeFormat(undefined, o).format(new Date(ms));
+    const clock = { hour: "2-digit", minute: "2-digit", second: "2-digit" } as const;
+    const exact = { dateStyle: "medium", timeStyle: "medium" } as const;
+
+    const older = await timeOf("older");
+    expect(older?.textContent).toBe(
+      `${fmt({ month: "short", day: "numeric" }, before)} ${fmt(clock, before)}`,
+    );
+    expect(older?.title).toBe(fmt(exact, before));
+    const newer = await timeOf("newer");
+    expect(newer?.textContent).toBe(fmt(clock, now));
+    expect(newer?.title).toBe(fmt(exact, now));
+    expect(await timeOf("no time")).toBeNull();
+  });
+
   it("writes the level and debounced search to the URL", async () => {
     mockApi({ "GET /logs": { status: 200, body: [] } });
     renderLogs();
@@ -151,6 +342,199 @@ describe("logs page", () => {
     const afters = api.find("GET", "/logs").map((c) => c.url.searchParams.get("after"));
     expect(afters).not.toContain("4");
     stop();
+  });
+
+  it("fetches the newest lines again when the stream is back", async () => {
+    installEventSource();
+    const server = [line(1)];
+    const api = mockApi({ "GET /logs": serve(server) });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1, minDelayMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderLogs();
+    await screen.findByText("line 1");
+    act(() => MockEventSource.latest().fail());
+    // The poll takes over at once and finds nothing new yet.
+    await waitFor(() =>
+      expect(api.find("GET", "/logs").some((c) => c.url.searchParams.get("after") === "1")).toBe(
+        true,
+      ),
+    );
+    // Written after that poll, while the stream reconnects: it never comes over the stream.
+    server.push(line(2));
+    // The catch-up (500 lines without `after`; an empty poll's look at the newest line asks for
+    // one) waits for release().
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    const answer = api.fetch.getMockImplementation();
+    api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      const catchUp = !url.searchParams.has("after") && url.searchParams.get("limit") === "500";
+      if (url.pathname.endsWith("/logs") && catchUp) {
+        held++;
+        await gate;
+      }
+      return answer ? answer(req) : new Response(null, { status: 500 });
+    });
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    act(() => MockEventSource.latest().open());
+    await waitFor(() => expect(held).toBe(1));
+    // A live line newer than the catch-up waits for it rather than hiding what it brings.
+    server.push(line(3));
+    act(() => MockEventSource.latest().emit("log", line(3)));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText("line 3")).toBeNull();
+    release();
+    // Well before the next poll would have been due, had it kept going.
+    expect(await screen.findByText("line 2", {}, { timeout: 2_000 })).toBeTruthy();
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stops waiting for a catch-up that hangs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const api = mockApi({ "GET /logs": serve([line(1)]) });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1, minDelayMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderLogs();
+    await screen.findByText("line 1");
+    // The catch-up's request never answers, as over a connection left half-open by sleep; like
+    // fetch, it ends once aborted.
+    let aborted = false;
+    const answer = api.fetch.getMockImplementation();
+    api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (!url.searchParams.has("after") && url.searchParams.get("limit") === "500") {
+        return new Promise<Response>((_, reject) =>
+          req.signal.addEventListener("abort", () => {
+            aborted = true;
+            reject(req.signal.reason as Error);
+          }),
+        );
+      }
+      return answer ? answer(req) : new Response(null, { status: 500 });
+    });
+    act(() => MockEventSource.latest().fail());
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    act(() => MockEventSource.latest().open());
+    act(() => MockEventSource.latest().emit("log", line(2)));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.queryByText("line 2")).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByText("line 2")).toBeTruthy();
+    expect(aborted).toBe(true);
+  });
+
+  it("starts over, and says so, when the server restarted", async () => {
+    installEventSource();
+    let server = Array.from({ length: 11 }, (_, i) => line(100 + i));
+    const api = mockApi({ "GET /logs": (c) => serve(server)(c) });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1, minDelayMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderLogs();
+    await screen.findByText("line 110");
+    // The notice's live region is in place, and empty, before it says anything.
+    const notice = screen.getAllByRole("status").find((el) => el.textContent === "");
+    expect(notice).toBeTruthy();
+    act(() => MockEventSource.latest().fail());
+    await waitFor(() =>
+      expect(api.find("GET", "/logs").some((c) => c.url.searchParams.get("after") === "110")).toBe(
+        true,
+      ),
+    );
+    // The new process numbers its lines from 1 again; `after=110` finds none of them.
+    const now = Date.now();
+    server = [1, 2, 3].map((seq) => line(seq, { ts: now + seq }));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    act(() => MockEventSource.latest().open());
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.queryByText("line 110")).toBeNull();
+    expect(notice?.textContent).toContain("The server restarted.");
+
+    act(() => MockEventSource.latest().emit("log", line(4, { ts: now + 4 })));
+    expect(await screen.findByText("line 4")).toBeTruthy();
+  });
+
+  it("notices a restart while polling, with no stream to reopen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let server = Array.from({ length: 11 }, (_, i) => line(100 + i));
+    mockApi({ "GET /logs": (c) => serve(server)(c) });
+    renderLogs();
+    await screen.findByText("line 110");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByText(/The server restarted/)).toBeNull();
+
+    // The new process numbers its lines from 1 again; `after=110` finds none of them.
+    const now = Date.now();
+    server = [1, 2, 3].map((seq) => line(seq, { ts: now + seq }));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.getByText("line 1")).toBeTruthy();
+    expect(screen.queryByText("line 110")).toBeNull();
+    expect(screen.getByText(/The server restarted/)).toBeTruthy();
+
+    server.push(line(4, { ts: now + 4 }));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(await screen.findByText("line 4")).toBeTruthy();
+  });
+
+  it("notices a restart after Clear view too", async () => {
+    installEventSource();
+    let server = Array.from({ length: 11 }, (_, i) => line(100 + i));
+    const api = mockApi({ "GET /logs": (c) => serve(server)(c) });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1, minDelayMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderLogs();
+    await screen.findByText("line 110");
+    // Cleared, as before reproducing a problem; then the server is restarted.
+    fireEvent.click(screen.getByRole("button", { name: "Clear view" }));
+    expect(await screen.findByText("No log lines")).toBeTruthy();
+    act(() => MockEventSource.latest().fail());
+    await waitFor(() =>
+      expect(api.find("GET", "/logs").some((c) => c.url.searchParams.get("after") === "110")).toBe(
+        true,
+      ),
+    );
+    const now = Date.now();
+    server = [1, 2, 3].map((seq) => line(seq, { ts: now + seq }));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    act(() => MockEventSource.latest().open());
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.getByText(/The server restarted/)).toBeTruthy();
+
+    act(() => MockEventSource.latest().emit("log", line(4, { ts: now + 4 })));
+    expect(await screen.findByText("line 4")).toBeTruthy();
+  });
+
+  it("says when a refresh may have left lines out", { timeout: 20_000 }, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = [line(1, { level: "debug" })];
+    mockApi({
+      "GET /logs": (c) => {
+        const after = Number(c.url.searchParams.get("after") ?? -1);
+        const limit = Number(c.url.searchParams.get("limit"));
+        return { status: 200, body: server.filter((e) => e.seq > after).slice(-limit) };
+      },
+    });
+    renderLogs("/logs?level=debug");
+    await screen.findByText("line 1");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByText(/missing here/)).toBeNull();
+
+    for (let seq = 2; seq <= 1201; seq++) server.push(line(seq, { level: "debug" }));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(await screen.findByText("line 1201")).toBeTruthy();
+    expect(screen.queryByText("line 201")).toBeNull();
+    const notice = screen.getByText(/some before the newest are missing here/);
+    expect(notice.closest("[role=status]")).toBeTruthy();
   });
 
   it("keeps a cleared view clear while polling", async () => {
@@ -238,6 +622,39 @@ describe("logs page", () => {
     ).toBe("true");
   });
 
+  it(
+    "keeps the lines being read while paused, however many come",
+    { timeout: 20_000 },
+    async () => {
+      installEventSource();
+      mockApi({
+        "GET /logs": { status: 200, body: Array.from({ length: 10 }, (_, i) => line(i + 1)) },
+      });
+      const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+      const es = MockEventSource.latest();
+      act(() => es.open());
+      renderLogs();
+      await screen.findByText("line 10");
+      fireEvent.click(screen.getByRole("button", { name: "Pause auto-scroll" }));
+      const last = 10 + LOG_CAP + 5;
+      act(() => {
+        for (let seq = 11; seq <= last; seq++) es.emit("log", line(seq));
+      });
+      expect(
+        await screen.findByRole("button", { name: "Resume auto-scroll (2,005 new)" }),
+      ).toBeTruthy();
+      const list = screen.getByRole("log", { name: "Log lines" });
+      expect(screen.getByText("line 1")).toBeTruthy();
+      expect(list.querySelectorAll("li")).toHaveLength(10);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Resume auto-scroll/ }));
+      expect(await screen.findByText(`line ${last}`)).toBeTruthy();
+      expect(list.querySelectorAll("li")).toHaveLength(LOG_CAP);
+      expect(screen.queryByText("line 1")).toBeNull();
+      stop();
+    },
+  );
+
   it("stops following while the reader scrolls up and resumes at the bottom", async () => {
     installEventSource();
     mockApi({
@@ -267,6 +684,26 @@ describe("logs page", () => {
     await screen.findByText("line 12");
     expect(list.scrollTop).toBe(1000);
     stop();
+  });
+
+  it("shows the next line after Clear view, also when paused before", async () => {
+    installEventSource();
+    mockApi({ "GET /logs": { status: 200, body: [line(1), line(2)] } });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await screen.findByText("line 2");
+    fireEvent.click(screen.getByRole("button", { name: "Pause auto-scroll" }));
+    // The list goes, and with it the scroll back to the bottom that would resume.
+    fireEvent.click(screen.getByRole("button", { name: "Clear view" }));
+    expect(await screen.findByText("No log lines")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
+
+    act(() => es.emit("log", line(3)));
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.queryByText("No log lines")).toBeNull();
   });
 
   it("cancels the first load and the poll once the page is left", async () => {
@@ -325,5 +762,14 @@ describe("logs page", () => {
     fireEvent.change(box, { target: { value: "auth " } });
     await waitFor(() => expect(currentLocation()).toBe("/logs?q=auth"));
     expect(box.value).toBe("auth ");
+  });
+});
+
+describe("logs stylesheet", () => {
+  // jsdom draws nothing, and a CSS module hands out a class name for any key.
+  it("draws the focused log's ring inside it, where the clipping card leaves it visible", () => {
+    // Relative to web/, where vitest runs.
+    const css = fs.readFileSync("src/pages/logs/Logs.module.css", "utf8");
+    expect(css).toMatch(/\.list:focus-visible \{[^}]*outline-offset: -2px;/);
   });
 });
