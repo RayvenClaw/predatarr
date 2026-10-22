@@ -134,7 +134,8 @@ export interface paths {
         /**
          * Apply a configuration backup to this predatarr. Targets are matched by name and
          *     replaced; instances are matched by name and kind and get the backed-up settings
-         *     and assignments. Nothing is deleted, and no URL or API key changes.
+         *     and assignments. Nothing is deleted, and no API key or URL in use changes: an index
+         *     sync keeps its level, and only one that is off takes the saved address.
          */
         post: operations["restore_config"];
         delete?: never;
@@ -3362,7 +3363,10 @@ export interface components {
             discovery_rules_ignored: number;
             discovery_settings_restored: boolean;
             dry_run: boolean;
-            /** @description Instances whose backup had index sync switched on; it stays off until you switch it on. */
+            /**
+             * @description Instances whose backup had index sync switched on while it is off here; it stays off until
+             *     you switch it on. An instance whose sync is on here keeps its level and address.
+             */
             indexer_sync_left_off: string[];
             /** @description Indexers whose settings and links were restored. */
             indexers_restored: string[];

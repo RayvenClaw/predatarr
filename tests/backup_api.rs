@@ -322,14 +322,85 @@ async fn a_restore_never_switches_index_sync_on() {
     let arr = arr::radarr().await;
     let inst = c.seed(&arr.uri()).await;
     let mut export = c.get("/api/v1/backup/config").await.body;
+    assert_eq!(export["instances"][0]["indexer_sync"], json!(null), "no sync settings here yet");
     export["instances"][0]["indexer_sync"] = json!({ "level": "full", "proxy_url": "http://predatarr:9797", "drift_check_hours": 6, "purge_before_hunt": true });
-    let r = c.send(Method::POST, "/api/v1/backup/config", export).await;
+    // Without sync settings, and then with sync set to off: the preview and the restore say so.
+    for _ in 0..2 {
+        let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", export.clone()).await;
+        assert_eq!(dry.body["indexer_sync_left_off"], json!(["Radarr"]), "{}", dry.raw);
+        let r = c.send(Method::POST, "/api/v1/backup/config", export.clone()).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        assert_eq!(r.body["indexer_sync_left_off"], json!(["Radarr"]));
+        let sync = c.get(&format!("/api/v1/instances/{inst}/indexer-sync")).await;
+        assert_eq!(
+            (sync.body["level"].clone(), sync.body["proxy_url"].clone()),
+            (json!("off"), json!("http://predatarr:9797"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_restore_never_switches_a_running_index_sync_off() {
+    let c = Ctx::new().await;
+    let arr = arr::radarr().await;
+    let inst = c.seed(&arr.uri()).await;
+    let path = format!("/api/v1/instances/{inst}/indexer-sync");
+    let on = json!({ "level": "full", "proxy_url": "http://predatarr:9797", "drift_check_hours": 12, "purge_before_hunt": false });
+    let s = c.send(Method::PUT, &path, on).await;
+    assert_eq!(s.status, StatusCode::OK, "{}", s.raw);
+
+    // Its own export, restored: the sync keeps running, and nothing is reported as left off.
+    let export = c.get("/api/v1/backup/config").await.body;
+    assert_eq!(export["instances"][0]["indexer_sync"]["level"], json!("full"));
+    let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", export.clone()).await;
+    assert_eq!(dry.body["indexer_sync_left_off"], json!([]), "{}", dry.raw);
+    let r = c.send(Method::POST, "/api/v1/backup/config", export.clone()).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(r.body["indexer_sync_left_off"], json!(["Radarr"]));
-    let sync = c.get(&format!("/api/v1/instances/{inst}/indexer-sync")).await;
+    assert_eq!(r.body["indexer_sync_left_off"], json!([]));
+    let sync = c.get(&path).await.body;
     assert_eq!(
-        (sync.body["level"].clone(), sync.body["proxy_url"].clone()),
-        (json!("off"), json!("http://predatarr:9797"))
+        (sync["level"].clone(), sync["proxy_url"].clone(), sync["drift_check_hours"].clone()),
+        (json!("full"), json!("http://predatarr:9797"), json!(12))
+    );
+
+    // A backup taken while the sync was off brings the other settings back, not the level, and
+    // without an address of its own it leaves the running sync's address in place.
+    let mut old = export.clone();
+    old["instances"][0]["indexer_sync"] =
+        json!({ "level": "off", "proxy_url": null, "drift_check_hours": 24, "purge_before_hunt": true });
+    let r = c.send(Method::POST, "/api/v1/backup/config", old).await;
+    assert_eq!((r.status, r.body["indexer_sync_left_off"].clone()), (StatusCode::OK, json!([])), "{}", r.raw);
+    let sync = c.get(&path).await.body;
+    assert_eq!(
+        (sync["level"].clone(), sync["proxy_url"].clone(), sync["drift_check_hours"].clone()),
+        (json!("full"), json!("http://predatarr:9797"), json!(24))
+    );
+    assert_eq!(sync["purge_before_hunt"], json!(true));
+
+    // A backup with another address: a restore never changes a URL, so the running sync keeps its
+    // own (the next sync would take the backup's to the *arr) and gets only the other settings.
+    let mut moved = export;
+    moved["instances"][0]["indexer_sync"] = json!({ "level": "full", "proxy_url": "https://other:9797", "drift_check_hours": 48, "purge_before_hunt": false });
+    let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", moved.clone()).await;
+    assert_eq!((dry.status, dry.body["indexer_sync_left_off"].clone()), (StatusCode::OK, json!([])), "{}", dry.raw);
+    let r = c.send(Method::POST, "/api/v1/backup/config", moved.clone()).await;
+    assert_eq!((r.status, r.body["indexer_sync_left_off"].clone()), (StatusCode::OK, json!([])), "{}", r.raw);
+    let sync = c.get(&path).await.body;
+    assert_eq!(
+        (sync["level"].clone(), sync["proxy_url"].clone(), sync["drift_check_hours"].clone()),
+        (json!("full"), json!("http://predatarr:9797"), json!(48))
+    );
+    assert_eq!(sync["purge_before_hunt"], json!(false));
+
+    // Once the sync is off, the same backup's address comes back, and the level stays off.
+    let off = json!({ "level": "off", "proxy_url": "http://predatarr:9797", "drift_check_hours": 12, "purge_before_hunt": true });
+    assert_eq!(c.send(Method::PUT, &path, off).await.status, StatusCode::OK);
+    let r = c.send(Method::POST, "/api/v1/backup/config", moved).await;
+    assert_eq!((r.status, r.body["indexer_sync_left_off"].clone()), (StatusCode::OK, json!(["Radarr"])), "{}", r.raw);
+    let sync = c.get(&path).await.body;
+    assert_eq!(
+        (sync["level"].clone(), sync["proxy_url"].clone(), sync["drift_check_hours"].clone()),
+        (json!("off"), json!("https://other:9797"), json!(48))
     );
 }
 

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
 
@@ -33,7 +33,7 @@ pub async fn list_instances(db: &SqlitePool) -> Result<Vec<InstanceRow>, sqlx::E
     sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance ORDER BY name")).fetch_all(db).await
 }
 
-pub async fn get_instance(db: &SqlitePool, id: i64) -> Result<Option<InstanceRow>, sqlx::Error> {
+pub async fn get_instance(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<InstanceRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance WHERE id = ?")).bind(id).fetch_optional(db).await
 }
 
@@ -83,7 +83,7 @@ pub async fn insert_instance(
 }
 
 /// Overwrite the editable fields. Returns false if the new name is taken.
-pub async fn update_instance(db: &SqlitePool, row: &InstanceRow, now: i64) -> Result<bool, sqlx::Error> {
+pub async fn update_instance(db: impl SqliteExecutor<'_>, row: &InstanceRow, now: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "UPDATE instance SET name = ?, base_url = ?, api_key_enc = ?, allow_http = ?, enabled = ?,
                 settings_json = ?, paused_reason = ?, updated_at = ?
@@ -140,11 +140,11 @@ pub struct TargetRow {
     pub updated_at: i64,
 }
 
-pub async fn list_targets(db: &SqlitePool) -> Result<Vec<TargetRow>, sqlx::Error> {
+pub async fn list_targets(db: impl SqliteExecutor<'_>) -> Result<Vec<TargetRow>, sqlx::Error> {
     sqlx::query_as("SELECT id, name, definition_json, updated_at FROM target ORDER BY name").fetch_all(db).await
 }
 
-pub async fn get_target(db: &SqlitePool, id: i64) -> Result<Option<TargetRow>, sqlx::Error> {
+pub async fn get_target(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<TargetRow>, sqlx::Error> {
     sqlx::query_as("SELECT id, name, definition_json, updated_at FROM target WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
@@ -152,7 +152,12 @@ pub async fn get_target(db: &SqlitePool, id: i64) -> Result<Option<TargetRow>, s
 }
 
 /// Returns `None` if the name is taken.
-pub async fn insert_target(db: &SqlitePool, name: &str, json: &str, now: i64) -> Result<Option<i64>, sqlx::Error> {
+pub async fn insert_target(
+    db: impl SqliteExecutor<'_>,
+    name: &str,
+    json: &str,
+    now: i64,
+) -> Result<Option<i64>, sqlx::Error> {
     let res = sqlx::query(
         "INSERT INTO target (name, definition_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
     )
@@ -171,7 +176,18 @@ pub enum Update {
 }
 
 pub async fn update_target(db: &SqlitePool, id: i64, name: &str, json: &str, now: i64) -> Result<Update, sqlx::Error> {
-    if get_target(db, id).await?.is_none() {
+    update_target_in(&mut *db.acquire().await?, id, name, json, now).await
+}
+
+/// [`update_target`] on the caller's connection (a restore's transaction).
+pub async fn update_target_in(
+    conn: &mut SqliteConnection,
+    id: i64,
+    name: &str,
+    json: &str,
+    now: i64,
+) -> Result<Update, sqlx::Error> {
+    if get_target(&mut *conn, id).await?.is_none() {
         return Ok(Update::NotFound);
     }
     let res = sqlx::query(
@@ -184,13 +200,13 @@ pub async fn update_target(db: &SqlitePool, id: i64, name: &str, json: &str, now
     .bind(id)
     .bind(name)
     .bind(id)
-    .execute(db)
+    .execute(conn)
     .await?;
     Ok(if res.rows_affected() == 1 { Update::Done } else { Update::NameTaken })
 }
 
 /// Instances whose assignments reference the target.
-pub async fn target_users(db: &SqlitePool, target_id: i64) -> Result<Vec<i64>, sqlx::Error> {
+pub async fn target_users(db: impl SqliteExecutor<'_>, target_id: i64) -> Result<Vec<i64>, sqlx::Error> {
     sqlx::query_scalar("SELECT DISTINCT instance_id FROM assignment WHERE target_id = ?")
         .bind(target_id)
         .fetch_all(db)
@@ -219,6 +235,16 @@ pub async fn assignments(db: &SqlitePool, instance_id: i64) -> Result<Vec<Assign
 
 pub async fn set_assignments(db: &SqlitePool, instance_id: i64, rows: &[AssignmentRow]) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    set_assignments_in(&mut tx, instance_id, rows).await?;
+    tx.commit().await
+}
+
+/// [`set_assignments`] inside the caller's transaction.
+pub async fn set_assignments_in(
+    tx: &mut SqliteConnection,
+    instance_id: i64,
+    rows: &[AssignmentRow],
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM assignment WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
     for (position, row) in rows.iter().enumerate() {
         sqlx::query("INSERT INTO assignment (instance_id, position, arr_tag_id, target_id) VALUES (?, ?, ?, ?)")
@@ -229,7 +255,7 @@ pub async fn set_assignments(db: &SqlitePool, instance_id: i64, rows: &[Assignme
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 // --- items -----------------------------------------------------------------------

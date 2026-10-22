@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
 use crate::titles::index::{AliasInput, MediaInput, MediaKind};
@@ -446,6 +446,18 @@ pub enum Added {
 /// Add the user's own alias. A manual block of the same title is replaced by it.
 pub async fn add_manual_alias(db: &SqlitePool, media_id: i64, title: &str, now: i64) -> Result<Added, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    let out = add_manual_alias_in(&mut tx, media_id, title, now).await?;
+    tx.commit().await?;
+    Ok(out)
+}
+
+/// [`add_manual_alias`] inside the caller's transaction.
+async fn add_manual_alias_in(
+    tx: &mut SqliteConnection,
+    media_id: i64,
+    title: &str,
+    now: i64,
+) -> Result<Added, sqlx::Error> {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
         .bind(media_id)
         .fetch_one(&mut *tx)
@@ -481,7 +493,6 @@ pub async fn add_manual_alias(db: &SqlitePool, media_id: i64, title: &str, now: 
             Added::Created(id)
         }
     };
-    tx.commit().await?;
     Ok(out)
 }
 
@@ -617,51 +628,93 @@ pub async fn export_manual(db: &SqlitePool) -> Result<Vec<ManualExport>, sqlx::E
     .await
 }
 
-/// The stored item that a backed-up one means: by an external id, else by exact title.
-pub async fn find_media(
-    db: &SqlitePool,
-    instance_id: i64,
-    kind: &str,
-    ids: (Option<i64>, Option<i64>, Option<i64>),
-    title: &str,
-) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT id FROM media_title WHERE instance_id = ?1 AND kind = ?2
-           AND ((?3 IS NOT NULL AND tvdb_id = ?3) OR (?4 IS NOT NULL AND tmdb_id = ?4) OR (?5 IS NOT NULL AND imdb_id = ?5)
-                OR title = ?6 COLLATE NOCASE)
-         ORDER BY (tvdb_id = ?3) DESC, (tmdb_id = ?4) DESC, (imdb_id = ?5) DESC, id LIMIT 1",
-    )
-    .bind(instance_id)
-    .bind(kind)
-    .bind(ids.0)
-    .bind(ids.1)
-    .bind(ids.2)
-    .bind(title)
-    .fetch_optional(db)
-    .await
+#[derive(sqlx::FromRow)]
+struct MediaKey {
+    id: i64,
+    tvdb_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<i64>,
+    title: String,
 }
 
-/// Put a backed-up manual alias or block back. Returns false when the item has too many already.
+/// The stored items of one instance and kind, by external id and by title, to find the item each
+/// backed-up alias belongs to. A query per alias could narrow only by instance and kind (the title
+/// comparison ignores case and the ids are OR-ed), so it read the whole library every time: tens of
+/// seconds for thousands of aliases on a large one.
+#[derive(Default)]
+pub struct MediaMatcher {
+    rows: Vec<MediaKey>,
+    by_tvdb: HashMap<i64, Vec<usize>>,
+    by_tmdb: HashMap<i64, Vec<usize>>,
+    by_imdb: HashMap<i64, Vec<usize>>,
+    /// By title, ASCII letters lowercased (SQLite's `NOCASE`).
+    by_title: HashMap<String, Vec<usize>>,
+}
+
+impl MediaMatcher {
+    pub async fn load(db: impl SqliteExecutor<'_>, instance_id: i64, kind: &str) -> Result<Self, sqlx::Error> {
+        let rows: Vec<MediaKey> = sqlx::query_as(
+            "SELECT id, tvdb_id, tmdb_id, imdb_id, title FROM media_title WHERE instance_id = ? AND kind = ?",
+        )
+        .bind(instance_id)
+        .bind(kind)
+        .fetch_all(db)
+        .await?;
+        let mut m = Self::default();
+        for (i, r) in rows.iter().enumerate() {
+            for (map, id) in [(&mut m.by_tvdb, r.tvdb_id), (&mut m.by_tmdb, r.tmdb_id), (&mut m.by_imdb, r.imdb_id)] {
+                if let Some(id) = id {
+                    map.entry(id).or_default().push(i);
+                }
+            }
+            m.by_title.entry(r.title.to_ascii_lowercase()).or_default().push(i);
+        }
+        m.rows = rows;
+        Ok(m)
+    }
+
+    /// The item a backed-up one means: one with any of its external ids `(tvdb, tmdb, imdb)`, or
+    /// with its title (ASCII case ignored). The best has the same TVDB id, then the same TMDB id,
+    /// then the same IMDb id (a different id ranks above none), then the lowest id.
+    pub fn find(&self, ids: (Option<i64>, Option<i64>, Option<i64>), title: &str) -> Option<i64> {
+        fn with(map: &HashMap<i64, Vec<usize>>, id: Option<i64>) -> impl Iterator<Item = &usize> {
+            id.and_then(|id| map.get(&id)).into_iter().flatten()
+        }
+        let same = |stored: Option<i64>, wanted: Option<i64>| -> Option<bool> { Some(stored? == wanted?) };
+        with(&self.by_tvdb, ids.0)
+            .chain(with(&self.by_tmdb, ids.1))
+            .chain(with(&self.by_imdb, ids.2))
+            .chain(self.by_title.get(&title.to_ascii_lowercase()).into_iter().flatten())
+            .map(|&i| &self.rows[i])
+            .max_by_key(|r| {
+                (same(r.tvdb_id, ids.0), same(r.tmdb_id, ids.1), same(r.imdb_id, ids.2), std::cmp::Reverse(r.id))
+            })
+            .map(|r| r.id)
+    }
+}
+
+/// Put a backed-up manual alias or block back, inside the restore's transaction. Returns false
+/// when the item has too many already.
 pub async fn put_manual(
-    db: &SqlitePool,
+    tx: &mut SqliteConnection,
     media_id: i64,
     title: &str,
     blocked: bool,
     now: i64,
 ) -> Result<bool, sqlx::Error> {
     if !blocked {
-        return Ok(add_manual_alias(db, media_id, title, now).await? != Added::TooMany);
+        return Ok(add_manual_alias_in(tx, media_id, title, now).await? != Added::TooMany);
     }
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
         .bind(media_id)
-        .fetch_one(db)
+        .fetch_one(&mut *tx)
         .await?;
     let exists: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual' AND lower(title) = lower(?)",
     )
     .bind(media_id)
     .bind(title)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
     if exists == 0 && n >= MAX_MANUAL {
         return Ok(false);
@@ -674,7 +727,7 @@ pub async fn put_manual(
     .bind(media_id)
     .bind(title)
     .bind(now)
-    .execute(db)
+    .execute(tx)
     .await?;
     Ok(true)
 }

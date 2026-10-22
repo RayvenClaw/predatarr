@@ -299,7 +299,7 @@
         "tags": [
           "backup"
         ],
-        "summary": "Apply a configuration backup to this predatarr. Targets are matched by name and\nreplaced; instances are matched by name and kind and get the backed-up settings\nand assignments. Nothing is deleted, and no URL or API key changes.",
+        "summary": "Apply a configuration backup to this predatarr. Targets are matched by name and\nreplaced; instances are matched by name and kind and get the backed-up settings\nand assignments. Nothing is deleted, and no API key or URL in use changes: an index\nsync keeps its level, and only one that is off takes the saved address.",
         "operationId": "restore_config",
         "parameters": [
           {
@@ -5088,7 +5088,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BackupSync",
-                "description": "Index sync settings. A restore keeps the level at `off` (it never starts writing to an\ninstance on its own); the address and the other settings come back."
+                "description": "Index sync settings. A restore never changes an instance's level: it never starts writing\nto an instance on its own, and a sync that is on here keeps running with its own address.\nThe drift check and purge setting come back, and the address too where the sync is off."
               },
               {
                 "type": "null"
@@ -10056,7 +10056,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Instances whose backup had index sync switched on; it stays off until you switch it on."
+            "description": "Instances whose backup had index sync switched on while it is off here; it stays off until\nyou switch it on. An instance whose sync is on here keeps its level and address."
           },
           "indexers_restored": {
             "type": "array",

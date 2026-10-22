@@ -1,7 +1,7 @@
 //! Indexer proxy storage (docs/specs/indexer-proxy.md §4): indexers, their links to
 //! instances, proxy keys and the query cache. Every query binds its parameters.
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct IndexerRow {
@@ -51,7 +51,7 @@ pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
 }
 
-pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<IndexerRow>, sqlx::Error> {
+pub async fn get(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer WHERE id = ?")).bind(id).fetch_optional(db).await
 }
 
@@ -128,6 +128,29 @@ pub async fn update(
     now: i64,
 ) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    update_in(&mut tx, id, n, api_key_enc, connection_changed, now).await?;
+    tx.commit().await?;
+    if connection_changed {
+        // The cache goes after the commit, in batches: a busy indexer's cache is too large for one
+        // statement under the write lock. Until it is gone, an old answer may still be served; if
+        // dropping it fails, the update stands and the entries expire on their own.
+        crate::indexers::service::cache_changed();
+        if let Err(e) = cache_purge(db, Some(id), None).await {
+            tracing::warn!(indexer = id, error = %e, "dropping the old connection's cache failed");
+        }
+    }
+    Ok(())
+}
+
+/// [`update`] inside the caller's transaction, without dropping the cache of a changed connection.
+pub async fn update_in(
+    tx: &mut SqliteConnection,
+    id: i64,
+    n: &NewIndexer<'_>,
+    api_key_enc: Option<&[u8]>,
+    connection_changed: bool,
+    now: i64,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
             priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
@@ -160,16 +183,6 @@ pub async fn update(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    }
-    tx.commit().await?;
-    if connection_changed {
-        // The cache goes after the commit, in batches: a busy indexer's cache is too large for one
-        // statement under the write lock. Until it is gone, an old answer may still be served; if
-        // dropping it fails, the update stands and the entries expire on their own.
-        crate::indexers::service::cache_changed();
-        if let Err(e) = cache_purge(db, Some(id), None).await {
-            tracing::warn!(indexer = id, error = %e, "dropping the old connection's cache failed");
-        }
     }
     Ok(())
 }
@@ -283,7 +296,7 @@ pub struct LinkSettings<'a> {
 }
 
 pub async fn put_link(
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     indexer_id: i64,
     instance_id: i64,
     l: &LinkSettings<'_>,
@@ -586,7 +599,7 @@ pub struct SyncRow {
 const SYNC_COLS: &str =
     "instance_id, level, proxy_url, drift_check_hours, purge_before_hunt, last_run_at, last_result_json";
 
-pub async fn get_sync(db: &SqlitePool, instance_id: i64) -> Result<Option<SyncRow>, sqlx::Error> {
+pub async fn get_sync(db: impl SqliteExecutor<'_>, instance_id: i64) -> Result<Option<SyncRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {SYNC_COLS} FROM indexer_sync WHERE instance_id = ?"))
         .bind(instance_id)
         .fetch_optional(db)
@@ -598,7 +611,7 @@ pub async fn list_sync(db: &SqlitePool) -> Result<Vec<SyncRow>, sqlx::Error> {
 }
 
 pub async fn put_sync(
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     instance_id: i64,
     level: &str,
     proxy_url: Option<&str>,

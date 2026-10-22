@@ -2,14 +2,15 @@
 //! database snapshot download.
 //!
 //! The configuration export holds targets, per-instance settings and tag
-//! assignments, the indexers and their links and sync settings (no keys, no proxy
-//! URLs), and the discovery settings and rules. It never holds an API key,
+//! assignments, the indexers and their links and sync settings (no keys, no outbound
+//! proxies), and the discovery settings and rules. It never holds an API key,
 //! password hash or session, so it is safe to keep in a repository. Restore
 //! applies it to instances that already exist (matched by name): predatarr can't
 //! recreate an instance without its API key. The snapshot is the whole SQLite
 //! database minus sessions and predatarr API keys; the *arr API keys in it stay
 //! encrypted under the secret key file, which must be backed up separately.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path as FsPath;
@@ -24,6 +25,7 @@ use serde_json::json;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::SqliteConnectOptions;
 use tokio::io::AsyncReadExt;
+use tracing::Instrument;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::arr::ArrKind;
@@ -33,9 +35,11 @@ use crate::db::indexers as idb;
 use crate::db::library::{self as db, AssignmentRow};
 use crate::db::titles as tdb;
 use crate::discover::rules::RuleDef;
+use crate::discover::settings::DiscoverySettings;
 use crate::http::auth::Principal;
 use crate::http::routes::indexers::{Protocol, SyncLevel};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::indexers::sync::Level;
 use crate::rules::TargetDef;
 use crate::secrets::random_token;
 use crate::settings::{InstanceSettings, SubtitleFix};
@@ -78,8 +82,9 @@ pub struct BackupInstance {
     /// Target name for items no override matches; `null` excludes them.
     pub default_target: Option<String>,
     pub overrides: Vec<BackupOverride>,
-    /// Index sync settings. A restore keeps the level at `off` (it never starts writing to an
-    /// instance on its own); the address and the other settings come back.
+    /// Index sync settings. A restore never changes an instance's level: it never starts writing
+    /// to an instance on its own, and a sync that is on here keeps running with its own address.
+    /// The drift check and purge setting come back, and the address too where the sync is off.
     #[serde(default)]
     pub indexer_sync: Option<BackupSync>,
 }
@@ -210,7 +215,8 @@ pub struct RestoreReport {
     pub indexers_skipped: Vec<String>,
     /// Links to instances that don't exist here.
     pub links_skipped: usize,
-    /// Instances whose backup had index sync switched on; it stays off until you switch it on.
+    /// Instances whose backup had index sync switched on while it is off here; it stays off until
+    /// you switch it on. An instance whose sync is on here keeps its level and address.
     pub indexer_sync_left_off: Vec<String>,
     /// Title aliases and blocks put back.
     pub title_aliases_restored: usize,
@@ -248,7 +254,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
                 .filter_map(|r| r.arr_tag_id.map(|tag_id| BackupOverride { tag_id, target: name_of(r.target_id) }))
                 .collect(),
             indexer_sync: idb::get_sync(&st.db, row.id).await?.map(|r| BackupSync {
-                level: crate::indexers::sync::Level::parse(&r.level).into(),
+                level: Level::parse(&r.level).into(),
                 proxy_url: r.proxy_url,
                 drift_check_hours: r.drift_check_hours,
                 purge_before_hunt: r.purge_before_hunt,
@@ -374,10 +380,12 @@ struct PlannedInstance {
     sync: Option<BackupSync>,
 }
 
+/// `syncing`: the instances whose index sync is on here.
 fn plan(
     backup: ConfigBackup,
     existing: &[db::InstanceRow],
     with_bazarr: &HashSet<i64>,
+    syncing: &HashSet<i64>,
     indexers_here: &[idb::IndexerRow],
 ) -> Result<Plan, ApiError> {
     if backup.format != FORMAT || backup.version != VERSION {
@@ -450,7 +458,9 @@ fn plan(
             {
                 return Err(ApiError::invalid("An index sync address in the backup is not a valid URL."));
             }
-            if sync.level != SyncLevel::Off {
+            // A restore never switches index sync on or off: one that is on here keeps its level and
+            // its address, and apply() writes only the drift check and purge setting.
+            if sync.level != SyncLevel::Off && !syncing.contains(&row.id) {
                 sync_left_off.push(row.name.clone());
             }
         }
@@ -585,7 +595,8 @@ impl BackupLink {
 
 /// Apply a configuration backup to this predatarr. Targets are matched by name and
 /// replaced; instances are matched by name and kind and get the backed-up settings
-/// and assignments. Nothing is deleted, and no URL or API key changes.
+/// and assignments. Nothing is deleted, and no API key or URL in use changes: an index
+/// sync keeps its level, and only one that is off takes the saved address.
 #[utoipa::path(
     post, path = "/api/v1/backup/config", tag = "backup", params(RestoreQuery), request_body = ConfigBackup,
     responses((status = 200, body = RestoreReport), (status = 400, body = ErrorBody)),
@@ -603,8 +614,14 @@ pub async fn restore_config(
     let rules_ignored = backup.discovery_rules.len();
     let existing = db::list_instances(&st.db).await?;
     let with_bazarr: HashSet<i64> = crate::db::bazarr::instance_ids(&st.db).await?.into_iter().collect();
+    let syncing: HashSet<i64> = idb::list_sync(&st.db)
+        .await?
+        .into_iter()
+        .filter(|r| Level::parse(&r.level) != Level::Off)
+        .map(|r| r.instance_id)
+        .collect();
     let indexers_here = idb::list(&st.db).await?;
-    let plan = plan(backup, &existing, &with_bazarr, &indexers_here)?;
+    let plan = plan(backup, &existing, &with_bazarr, &syncing, &indexers_here)?;
 
     let current: HashMap<String, i64> =
         db::list_targets(&st.db).await?.into_iter().map(|t| (t.name.to_lowercase(), t.id)).collect();
@@ -634,41 +651,74 @@ pub async fn restore_config(
     if q.dry_run {
         return Ok(Json(report));
     }
+    // On its own task: the time limit, or a client that goes away, drops the handler where it
+    // stands, and a restore must still end with the reloads that follow its commit.
+    let task = apply(st, plan, settings, principal.actor(), report).in_current_span();
+    Ok(Json(tokio::spawn(task).await??))
+}
 
+/// Write a validated restore in one transaction, so that a failure part way changes nothing, then
+/// reload what depends on it.
+async fn apply(
+    st: AppState,
+    plan: Plan,
+    settings: Option<DiscoverySettings>,
+    actor: String,
+    mut report: RestoreReport,
+) -> Result<RestoreReport, ApiError> {
     let now = crate::now();
-    let mut ids = current;
+    let mut tx = crate::db::begin_write(&st.db).await?;
+    // Read again under the write lock: the targets may have changed since the report was drawn up.
+    let mut ids: HashMap<String, i64> =
+        db::list_targets(&mut *tx).await?.into_iter().map(|t| (t.name.to_lowercase(), t.id)).collect();
+    (report.targets_created, report.targets_updated, report.indexer_sync_left_off) = (vec![], vec![], vec![]);
     for (name, json) in &plan.targets {
         match ids.get(&name.to_lowercase()) {
             Some(&id) => {
-                if matches!(db::update_target(&st.db, id, name, json, now).await?, db::Update::NameTaken) {
-                    return Err(ApiError::INTERNAL);
+                if !matches!(db::update_target_in(&mut tx, id, name, json, now).await?, db::Update::Done) {
+                    return Err(ApiError::internal("a restored target's name is taken"));
                 }
+                report.targets_updated.push(name.clone());
             }
             None => {
-                let id = db::insert_target(&st.db, name, json, now).await?.ok_or(ApiError::INTERNAL)?;
+                let id = db::insert_target(&mut *tx, name, json, now).await?.ok_or(ApiError::INTERNAL)?;
                 ids.insert(name.to_lowercase(), id);
+                report.targets_created.push(name.clone());
             }
         }
     }
     let id_of = |name: &Option<String>| name.as_ref().and_then(|n| ids.get(&n.to_lowercase()).copied());
     for inst in &plan.instances {
-        let mut row = db::get_instance(&st.db, inst.id).await?.ok_or(ApiError::NOT_FOUND)?;
+        let mut row = db::get_instance(&mut *tx, inst.id).await?.ok_or(ApiError::NOT_FOUND)?;
         row.settings_json = inst.settings_json.clone();
-        db::update_instance(&st.db, &row, now).await?;
+        db::update_instance(&mut *tx, &row, now).await?;
         let mut rows: Vec<AssignmentRow> = inst
             .overrides
             .iter()
             .map(|(tag, target)| AssignmentRow { arr_tag_id: Some(*tag), target_id: id_of(target) })
             .collect();
         rows.push(AssignmentRow { arr_tag_id: None, target_id: id_of(&inst.default_target) });
-        db::set_assignments(&st.db, inst.id, &rows).await?;
+        db::set_assignments_in(&mut tx, inst.id, &rows).await?;
         if let Some(sync) = &inst.sync {
-            // The level stays off: a restore never starts writing to an instance by itself.
+            // The level never changes: a restore never starts writing to an instance by itself, and
+            // a sync that is on here keeps running with its own address, as a restore changes no URL
+            // (the next sync would take the backup's to the *arr). Read again under the write lock,
+            // as the report must say what was done.
+            let running = idb::get_sync(&mut *tx, inst.id).await?.filter(|r| Level::parse(&r.level) != Level::Off);
+            let (level, proxy_url) = match running {
+                Some(r) => (Level::parse(&r.level), r.proxy_url),
+                None => {
+                    if sync.level != SyncLevel::Off {
+                        report.indexer_sync_left_off.push(inst.name.clone());
+                    }
+                    (Level::Off, sync.proxy_url.clone())
+                }
+            };
             idb::put_sync(
-                &st.db,
+                &mut *tx,
                 inst.id,
-                "off",
-                sync.proxy_url.as_deref(),
+                level.as_str(),
+                proxy_url.as_deref(),
                 sync.drift_check_hours,
                 sync.purge_before_hunt,
                 now,
@@ -677,7 +727,7 @@ pub async fn restore_config(
         }
     }
     for ix in &plan.indexers {
-        let row = idb::get(&st.db, ix.id).await?.ok_or(ApiError::NOT_FOUND)?;
+        let row = idb::get(&mut *tx, ix.id).await?.ok_or(ApiError::NOT_FOUND)?;
         let b = &ix.backup;
         // Connection details (URL, API path, protocol, key, proxy) are never restored.
         let new = idb::NewIndexer {
@@ -694,7 +744,7 @@ pub async fn restore_config(
             min_interval_ms: b.min_interval_ms,
             max_concurrent: b.max_concurrent,
         };
-        idb::update(&st.db, row.id, &new, None, false, now).await?;
+        idb::update_in(&mut tx, row.id, &new, None, false, now).await?;
         for (instance_id, l) in &ix.links {
             let mut cats = l.categories.clone();
             cats.sort_unstable();
@@ -716,30 +766,30 @@ pub async fn restore_config(
                 priority: l.priority,
                 tags_json: &tags_json,
             };
-            idb::put_link(&st.db, row.id, *instance_id, &settings, now).await?;
+            idb::put_link(&mut *tx, row.id, *instance_id, &settings, now).await?;
         }
     }
+    // Each library is read once, not once per alias.
+    let mut libraries: HashMap<(i64, &str), tdb::MediaMatcher> = HashMap::new();
     for (instance_id, a) in &plan.title_aliases {
-        let ids = (a.tvdb_id, a.tmdb_id, a.imdb_id);
-        let found = tdb::find_media(&st.db, *instance_id, &a.media_kind, ids, &a.item_title).await?;
-        match found {
-            Some(media) if tdb::put_manual(&st.db, media, &a.alias, a.blocked, now).await? => {
+        let library = match libraries.entry((*instance_id, a.media_kind.as_str())) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(tdb::MediaMatcher::load(&mut *tx, *instance_id, &a.media_kind).await?),
+        };
+        match library.find((a.tvdb_id, a.tmdb_id, a.imdb_id), &a.item_title) {
+            Some(media) if tdb::put_manual(&mut tx, media, &a.alias, a.blocked, now).await? => {
                 report.title_aliases_restored += 1;
             }
             _ => report.title_aliases_skipped += 1,
         }
     }
-    crate::titles::changed();
     if let Some(next) = &settings {
-        disc_db::put_settings(&st.db, &serde_json::to_string(next).map_err(ApiError::internal)?).await?;
-        st.discover.emit("settings", None);
-        st.discover.trigger(crate::discover::Control::Wake);
+        disc_db::put_settings(&mut *tx, &serde_json::to_string(next).map_err(ApiError::internal)?).await?;
     }
-    st.indexers.invalidate_auth();
     audit(
-        &st.db,
+        &mut *tx,
         now,
-        &principal.actor(),
+        &actor,
         "config_restored",
         None,
         json!({
@@ -754,16 +804,34 @@ pub async fn restore_config(
     let mut affected: HashSet<i64> = plan.instances.iter().map(|i| i.id).collect();
     for (name, _) in &plan.targets {
         if let Some(&id) = ids.get(&name.to_lowercase()) {
-            affected.extend(db::target_users(&st.db, id).await?);
+            affected.extend(db::target_users(&mut *tx, id).await?);
         }
     }
+    tx.commit().await?;
+
+    crate::titles::changed();
+    if settings.is_some() {
+        st.discover.emit("settings", None);
+        st.discover.trigger(crate::discover::Control::Wake);
+    }
+    // As after any other change: a sync that is on takes the restored indexers and links to its
+    // instance a few seconds later; one that is off writes nothing.
+    st.indexers.request_sync();
     for inst in &plan.instances {
         st.hunt.send(inst.id, crate::hunt::Control::Reload);
     }
-    for id in affected {
-        st.hunt.evaluate(id).await.map_err(ApiError::internal)?;
-    }
-    Ok(Json(report))
+    // Evaluating waits for each instance's lock, which a sync holds for as long as it runs: the
+    // answer does not wait for it. The new findings reach every open GUI as item.updated.
+    let hunt = st.hunt.clone();
+    let evaluate = async move {
+        for id in affected {
+            if let Err(e) = hunt.evaluate(id).await {
+                tracing::error!(instance = id, error = %e, "evaluating after a restore failed");
+            }
+        }
+    };
+    tokio::spawn(evaluate.in_current_span());
+    Ok(report)
 }
 
 /// One snapshot at a time: each is a full copy of the database on disk.

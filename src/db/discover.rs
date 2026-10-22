@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteExecutor, SqlitePool};
 
 use crate::discover::model::Candidate;
 
@@ -13,7 +13,7 @@ pub async fn get_settings(db: &SqlitePool) -> Result<Option<String>, sqlx::Error
     sqlx::query_scalar("SELECT settings_json FROM discovery_settings WHERE id = 1").fetch_optional(db).await
 }
 
-pub async fn put_settings(db: &SqlitePool, json: &str) -> Result<(), sqlx::Error> {
+pub async fn put_settings(db: impl SqliteExecutor<'_>, json: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO discovery_settings (id, settings_json) VALUES (1, ?)
          ON CONFLICT (id) DO UPDATE SET settings_json = excluded.settings_json",

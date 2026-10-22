@@ -246,7 +246,8 @@ them from the link. `priority` defaults to 25.
 - The *arr's masked fields (`********`) are never read back as truth: `apiKey` is compared by
   predatarr's own record, not by the *arr's answer.
 - Every create/update/delete is audit-logged (instance, indexer name, *arr id, never keys).
-- A restore from backup or an upgrade never turns sync on (`off` is the default).
+- A restore from backup or an upgrade never turns sync on (`off` is the default), and a restore never
+  turns it off: an instance keeps the level it has, and one whose sync is on keeps its address.
 
 ## 7. Cache
 
@@ -617,7 +618,7 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | I1 **[built]** | Indexer CRUD, key handling, upstream client, parser/emitter (fixtures recorded from real providers), `/torznab` caps + search + download, the dual-protocol port (§9.4), cache (§7.1–7.3), tests | A hand-configured *arr searches through predatarr; the second search is a hit |
 | I2 **[built: sync, preview/apply, debounce and drift loop, hunt purge; e2e with real Radarr 6.4.4 and Sonarr 4.0.20 passes]** | Index sync (§6), proxy keys, preview/apply, e2e with real *arr | Sync adds, updates and removes only managed entries |
 | I3 **[built, except the per-request ring log]** | Budgets, usage numbers, `indexers_exhausted`, the short file cache, breaker and health, hunt-aware purge, GUI pages | Bench numbers of §13 met: 10–14 ms p99 for 100 clients, 1 ms to parse and re-emit 100 releases |
-| I4 **[built]** | Prowlarr inventory, outbound proxy, backup/restore (indexers, links and sync settings; no keys, no proxy URLs), README | The e2e stack includes a real Prowlarr whose Radarr entry coexists with predatarr's |
+| I4 **[built]** | Prowlarr inventory, outbound proxy, backup/restore (indexers, links and sync settings; no keys, no outbound proxies), README | The e2e stack includes a real Prowlarr whose Radarr entry coexists with predatarr's |
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
 
 SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.

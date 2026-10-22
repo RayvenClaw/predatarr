@@ -471,6 +471,9 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 - **Request bodies:** ≤ 64 KiB (4 MiB for `POST /backup/config`, which takes back a whole export),
   checked before routing; `Content-Type: application/json` required, DTOs use
   `#[serde(deny_unknown_fields)]`.
+- **Restore** (`POST /backup/config`): every write in one transaction, on a task of its own, so a
+  failure, the 30 s limit or a client that goes away never leaves half a restore. The affected
+  instances are evaluated after the answer (each waits for its running sync); `item.updated` follows.
 
 ### 7.6 *arr client behaviour
 

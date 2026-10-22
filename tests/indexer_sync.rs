@@ -365,6 +365,31 @@ async fn changing_the_setup_triggers_a_background_sync_after_a_short_delay() {
     assert_eq!(s.arr.entries().len(), 1, "debounced automatic sync");
 }
 
+/// The number of entries in the *arr once it is `n`, or after 12 s (the debounce is 5 s).
+async fn entries_once(arr: &MockArr, n: usize) -> usize {
+    for _ in 0..120 {
+        if arr.entries().len() == n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    arr.entries().len()
+}
+
+#[tokio::test]
+async fn restoring_a_configuration_triggers_a_background_sync() {
+    let s = setup("radarr").await;
+    s.settings("full").await;
+    assert_eq!(entries_once(&s.arr, 1).await, 1, "the first automatic sync");
+    // A backup whose link is switched off: once it is restored, the running sync takes the entry out.
+    let mut backup = s.app.send(get("/api/v1/backup/config").cookie(&s.cookie)).await.body;
+    backup["indexers"][0]["links"][0]["enabled"] = json!(false);
+    let r = s.app.send(post("/api/v1/backup/config", backup).cookie(&s.cookie)).await;
+    assert_eq!((r.status, r.body["indexer_sync_left_off"].clone()), (StatusCode::OK, json!([])), "{}", r.raw);
+    assert_eq!(s.arr.entries().len(), 1, "not at once");
+    assert_eq!(entries_once(&s.arr, 0).await, 0, "debounced automatic sync after the restore");
+}
+
 #[tokio::test]
 async fn tags_are_created_in_the_instance_and_put_on_the_entry() {
     let s = setup("radarr").await;

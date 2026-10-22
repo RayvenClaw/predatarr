@@ -117,8 +117,10 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    and says which indexers are generic Newznab/Torznab (they can move; you enter their keys) and which are
    Cardigann or native (they cannot). Prowlarr's own entries in your instances are never touched.
 8. **Backup**: `GET/POST /api/v1/backup/config` also carry the indexers, their links and each instance's
-   sync settings, never a key or a proxy URL. A restore cannot recreate an indexer without its key (it
-   reports it), and it never switches sync on.
+   sync settings, never a key or an indexer's outbound proxy. A restore cannot recreate an indexer without
+   its key (it reports it), and it never switches sync on or off: a sync that is on keeps its level and
+   address and gets the saved drift check and purge setting, and one that is off stays off and gets the
+   saved address too (`indexer_sync_left_off`).
 
 What the proxy does: queries from the *arr are validated and rebuilt (never forwarded as they are); results
 are cached in SQLite (RSS 5 min, searches 1 h, capabilities 24 h; an older answer is served when the indexer

@@ -1,6 +1,6 @@
 //! Users, sessions, API keys and the audit log.
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 
 pub struct UserRow {
     pub id: i64,
@@ -212,7 +212,7 @@ pub async fn delete_api_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Erro
 }
 
 pub async fn audit(
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     now: i64,
     actor: &str,
     action: &str,
