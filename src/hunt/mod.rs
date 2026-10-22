@@ -106,6 +106,9 @@ pub enum Control {
     Queue,
     /// Settings changed; recompute the schedule.
     Reload,
+    /// Items were ignored or unignored; look up when the ignores run out. Changes nothing at the
+    /// *arr, so the worker keeps waiting for its next tick.
+    Ignores,
 }
 
 /// Live events for the GUI (served over SSE).
@@ -458,7 +461,13 @@ impl Supervisor {
         let mut forced_queue = false;
         let mut retry_at = 0;
         let mut plan: VecDeque<cycle::Planned> = VecDeque::new();
-        loop {
+        // When an ignore of an item runs out, its status changes with nothing written, so nothing
+        // else would tell the GUI. Looked up again after every control message (an ignore sends
+        // `Control::Ignores`) and once the next end passes.
+        let mut ignores_checked = crate::now();
+        let mut next_ignore_end: Option<i64> = None;
+        let mut recheck_ignores = true;
+        'run: loop {
             let now = crate::now();
             let inst = match db::get_instance(&self.deps.db, id).await {
                 Ok(Some(inst)) => inst,
@@ -536,15 +545,45 @@ impl Supervisor {
             } else {
                 (next_cycle.min(sync_due) - now).clamp(1, cycle_secs)
             };
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
-                msg = rx.recv() => match msg {
-                    Some(Control::Sync) => forced_sync = true,
-                    Some(Control::Cycle) => forced_cycle = true,
-                    Some(Control::Queue) => forced_queue = true,
-                    Some(Control::Reload) => {}
-                    None => break,
-                },
+            // Until the next tick only ignores are looked at: one set, lifted or running out
+            // changes nothing at the *arr, so it never brings the tracking, the queue scan or the
+            // next planned search forward.
+            let tick_at = tokio::time::Instant::now() + Duration::from_secs(wait as u64);
+            loop {
+                let now = crate::now();
+                if recheck_ignores || next_ignore_end.is_some_and(|t| t <= now) {
+                    match hunts::ignore_ends(&self.deps.db, id, ignores_checked, now).await {
+                        Ok((ended, next)) => {
+                            if ended {
+                                self.emit(Event::ItemsUpdated { instance_id: id });
+                            }
+                            (ignores_checked, next_ignore_end, recheck_ignores) = (now, next, false);
+                        }
+                        Err(e) => tracing::warn!(instance = id, error = %e, "looking up ignore ends failed"),
+                    }
+                }
+                let wake = next_ignore_end.map_or(tick_at, |t| {
+                    tick_at.min(tokio::time::Instant::now() + Duration::from_secs((t - now).max(1) as u64))
+                });
+                tokio::select! {
+                    _ = tokio::time::sleep_until(wake) => {
+                        if wake == tick_at {
+                            break;
+                        }
+                    }
+                    msg = rx.recv() => {
+                        recheck_ignores = true;
+                        match msg {
+                            Some(Control::Sync) => forced_sync = true,
+                            Some(Control::Cycle) => forced_cycle = true,
+                            Some(Control::Queue) => forced_queue = true,
+                            Some(Control::Reload) => {}
+                            Some(Control::Ignores) => continue,
+                            None => break 'run,
+                        }
+                        break;
+                    }
+                }
             }
         }
         tracing::debug!(instance = id, "worker stopped");

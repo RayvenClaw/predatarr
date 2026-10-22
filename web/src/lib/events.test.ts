@@ -1,4 +1,10 @@
-import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  QueryClient,
+  QueryObserver,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeQueryClient } from "../app/App";
@@ -142,6 +148,83 @@ describe("SSE events", () => {
     expect(count(invalidate, "items")).toBe(2);
   });
 
+  /** An infinite list whose pages each take `pageMs` to answer, with the version asked for. */
+  function slowList(qc: QueryClient, family: string, pageMs: number, pages: number) {
+    type Page = { page: number; v: number };
+    const state = { version: 0, fetches: 0 };
+    const observer = new InfiniteQueryObserver<
+      Page,
+      Error,
+      InfiniteData<Page>,
+      readonly unknown[],
+      number
+    >(qc, {
+      queryKey: [family, {}],
+      initialPageParam: 0,
+      getNextPageParam: (_last, all) => (all.length < pages ? all.length : undefined),
+      queryFn: ({ pageParam }) => {
+        state.fetches++;
+        const v = state.version;
+        return new Promise<Page>((r) => setTimeout(() => r({ page: pageParam, v }), pageMs));
+      },
+    });
+    return { state, observer, off: observer.subscribe(() => {}) };
+  }
+
+  it("lets a refetch longer than the throttle window finish while events keep coming", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const qc = new QueryClient();
+    stop = connectEvents(qc, { batchMs: 10 });
+    const es = MockEventSource.latest();
+    // Findings scrolled to 10 pages at 700 ms a page: a refetch takes 7 s.
+    const { state, observer, off } = slowList(qc, "items", 700, 10);
+    try {
+      await vi.advanceTimersByTimeAsync(700);
+      for (let i = 1; i < 10; i++) {
+        void observer.fetchNextPage();
+        await vi.advanceTimersByTimeAsync(700);
+      }
+      expect(observer.getCurrentResult().data?.pages).toHaveLength(10);
+      state.version = 1;
+      // A hunt sends item.updated every second for a minute.
+      for (let s = 0; s < 60; s++) {
+        es.emit("item.updated", { instance_id: 1 });
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      const pages = observer.getCurrentResult().data?.pages ?? [];
+      expect(pages.map((p) => p.v)).toEqual(Array(10).fill(1));
+    } finally {
+      off();
+    }
+  });
+
+  it("invalidates a family only once its fetch in flight has settled", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const qc = new QueryClient();
+    stop = connectEvents(qc, { batchMs: 10 });
+    const es = MockEventSource.latest();
+    // Activity's list, which is not throttled.
+    const { state, observer, off } = slowList(qc, "hunts", 1_000, 1);
+    try {
+      await vi.advanceTimersByTimeAsync(1_000);
+      // A refetch (a poll, or an earlier event) asks while the data is still old…
+      void observer.refetch();
+      await vi.advanceTimersByTimeAsync(100);
+      // …and the change it cannot have seen arrives meanwhile.
+      state.version = 1;
+      es.emit("hunt.updated", { instance_id: 1, hunt_id: 2 });
+      await vi.advanceTimersByTimeAsync(900);
+      expect(observer.getCurrentResult().data?.pages[0]?.v).toBe(0);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(observer.getCurrentResult().data?.pages[0]?.v).toBe(1);
+      expect(state.fetches).toBe(3);
+    } finally {
+      off();
+    }
+  });
+
   it("only marks queries stale in a hidden tab, and fetches the shown ones on return", async () => {
     installEventSource();
     const qc = makeQueryClient();
@@ -227,19 +310,36 @@ describe("SSE events", () => {
     expect(MockEventSource.instances).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(MockEventSource.instances).toHaveLength(4);
-    // A stream that delivers an event does.
+    // Nor does the ping every stream opens with.
     MockEventSource.latest().open();
+    MockEventSource.latest().emit("ping", {});
+    MockEventSource.latest().fail();
+    vi.advanceTimersByTime(7_999);
+    expect(MockEventSource.instances).toHaveLength(4);
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(5);
+    // A stream that delivers an event does…
+    MockEventSource.latest().open();
+    MockEventSource.latest().emit("ping", {});
     MockEventSource.latest().emit("queue.updated", {});
     MockEventSource.latest().fail();
     vi.advanceTimersByTime(1_000);
-    expect(MockEventSource.instances).toHaveLength(5);
+    expect(MockEventSource.instances).toHaveLength(6);
+    // …and so does a quiet one that stayed up for its next ping.
+    MockEventSource.latest().open();
+    MockEventSource.latest().emit("ping", {});
+    vi.advanceTimersByTime(15_000);
+    MockEventSource.latest().emit("ping", {});
+    MockEventSource.latest().fail();
+    vi.advanceTimersByTime(1_000);
+    expect(MockEventSource.instances).toHaveLength(7);
 
     const last = MockEventSource.latest();
     stop?.();
     stop = undefined;
     expect(last.closed).toBe(true);
     vi.advanceTimersByTime(60_000);
-    expect(MockEventSource.instances).toHaveLength(5);
+    expect(MockEventSource.instances).toHaveLength(7);
   });
 
   it("reconnects a stream that stays silent for 45 s, pings included", () => {
@@ -266,18 +366,37 @@ describe("SSE events", () => {
     expect(MockEventSource.instances).toHaveLength(3);
   });
 
-  it("does not judge a server that never pings by its silence", () => {
+  it("reconnects a busy stream that goes silent, though no ping came on it", () => {
     vi.useFakeTimers();
-    const { es, api } = setup();
+    const { es } = setup();
     es.open();
-    // An older server keeps the stream alive with SSE comments, which never reach script.
-    vi.advanceTimersByTime(46_000);
-    es.emit("instance.status", { instance_id: 1 });
-    vi.advanceTimersByTime(10 * 60_000);
+    // A worker hunting sends instance.status every 5 s, never 15 s of quiet for a ping…
+    for (let i = 0; i < 120; i++) {
+      vi.advanceTimersByTime(5_000);
+      es.emit("instance.status", { instance_id: 1 });
+    }
     expect(es.closed).toBe(false);
+    // …until the laptop sleeps or a NAT drops the connection: no error, only silence.
+    vi.advanceTimersByTime(44_999);
     expect(liveConnected()).toBe(true);
-    expect(MockEventSource.instances).toHaveLength(1);
-    expect(api.find("GET", "/auth/me")).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(es.closed).toBe(true);
+    expect(liveConnected()).toBe(false);
+    vi.advanceTimersByTime(1_000);
+    expect(MockEventSource.instances).toHaveLength(2);
+  });
+
+  it("reconnects a stream that opens but delivers nothing, as through a buffering proxy", () => {
+    vi.useFakeTimers();
+    const { es } = setup();
+    // The headers came through; the ping every stream starts with did not.
+    es.open();
+    vi.advanceTimersByTime(44_999);
+    expect(liveConnected()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(es.closed).toBe(true);
+    vi.advanceTimersByTime(1_000);
+    expect(MockEventSource.instances).toHaveLength(2);
   });
 
   it("stops reconnecting once the session is gone, and tells the app", async () => {

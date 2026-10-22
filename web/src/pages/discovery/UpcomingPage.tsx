@@ -17,6 +17,7 @@ import {
   cx,
   ui,
 } from "../../components/ui";
+import { loadMore } from "../../api/queries";
 import { formatCount, plural } from "../../lib/format";
 import { CandidateDrawer, Cover } from "./CandidateDrawer";
 import {
@@ -386,7 +387,7 @@ export function UpcomingPage() {
             ))}
           </ul>
           {list.hasNextPage && (
-            <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+            <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
               Load more
             </Button>
           )}

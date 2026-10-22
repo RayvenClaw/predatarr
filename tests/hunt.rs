@@ -470,6 +470,123 @@ async fn manual_hunts_go_through_the_worker_and_the_api() {
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
 
+/// The instances `item.updated` was sent for since `events` was last drained.
+fn items_updated(events: &mut tokio::sync::broadcast::Receiver<predatarr::hunt::Event>) -> Vec<i64> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| match e {
+            predatarr::hunt::Event::ItemsUpdated { instance_id } => Some(instance_id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn item_actions_tell_every_open_gui() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    let mut events = h.app.state.hunt.events.subscribe();
+    // Another tab, another user or an API client changed the item: every open GUI refetches.
+    for action in ["ignore", "unignore", "reset"] {
+        let body = json!({ "action": action, "item_ids": [french] });
+        let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{action}: {}", r.raw);
+        assert_eq!(items_updated(&mut events), [h.id], "{action}");
+    }
+    // Nothing changed, nothing to tell: neither for an item no instance has, nor for an item the
+    // action leaves as it was (one never hunted has no hunt state to reset).
+    let missing = h.item("Missing").await;
+    assert_eq!(h.hunt_state_opt("Missing").await, None);
+    for (action, item) in [("unignore", 999_999), ("reset", missing)] {
+        let body = json!({ "action": action, "item_ids": [item] });
+        let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
+        assert_eq!((r.status, r.body["affected"].clone()), (StatusCode::OK, json!(0)), "{action}");
+        assert!(items_updated(&mut events).is_empty(), "{action}");
+    }
+}
+
+#[tokio::test]
+async fn the_worker_announces_an_ignore_that_runs_out() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    // A disabled instance: its worker neither syncs nor hunts, so nothing else sends item.updated.
+    sqlx::query("UPDATE instance SET enabled = 0 WHERE id = ?").bind(h.id).execute(&h.app.state.db).await.unwrap();
+    h.app.state.hunt.start(h.id);
+    let until = predatarr::now() + 2;
+    let body = json!({ "action": "ignore", "item_ids": [french], "until": until });
+    let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let mut events = h.app.state.hunt.events.subscribe();
+    // The status turns from ignored back to violation with no write; the worker says so.
+    let ended = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match events.recv().await.unwrap() {
+                predatarr::hunt::Event::ItemsUpdated { instance_id } if instance_id == h.id => break predatarr::now(),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("item.updated once the ignore ran out");
+    assert!(ended >= until, "sent at {ended}, before the ignore ended at {until}");
+    let item = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(item["item"]["status"], "violation");
+}
+
+#[tokio::test]
+async fn an_ignore_asks_the_arr_nothing() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    // Idle but active: synced, a cycle just ran, nothing planned or outstanding. The history is
+    // read from now on, so every tick asks the *arr.
+    let now = predatarr::now();
+    hdb::record_cycle(&h.app.state.db, h.id, now, None).await.unwrap();
+    hdb::set_history_since(&h.app.state.db, h.id, now).await.unwrap();
+    let before = h.server.received_requests().await.unwrap().len();
+    let mut events = h.app.state.hunt.events.subscribe();
+    h.app.state.hunt.start(h.id);
+    // The worker's first tick, then it waits for the next cycle, 15 minutes away.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match events.recv().await.unwrap() {
+                predatarr::hunt::Event::InstanceStatus { instance_id } if instance_id == h.id => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the worker ticked");
+    let ticked = h.server.received_requests().await.unwrap().len();
+    assert!(ticked > before, "a tick reads the history");
+
+    // An ignore that runs out in two seconds, and an unignore: the worker looks up when the
+    // ignore ends and announces it, and does not tick for any of it.
+    let until = predatarr::now() + 2;
+    let body = json!({ "action": "ignore", "item_ids": [french], "until": until });
+    let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let mut events = h.app.state.hunt.events.subscribe();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match events.recv().await.unwrap() {
+                predatarr::hunt::Event::ItemsUpdated { instance_id } if instance_id == h.id => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("item.updated once the ignore ran out");
+    let body = json!({ "action": "unignore", "item_ids": [french] });
+    let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let requests = h.server.received_requests().await.unwrap();
+    let late: Vec<String> = requests[ticked..].iter().map(|r| format!("{} {}", r.method, r.url.path())).collect();
+    assert!(late.is_empty(), "the *arr was asked {late:?}");
+}
+
 #[tokio::test]
 async fn a_hunt_can_be_started_ahead_of_the_schedule() {
     let h = Hunt::new(json!({})).await;
@@ -596,6 +713,44 @@ fn quick_recheck(app: &common::TestApp) -> axum::Router {
     let mut st = app.state.clone();
     st.stream_recheck = Duration::from_millis(100);
     predatarr::http::router(st, None)
+}
+
+#[tokio::test]
+async fn an_event_stream_pings_first_and_on_a_beat_events_do_not_push_back() {
+    use http_body_util::BodyExt;
+    let app = common::app_with_user(&[]).await;
+    let mut st = app.state.clone();
+    st.stream_ping = Duration::from_millis(100);
+    let router = predatarr::http::router(st, None);
+    let cookie = app.login().await;
+    // A busy server: an event every 10 ms, never a beat's worth of quiet.
+    let events = app.state.hunt.events.clone();
+    let busy = tokio::spawn(async move {
+        loop {
+            let _ = events.send(predatarr::hunt::Event::InstanceStatus { instance_id: 1 });
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let mut stream = open_events(&router, "cookie", &cookie).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // The first event is a ping, though others were waiting: a client's silence watchdog holds
+    // from the start.
+    let first = tokio::time::timeout(Duration::from_secs(1), stream.frame()).await.unwrap().unwrap().unwrap();
+    assert_eq!(first.into_data().unwrap(), "event: ping\ndata: {}\n\n");
+    // And on every beat, however busy the stream is.
+    let mut seen = String::new();
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        while let Some(frame) = stream.frame().await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                seen.push_str(&String::from_utf8_lossy(&data));
+            }
+        }
+    })
+    .await;
+    busy.abort();
+    let (pings, others) = (seen.matches("event: ping\n").count(), seen.matches("event: instance.status\n").count());
+    assert!(others >= 20, "the stream was busy: {others} events");
+    assert!(pings >= 5, "{pings} pings in 1 s with a 100 ms beat");
 }
 
 #[tokio::test]

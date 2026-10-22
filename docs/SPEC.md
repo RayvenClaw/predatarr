@@ -457,11 +457,11 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
 | `POST /items/{id}/release-check` | Start a release check (§6.4). 202; 404, 409, 429 |
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
-| `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. |
+| `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. An action that changed an item sends `item.updated` for its instance; so does the instance's worker when an `until` passes. Neither an ignore, an unignore nor an `until` passing sends anything to the *arr or brings the worker's next tick forward. |
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
-| `GET /events` | SSE: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and a `ping` (`{}`) after 15 s without one, so a client can tell a dead stream from a quiet one. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
+| `GET /events` | SSE: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and `ping` (`{}`): first, then every 15 s whatever else is sent, so a client can tell a dead stream from a quiet one by 45 s without any event. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET /openapi.json` | |

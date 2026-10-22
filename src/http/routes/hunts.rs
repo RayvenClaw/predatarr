@@ -2,14 +2,13 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use futures_util::stream;
+use axum::response::sse::{Event as SseEvent, Sse};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
@@ -27,8 +26,6 @@ use crate::logs::{LogBuffer, LogEntry, parse_level};
 const HUNT_STATES: &[&str] =
     &["dispatching", "dispatched", "completed", "failed", "aborted", "dispatch_failed", "dispatch_unknown"];
 const ITEMS_SHOWN: usize = 25;
-/// The event stream's keep-alive; the client treats 45 s of silence as a dead stream.
-const PING_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -213,6 +210,8 @@ struct Feed {
     shutdown: watch::Receiver<bool>,
     /// The stream authenticated once; it ends when its session or API key no longer holds.
     recheck: Interval,
+    /// A `ping` on a fixed beat that other events do not push back.
+    ping: Interval,
     st: AppState,
     headers: HeaderMap,
     principal: Principal,
@@ -231,6 +230,7 @@ impl Feed {
                     // Revoked, expired or signed out (or the check failed): a reconnect re-authenticates.
                     Ok(false) | Err(_) => return None,
                 },
+                _ = self.ping.tick() => return Some(ping()),
                 e = self.hunt.recv() => match e {
                     Ok(e) => return Some(sse_event(&e)),
                     Err(RecvError::Lagged(_)) => continue,
@@ -267,42 +267,30 @@ impl Feed {
 pub async fn events(State(st): State<AppState>, principal: Principal, headers: HeaderMap) -> impl IntoResponse {
     let mut recheck = tokio::time::interval_at(Instant::now() + st.stream_recheck, st.stream_recheck);
     recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut ping_beat = tokio::time::interval_at(Instant::now() + st.stream_ping, st.stream_ping);
+    ping_beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let feed = Feed {
         hunt: st.hunt.events.subscribe(),
         log: LogBuffer::global().subscribe(),
         disc: st.discover.events.subscribe(),
         shutdown: st.on_shutdown(),
         recheck,
+        ping: ping_beat,
         st,
         headers,
         principal,
     };
-    let stream =
-        stream::unfold(feed, |mut feed| async move { feed.next().await.map(|e| (Ok::<_, Infallible>(e), feed)) });
+    // A ping first, then on the beat: a client can judge every stream by its silence, also one that
+    // opens busy and never goes quiet for a whole beat.
+    let stream = stream::once(std::future::ready(ping()))
+        .chain(stream::unfold(feed, |mut feed| async move { feed.next().await.map(|e| (e, feed)) }));
     // nginx (and the proxies built on it) buffers proxied bodies unless the upstream opts out.
     let unbuffered = [(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"))];
-    (unbuffered, Sse::new(stream).keep_alive(keep_alive(PING_EVERY)))
+    (unbuffered, Sse::new(stream.map(Ok::<_, Infallible>)))
 }
 
-/// A named `ping` (data `{}`) after `every` without an event. A comment, the default, never
-/// reaches script, so the client could not tell a quiet stream from a dead one.
-fn keep_alive(every: Duration) -> KeepAlive {
-    KeepAlive::new().interval(every).event(SseEvent::default().event("ping").data("{}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use http_body_util::BodyExt;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn a_quiet_stream_pings() {
-        let quiet = stream::pending::<Result<SseEvent, Infallible>>();
-        let mut body = Sse::new(quiet).keep_alive(keep_alive(Duration::from_millis(20))).into_response().into_body();
-        for _ in 0..2 {
-            let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
-            assert_eq!(frame, "event: ping\ndata: {}\n\n");
-        }
-    }
+/// A named `ping` (data `{}`). A comment, axum's keep-alive, never reaches script, so the client
+/// could not tell a quiet stream from a dead one.
+fn ping() -> SseEvent {
+    SseEvent::default().event("ping").data("{}")
 }

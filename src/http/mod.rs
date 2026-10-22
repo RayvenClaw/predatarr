@@ -44,6 +44,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const STREAM_RECHECK: Duration = Duration::from_secs(60);
+/// The event stream's heartbeat; the client treats 45 s without an event as a dead stream.
+const STREAM_PING: Duration = Duration::from_secs(15);
 /// Plain http redirects a browser to https only for a `Host` (a DNS name is ≤ 253, plus a port)
 /// and a target up to these lengths.
 const MAX_HOST: usize = 260;
@@ -74,6 +76,8 @@ pub struct AppState {
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
     pub stream_recheck: Duration,
+    /// How often an open event stream sends a `ping`, whatever else it sends.
+    pub stream_ping: Duration,
     /// Turns true once, on shutdown: long-lived responses (the event streams) end on it.
     shutting_down: watch::Sender<bool>,
     setup_done: Arc<AtomicBool>,
@@ -102,6 +106,7 @@ impl AppState {
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
             stream_recheck: STREAM_RECHECK,
+            stream_ping: STREAM_PING,
             shutting_down: watch::channel(false).0,
             setup_done: Arc::default(),
         }

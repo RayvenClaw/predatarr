@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
+import { loadMore } from "../../api/queries";
 import { useMe } from "../../app/auth";
 import {
   Alert,
@@ -586,7 +587,7 @@ function AuditCard() {
       )}
       {audit.hasNextPage && (
         <div className={s.more}>
-          <Button busy={audit.isFetchingNextPage} onClick={() => void audit.fetchNextPage()}>
+          <Button busy={audit.isFetchingNextPage} onClick={() => void loadMore(audit)}>
             Load more
           </Button>
         </div>

@@ -141,6 +141,50 @@ describe("activity page", () => {
     expect(screen.getByRole("list", { name: "Hunts" })).toBeTruthy();
   });
 
+  it("lets a refresh in flight land before Load more, then loads the next page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let title = "Before";
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /hunts": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("before")
+          ? [hunt(1)]
+          : Array.from({ length: PAGE }, (_, i) =>
+              hunt(100 - i, i === 0 ? { items: [{ id: 5, title }] } : {}),
+            ),
+      }),
+    });
+    renderActivity();
+    await screen.findByRole("link", { name: "Before" });
+    // The next refresh of the first page is held until the test lets it answer.
+    const answer = api.fetch.getMockImplementation();
+    if (!answer) throw new Error("mockApi answers through its implementation");
+    let release: (() => void) | undefined;
+    api.fetch.mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (!url.pathname.endsWith("/hunts") || url.searchParams.has("before") || release)
+        return answer(input, init);
+      return new Promise<Response>((r) => {
+        release = () => r(answer(input, init));
+      });
+    });
+    // The stream is down, so the page polls; the hunt changed meanwhile.
+    title = "After";
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    act(() => release?.());
+    // The refresh was not thrown away for the older page…
+    expect(await screen.findByRole("link", { name: "After" })).toBeTruthy();
+    // …and the click still loads it.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+    expect(screen.getByRole("link", { name: "Movie 1" })).toBeTruthy();
+    expect(api.find("GET", "/hunts").filter((c) => c.url.searchParams.has("before"))).toHaveLength(
+      1,
+    );
+  });
+
   it("polls only while the live stream is down", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     installEventSource();

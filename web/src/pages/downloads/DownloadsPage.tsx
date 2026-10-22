@@ -10,6 +10,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, errorMessage, unwrap } from "../../api/client";
 import {
   keys,
+  loadMore,
   useInstances,
   type Instance,
   type QueueAction,
@@ -707,10 +708,7 @@ export function DownloadsPage() {
           </ol>
           {history.hasNextPage && (
             <div className={s.more}>
-              <Button
-                busy={history.isFetchingNextPage}
-                onClick={() => void history.fetchNextPage()}
-              >
+              <Button busy={history.isFetchingNextPage} onClick={() => void loadMore(history)}>
                 Load more
               </Button>
             </div>

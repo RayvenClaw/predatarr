@@ -22,7 +22,7 @@ use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::fix_text;
 use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
-use crate::hunt::{Resolved, Resolver};
+use crate::hunt::{Control, Event, Resolved, Resolver};
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Policy, Trace, kinds};
 use crate::settings::InstanceSettings;
@@ -561,17 +561,30 @@ pub async fn item_actions(
         }
         ItemAction::Unignore => (db::set_ignored(&st.db, &ids, None, None).await?, "items_unignored"),
         ItemAction::Reset => (hunts::reset_items(&st.db, &ids, now).await?, "items_reset"),
-        ItemAction::Hunt => {
-            let n = hunts::queue_items(&st.db, &ids, now).await?;
-            wake(&st, &ids).await?;
-            (n, "items_hunt_requested")
-        }
-        ItemAction::Rescan => {
-            let n = hunts::request_rescan(&st.db, &ids, now).await?;
-            wake(&st, &ids).await?;
-            (n, "items_rescan_requested")
-        }
+        ItemAction::Hunt => (hunts::queue_items(&st.db, &ids, now).await?, "items_hunt_requested"),
+        ItemAction::Rescan => (hunts::request_rescan(&st.db, &ids, now).await?, "items_rescan_requested"),
     };
+    let instances = item_db::instances_of(&st.db, &ids).await?;
+    for &instance in &instances {
+        match req.action {
+            // Run a cycle now on every instance the items belong to.
+            ItemAction::Hunt | ItemAction::Rescan => {
+                st.hunt.start(instance);
+                st.hunt.send(instance, Control::Cycle);
+            }
+            // The worker announces when an ignore runs out (`hunt::Supervisor::run`); it looks again,
+            // and only at that: a planned search re-checks its items before it goes out.
+            ItemAction::Ignore | ItemAction::Unignore => {
+                st.hunt.send(instance, Control::Ignores);
+            }
+            ItemAction::Reset => {}
+        }
+        // Statuses and counts changed: every open GUI (other tabs, other users) refetches them, and
+        // so does an API client that listens.
+        if affected > 0 {
+            let _ = st.hunt.events.send(Event::ItemsUpdated { instance_id: instance });
+        }
+    }
     crate::db::auth::audit(
         &st.db,
         now,
@@ -623,13 +636,4 @@ pub async fn stats(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<
         }
     }
     Ok(Json(by.into_values().collect()))
-}
-
-/// Run a cycle now on every instance the items belong to.
-async fn wake(st: &AppState, ids: &[i64]) -> Result<(), ApiError> {
-    for instance in item_db::instances_of(&st.db, ids).await? {
-        st.hunt.start(instance);
-        st.hunt.send(instance, crate::hunt::Control::Cycle);
-    }
-    Ok(())
 }

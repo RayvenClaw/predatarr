@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { useInstances } from "../../api/queries";
+import { loadMore, useInstances } from "../../api/queries";
 import {
   Alert,
   Button,
@@ -405,7 +405,7 @@ function Items() {
         )}
         {list.hasNextPage && (
           <div className={s.actions}>
-            <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+            <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
               Show more ({formatCount(rows.length)} of {formatCount(total)})
             </Button>
           </div>

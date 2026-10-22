@@ -4,11 +4,11 @@
  * One EventSource, opened relative to <base href>. Events invalidate the TanStack
  * queries they affect, sync progress patches the cached instance list in place, and
  * log lines go to whoever listens (the Logs page). On error the source is closed and
- * reopened with exponential backoff, so a restarted server is picked up again. A server that
- * sends `ping` events (every 15 s) has its stream treated as lost after a much longer
- * silence too; one that only sends SSE comments, which never reach script, is not judged by
- * silence. The server also ends the stream when the session is gone; a lost stream therefore
- * asks /auth/me, whose 401 signs the app out (api/client.ts onUnauthorized) and stops the
+ * reopened with exponential backoff, so a restarted server is picked up again. The server
+ * starts every stream with a `ping` and sends one every 15 s whatever else it sends, so a
+ * stream silent for much longer than that is treated as lost too, from its start on. The
+ * server also ends the stream when the session is gone; a lost stream therefore asks
+ * /auth/me, whose 401 signs the app out (api/client.ts onUnauthorized) and stops the
  * reconnects.
  *
  * A hidden tab only marks queries stale; the query client's refetchOnWindowFocus fetches
@@ -85,7 +85,10 @@ const INVALIDATES: Record<string, readonly string[]> = {
   // Sent on every worker tick. Item counts (stats) change only with item.updated.
   "instance.status": ["instances", "preflight"],
   "queue.updated": ["queue"],
-  // Every discovery query key starts with "discovery" (pages/discovery/queries.ts).
+  // Every discovery query key starts with "discovery" (pages/discovery/queries.ts), except the
+  // two Sonarr answers, ["sonarr-options", instanceId] and ["tvdb-suggest", id, instanceId]:
+  // they are left out on purpose, as a run or an approval does not change them and a refetch
+  // would ask Sonarr (and its rate-limited TVDB lookup) again for nothing.
   "discovery.updated": ["discovery"],
 };
 
@@ -101,9 +104,12 @@ export interface ConnectOptions {
   maxDelayMs?: number;
   /** Coalesce invalidations arriving within this window. */
   batchMs?: number;
-  /** Invalidate the THROTTLED families at most this often; the rest wait only for the batch. */
+  /**
+   * Invalidate the THROTTLED families no sooner than this after their last fetch settled; the
+   * rest wait only for the batch (and, like these, for a fetch of theirs in flight).
+   */
   throttleMs?: number;
-  /** Reconnect after this long without any event, pings included, once a ping has come. */
+  /** Reconnect after this long without any event, pings included. */
   idleMs?: number;
 }
 
@@ -129,8 +135,6 @@ export function connectEvents(
   let stopped = false;
   // Set once a stream is lost: events sent until the next open never arrive.
   let missed = false;
-  // Only a server that pings can be told apart from a quiet one by its silence.
-  let pinged = false;
   const pending = new Set<string>();
 
   /** Flush in `ms`, unless a flush already comes sooner. */
@@ -144,19 +148,31 @@ export function connectEvents(
     flush = setTimeout(run, ms);
   };
 
+  /** A query of the family is fetching: a refetch, a page's poll, its "Load more". */
+  const fetching = (f: string) => qc.isFetching({ queryKey: [f] }) > 0;
+
   function run() {
     flush = undefined;
     const now = performance.now();
+    // The throttle window starts once the costly lists have settled, not when their refetch
+    // began: one that takes longer than the window would otherwise run back to back.
+    const throttledBusy = [...THROTTLED].some(fetching);
+    if (throttledBusy) throttledAt = now;
     const due = throttledAt + throttleMs <= now;
-    const stale = [...pending].filter((f) => due || !THROTTLED.has(f));
+    // A family still fetching waits for that fetch to settle. Invalidating it now would cancel
+    // the fetch (an infinite list then starts every loaded page over, so steady events could keep
+    // it from ever finishing), or, joining it, be cleared by an answer that may predate the event.
+    const busy = [...pending].filter(fetching);
+    const stale = [...pending].filter((f) => (due || !THROTTLED.has(f)) && !busy.includes(f));
     if (stale.some((f) => THROTTLED.has(f))) throttledAt = now;
     const refetchType = focusManager.isFocused() ? "active" : "none";
     for (const f of stale) {
       pending.delete(f);
-      void qc.invalidateQueries({ queryKey: [f], refetchType });
+      void qc.invalidateQueries({ queryKey: [f], refetchType }, { cancelRefetch: false });
     }
-    // What is left waits for the end of the throttle window.
-    if (pending.size > 0) schedule(throttledAt + throttleMs - now);
+    if (pending.size === 0) return;
+    // A fetch in flight is looked at again after a batch; the rest wait for the throttle window.
+    schedule(busy.length > 0 || throttledBusy ? batchMs : throttledAt + throttleMs - now);
   }
 
   const invalidate = (families: readonly string[]) => {
@@ -210,17 +226,22 @@ export function connectEvents(
     const es = new EventSource(url);
     source = es;
     // A half-open connection (after sleep or a network change) or a proxy that buffers the
-    // stream never reports an error; only the missing pings give it away.
+    // stream never reports an error; only the silence gives it away. The server pings first and
+    // then on a beat that its other events do not push back, so this holds for a busy stream
+    // too, and for one that never delivers anything.
     const alive = () => {
-      if (source !== es || !pinged) return;
+      if (source !== es) return;
       clearTimeout(idle);
       idle = setTimeout(() => lost(es), idleMs);
     };
+    // The ping every stream opens with.
+    let greeted = false;
     const on = (name: string, listener: (e: MessageEvent) => void) =>
       es.addEventListener(name, ((e: MessageEvent) => {
-        // The stream delivers, so the next loss starts the backoff over. An open alone does
-        // not: a stream that opens and then fails or stays silent keeps backing off.
-        attempt = 0;
+        // The stream delivers, so the next loss starts the backoff over. An open and its first
+        // ping alone do not: a stream that opens and then fails or stays silent keeps backing off.
+        if (name !== "ping" || greeted) attempt = 0;
+        greeted = true;
         alive();
         listener(e);
       }) as EventListener);
@@ -234,10 +255,8 @@ export function connectEvents(
       invalidate(missed ? EVERY_FAMILY : ["instances", "stats", "hunts", "discovery"]);
     };
     es.onerror = () => lost(es);
-    on("ping", () => {
-      pinged = true;
-      alive();
-    });
+    // Its only job is to be an event: `on` holds off the watchdog.
+    on("ping", () => {});
     for (const [name, families] of Object.entries(INVALIDATES)) {
       on(name, () => invalidate(families));
     }

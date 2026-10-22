@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { useInstances, type Hunt } from "../../api/queries";
+import { loadMore, useInstances, type Hunt } from "../../api/queries";
 import { CheckMenu } from "../../components/CheckMenu";
 import { HuntRecordChip, outcomeText } from "../../components/HuntChips";
 import {
@@ -221,7 +221,7 @@ export function ActivityPage() {
       )}
       {hunts.hasNextPage && (
         <div className={s.more}>
-          <Button busy={hunts.isFetchingNextPage} onClick={() => void hunts.fetchNextPage()}>
+          <Button busy={hunts.isFetchingNextPage} onClick={() => void loadMore(hunts)}>
             Load more
           </Button>
         </div>

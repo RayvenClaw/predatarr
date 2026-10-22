@@ -76,3 +76,27 @@ export function languageName(langs: Language[] | undefined, code: string): strin
   if (code === "$original") return "Original language";
   return langs?.find((l) => l.code === code)?.name ?? code;
 }
+
+/** What `loadMore` needs of an infinite query's result. */
+interface MorePages {
+  data?: { pages: readonly unknown[] };
+  fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<{
+    data?: { pages: readonly unknown[] };
+    hasNextPage: boolean;
+    isFetchNextPageError: boolean;
+  }>;
+}
+
+/**
+ * "Load more" for an infinite list. A refresh in flight (a live event's, a poll's) is waited for,
+ * not cancelled: cancelled, it would be lost, as the next page builds on the old pages and its
+ * answer clears the list's stale mark. The page asked for follows once the refresh is in.
+ */
+export async function loadMore(list: MorePages): Promise<void> {
+  const had = list.data?.pages.length ?? 0;
+  const r = await list.fetchNextPage({ cancelRefetch: false });
+  // That joined a refresh, which keeps the number of pages: now the next one.
+  if ((r.data?.pages.length ?? 0) <= had && r.hasNextPage && !r.isFetchNextPageError) {
+    await list.fetchNextPage({ cancelRefetch: false });
+  }
+}

@@ -532,6 +532,27 @@ pub async fn reset_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
     Ok(q.build().execute(db).await?.rows_affected())
 }
 
+/// Whether an ignore of one of the instance's items ran out in `(after, now]`, and when the next
+/// one runs out. A status computed with the time (`ignored`) changes then with no write at all.
+pub async fn ignore_ends(
+    db: &SqlitePool,
+    instance_id: i64,
+    after: i64,
+    now: i64,
+) -> Result<(bool, Option<i64>), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM item_hunt h JOIN item i ON i.id = h.item_id
+                        WHERE i.instance_id = ?1 AND h.ignored_until > ?2 AND h.ignored_until <= ?3),
+                (SELECT MIN(h.ignored_until) FROM item_hunt h JOIN item i ON i.id = h.item_id
+                 WHERE i.instance_id = ?1 AND h.ignored_until > ?3)",
+    )
+    .bind(instance_id)
+    .bind(after)
+    .bind(now)
+    .fetch_one(db)
+    .await
+}
+
 pub async fn request_rescan(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
     let mut bulk = super::Bulk::new(db);
     let mut n = 0;
