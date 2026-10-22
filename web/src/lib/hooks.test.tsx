@@ -13,6 +13,12 @@ function Form({ dirty }: { dirty: boolean }) {
   );
 }
 
+/** A second form on the same page, such as another kept-mounted tab. */
+function OtherForm() {
+  useLeaveGuard(true);
+  return null;
+}
+
 function renderForm(dirty: boolean) {
   return render(
     <MemoryRouter initialEntries={["/form"]}>
@@ -35,6 +41,33 @@ describe("leave guard", () => {
     expect(screen.queryByText("Arrived")).toBeNull();
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    expect(screen.getByText("Arrived")).toBeTruthy();
+  });
+
+  it("asks once when several dirty forms share the page", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(
+      <MemoryRouter initialEntries={["/form"]}>
+        <Routes>
+          <Route
+            path="/form"
+            element={
+              <>
+                <OtherForm />
+                <Form dirty />
+              </>
+            }
+          />
+          <Route path="/elsewhere" element={<p>Arrived</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Arrived")).toBeNull();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Arrived")).toBeTruthy();
   });
 

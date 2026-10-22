@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, useTargets, type Instance, type Target } from "../../api/queries";
@@ -33,6 +33,8 @@ function TargetSelect({
   onChange: (v: number | null) => void;
   id?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
 }) {
   return (
     <Select
@@ -97,15 +99,49 @@ function Editor({
 
   const update = (fn: (a: Assignments) => Assignments) => {
     setNote("");
+    // An edit answers a failed save; one still running keeps its busy button.
+    if (save.isError) save.reset();
     setDraft((d) => fn(d));
   };
-  const move = (i: number, by: number) =>
+  // Where keyboard focus goes once a rule has moved or gone: the button pressed may now be
+  // disabled (the rule reached an end), blurred (the browser blurs a moved node) or removed.
+  const rules = useRef<HTMLElement>(null);
+  const addRule = useRef<HTMLButtonElement>(null);
+  const refocus = useRef<{ tag: number; dir: "up" | "down" } | { removed: number } | null>(null);
+  useEffect(() => {
+    const to = refocus.current;
+    refocus.current = null;
+    if (!to || !rules.current) return;
+    const button = (sel: string) => rules.current?.querySelector<HTMLButtonElement>(sel) ?? null;
+    if ("removed" in to) {
+      // The next rule's ✕, else the previous one's, else adding one.
+      const removes = rules.current.querySelectorAll<HTMLButtonElement>(
+        '[data-rule-action="remove"]',
+      );
+      (removes[to.removed] ?? removes[to.removed - 1] ?? addRule.current)?.focus();
+      return;
+    }
+    const same = button(`[data-rule="${to.tag}"][data-rule-action="${to.dir}"]`);
+    const other = button(
+      `[data-rule="${to.tag}"][data-rule-action="${to.dir === "up" ? "down" : "up"}"]`,
+    );
+    (same && !same.disabled ? same : other)?.focus();
+  }, [draft]);
+
+  const move = (i: number, by: number) => {
+    const row = draft.overrides[i];
+    if (row) refocus.current = { tag: row.tag_id, dir: by < 0 ? "up" : "down" };
     update((d) => {
       const o = [...d.overrides];
-      const [row] = o.splice(i, 1);
-      if (row) o.splice(i + by, 0, row);
+      const [moved] = o.splice(i, 1);
+      if (moved) o.splice(i + by, 0, moved);
       return { ...d, overrides: o };
     });
+  };
+  const remove = (i: number) => {
+    refocus.current = { removed: i };
+    update((d) => ({ ...d, overrides: d.overrides.filter((_, j) => j !== i) }));
+  };
 
   return (
     <div className={s.stack}>
@@ -120,7 +156,7 @@ function Editor({
           <Field label="Default target" hint="Applies to items that no tag rule below matches.">
             {(p) => (
               <TargetSelect
-                id={p.id}
+                {...p}
                 value={draft.default_target_id}
                 targets={targets}
                 onChange={(v) => update((d) => ({ ...d, default_target_id: v }))}
@@ -129,7 +165,7 @@ function Editor({
           </Field>
         </div>
 
-        <section aria-labelledby="overrides-title" className={cx(s.stack, s.tagRules)}>
+        <section ref={rules} aria-labelledby="overrides-title" className={cx(s.stack, s.tagRules)}>
           <div>
             <h3 id="overrides-title" className={cx(ui.cardTitle, ui.flush)}>
               Tag rules
@@ -189,6 +225,8 @@ function Editor({
                       icon
                       variant="ghost"
                       aria-label={`Move ${tagLabel(o.tag_id)} up`}
+                      data-rule={o.tag_id}
+                      data-rule-action="up"
                       disabled={i === 0}
                       onClick={() => move(i, -1)}
                     >
@@ -199,6 +237,8 @@ function Editor({
                       icon
                       variant="ghost"
                       aria-label={`Move ${tagLabel(o.tag_id)} down`}
+                      data-rule={o.tag_id}
+                      data-rule-action="down"
                       disabled={i === draft.overrides.length - 1}
                       onClick={() => move(i, 1)}
                     >
@@ -209,9 +249,8 @@ function Editor({
                       icon
                       variant="ghost"
                       aria-label={`Remove rule for ${tagLabel(o.tag_id)}`}
-                      onClick={() =>
-                        update((d) => ({ ...d, overrides: d.overrides.filter((_, j) => j !== i) }))
-                      }
+                      data-rule-action="remove"
+                      onClick={() => remove(i)}
                     >
                       ✕
                     </Button>
@@ -222,6 +261,7 @@ function Editor({
           )}
           <div>
             <Button
+              ref={addRule}
               size="sm"
               disabled={!freeTag}
               onClick={() => {
@@ -244,7 +284,10 @@ function Editor({
         </section>
       </Card>
 
+      {/* A failed save shows in the bar, which sticks to the bottom of the screen; below it, it
+          would be out of view. */}
       <div className={s.stickyBar}>
+        <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
           {note || (dirty ? "Unsaved changes" : "No changes")}
         </span>
@@ -262,7 +305,6 @@ function Editor({
           </Button>
         </div>
       </div>
-      <ErrorText error={save.error} />
     </div>
   );
 }
@@ -270,17 +312,24 @@ function Editor({
 export function AssignmentsTab({ inst }: { inst: Instance }) {
   const assignments = useQuery({
     queryKey: ["assignments", inst.id],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/assignments", { params: { path: { id: inst.id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/assignments", {
+          params: { path: { id: inst.id } },
+          signal,
+        }),
+      ),
   });
   const tags = useQuery({
     queryKey: ["tags", inst.id],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/tags", { params: { path: { id: inst.id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/instances/{id}/tags", { params: { path: { id: inst.id } }, signal })),
   });
   const targets = useTargets();
 
-  const failed = assignments.error ?? tags.error ?? targets.error;
+  // A failed refresh keeps the editor and its unsaved draft (the tab stays mounted to keep
+  // it); only a first load that failed has nothing to show.
+  const failed = [assignments, tags, targets].find((q) => q.isError && !q.data)?.error;
   if (failed)
     return (
       <ErrorState

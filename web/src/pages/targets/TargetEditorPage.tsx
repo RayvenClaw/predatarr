@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys, useLanguages, type Target } from "../../api/queries";
@@ -69,6 +69,19 @@ function Editor({ target }: { target?: Target }) {
     fromDef(target?.definition ?? GERMAN_HOUSEHOLD),
   );
   const [touched, setTouched] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  // Removing an alternative removes the focused ✕ Remove; focus goes on to what followed it,
+  // the next alternative's heading or "+ Add alternative", not back to the top of the page.
+  const alts = useRef<HTMLDivElement>(null);
+  const addAlt = useRef<HTMLButtonElement>(null);
+  const removedAlt = useRef<number | null>(null);
+  useEffect(() => {
+    const at = removedAlt.current;
+    removedAlt.current = null;
+    if (at === null) return;
+    const headings = alts.current?.querySelectorAll<HTMLElement>("[data-alt-heading]");
+    (headings?.[at] ?? addAlt.current)?.focus();
+  }, [model.alternatives]);
   // Creating navigates to /targets/:id, which mounts a fresh editor: the
   // confirmation travels in the location state.
   const arrived = useLocation().state as { saved?: unknown } | null;
@@ -84,6 +97,8 @@ function Editor({ target }: { target?: Target }) {
 
   const update = (fn: (m: TargetModel) => TargetModel) => {
     setSaved("");
+    // An edit answers a failed save; one still running keeps its busy button.
+    if (save.isError) save.reset();
     setModel(fn);
   };
 
@@ -107,11 +122,30 @@ function Editor({ target }: { target?: Target }) {
       }
     },
   });
+  // A taken name is the Name field's problem: shown there, and focus goes to it once the field
+  // carries the error, so a screen reader hears it.
+  const nameTaken =
+    save.error instanceof ApiError && save.error.code === "name_taken"
+      ? save.error.message
+      : undefined;
+  useEffect(() => {
+    if (nameTaken) nameInput.current?.focus();
+  }, [nameTaken]);
+
+  // A blocked save takes focus to the first problem, which may be screens above the button:
+  // an invalid field, else an alternative's error. After the render that marks them.
+  const form = useRef<HTMLFormElement>(null);
+  const [blocked, setBlocked] = useState(0);
+  useEffect(() => {
+    if (blocked > 0)
+      form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-alt-error]')?.focus();
+  }, [blocked]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
     if (!invalid) save.mutate();
+    else setBlocked((n) => n + 1);
   }
 
   return (
@@ -156,12 +190,22 @@ function Editor({ target }: { target?: Target }) {
         }
       />
       <div className={s.layout}>
-        <form className={s.editor} onSubmit={submit} noValidate aria-label="Target definition">
+        <form
+          ref={form}
+          className={s.editor}
+          onSubmit={submit}
+          noValidate
+          aria-label="Target definition"
+        >
           <Card>
-            <Field label="Name" error={touched || model.name ? problems.name : undefined}>
+            <Field
+              label="Name"
+              error={nameTaken ?? (touched || model.name ? problems.name : undefined)}
+            >
               {(p) => (
                 <input
                   {...p}
+                  ref={nameInput}
                   className={ui.input}
                   maxLength={NAME_MAX}
                   value={model.name}
@@ -178,7 +222,7 @@ function Editor({ target }: { target?: Target }) {
               onRetry={() => void languages.refetch()}
             />
           )}
-          <div className={s.alts}>
+          <div className={s.alts} ref={alts}>
             {model.alternatives.map((alt, i) => (
               <div key={alt.key} className={s.altWrap}>
                 {i > 0 && (
@@ -198,17 +242,19 @@ function Editor({ target }: { target?: Target }) {
                       alternatives: m.alternatives.map((x) => (x.key === a.key ? a : x)),
                     }))
                   }
-                  onRemove={() =>
+                  onRemove={() => {
+                    removedAlt.current = i;
                     update((m) => ({
                       ...m,
                       alternatives: m.alternatives.filter((x) => x.key !== alt.key),
-                    }))
-                  }
+                    }));
+                  }}
                 />
               </div>
             ))}
             <div>
               <Button
+                ref={addAlt}
                 disabled={model.alternatives.length >= MAX_ALTERNATIVES}
                 onClick={() =>
                   update((m) => ({ ...m, alternatives: [...m.alternatives, emptyAlt()] }))
@@ -306,7 +352,10 @@ function Editor({ target }: { target?: Target }) {
             </div>
           </Card>
 
+          {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather
+              than below the form, out of view. */}
           <div className={s.saveBar}>
+            <ErrorText error={nameTaken ? null : save.error} />
             <span className={ui.hint} role="status">
               {saved ||
                 (invalid
@@ -317,7 +366,6 @@ function Editor({ target }: { target?: Target }) {
               {target ? "Save target" : "Create target"}
             </Button>
           </div>
-          <ErrorText error={save.error} />
         </form>
 
         <PreviewPanel def={def} valid={!problems.form && !problems.alts.some(Boolean)} />
@@ -332,15 +380,18 @@ export function TargetEditorPage() {
   const numeric = Number(id);
   const target = useQuery({
     queryKey: keys.target(numeric),
-    queryFn: () => unwrap(api.GET("/api/v1/targets/{id}", { params: { path: { id: numeric } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/targets/{id}", { params: { path: { id: numeric } }, signal })),
     enabled: !isNew && Number.isInteger(numeric) && numeric > 0,
   });
 
   if (isNew) return <Editor />;
   if (!Number.isInteger(numeric) || numeric <= 0) return <Missing />;
   if (target.isPending) return <Loading />;
-  if (target.isError) {
-    if (target.error instanceof ApiError && target.error.status === 404) return <Missing />;
+  if (target.error instanceof ApiError && target.error.status === 404) return <Missing />;
+  // A failed refresh (every target save refetches) keeps the editor and its unsaved edits; only
+  // a first load that failed has nothing to show.
+  if (target.isError && !target.data) {
     return (
       <>
         <PageHeader crumbs={CRUMBS} title="Target" />

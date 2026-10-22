@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import {
@@ -77,13 +77,18 @@ export function InstanceForm({
   };
   const [draft, setDraft] = useState<Draft>(initial);
   const [touched, setTouched] = useState(false);
+  const [testTried, setTestTried] = useState(false);
   const [serverKeyError, setServerKeyError] = useState<string | null>(null);
+  const [serverNameError, setServerNameError] = useState<string | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const keyInput = useRef<HTMLInputElement>(null);
   const errors = validate(draft, instance);
   const hasErrors = Object.keys(errors).length > 0;
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
     setDraft((d) => ({ ...d, [k]: v }));
     if (k === "api_key" || k === "base_url") setServerKeyError(null);
+    if (k === "name") setServerNameError(null);
     test.reset();
   };
 
@@ -128,6 +133,12 @@ export function InstanceForm({
         api.PATCH("/api/v1/instances/{id}", { params: { path: { id: instance.id } }, body }),
       );
     },
+    // Each save sets these afresh: a stale one would stay beside a different answer, and a
+    // repeated one would not count as new.
+    onMutate: () => {
+      setServerKeyError(null);
+      setServerNameError(null);
+    },
     onSuccess: (inst) => {
       // The detail page reads this list: a new instance goes in before anyone navigates to it,
       // or the page says "Instance not found" until the refetch lands.
@@ -143,8 +154,17 @@ export function InstanceForm({
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === "api_key_required") setServerKeyError(e.message);
+      if (e instanceof ApiError && e.code === "name_taken") setServerNameError(e.message);
     },
   });
+  // A taken name or a key the server asks for is that field's problem: shown there, and every
+  // such failed save takes focus to it, so a screen reader hears it again on a second try. Keyed
+  // on the error object, as the message of a repeated failure is the same string.
+  useEffect(() => {
+    if (!(save.error instanceof ApiError)) return;
+    if (save.error.code === "name_taken") nameInput.current?.focus();
+    else if (save.error.code === "api_key_required") keyInput.current?.focus();
+  }, [save.error]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -152,9 +172,19 @@ export function InstanceForm({
     if (!hasErrors) save.mutate();
   }
 
+  // A test needs only the URL and key. Like Save, the button stays usable and a click on it
+  // marks what is wrong, instead of a disabled button that cannot say why.
+  const testBlocked = !!errors.base_url || !!errors.api_key;
+  function runTest() {
+    if (testBlocked) setTestTried(true);
+    else test.mutate();
+  }
   const show = (k: keyof Draft) => (touched ? errors[k] : undefined);
-  const keyError = serverKeyError ?? show("api_key");
+  const showForTest = (k: keyof Draft) => (touched || testTried ? errors[k] : undefined);
+  const keyError = serverKeyError ?? showForTest("api_key");
   const formId = instance ? `instance-form-${instance.id}` : "instance-form-new";
+  // A stray click beside the dialog must not throw away a typed URL and key.
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
   return (
     <Modal
@@ -163,7 +193,9 @@ export function InstanceForm({
         if (!o) {
           setDraft(initial);
           setTouched(false);
+          setTestTried(false);
           setServerKeyError(null);
+          setServerNameError(null);
           test.reset();
           save.reset();
         }
@@ -171,16 +203,10 @@ export function InstanceForm({
       }}
       title={instance ? `Edit ${instance.name}` : "Add an instance"}
       description="predatarr reads the library through the *arr's API (v3)."
+      dirty={dirty}
       footer={
         <>
-          <Button
-            busy={test.isPending}
-            disabled={!!errors.base_url || !!errors.api_key}
-            onClick={() => {
-              setTouched(true);
-              test.mutate();
-            }}
-          >
+          <Button busy={test.isPending} onClick={runTest}>
             Test connection
           </Button>
           <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
@@ -194,6 +220,8 @@ export function InstanceForm({
           {(p) => (
             <Select
               {...p}
+              // The first field to fill in; the kind of a stored instance is fixed.
+              data-autofocus={!instance || undefined}
               value={draft.kind}
               disabled={!!instance}
               onChange={(e) => set("kind", e.target.value as Kind)}
@@ -203,10 +231,12 @@ export function InstanceForm({
             </Select>
           )}
         </Field>
-        <Field label="Name" error={show("name")}>
+        <Field label="Name" error={serverNameError ?? show("name")}>
           {(p) => (
             <input
               {...p}
+              ref={nameInput}
+              data-autofocus={!!instance || undefined}
               className={ui.input}
               value={draft.name}
               maxLength={NAME_MAX}
@@ -218,7 +248,7 @@ export function InstanceForm({
         <Field
           label="Base URL"
           hint="Include the URL base if the *arr has one, e.g. https://radarr.example.com/radarr"
-          error={show("base_url")}
+          error={showForTest("base_url")}
         >
           {(p) => (
             <input
@@ -247,6 +277,7 @@ export function InstanceForm({
           {(p) => (
             <input
               {...p}
+              ref={keyInput}
               className={ui.input}
               name="api_key"
               type="password"
@@ -263,14 +294,18 @@ export function InstanceForm({
           checked={draft.allow_http}
           onChange={(v) => set("allow_http", v)}
         />
-        {draft.allow_http && (
-          <Alert tone="warn" icon="⚠">
-            <span>
-              Plain HTTP sends the API key unencrypted. Use it only for an *arr on the same host or
-              the same Docker network.
-            </span>
-          </Alert>
-        )}
+        {/* Always rendered, so ticking the box announces the warning (the reason the opt-in
+            exists) to a screen reader, which otherwise hears only "checked". */}
+        <div aria-live="polite" className={draft.allow_http ? undefined : "visually-hidden"}>
+          {draft.allow_http && (
+            <Alert tone="warn" icon="⚠">
+              <span>
+                Plain HTTP sends the API key unencrypted. Use it only for an *arr on the same host
+                or the same Docker network.
+              </span>
+            </Alert>
+          )}
+        </div>
       </form>
 
       <div aria-live="polite" className={s.testResult}>
@@ -287,9 +322,11 @@ export function InstanceForm({
         )}
         <ErrorText error={test.error} />
       </div>
-      {!(save.error instanceof ApiError && save.error.code === "api_key_required") && (
-        <ErrorText error={save.error} />
-      )}
+      {/* These two show on their fields. */}
+      {!(
+        save.error instanceof ApiError &&
+        (save.error.code === "api_key_required" || save.error.code === "name_taken")
+      ) && <ErrorText error={save.error} />}
     </Modal>
   );
 }

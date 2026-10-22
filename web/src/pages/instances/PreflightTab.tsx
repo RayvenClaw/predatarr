@@ -8,11 +8,15 @@ import s from "./Instances.module.css";
 export function PreflightTab({ inst }: { inst: Instance }) {
   const q = useQuery({
     queryKey: ["preflight", inst.id],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/preflight", { params: { path: { id: inst.id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/preflight", { params: { path: { id: inst.id } }, signal }),
+      ),
   });
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // A failed refresh (each status change refetches) keeps the matrix; only a first load that
+  // failed has nothing to show.
+  if (q.isError && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const report = q.data;
   if (!report.loaded) {
     return (

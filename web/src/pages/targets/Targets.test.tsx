@@ -1,7 +1,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
+import { Link, Route, Routes } from "react-router";
 import { renderPage } from "../../test/render";
+import { formatDateTime } from "../../lib/format";
 import { fromDef, GERMAN_HOUSEHOLD, toDef, validate } from "./model";
 import { instance } from "../../test/fixtures";
 import { TargetEditorPage } from "./TargetEditorPage";
@@ -48,6 +50,20 @@ function routes(extra: Record<string, (c: Call) => { status: number; body?: unkn
     },
     ...extra,
   });
+}
+
+/** Leaves the requests to matching paths unanswered, to see whether they get cancelled. */
+function hold(api: ReturnType<typeof mockApi>, path: RegExp) {
+  const answer = api.fetch.getMockImplementation();
+  if (!answer) throw new Error("mockApi answers through its implementation");
+  const held: Request[] = [];
+  api.fetch.mockImplementation((input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (!path.test(new URL(req.url).pathname)) return answer(input, init);
+    held.push(req);
+    return new Promise<Response>(() => {});
+  });
+  return held;
 }
 
 const renderNew = () =>
@@ -103,6 +119,48 @@ describe("target builder", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
     expect(api.find("POST", "/targets")[0]?.body).toEqual(GERMAN_HOUSEHOLD);
+  });
+
+  it("shows a failed save in the save bar and clears it on the next edit", async () => {
+    routes({
+      "POST /targets": () => ({
+        status: 409,
+        body: apiError("conflict", "The definition changed meanwhile."),
+      }),
+    });
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const create = screen.getByRole("button", { name: "Create target" });
+    fireEvent.click(create);
+    const bar = create.parentElement as HTMLElement;
+    expect((await within(bar).findByRole("alert")).textContent).toContain(
+      "The definition changed meanwhile.",
+    );
+    fireEvent.click(screen.getByLabelText("Use the *arr's cutoff"));
+    expect(within(bar).queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a taken name on the Name field", async () => {
+    routes({
+      "POST /targets": () => ({
+        status: 409,
+        body: apiError("name_taken", "A target with this name exists."),
+      }),
+    });
+    renderNew();
+    const name = await screen.findByDisplayValue("German household");
+    const create = screen.getByRole("button", { name: "Create target" });
+    fireEvent.click(create);
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(name);
+    const said = (name.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(" ");
+    expect(said).toContain("A target with this name exists.");
+    expect(within(create.parentElement as HTMLElement).queryByRole("alert")).toBeNull();
+    fireEvent.change(name, { target: { value: "German household 2" } });
+    expect(name.getAttribute("aria-invalid")).toBeNull();
   });
 
   it("keeps the saved confirmation after creating moves to /targets/:id", async () => {
@@ -190,6 +248,50 @@ describe("target builder", () => {
     expect(screen.queryByLabelText("Keep hunting until")).toBeNull();
   });
 
+  it("moves focus on to what followed a removed alternative", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add alternative" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove alternative 1" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(alternative(1)).getByRole("heading", { name: "Alternative 1" }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove alternative 2" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "+ Add alternative" }),
+      ),
+    );
+  });
+
+  it("takes focus to the first problem when a save is blocked", async () => {
+    const api = routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const alt1 = alternative(1);
+    await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
+    const audio = within(alt1).getByRole("combobox", { name: "Audio languages" });
+    fireEvent.keyDown(audio, { key: "Backspace" });
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    await waitFor(() => expect(document.activeElement).toBe(audio));
+
+    // An error without a field of its own: focus goes to the message.
+    pickLanguage(alt1, "Audio languages", "eng", "English");
+    const alt2 = alternative(2);
+    fireEvent.click(within(alt2).getByLabelText("Require audio"));
+    fireEvent.click(within(alt2).getByLabelText("Require subtitles"));
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe(
+        "Require audio, subtitles, or both in this alternative.",
+      ),
+    );
+    expect(api.find("POST", "/targets")).toHaveLength(0);
+  });
+
   it("operates the language picker from the keyboard", async () => {
     routes();
     renderNew();
@@ -224,10 +326,13 @@ describe("target builder", () => {
           : { status: 200, body: PREVIEW },
     });
     renderNew();
-    expect(await screen.findByText("items evaluated", { exact: false })).toBeTruthy();
+    expect(await screen.findByText("Heat")).toBeTruthy();
     expect(screen.getByText("Heat")).toBeTruthy();
     const first = api.find("POST", "/targets/preview")[0];
-    expect(first?.body).toEqual({ definition: GERMAN_HOUSEHOLD, instance_id: null });
+    expect(first?.body).toEqual({
+      definition: { ...GERMAN_HOUSEHOLD, name: "Preview" },
+      instance_id: null,
+    });
 
     fail = true;
     fireEvent.click(within(alternative(1)).getByLabelText("All of"));
@@ -235,6 +340,102 @@ describe("target builder", () => {
       await screen.findByText("A language list must hold 1–16 languages.", {}, { timeout: 2000 }),
     ).toBeTruthy();
     expect(screen.getByText(/r-9/)).toBeTruthy();
+  });
+
+  it("does not re-run the preview when only the name changes", async () => {
+    const api = routes();
+    renderNew();
+    expect(await screen.findByText("Heat")).toBeTruthy();
+    expect(api.find("POST", "/targets/preview")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Custom" } });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(api.find("POST", "/targets/preview")).toHaveLength(1);
+  });
+
+  it("never previews a definition that was invalid when it was debounced", async () => {
+    const audio = (c: Call) =>
+      (c.body as { definition: { accept: { audio?: { any_of?: string[] } }[] } }).definition
+        .accept[0]?.audio?.any_of ?? [];
+    const api = routes({
+      "POST /targets/preview": (c) =>
+        audio(c).length === 0
+          ? { status: 400, body: apiError("invalid", "A language list must hold 1–16 languages.") }
+          : { status: 200, body: PREVIEW },
+    });
+    renderNew();
+    expect(await screen.findByText("Heat")).toBeTruthy();
+    const alt1 = alternative(1);
+    await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
+    fireEvent.keyDown(within(alt1).getByRole("combobox", { name: "Audio languages" }), {
+      key: "Backspace",
+    });
+    expect(within(alt1).getByText("Pick at least one audio language.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 500));
+    pickLanguage(alt1, "Audio languages", "eng", "English");
+    await waitFor(() => expect(api.find("POST", "/targets/preview")).toHaveLength(2));
+    expect(audio(api.find("POST", "/targets/preview")[1] as Call)).toEqual(["eng"]);
+    expect(api.find("POST", "/targets/preview").map(audio)).not.toContainEqual([]);
+    expect(screen.queryByText(/A language list must hold/)).toBeNull();
+  });
+
+  it("announces only a summary of the preview", async () => {
+    routes();
+    renderNew();
+    const card = await screen.findByRole("region", { name: "Live preview" });
+    expect(await within(card).findByText("Heat")).toBeTruthy();
+    const live = () => [...card.querySelectorAll("[role=status], [aria-live]")];
+    await waitFor(() =>
+      expect(live().map((e) => e.textContent)).toEqual(["12 items evaluated, 3 violations."]),
+    );
+    fireEvent.click(within(alternative(1)).getByRole("button", { name: "Remove German" }));
+    await waitFor(() =>
+      expect(live().map((e) => e.textContent)).toEqual([
+        "Fix the highlighted problems to see the preview.",
+      ]),
+    );
+  });
+
+  it("cancels a preview the next edit supersedes", async () => {
+    const held = hold(routes(), /\/targets\/preview$/);
+    renderNew();
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(within(alternative(1)).getByLabelText("All of"));
+    await waitFor(() => expect(held).toHaveLength(2), { timeout: 2000 });
+    expect(held[0]?.signal.aborted).toBe(true);
+    expect(held[1]?.signal.aborted).toBe(false);
+  });
+
+  it("keeps the editor when the refresh after a save fails", async () => {
+    let loads = 0;
+    const stored = { id: 5, name: "x", definition: GERMAN_HOUSEHOLD, updated_at: 1, used_by: [] };
+    routes({
+      "GET /targets/{id}": () =>
+        ++loads === 1 ? { status: 200, body: stored } : { status: 502, body: apiError("internal") },
+      "PUT /targets/{id}": () => ({ status: 200, body: stored }),
+    });
+    renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
+    fireEvent.click(await screen.findByRole("button", { name: "Save target" }));
+    await waitFor(() => expect(loads).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('Saved "x".')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save target" })).toBeTruthy();
+    expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
+  it("cancels loading a target when the page goes", async () => {
+    const held = hold(routes(), /\/targets\/5$/);
+    const view = renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
+    await waitFor(() => expect(held).toHaveLength(1));
+    view.unmount();
+    expect(held[0]?.signal.aborted).toBe(true);
+  });
+
+  it("counts one evaluated item as an item", async () => {
+    routes({ "POST /targets/preview": () => ({ status: 200, body: { ...PREVIEW, total: 1 } }) });
+    renderNew();
+    const card = await screen.findByRole("region", { name: "Live preview" });
+    await within(card).findByText("Heat");
+    expect(card.querySelector("p strong")?.parentElement?.textContent).toBe("1 item evaluated");
   });
 
   it("shows the first ten sample items until asked for all", async () => {
@@ -267,6 +468,48 @@ describe("target usage", () => {
       "GET /targets": { status: 200, body: [{ ...used, used_by: [1, 2] }] },
       "GET /targets/{id}": { status: 200, body: { ...used, used_by: [2] } },
     });
+
+  it("says the list is loading while its placeholders show", async () => {
+    hold(server(), /\/targets$/);
+    renderPage(<TargetsPage />, { path: "/targets" });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Loading…"));
+  });
+
+  it("gives the exact time behind a target's last update", async () => {
+    server();
+    const { container } = renderPage(<TargetsPage />, { path: "/targets" });
+    await screen.findByRole("link", { name: "German household" });
+    expect(container.querySelector("time")?.title).toBe(formatDateTime(1));
+  });
+
+  it("keeps the list when a refresh fails", async () => {
+    let lists = 0;
+    mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /targets": () =>
+        ++lists === 1
+          ? { status: 200, body: [{ ...used, used_by: [] }] }
+          : { status: 502, body: apiError("internal") },
+    });
+    renderPage(
+      <>
+        <Link to="/elsewhere">Elsewhere</Link>
+        <Link to="/targets">Targets</Link>
+        <Routes>
+          <Route path="/targets" element={<TargetsPage />} />
+          <Route path="/elsewhere" element={<p>Elsewhere</p>} />
+        </Routes>
+      </>,
+      { path: "/targets" },
+    );
+    expect(await screen.findByRole("link", { name: "German household" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Targets" }));
+    await waitFor(() => expect(lists).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("link", { name: "German household" })).toBeTruthy();
+    expect(screen.queryByText("Could not load this")).toBeNull();
+  });
 
   it("names the instances that use a target, linked to their assignments", async () => {
     server();

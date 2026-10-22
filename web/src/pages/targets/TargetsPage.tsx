@@ -7,10 +7,11 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  RelTime,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
-import { formatRelative } from "../../lib/format";
 import { summarize } from "./model";
 import { UsedBy } from "./UsedBy";
 
@@ -29,12 +30,13 @@ export function TargetsPage() {
         }
       />
       {targets.isPending && (
-        <div className={ui.list}>
+        <Skeletons className={ui.list}>
           <Skeleton height="4rem" />
           <Skeleton height="4rem" />
-        </div>
+        </Skeletons>
       )}
-      {targets.isError && (
+      {/* A failed refresh keeps the list; only a first load that failed has nothing to show. */}
+      {targets.isError && !targets.data && (
         <ErrorState error={targets.error} onRetry={() => void targets.refetch()} />
       )}
       {targets.data?.length === 0 && (
@@ -70,7 +72,9 @@ export function TargetsPage() {
                   ) : (
                     <Chip tone="outline">Unused</Chip>
                   )}
-                  <span className={ui.hint}>updated {formatRelative(t.updated_at)}</span>
+                  <span className={ui.hint}>
+                    updated <RelTime at={t.updated_at} />
+                  </span>
                 </div>
               </Card>
             </li>

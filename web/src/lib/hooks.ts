@@ -28,6 +28,9 @@ const LEAVE_MESSAGE = "Leave without saving? Your changes will be lost.";
 /** How many mounted forms hold unsaved changes. */
 let dirtyGuards = 0;
 
+/** Clicks a guard has asked about: with two dirty forms on a page, one click asks once. */
+const asked = new WeakSet<Event>();
+
 /**
  * Whether to go on with leaving the page: nothing is unsaved, or the user said so. For navigation
  * that is not a link click (the quick-jump palette), which useLeaveGuard cannot intercept.
@@ -54,6 +57,9 @@ export function useLeaveGuard(dirty: boolean) {
       if (!(a instanceof HTMLAnchorElement) || a.target === "_blank") return;
       // Another site opens elsewhere; the same page (a tab, a dialog, a skip link) keeps the form.
       if (a.origin !== window.location.origin || a.pathname === here) return;
+      // Each guard listens on its own; the first answer stands for all of them.
+      if (asked.has(e)) return;
+      asked.add(e);
       if (!window.confirm(LEAVE_MESSAGE)) {
         e.preventDefault();
         e.stopPropagation();

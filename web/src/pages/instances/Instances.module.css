@@ -9,7 +9,6 @@
 
 .tabPanel {
   padding-top: var(--sp-4);
-  outline: none;
 }
 
 .overview {
@@ -101,6 +100,11 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   z-index: 5;
+}
+
+/* A failed save takes a line of its own above the status and buttons. */
+.stickyBar > [role="alert"] {
+  flex-basis: 100%;
 }
 
 .overrides {

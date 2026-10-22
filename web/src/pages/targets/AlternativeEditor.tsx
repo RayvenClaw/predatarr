@@ -118,7 +118,10 @@ export function AlternativeEditor({
   return (
     <section className={s.alt} aria-labelledby={headingId}>
       <div className={s.altHead}>
-        <h3 id={headingId}>Alternative {index + 1}</h3>
+        {/* Focusable from script: removing the alternative before it hands focus here. */}
+        <h3 id={headingId} tabIndex={-1} data-alt-heading>
+          Alternative {index + 1}
+        </h3>
         <Button
           size="sm"
           variant="ghost"
@@ -191,7 +194,12 @@ export function AlternativeEditor({
           </Field>
         </div>
       </RuleEditor>
-      {error && <p className={ui.fieldError}>{error}</p>}
+      {/* Focusable from script: a blocked save may take focus here. */}
+      {error && (
+        <p className={ui.fieldError} tabIndex={-1} data-alt-error>
+          {error}
+        </p>
+      )}
     </section>
   );
 }

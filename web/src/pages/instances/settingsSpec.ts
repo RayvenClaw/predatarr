@@ -23,11 +23,17 @@ export type Spec =
   | { key: SettingKey; kind: "bool"; label: string; hint: string }
   | { key: SettingKey; kind: "enum"; label: string; hint: string; options: [string, string][] }
   /** Minutes after midnight, edited as HH:MM. */
-  | { key: SettingKey; kind: "clock"; label: string; hint: string }
+  | { key: SettingKey; kind: "clock"; label: string; hint: string; activeWhen?: ActiveWhen }
   /** Weekday bitmask, bit 0 = Monday. */
-  | { key: SettingKey; kind: "days"; label: string; hint: string }
+  | { key: SettingKey; kind: "days"; label: string; hint: string; activeWhen?: ActiveWhen }
   /** Minutes east of UTC. */
-  | { key: SettingKey; kind: "offset"; label: string; hint: string };
+  | { key: SettingKey; kind: "offset"; label: string; hint: string; activeWhen?: ActiveWhen };
+
+/** Whether a field matters for the (draft) settings; one that does not is shown disabled. */
+type ActiveWhen = (settings: Readonly<Record<SettingKey, unknown>>) => boolean;
+
+/** The window's times, days and zone mean nothing while hunting runs at any time. */
+const windowUsed: ActiveWhen = (s) => s.window_mode !== "always";
 
 export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export const ALL_DAYS = 0b1111111;
@@ -239,24 +245,33 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
           ["never_within", "Quiet hours: never hunt inside the window"],
         ],
       },
-      { key: "window_start", kind: "clock", label: "Window starts", hint: "Local time" },
+      {
+        key: "window_start",
+        kind: "clock",
+        label: "Window starts",
+        hint: "Local time",
+        activeWhen: windowUsed,
+      },
       {
         key: "window_end",
         kind: "clock",
         label: "Window ends",
         hint: "An earlier time than the start means after midnight",
+        activeWhen: windowUsed,
       },
       {
         key: "window_days",
         kind: "days",
         label: "Days",
         hint: "The day the window starts on",
+        activeWhen: windowUsed,
       },
       {
         key: "window_utc_offset",
         kind: "offset",
         label: "Your time zone",
         hint: "UTC±HH:MM, e.g. +02:00 or -05:00",
+        activeWhen: windowUsed,
       },
     ],
   },

@@ -86,10 +86,12 @@ function DurationInput({
 function ClockInput({
   minutes,
   onChange,
+  disabled,
   ...controlProps
 }: {
   minutes: number;
   onChange: (minutes: number) => void;
+  disabled: boolean;
 } & FieldControlProps) {
   const [text, setText] = useState(clockText(minutes));
   return (
@@ -97,6 +99,7 @@ function ClockInput({
       {...controlProps}
       className={ui.input}
       type="time"
+      disabled={disabled}
       value={text}
       onChange={(e) => {
         setText(e.target.value);
@@ -110,10 +113,12 @@ function ClockInput({
 function OffsetInput({
   minutes,
   onChange,
+  disabled,
   ...controlProps
 }: {
   minutes: number;
   onChange: (minutes: number) => void;
+  disabled: boolean;
 } & FieldControlProps) {
   const [text, setText] = useState(offsetText(minutes));
   return (
@@ -124,6 +129,7 @@ function OffsetInput({
         type="text"
         inputMode="text"
         autoComplete="off"
+        disabled={disabled}
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -131,6 +137,7 @@ function OffsetInput({
         }}
       />
       <Button
+        disabled={disabled}
         onClick={() => {
           // getTimezoneOffset is minutes *behind* UTC.
           const here = -new Date().getTimezoneOffset();
@@ -150,12 +157,15 @@ function SettingControl({
   error,
   onChange,
   bazarrReady,
+  disabled,
 }: {
   spec: Spec;
   value: unknown;
   error: string | null;
   onChange: (v: unknown) => void;
   bazarrReady: boolean;
+  /** The field does not apply to the current choices (a window while hunting at any time). */
+  disabled: boolean;
 }) {
   if (spec.kind === "bool") {
     return (
@@ -171,12 +181,20 @@ function SettingControl({
     const mask = typeof value === "number" ? value : 0;
     return (
       <Field label={spec.label} hint={spec.hint} error={error}>
-        {() => (
-          <div className={s.days} role="group" aria-label={spec.label}>
+        {(p) => (
+          <div
+            id={p.id}
+            className={s.days}
+            role="group"
+            aria-label={spec.label}
+            // The hint and "Pick at least one day." belong to the group of boxes.
+            aria-describedby={p["aria-describedby"]}
+          >
             {DAY_NAMES.map((name, bit) => (
               <label key={name} className={s.day}>
                 <input
                   type="checkbox"
+                  disabled={disabled}
                   checked={(mask & (1 << bit)) !== 0}
                   onChange={(e) =>
                     onChange(e.target.checked ? mask | (1 << bit) : mask & ~(1 << bit))
@@ -196,6 +214,7 @@ function SettingControl({
         {(p) => (
           <ClockInput
             {...p}
+            disabled={disabled}
             minutes={typeof value === "number" ? value : NaN}
             onChange={onChange}
           />
@@ -209,6 +228,7 @@ function SettingControl({
         {(p) => (
           <OffsetInput
             {...p}
+            disabled={disabled}
             minutes={typeof value === "number" ? value : NaN}
             onChange={onChange}
           />
@@ -269,26 +289,45 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
   const [formKey, setFormKey] = useState(0);
   const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
-  // Settings changed elsewhere (another tab, a restore) replace the form, unless
-  // the person has unsaved edits. Compared by value: every refetch is a new object.
+  // Bumped per field the server replaced, so its input remounts and rereads the value.
+  const [versions, setVersions] = useState<Partial<Record<SettingKey, number>>>({});
+  const specs = SETTING_GROUPS.flatMap((g) => g.specs);
+  // Settings changed elsewhere (another tab, removing Bazarr, a restore) replace the fields the
+  // person has not touched; their own edits stay. Otherwise Save would write the old values of
+  // untouched fields back over the new ones. Compared by value: every refetch is a new object.
   const [base, setBase] = useState(inst.settings);
   if (JSON.stringify(inst.settings) !== JSON.stringify(base)) {
-    const untouched = JSON.stringify(draft) === JSON.stringify(base);
+    const theirs = specs
+      .filter((sp) => inst.settings[sp.key] !== base[sp.key] && draft[sp.key] === base[sp.key])
+      .map((sp) => sp.key);
     setBase(inst.settings);
-    if (untouched) {
-      setDraft({ ...inst.settings });
-      setFormKey((k) => k + 1);
+    if (theirs.length > 0) {
+      setDraft((d) => ({ ...d, ...Object.fromEntries(theirs.map((k) => [k, inst.settings[k]])) }));
+      setVersions((v) => ({
+        ...v,
+        ...Object.fromEntries(theirs.map((k) => [k, (v[k] ?? 0) + 1])),
+      }));
     }
   }
   const [saved, setSaved] = useState("");
-  const specs = SETTING_GROUPS.flatMap((g) => g.specs);
   const errors: Record<string, string | null> = Object.fromEntries(
     specs.map((sp) => [sp.key, rangeError(sp, draft[sp.key])]),
   );
   if (!errors.window_end && draft.window_start === draft.window_end) {
     errors.window_end = "The window must start and end at different times.";
   }
-  const invalid = Object.values(errors).some(Boolean);
+  const problems = Object.values(errors).filter(Boolean).length;
+  const invalid = problems > 0;
+  // A field that does not apply (a window while hunting at any time) is disabled, unless it is
+  // in error: the start/end check runs whatever the mode, and Save would stay blocked with no way
+  // to fix it. Once usable it stays so until the field applies again, or the edit that fixes it
+  // would disable it under the person's hands and drop their focus.
+  const idle = (sp: Spec) => "activeWhen" in sp && sp.activeWhen?.(draft) === false;
+  const [keptUsable, setKeptUsable] = useState<SettingKey[]>([]);
+  const usable = specs
+    .filter((sp) => idle(sp) && (!!errors[sp.key] || keptUsable.includes(sp.key)))
+    .map((sp) => sp.key);
+  if (usable.join() !== keptUsable.join()) setKeptUsable(usable);
   const changed = specs.filter((sp) => draft[sp.key] !== inst.settings[sp.key]);
   useLeaveGuard(changed.length > 0);
 
@@ -330,13 +369,16 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           <div className={s.settingsGrid}>
             {g.specs.map((sp) => (
               <SettingControl
-                key={sp.key}
+                key={`${sp.key}:${versions[sp.key] ?? 0}`}
                 spec={sp}
                 value={draft[sp.key]}
                 error={errors[sp.key] ?? null}
                 bazarrReady={inst.bazarr.configured}
+                disabled={idle(sp) && !usable.includes(sp.key)}
                 onChange={(v) => {
                   setSaved("");
+                  // An edit answers a failed save; one still running keeps its busy button.
+                  if (save.isError) save.reset();
                   setDraft((d) => ({ ...d, [sp.key]: v }));
                 }}
               />
@@ -344,12 +386,17 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           </div>
         </fieldset>
       ))}
+      {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather than
+          below the form, out of view. A disabled Save says what holds it back. */}
       <div className={s.stickyBar}>
+        <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
           {saved ||
-            (changed.length
-              ? `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`
-              : "No changes")}
+            (invalid
+              ? `Fix ${problems} ${problems === 1 ? "field" : "fields"} before saving`
+              : changed.length
+                ? `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`
+                : "No changes")}
         </span>
         <div className={ui.actions}>
           <Button
@@ -357,6 +404,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
             onClick={() => {
               setDraft({ ...inst.settings });
               setFormKey((k) => k + 1);
+              setKeptUsable([]);
               save.reset();
             }}
           >
@@ -372,7 +420,6 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           </Button>
         </div>
       </div>
-      <ErrorText error={save.error} />
     </form>
   );
 }

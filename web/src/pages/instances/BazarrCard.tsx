@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import {
@@ -12,9 +12,9 @@ import {
   ErrorText,
   Field,
   Modal,
+  RelTime,
   ui,
 } from "../../components/ui";
-import { formatRelative } from "../../lib/format";
 import s from "./Instances.module.css";
 
 const URL_MAX = 512;
@@ -45,6 +45,9 @@ function BazarrForm({
   const initial = { url: current.base_url ?? "", key: "", http: current.allow_http };
   const [draft, setDraft] = useState(initial);
   const [touched, setTouched] = useState(false);
+  // The server's own "enter the key" (the connection changed meanwhile, e.g. in another tab).
+  const [serverKeyError, setServerKeyError] = useState<string | null>(null);
+  const keyInput = useRef<HTMLInputElement>(null);
   const url = draft.url.trim();
   const key = draft.key.trim();
   let urlError: string | undefined;
@@ -62,6 +65,7 @@ function BazarrForm({
   }
   const set = (patch: Partial<typeof draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
+    if (patch.url !== undefined || patch.key !== undefined) setServerKeyError(null);
     test.reset();
   };
 
@@ -82,19 +86,38 @@ function BazarrForm({
           body: { base_url: url, allow_http: draft.http, ...(key ? { api_key: key } : {}) },
         }),
       ),
+    // Each save sets it afresh, so a repeated one counts as new (e.g. after ticking plain HTTP).
+    onMutate: () => setServerKeyError(null),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.instances });
       setDraft((d) => ({ ...d, key: "" }));
       onOpenChange(false);
     },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "api_key_required") setServerKeyError(e.message);
+    },
   });
+  // Every such failed save takes focus to the key field, so a screen reader hears its error. Keyed
+  // on the error object, as the message of a repeated failure is the same string.
+  useEffect(() => {
+    if (save.error instanceof ApiError && save.error.code === "api_key_required")
+      keyInput.current?.focus();
+  }, [save.error]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
     if (!urlError && !keyError) save.mutate();
   }
+  // Like Save, Test stays usable and a click on it marks what is wrong, instead of a disabled
+  // button that cannot say why. A test needs both fields, so it marks them as Save does.
+  function runTest() {
+    if (urlError || keyError) setTouched(true);
+    else test.mutate();
+  }
   const formId = `bazarr-form-${inst.id}`;
+  // A stray click beside the dialog must not throw away a typed URL and key.
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
   return (
     <Modal
@@ -103,20 +126,18 @@ function BazarrForm({
         if (!o) {
           setDraft(initial);
           setTouched(false);
+          setServerKeyError(null);
           test.reset();
           save.reset();
         }
         onOpenChange(o);
       }}
       title={current.configured ? "Edit the Bazarr connection" : "Connect Bazarr"}
+      dirty={dirty}
       description={`Bazarr downloads the missing subtitle itself, so ${inst.name} does not have to fetch a whole new release.`}
       footer={
         <>
-          <Button
-            busy={test.isPending}
-            disabled={!!urlError || !!keyError}
-            onClick={() => test.mutate()}
-          >
+          <Button busy={test.isPending} onClick={runTest}>
             Test connection
           </Button>
           <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
@@ -134,6 +155,7 @@ function BazarrForm({
           {(p) => (
             <input
               {...p}
+              data-autofocus
               className={ui.input}
               type="url"
               inputMode="url"
@@ -153,11 +175,12 @@ function BazarrForm({
               ? "A key is stored. Enter a new one to replace it. Changing the URL needs the key again."
               : "Settings → General → Security → API Key in Bazarr."
           }
-          error={touched ? keyError : undefined}
+          error={serverKeyError ?? (touched ? keyError : undefined)}
         >
           {(p) => (
             <input
               {...p}
+              ref={keyInput}
               className={ui.input}
               name="bazarr_api_key"
               type="password"
@@ -174,14 +197,18 @@ function BazarrForm({
           checked={draft.http}
           onChange={(v) => set({ http: v })}
         />
-        {draft.http && (
-          <Alert tone="warn" icon="⚠">
-            <span>
-              Plain HTTP sends the API key unencrypted. Use it only for a Bazarr on the same host or
-              the same Docker network.
-            </span>
-          </Alert>
-        )}
+        {/* Always rendered, so ticking the box announces the warning (the reason the opt-in
+            exists) to a screen reader, which otherwise hears only "checked". */}
+        <div aria-live="polite" className={draft.http ? undefined : "visually-hidden"}>
+          {draft.http && (
+            <Alert tone="warn" icon="⚠">
+              <span>
+                Plain HTTP sends the API key unencrypted. Use it only for a Bazarr on the same host
+                or the same Docker network.
+              </span>
+            </Alert>
+          )}
+        </div>
       </form>
       <div aria-live="polite" className={s.testResult}>
         {test.data?.ok && (
@@ -214,7 +241,7 @@ function Status({ bazarr }: { bazarr: Bazarr }) {
   }
   return bazarr.last_ok_at ? (
     <Chip tone="ok" icon="✓">
-      Working {formatRelative(bazarr.last_ok_at)}
+      Working <RelTime at={bazarr.last_ok_at} />
     </Chip>
   ) : (
     <Chip tone="neutral">Not used yet</Chip>

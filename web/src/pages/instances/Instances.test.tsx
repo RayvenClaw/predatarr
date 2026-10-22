@@ -4,6 +4,7 @@ import { apiError, mockApi } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
 import { Link, Route, Routes, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
+import { formatDateTime } from "../../lib/format";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { InstanceForm } from "./InstanceForm";
 import { InstancesPage } from "./InstancesPage";
@@ -24,6 +25,37 @@ function BackButton() {
   const navigate = useNavigate();
   return <button onClick={() => void navigate(-1)}>Browser back</button>;
 }
+
+/** Leaves the requests to matching paths unanswered, to see whether they get cancelled. */
+function hold(api: ReturnType<typeof mockApi>, path: RegExp) {
+  const answer = api.fetch.getMockImplementation();
+  if (!answer) throw new Error("mockApi answers through its implementation");
+  const held: Request[] = [];
+  api.fetch.mockImplementation((input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (!path.test(new URL(req.url).pathname)) return answer(input, init);
+    held.push(req);
+    return new Promise<Response>(() => {});
+  });
+  return held;
+}
+
+/** The text of what an element's aria-describedby names, as a screen reader hears it. */
+const description = (el: Element) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+
+/** What a browser fires on Escape (jsdom has no modal dialogs). */
+const pressEscape = (dialog: HTMLElement) =>
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+/** A press on the backdrop lands on the <dialog> itself, outside its box. */
+const pressBackdrop = (dialog: HTMLElement) => {
+  fireEvent.pointerDown(dialog, { clientX: 5, clientY: 5 });
+  fireEvent.click(dialog, { clientX: 5, clientY: 5 });
+};
 
 describe("instance form", () => {
   it("never pre-fills the API key and tests with the stored key via instance_id", async () => {
@@ -101,8 +133,146 @@ describe("instance form", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Add instance" }));
     expect(await screen.findByText(/Plain HTTP needs/)).toBeTruthy();
+    // The warning lands in a live region that was there before the tick, so it is announced.
+    const regions = [...document.querySelectorAll("[aria-live]")];
     fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
-    expect(screen.getByText(/same host or the same Docker network/)).toBeTruthy();
+    const warning = screen.getByText(/sends the API key unencrypted/);
+    expect(warning.textContent).toContain("same host or the same Docker network");
+    expect(regions).toContain(warning.closest("[aria-live]"));
+  });
+
+  it("opens on Name when editing, as the kind cannot change", () => {
+    mockApi({});
+    renderPage(<InstanceForm instance={INST} open onOpenChange={() => {}} />);
+    expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+  });
+
+  it("keeps a typed draft through a click beside the dialog and asks before Escape drops it", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [] } });
+    renderPage(<InstancesPage />, { path: "/instances?add=1" });
+    const dialog = await screen.findByRole("dialog", { name: "Add an instance" });
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("Kind"));
+    fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "abc" } });
+    pressBackdrop(dialog);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pressEscape(dialog);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(within(dialog).getByLabelText<HTMLInputElement>("API key").value).toBe("abc");
+    confirm.mockReturnValue(true);
+    pressEscape(dialog);
+    await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    confirm.mockRestore();
+  });
+
+  it("closes an untouched dialog on a click beside it", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [] } });
+    renderPage(<InstancesPage />, { path: "/instances?add=1" });
+    pressBackdrop(await screen.findByRole("dialog", { name: "Add an instance" }));
+    await waitFor(() => expect(currentLocation()).toBe("/instances"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a taken name on the Name field", async () => {
+    mockApi({
+      "POST /instances": {
+        status: 409,
+        body: apiError("name_taken", "An instance with this name exists."),
+      },
+    });
+    renderPage(<InstanceForm open onOpenChange={() => {}} />);
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Movies" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://radarr.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add instance" }));
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(name);
+    expect(description(name)).toContain("An instance with this name exists.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(name, { target: { value: "Films" } });
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("takes focus to Name again when another save finds the name taken", async () => {
+    const api = mockApi({
+      "POST /instances": {
+        status: 409,
+        body: apiError("name_taken", "An instance with this name exists."),
+      },
+    });
+    renderPage(<InstanceForm open onOpenChange={() => {}} />);
+    const name = screen.getByLabelText("Name");
+    const key = screen.getByLabelText("API key");
+    const add = screen.getByRole("button", { name: "Add instance" });
+    fireEvent.change(name, { target: { value: "Movies" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://radarr.example.com" },
+    });
+    fireEvent.change(key, { target: { value: "abc" } });
+    add.focus();
+    fireEvent.click(add);
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    // Only the key changes before the next try: the same 409 must still be heard.
+    key.focus();
+    fireEvent.change(key, { target: { value: "abcd" } });
+    add.focus();
+    fireEvent.click(add);
+    await waitFor(() => expect(api.find("POST", "/instances")).toHaveLength(2));
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(description(name)).toContain("An instance with this name exists.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a field's server error once the next save answers otherwise", async () => {
+    let calls = 0;
+    mockApi({
+      "PATCH /instances/{id}": () =>
+        ++calls === 1
+          ? { status: 400, body: apiError("api_key_required", "Enter the API key again.") }
+          : { status: 409, body: apiError("name_taken", "An instance with this name exists.") },
+    });
+    renderPage(<InstanceForm instance={INST} open onOpenChange={() => {}} />);
+    const name = screen.getByLabelText("Name");
+    const key = screen.getByLabelText("API key");
+    fireEvent.change(name, { target: { value: "Films" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(key.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(key);
+    // Neither the key nor the URL changes, so only the next answer can clear the key's error.
+    fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(key.getAttribute("aria-invalid")).toBeNull();
+    expect(description(key)).not.toContain("Enter the API key again.");
+  });
+
+  it("says why it cannot test yet instead of greying the button out", async () => {
+    const api = mockApi({
+      "POST /instances/test": { status: 200, body: { ok: true, version: "5.14.0" } },
+    });
+    renderPage(<InstanceForm open onOpenChange={() => {}} />);
+    const testButton = screen.getByRole<HTMLButtonElement>("button", { name: "Test connection" });
+    expect(testButton.disabled).toBe(false);
+    fireEvent.click(testButton);
+    expect(screen.getByText("Enter a URL starting with https:// (or http://).")).toBeTruthy();
+    expect(screen.getByLabelText("API key").getAttribute("aria-invalid")).toBe("true");
+    // The name does not matter for a test, so it is not marked yet.
+    expect(screen.queryByText("Enter a name.")).toBeNull();
+    expect(api.find("POST", "/instances/test")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://radarr.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "abc" } });
+    fireEvent.click(testButton);
+    expect(await screen.findByText(/Connected · version 5\.14\.0/)).toBeTruthy();
+    expect(screen.queryByText("Enter a name.")).toBeNull();
   });
 
   it("creates an instance with every field", async () => {
@@ -128,6 +298,54 @@ describe("instance form", () => {
 });
 
 describe("instances pages", () => {
+  it("says the list is loading while its placeholders show", async () => {
+    hold(mockApi({}), /\/instances$/);
+    renderPage(<InstancesPage />, { path: "/instances" });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Loading…"));
+  });
+
+  it("gives the exact time behind an instance's last sync", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    const { container } = renderPage(<InstancesPage />, { path: "/instances" });
+    await screen.findByRole("link", { name: "Movies" });
+    expect([...container.querySelectorAll("time")].map((t) => t.title)).toEqual([
+      formatDateTime(1_700_000_000),
+    ]);
+  });
+
+  it("keeps the list when a refresh fails", async () => {
+    let lists = 0;
+    mockApi({
+      "GET /instances": () =>
+        ++lists === 1 ? { status: 200, body: [INST] } : { status: 502, body: apiError("internal") },
+    });
+    renderPage(
+      <>
+        <Link to="/elsewhere">Elsewhere</Link>
+        <Link to="/instances">Instances</Link>
+        <Routes>
+          <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/elsewhere" element={<p>Elsewhere</p>} />
+        </Routes>
+      </>,
+      { path: "/instances" },
+    );
+    expect(await screen.findByRole("link", { name: "Movies" })).toBeTruthy();
+    // Back on the page, the list refetches and that refresh fails.
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Instances" }));
+    await waitFor(() => expect(lists).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("link", { name: "Movies" })).toBeTruthy();
+    expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
+  it("counts one item as an item", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [{ ...INST, items: 1 }] } });
+    renderPage(<InstancesPage />, { path: "/instances" });
+    expect(await screen.findByText("1 item")).toBeTruthy();
+  });
+
   it("opens the add dialog from ?add=1", async () => {
     mockApi({ "GET /instances": { status: 200, body: [] } });
     renderPage(<InstancesPage />, { path: "/instances?add=1" });
@@ -265,6 +483,131 @@ describe("instances pages", () => {
     await waitFor(() => expect(currentLocation()).toBe("/"));
   });
 
+  it("loads a kept-mounted tab's data on its first visit, not with the page", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    await screen.findByRole("heading", { level: 1, name: "Movies" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.find("GET", "/instances/7/assignments")).toHaveLength(0);
+    expect(api.find("GET", "/instances/7/tags")).toHaveLength(0);
+    expect(api.find("GET", "/targets")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
+    expect(await screen.findByLabelText("Default target")).toBeTruthy();
+    // Kept mounted from then on: coming back does not load it again.
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.find("GET", "/instances/7/assignments")).toHaveLength(1);
+    expect(api.find("GET", "/instances/7/tags")).toHaveLength(1);
+  });
+
+  it("cancels its sections' requests once nobody shows them", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    const held = hold(api, /\/instances\/7\//);
+    const view = renderPage(<InstanceDetailPage />, {
+      path: "/instances/7",
+      route: "/instances/:id",
+    });
+    await screen.findByRole("heading", { level: 1, name: "Movies" });
+    fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Preflight" }));
+    const paths = () => held.map((r) => new URL(r.url).pathname.replace(/^.*\/instances\/7/, ""));
+    await waitFor(() =>
+      expect(paths().sort()).toEqual([
+        "/assignments",
+        "/indexer-sync",
+        "/indexers",
+        "/preflight",
+        "/tags",
+      ]),
+    );
+    view.unmount();
+    expect(held.filter((r) => !r.signal.aborted).map((r) => r.url)).toEqual([]);
+  });
+
+  it("shows only the latest connection action's result, a success too", async () => {
+    let patches = 0;
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "PATCH /instances/{id}": () =>
+        ++patches === 1
+          ? { status: 500, body: apiError("internal", "Could not save the instance.") }
+          : { status: 200, body: { ...INST, enabled: false } },
+      "POST /instances/{id}/test": { status: 200, body: { ok: true, version: "5.14.0" } },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = (await screen.findByRole("heading", { name: "Connection" }))
+      .parentElement as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Disable" }));
+    expect(await within(card).findByText("Could not save the instance.")).toBeTruthy();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Test connection" }));
+    expect(await within(card).findByText("Connected · version 5.14.0")).toBeTruthy();
+    expect(within(card).queryByText("Could not save the instance.")).toBeNull();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Disable" }));
+    await waitFor(() =>
+      expect(within(card).getByRole("status").textContent).toBe("Movies disabled."),
+    );
+    expect(within(card).queryByText(/Connected/)).toBeNull();
+  });
+
+  it("keeps the preflight matrix when a refresh fails", async () => {
+    let checks = 0;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": () =>
+        ++checks === 1
+          ? {
+              status: 200,
+              body: {
+                loaded: true,
+                warnings: [],
+                rows: [
+                  {
+                    profile_id: 1,
+                    profile_name: "HD-1080p",
+                    language: "deu",
+                    language_name: "German",
+                    items: 12,
+                    ok: true,
+                    reason: null,
+                    fix: null,
+                    upgrade_allowed: true,
+                    cutoff_format_score: 0,
+                    language_formats: [],
+                  },
+                ],
+              },
+            }
+          : { status: 502, body: apiError("internal") },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByRole("rowheader", { name: "HD-1080p" })).toBeTruthy();
+    // Back on the tab, it refetches; that refresh fails.
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Preflight" }));
+    await waitFor(() => expect(api.find("GET", "/instances/7/preflight")).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("rowheader", { name: "HD-1080p" })).toBeTruthy();
+    expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
   it("links an instance to its findings", async () => {
     mockApi({ "GET /instances": { status: 200, body: [{ ...INST, items: 12 }] } });
     renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
@@ -300,6 +643,39 @@ describe("instances pages", () => {
     expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
       settings: { full_sync_interval: 43_200, max_attempts: 5 },
     });
+  });
+
+  it("shows a failed settings save in the save bar and says what blocks Save", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "PATCH /instances/{id}": {
+        status: 400,
+        body: apiError(
+          "bazarr_not_configured",
+          "Connect Bazarr to this instance before choosing it for subtitles.",
+        ),
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const attempts = await screen.findByLabelText("Attempts before giving up");
+    fireEvent.change(attempts, { target: { value: "50" } });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    // The status, buttons and any error share the bar that sticks to the screen's bottom.
+    const bar = save.parentElement?.parentElement as HTMLElement;
+    expect(within(bar).getByRole("status").textContent).toBe("Fix 1 field before saving");
+
+    fireEvent.change(attempts, { target: { value: "5" } });
+    expect(within(bar).getByRole("status").textContent).toBe("1 unsaved change");
+    fireEvent.click(save);
+    expect((await within(bar).findByRole("alert")).textContent).toContain(
+      "Connect Bazarr to this instance before choosing it for subtitles.",
+    );
+    // The next edit clears it.
+    fireEvent.change(attempts, { target: { value: "6" } });
+    expect(within(bar).queryByRole("alert")).toBeNull();
   });
 
   it("keeps the saved confirmation although the save bumps updated_at", async () => {
@@ -392,6 +768,55 @@ describe("schedule settings", () => {
     expect(rangeError(spec("window_end"), NaN)).toBe("Enter a time like 18:30.");
   });
 
+  it("disables the window's fields while hunting runs at any time", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const mode = await screen.findByLabelText("Hunting window");
+    expect((mode as HTMLSelectElement).value).toBe("always");
+    const fields = () => [
+      screen.getByLabelText("Window starts"),
+      screen.getByLabelText("Window ends"),
+      screen.getByLabelText("Your time zone"),
+      screen.getByRole("button", { name: "This browser" }),
+      ...within(screen.getByRole("group", { name: "Days" })).getAllByRole("checkbox"),
+    ];
+    for (const f of fields()) expect(f).toHaveProperty("disabled", true);
+    fireEvent.change(mode, { target: { value: "only_within" } });
+    for (const f of fields()) expect(f).toHaveProperty("disabled", false);
+
+    // A field in error stays usable at any time, or Save stays blocked; the edit that fixes it
+    // must not disable it (and drop focus) mid-typing.
+    const end = screen.getByLabelText("Window ends");
+    fireEvent.change(end, { target: { value: "18:00" } });
+    const days = () => within(screen.getByRole("group", { name: "Days" })).getAllByRole("checkbox");
+    for (const day of days()) fireEvent.click(day);
+    fireEvent.change(mode, { target: { value: "always" } });
+    expect(end).toHaveProperty("disabled", false);
+    for (const day of days()) expect(day).toHaveProperty("disabled", false);
+    expect(screen.getByLabelText("Window starts")).toHaveProperty("disabled", true);
+    end.focus();
+    fireEvent.change(end, { target: { value: "23:30" } });
+    expect(end).toHaveProperty("disabled", false);
+    expect(document.activeElement).toBe(end);
+    fireEvent.click(within(screen.getByRole("group", { name: "Days" })).getByLabelText("Mon"));
+    for (const day of days()) expect(day).toHaveProperty("disabled", false);
+    // Until the mode changes again: then only a field still in error stays usable.
+    fireEvent.change(mode, { target: { value: "only_within" } });
+    fireEvent.change(mode, { target: { value: "always" } });
+    for (const f of fields()) expect(f).toHaveProperty("disabled", true);
+    // Or until the edits are discarded.
+    fireEvent.change(mode, { target: { value: "only_within" } });
+    fireEvent.change(end, { target: { value: "18:00" } });
+    fireEvent.change(mode, { target: { value: "always" } });
+    fireEvent.change(end, { target: { value: "23:30" } });
+    expect(end).toHaveProperty("disabled", false);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    for (const f of fields()) expect(f).toHaveProperty("disabled", true);
+  });
+
   it("saves a quiet-hours window and refuses an empty one", async () => {
     let body: unknown;
     let current = INST;
@@ -424,6 +849,15 @@ describe("schedule settings", () => {
         window_utc_offset: 120,
       },
     });
+
+    const days = screen.getByRole("group", { name: "Days" });
+    expect(description(days)).toContain("The day the window starts on");
+    for (const day of within(days).getAllByRole("checkbox")) {
+      if ((day as HTMLInputElement).checked) fireEvent.click(day);
+    }
+    expect(description(screen.getByRole("group", { name: "Days" }))).toContain(
+      "Pick at least one day.",
+    );
 
     fireEvent.change(screen.getByLabelText("Window ends"), { target: { value: "19:00" } });
     expect(
@@ -476,7 +910,13 @@ describe("Bazarr connection", () => {
       target: { value: "http://bazarr:6767" },
     });
     expect(await within(dialog).findByText(/Plain HTTP needs/)).toBeTruthy();
+    const regions = [...dialog.querySelectorAll("[aria-live]")];
     fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
+    expect(regions).toContain(
+      within(dialog)
+        .getByText(/sends the API key unencrypted/)
+        .closest("[aria-live]"),
+    );
     fireEvent.change(within(dialog).getByLabelText("Bazarr API key"), {
       target: { value: "0123456789abcdef" },
     });
@@ -495,6 +935,47 @@ describe("Bazarr connection", () => {
       allow_http: true,
       api_key: "0123456789abcdef",
     });
+  });
+
+  it("says why it cannot test Bazarr yet instead of greying the button out", async () => {
+    const api = mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Bazarr" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Bazarr" });
+    const testButton = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Test connection",
+    });
+    expect(testButton.disabled).toBe(false);
+    fireEvent.click(testButton);
+    expect(within(dialog).getByText(/Enter a URL starting with https/)).toBeTruthy();
+    expect(
+      within(dialog).getByText("Enter the API key from Bazarr's Settings → General."),
+    ).toBeTruthy();
+    expect(api.find("POST", "/instances/7/bazarr/test")).toHaveLength(0);
+  });
+
+  it("keeps a typed Bazarr URL through a click beside the dialog", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Bazarr" }));
+    let dialog = await screen.findByRole("dialog", { name: "Connect Bazarr" });
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("Bazarr URL"));
+    // Untouched, it closes like any dialog.
+    pressBackdrop(dialog);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Bazarr" }));
+    dialog = await screen.findByRole("dialog", { name: "Connect Bazarr" });
+    fireEvent.change(within(dialog).getByLabelText("Bazarr URL"), {
+      target: { value: "https://bazarr.example.com" },
+    });
+    pressBackdrop(dialog);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    confirm.mockRestore();
   });
 
   it("shows a stored connection, never its key, and can test and remove it", async () => {
@@ -525,6 +1006,16 @@ describe("Bazarr connection", () => {
     await waitFor(() => expect(api.find("DELETE", "/instances/7/bazarr")).toHaveLength(1));
   });
 
+  it("gives the exact time of Bazarr's last answer", async () => {
+    const stored = withBazarr();
+    mockApi({ "GET /instances": { status: 200, body: [stored] } });
+    page();
+    const working = await screen.findByText(/Working/);
+    expect(working.querySelector("time")?.title).toBe(
+      formatDateTime(stored.bazarr.last_ok_at ?? 0),
+    );
+  });
+
   it("asks for the key again when the URL changes and shows the last error", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [withBazarr({ last_error: "bazarr_auth_failed" })] },
@@ -541,6 +1032,94 @@ describe("Bazarr connection", () => {
     expect(
       await within(dialog).findByText("Changing the URL needs the API key again."),
     ).toBeTruthy();
+  });
+
+  it("keeps settings changed elsewhere while another field has unsaved edits", async () => {
+    let removed = false;
+    const connected = withBazarr({ last_ok_at: null });
+    const before = { ...connected, settings: { ...connected.settings, subtitle_fix: "bazarr" } };
+    // Removing Bazarr makes the server report subtitle-only findings again; here a full sync
+    // interval changed elsewhere meanwhile, too.
+    const after = {
+      ...INST,
+      settings: { ...INST.settings, subtitle_fix: "report", full_sync_interval: 172_800 },
+    };
+    const api = mockApi({
+      "GET /instances": () => ({ status: 200, body: [removed ? after : before] }),
+      "DELETE /instances/{id}/bazarr": () => {
+        removed = true;
+        return { status: 204 };
+      },
+      "PATCH /instances/{id}": { status: 200, body: after },
+    });
+    page("/instances/7?tab=settings");
+    fireEvent.change(await screen.findByLabelText("Searches per hour"), {
+      target: { value: "33" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
+    await screen.findByRole("button", { name: "Connect Bazarr" });
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+
+    expect(screen.getByText("1 unsaved change")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLSelectElement>("Subtitle-only findings").value).toBe("report");
+    expect(screen.getByLabelText<HTMLInputElement>("Full sync every").value).toBe("2");
+    expect(screen.getByLabelText<HTMLInputElement>("Searches per hour").value).toBe("33");
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+    expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
+      settings: { hourly_search_cap: 33 },
+    });
+  });
+
+  it("shows the server's api_key_required on the key field", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [withBazarr()] },
+      "PUT /instances/{id}/bazarr": {
+        status: 400,
+        body: apiError("api_key_required", "Enter Bazarr's API key."),
+      },
+    });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
+    fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("Enter Bazarr's API key.")).toBeTruthy();
+    const key = within(dialog).getByLabelText("Bazarr API key");
+    expect(key.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(key, { target: { value: "0123456789abcdef" } });
+    expect(within(dialog).queryByText("Enter Bazarr's API key.")).toBeNull();
+  });
+
+  it("takes focus to the key field whenever the server asks for the key", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [withBazarr()] },
+      "PUT /instances/{id}/bazarr": {
+        status: 400,
+        body: apiError("api_key_required", "Enter Bazarr's API key."),
+      },
+    });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
+    const key = within(dialog).getByLabelText("Bazarr API key");
+    const http = within(dialog).getByLabelText("Allow plain HTTP");
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    fireEvent.click(http);
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(document.activeElement).toBe(key));
+    expect(description(key)).toContain("Enter Bazarr's API key.");
+    // Only the plain-HTTP choice changes before the next try: the same 400 must still be heard.
+    http.focus();
+    fireEvent.click(http);
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(api.find("PUT", "/instances/7/bazarr")).toHaveLength(2));
+    await waitFor(() => expect(document.activeElement).toBe(key));
+    expect(description(key)).toContain("Enter Bazarr's API key.");
   });
 
   it("lets Bazarr be chosen for subtitles only once it is connected", async () => {
@@ -562,6 +1141,117 @@ describe("Bazarr connection", () => {
 });
 
 describe("assignments", () => {
+  it("shows a failed save in the save bar", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      "GET /targets": {
+        status: 200,
+        body: [{ id: 1, name: "German household", definition: {}, used_by: 0 }],
+      },
+      "PUT /instances/{id}/assignments": {
+        status: 400,
+        body: apiError("unknown_target", "That target no longer exists."),
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Default target"), { target: { value: "1" } });
+    const save = screen.getByRole("button", { name: "Save assignments" });
+    fireEvent.click(save);
+    const bar = save.parentElement?.parentElement as HTMLElement;
+    expect((await within(bar).findByRole("alert")).textContent).toContain(
+      "That target no longer exists.",
+    );
+  });
+
+  it("keeps the editor when a refresh after saving fails", async () => {
+    let lists = 0;
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      // Saving refreshes the targets (their usage changed); that refresh fails.
+      "GET /targets": () =>
+        ++lists === 1
+          ? {
+              status: 200,
+              body: [{ id: 1, name: "German household", definition: {}, used_by: [] }],
+            }
+          : { status: 502, body: apiError("internal") },
+      "PUT /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: 1, overrides: [] },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Default target"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    await waitFor(() => expect(lists).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText("Assignments saved. Findings are re-evaluated.")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLSelectElement>("Default target").value).toBe("1");
+    expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
+  it("keeps focus on the tag rules while moving and removing them", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: {
+          default_target_id: null,
+          overrides: [
+            { tag_id: 1, target_id: null },
+            { tag_id: 2, target_id: null },
+          ],
+        },
+      },
+      "GET /instances/{id}/tags": {
+        status: 200,
+        body: [
+          { id: 1, label: "anime" },
+          { id: 2, label: "kids" },
+          { id: 3, label: "4k" },
+        ],
+      },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    // Moved to the bottom, its "down" is disabled: focus goes to its "up".
+    fireEvent.click(await screen.findByRole("button", { name: "Move anime down" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move anime up" })),
+    );
+    expect(screen.getByLabelText("Tag for rule 2")).toHaveProperty("value", "1");
+    // Removing the first rule hands focus to the next rule's ✕, the last one to adding a rule.
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule for kids" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Remove rule for anime" }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule for anime" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ Add tag rule" })),
+    );
+  });
+
   it("keeps the saved note after the save refreshes the assignments", async () => {
     const target = { id: 1, name: "German household" };
     const api = mockApi({
@@ -581,7 +1271,9 @@ describe("assignments", () => {
       path: "/instances/7?tab=assignments",
       route: "/instances/:id",
     });
-    fireEvent.change(await screen.findByLabelText("Default target"), { target: { value: "1" } });
+    const choice = await screen.findByLabelText("Default target");
+    expect(description(choice)).toContain("Applies to items that no tag rule below matches.");
+    fireEvent.change(choice, { target: { value: "1" } });
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
     await waitFor(() => expect(api.find("PUT", "/instances/7/assignments")).toHaveLength(1));

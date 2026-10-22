@@ -123,6 +123,11 @@
   box-shadow: var(--shadow-lg);
 }
 
+/* A failed save takes a line of its own above the status and button. */
+.saveBar > [role="alert"] {
+  flex-basis: 100%;
+}
+
 .preview {
   position: sticky;
   top: var(--sp-4);

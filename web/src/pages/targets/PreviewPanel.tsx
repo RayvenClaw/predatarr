@@ -17,7 +17,7 @@ import {
   Button,
 } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
-import { formatCount, itemTitle, KIND_LABEL, label } from "../../lib/format";
+import { formatCount, itemTitle, KIND_LABEL, label, plural } from "../../lib/format";
 import type { TargetDef } from "./model";
 import s from "./Targets.module.css";
 
@@ -29,26 +29,43 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
   const instances = useInstances();
   const [instanceId, setInstanceId] = useState<number | null>(null);
   const [allSamples, setAllSamples] = useState(false);
-  // The server validates the name too; the preview should not depend on it.
-  const json = JSON.stringify({ ...def, name: def.name || "Preview" });
-  const debounced = useDebounced(json, 400);
-  const settled = debounced === json;
+  // The result does not depend on the name (the server only checks that it is well formed), so
+  // a fixed one keeps typing a name from re-running the whole library. Validity is debounced
+  // with the definition: a definition that was invalid when it settled is never sent.
+  const live = valid ? JSON.stringify({ ...def, name: "Preview" }) : null;
+  const debounced = useDebounced(live, 400);
+  const settled = debounced === live;
 
   const preview = useQuery({
     queryKey: ["preview", debounced, instanceId],
-    queryFn: () =>
+    // A superseded preview (the definition changed again) is cancelled, not run to the end.
+    queryFn: ({ signal }) =>
       unwrap(
         api.POST("/api/v1/targets/preview", {
-          body: { definition: JSON.parse(debounced) as TargetDef, instance_id: instanceId },
+          body: {
+            definition: JSON.parse(debounced as string) as TargetDef,
+            instance_id: instanceId,
+          },
+          signal,
         }),
       ),
-    enabled: valid,
+    enabled: debounced !== null,
     placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });
   const data = preview.data;
   const updating = valid && (!settled || preview.isFetching);
+  // What screen readers hear after an edit: a line, not the counts and sample rows below, which
+  // change with every edit.
+  let summary = "";
+  if (!valid) summary = "Fix the highlighted problems to see the preview.";
+  else if (preview.isError)
+    summary = `Preview failed: ${preview.error instanceof ApiError ? preview.error.message : "something went wrong."}`;
+  else if (data && !updating) {
+    const violations = data.statuses.find((c) => c.key === "violation")?.count ?? 0;
+    summary = `${plural(data.total, "item")} evaluated, ${plural(violations, "violation")}.`;
+  }
 
   return (
     <Card className={s.preview} aria-labelledby="preview-title">
@@ -56,8 +73,11 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         <h2 id="preview-title" className={s.previewTitle}>
           Live preview
         </h2>
-        {updating && <Spinner label="Updating preview" />}
+        {updating && <Spinner />}
       </div>
+      <p className="visually-hidden" role="status">
+        {summary}
+      </p>
       <Field label="Evaluate against">
         {(p) => (
           <Select
@@ -75,7 +95,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         )}
       </Field>
 
-      <div aria-live="polite" className={s.previewBody}>
+      <div className={s.previewBody}>
         {!valid && <p className={ui.muted}>Fix the highlighted problems to see the preview.</p>}
         {valid && preview.isError && (
           <p className={ui.errorText}>
@@ -89,7 +109,8 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         {valid && data && !preview.isError && (
           <>
             <p className={s.total}>
-              <strong>{formatCount(data.total)}</strong> items evaluated
+              <strong>{formatCount(data.total)}</strong> {data.total === 1 ? "item" : "items"}{" "}
+              evaluated
             </p>
             <ul className={s.countList} aria-label="By status">
               {data.statuses.map((c) => (

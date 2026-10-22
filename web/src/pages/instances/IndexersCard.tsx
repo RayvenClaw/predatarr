@@ -13,13 +13,20 @@ const LEVEL_TEXT = { off: "off", add_remove: "add and remove", full: "full" } as
 export function IndexersCard({ inst }: { inst: Instance }) {
   const links = useQuery({
     queryKey: ["instance-indexers", inst.id],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/indexers", { params: { path: { id: inst.id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/indexers", { params: { path: { id: inst.id } }, signal }),
+      ),
   });
   const sync = useQuery({
     queryKey: ["indexer-sync", inst.id],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/instances/{id}/indexer-sync", { params: { path: { id: inst.id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/indexer-sync", {
+          params: { path: { id: inst.id } },
+          signal,
+        }),
+      ),
   });
   const linked = links.data?.filter((l) => l.enabled).length ?? 0;
   const synced = links.data?.filter((l) => l.arr_indexer_id != null).length ?? 0;

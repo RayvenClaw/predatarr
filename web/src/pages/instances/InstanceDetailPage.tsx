@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, useInstances, type Instance } from "../../api/queries";
@@ -38,13 +39,29 @@ const TABS = ["overview", "assignments", "settings", "preflight"] as const;
 const CRUMBS: Crumb[] = [{ label: "Instances", to: "/instances" }];
 type Tab = (typeof TABS)[number];
 
+/** What the latest connection action came to. */
+type Outcome =
+  { kind: "connected" | "refused" | "note"; text: string } | { kind: "error"; error: unknown };
+
 function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // One result for the connection actions, the latest to arrive: an older action's error must
+  // not sit under a later success. Starting an action clears it.
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const test = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/instances/{id}/test", { params: { path: { id: inst.id } } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.instances }),
+    onMutate: () => setOutcome(null),
+    onSuccess: (r) => {
+      setOutcome(
+        r.ok
+          ? { kind: "connected", text: `Connected${r.version ? ` · version ${r.version}` : ""}` }
+          : { kind: "refused", text: r.message ?? "The connection test failed." },
+      );
+      void qc.invalidateQueries({ queryKey: keys.instances });
+    },
+    onError: (error) => setOutcome({ kind: "error", error }),
   });
   const enable = useMutation({
     mutationFn: (enabled: boolean) =>
@@ -54,9 +71,15 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
           body: { enabled },
         }),
       ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.instances }),
+    onMutate: () => setOutcome(null),
+    onSuccess: (_, enabled) => {
+      setOutcome({ kind: "note", text: `${inst.name} ${enabled ? "enabled" : "disabled"}.` });
+      void qc.invalidateQueries({ queryKey: keys.instances });
+    },
+    onError: (error) => setOutcome({ kind: "error", error }),
   });
   const report = inst.last_sync.report;
+  const shown = outcome !== null && outcome.kind !== "error";
 
   return (
     <div className={s.overview}>
@@ -173,17 +196,18 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
               }}
             />
           </div>
-          <div aria-live="polite">
-            {test.data?.ok && (
+          {/* Always rendered, so the live region exists before its first message; hidden while
+              empty so it adds no gap under the buttons. */}
+          <div role="status" className={shown ? undefined : "visually-hidden"}>
+            {outcome?.kind === "connected" && (
               <Chip tone="ok" icon="✓">
-                Connected{test.data.version ? ` · version ${test.data.version}` : ""}
+                {outcome.text}
               </Chip>
             )}
-            {test.data && !test.data.ok && (
-              <p className={ui.errorText}>{test.data.message ?? "The connection test failed."}</p>
-            )}
+            {outcome?.kind === "note" && <span className={ui.hint}>{outcome.text}</span>}
+            {outcome?.kind === "refused" && <p className={ui.errorText}>{outcome.text}</p>}
           </div>
-          <ErrorText error={test.error ?? enable.error} />
+          <ErrorText error={outcome?.kind === "error" ? outcome.error : null} />
         </div>
       </Card>
     </div>

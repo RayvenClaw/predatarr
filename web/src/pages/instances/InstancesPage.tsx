@@ -7,10 +7,12 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  RelTime,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, formatRelative } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { InstanceForm } from "./InstanceForm";
 
 export function InstancesPage() {
@@ -43,12 +45,13 @@ export function InstancesPage() {
         }
       />
       {instances.isPending && (
-        <div className={ui.list}>
+        <Skeletons className={ui.list}>
           <Skeleton height="4.5rem" />
           <Skeleton height="4.5rem" />
-        </div>
+        </Skeletons>
       )}
-      {instances.isError && (
+      {/* A failed poll keeps the list; only a first load that failed has nothing to show. */}
+      {instances.isError && !instances.data && (
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
       )}
       {instances.data?.length === 0 && (
@@ -80,8 +83,10 @@ export function InstancesPage() {
                   </span>
                 </div>
                 <div className={ui.rowMeta}>
-                  <span className={ui.hint}>{formatCount(inst.items)} items</span>
-                  <span className={ui.hint}>synced {formatRelative(inst.last_sync.at)}</span>
+                  <span className={ui.hint}>{plural(inst.items, "item")}</span>
+                  <span className={ui.hint}>
+                    synced <RelTime at={inst.last_sync.at} />
+                  </span>
                   <InstanceState inst={inst} />
                 </div>
               </Card>
