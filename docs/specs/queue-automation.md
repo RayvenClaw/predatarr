@@ -165,8 +165,10 @@ arrive with this event. Instance settings go through the existing `PATCH /instan
 
 ## 8. Web GUI
 
-**Downloads** page: *Needs your decision* (cards with the evidence, Approve behind a
-confirmation, Dismiss), *In the queue* (non-healthy entries with their class and note), *History*.
+**Downloads** page: *Needs your decision* (cards with the evidence; Approve and Dismiss each
+behind a confirmation), *In the queue* (every entry the last scan saw, with its class, note and
+the *arr's reason; those needing attention by default, all or one class on request, searchable),
+*History*.
 *Scan now* on that page runs a scan of every unpaused instance with automation on (within the instance filter).
 Settings → *Download queue* group on the instance page.
 

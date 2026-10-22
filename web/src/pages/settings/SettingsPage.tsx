@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
 import {
@@ -8,21 +8,20 @@ import {
   Card,
   Chip,
   Confirm,
+  Dialog,
   EmptyState,
   ErrorState,
   ErrorText,
   Field,
   Loading,
-  Modal,
   PageHeader,
   RelTime,
   ui,
 } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
+import { BackupCard } from "./BackupCard";
+import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
-
-/** The audit log below records what this page does, so its actions refresh it. */
-const AUDIT = ["audit"];
 
 const PW_MIN = 12;
 const PW_MAX = 256;
@@ -272,14 +271,16 @@ function SessionsCard() {
   );
 }
 
-function NewKeyDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-}) {
+/** Asked before a key that was not copied goes: nothing can show it again. */
+const KEY_DISCARD = "Close? This key is not shown again, and predatarr cannot recover it.";
+
+/**
+ * A Dialog rather than a Modal: while the key is being created, Escape and ✕ must do nothing,
+ * yet Chrome's forced close (a second Escape) must still unmount it. A Modal reports both alike.
+ */
+function NewKeyDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
+  const id = useId();
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const [copied, setCopied] = useState("");
@@ -292,8 +293,9 @@ function NewKeyDialog({
 
   const create = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/api-keys", { body: { name: trimmed } })),
-    // The answer holds the key in plain text: the cache forgets it once the dialog lets go.
-    gcTime: 0,
+    // The answer holds the key in plain text: the cache forgets it a second after the dialog
+    // lets go. Not 0: TanStack re-checks a running mutation nobody watches every gcTime.
+    gcTime: 1_000,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["api-keys"] });
       void qc.invalidateQueries({ queryKey: AUDIT });
@@ -302,7 +304,13 @@ function NewKeyDialog({
   const created = create.data;
   const close = () => {
     create.reset();
-    onOpenChange(false);
+    onClose();
+  };
+  /** Escape, ✕ or the backdrop. Closing while the key is being created would lose it unseen. */
+  const requestClose = () => {
+    if (create.isPending) return;
+    if (created && !saved && !window.confirm(KEY_DISCARD)) return;
+    close();
   };
 
   // The button or field that created it is gone; the key takes focus, and selects itself on focus.
@@ -323,36 +331,36 @@ function NewKeyDialog({
   }
 
   return (
-    <Modal
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) close();
-      }}
-      title={created ? "Your new API key" : "Create an API key"}
+    <Dialog
+      onClose={requestClose}
+      onClosed={close}
       // The key is shown once: a click beside the dialog never discards it, and Escape or ✕ ask
-      // first until it is copied. While it is being created, closing would lose it unseen.
-      dismissable={!created}
-      dirty={create.isPending || (created !== undefined && !saved)}
-      description={
-        created ? undefined : "API keys let scripts call predatarr's API with the X-Api-Key header."
-      }
-      footer={
-        created ? (
-          <Button variant="primary" onClick={close}>
-            I saved it
-          </Button>
-        ) : (
-          <>
-            <Button disabled={create.isPending} onClick={close}>
-              Cancel
-            </Button>
-            <Button type="submit" form="new-key-form" variant="primary" busy={create.isPending}>
-              Create key
-            </Button>
-          </>
-        )
-      }
+      // first until it is copied.
+      dismissable={!created && !create.isPending}
+      className={ui.dialog}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={created ? undefined : `${id}-desc`}
     >
+      <div className={ui.dialogHeader}>
+        <div>
+          <h2 id={`${id}-title`}>{created ? "Your new API key" : "Create an API key"}</h2>
+          {!created && (
+            <p id={`${id}-desc`} className={ui.dialogDescription}>
+              API keys let scripts call predatarr&apos;s API with the X-Api-Key header.
+            </p>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          icon
+          size="sm"
+          aria-label="Close"
+          disabled={create.isPending}
+          onClick={requestClose}
+        >
+          ✕
+        </Button>
+      </div>
       {created ? (
         <div className={s.form}>
           <Alert tone="warn" icon="⚠" role="alert">
@@ -410,7 +418,23 @@ function NewKeyDialog({
           <ErrorText error={create.error} />
         </form>
       )}
-    </Modal>
+      <div className={ui.dialogFooter}>
+        {created ? (
+          <Button variant="primary" onClick={close}>
+            I saved it
+          </Button>
+        ) : (
+          <>
+            <Button disabled={create.isPending} onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" form="new-key-form" variant="primary" busy={create.isPending}>
+              Create key
+            </Button>
+          </>
+        )}
+      </div>
+    </Dialog>
   );
 }
 
@@ -484,7 +508,7 @@ function ApiKeysCard() {
           </table>
         </div>
       )}
-      {creating && <NewKeyDialog open={creating} onOpenChange={setCreating} />}
+      {creating && <NewKeyDialog onClose={() => setCreating(false)} />}
     </Card>
   );
 }
@@ -577,7 +601,10 @@ export function SettingsPage() {
   const isUser = me.data?.kind === "user";
   return (
     <>
-      <PageHeader title="Settings" description="Your account, sessions, API keys and audit log." />
+      <PageHeader
+        title="Settings"
+        description="Your account, sessions, API keys, backups and audit log."
+      />
       <div className={s.grid}>
         {isUser ? (
           <PasswordCard username={me.data?.name ?? ""} />
@@ -592,6 +619,7 @@ export function SettingsPage() {
         )}
         <SessionsCard />
         <ApiKeysCard />
+        <BackupCard />
         <AuditCard />
       </div>
     </>

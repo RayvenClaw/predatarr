@@ -47,10 +47,12 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
   await signIn(page);
   await page.goto("/settings");
   await page.getByRole("button", { name: "+ Create key" }).click();
-  await page.getByRole("button", { name: "Create key" }).click(); // empty name
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByLabel("Name").fill(keyName);
-  await page.getByRole("button", { name: "Create key" }).click();
+  // The dialog's own button: "Create key" is also a substring of the page's "+ Create key".
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Create key" }).click(); // empty name
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Name").fill(keyName);
+  await dialog.getByRole("button", { name: "Create key" }).click();
   await expect(page.getByRole("dialog")).toContainText("Your new API key");
   await page.getByRole("button", { name: "I saved it" }).click();
   const keys = page.getByRole("table", { name: "API keys" });
@@ -297,11 +299,11 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await card.getByLabel(/Address of predatarr/).fill("http://predatarr:9797");
   await card.getByRole("button", { name: "Save settings" }).click();
   await expect(card.getByText("Saved")).toBeVisible();
-  await card.getByRole("button", { name: "Preview the sync of radarr" }).click();
+  await card.getByRole("button", { name: "Preview changes for radarr" }).click();
   await expect(card.getByRole("table", { name: "Planned changes" })).toContainText(
     "ui indexer (predatarr)",
   );
-  await card.getByRole("button", { name: "Sync radarr now" }).click();
+  await card.getByRole("button", { name: "Sync now for radarr" }).click();
   await expect(card.getByText(/Added \d/)).toBeVisible({ timeout: 60_000 });
   await expect(card.getByRole("table", { name: "Indexers linked to radarr" })).toContainText(
     /Entry #\d+/,
@@ -309,7 +311,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect.poll(radarrEntries).toContain("ui indexer (predatarr)");
 
   // The key is shown once, after a confirmation.
-  await card.getByRole("button", { name: "Rotate the key of radarr" }).click();
+  await card.getByRole("button", { name: "Rotate key of radarr" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Rotate key" }).click();
   await expect(card.getByText("New key (shown once)")).toBeVisible();
 
@@ -319,7 +321,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete indexer" }).click();
   await expect(page.getByRole("list", { name: "Indexer list" })).toHaveCount(0);
   await nav(page).getByRole("link", { name: "Index sync" }).click();
-  await page.getByRole("button", { name: "Sync radarr now" }).click();
+  await page.getByRole("button", { name: "Sync now for radarr" }).click();
   await expect.poll(radarrEntries, { timeout: 60_000 }).not.toContain("ui indexer (predatarr)");
 });
 

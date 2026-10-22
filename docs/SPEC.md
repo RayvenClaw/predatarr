@@ -600,9 +600,10 @@ and the indexers table.
 ### 9.1 Stack
 
 React 19, TypeScript `strict`, Vite. TanStack Query for server state; SSE events invalidate
-queries. TanStack Table + TanStack Virtual for the findings table. React Router. Radix UI
-primitives for dialogs, menus, tabs and tooltips (no full component kit). CSS Modules on
-custom-property design tokens. System font stack: the page makes no third-party requests. API
+queries. React Router. No UI component library: dialogs are the native `<dialog>` element, and
+menus, tabs, the language picker and the findings and download-queue grids are small in-house
+components following the WAI-ARIA patterns; TanStack Virtual renders only the grid rows in view.
+Charts are plain SVG (§7.9). CSS Modules on custom-property design tokens. System font stack: the page makes no third-party requests. API
 types are generated from `/openapi.json` by `openapi-typescript` into `web/src/api/schema.d.ts`
 (committed; a test fails on drift).
 
@@ -611,13 +612,13 @@ types are generated from `/openapi.json` by `openapi-typescript` into `web/src/a
 | Page | Content |
 |---|---|
 | Dashboard | Per instance: counts by status and kind (audio / subtitle / quality / missing / unknown / blocked / ignored), search units used this hour/day, queue depth, next cycle, last sync, alerts. Pause/resume. Recent hunt outcomes. |
-| Findings | The core view. Virtualized table with columns: title (`Series S01E02`), instance, status chips per kind, audio languages, subtitles split **embedded \| external**, quality + CF score, hunt state, last searched. Facet filters and text search are stored in the URL. Group by series → season. Multi-select bulk actions: hunt, ignore (reason, until), reset, rescan. |
+| Findings | The core view. Virtualized table with columns: title (`Series S01E02`), instance, status chips per kind, audio languages, subtitles split **embedded \| external**, quality + CF score, hunt state, last searched. Facet filters and text search are stored in the URL. Group by series → season. Multi-select bulk actions: hunt, ignore (reason, until), unignore, reset, rescan. |
 | Item drawer | Relative path and release name. Audio tracks (raw tag → normalized). Subtitle tracks with source and forced/SDH. Evaluation trace ("alternative 2: audio `eng` = original ✓, subtitles `deu` ✗"). Fixability and its fix. Hunt timeline. |
 | Targets | Alternatives builder (audio any/all; subtitles any/all + source + forced + SDH), searchable language picker, quality options. **Live preview** via `/targets/preview` before saving. |
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |
-| Settings | Password, sessions (revoke), API keys (create once / revoke), audit log |
+| Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), audit log |
 
 ### 9.3 Requirements
 

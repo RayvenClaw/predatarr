@@ -38,3 +38,81 @@
   justify-content: center;
   padding-top: var(--sp-3);
 }
+
+.backups {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.backup > div {
+  flex: 1 1 20rem;
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.subTitle {
+  font-size: var(--fs-md);
+}
+
+.restore {
+  display: grid;
+  gap: var(--sp-3);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.restore > div:first-child {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.file {
+  max-width: 100%;
+  font: inherit;
+}
+
+.plan {
+  display: grid;
+  gap: var(--sp-3);
+  justify-items: start;
+}
+
+.plan h4 {
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+/* A restore's result takes focus, as the page itself does: no ring around a heading. */
+.plan h4:focus {
+  outline: none;
+}
+
+.report {
+  margin: 0;
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.report dt {
+  display: inline;
+  font-weight: 600;
+}
+
+.report dt::after {
+  content: ": ";
+}
+
+.report dd {
+  display: inline;
+  margin: 0;
+}

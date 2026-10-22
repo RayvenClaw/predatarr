@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { timeoutManager } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, makeQueryClient } from "../../app/App";
@@ -29,6 +30,38 @@ function renderWithClient(path: string) {
     </MemoryRouter>,
   );
   return qc;
+}
+
+const CONFIG = {
+  format: "predatarr-config",
+  version: 1,
+  exported_at: 1,
+  targets: [],
+  instances: [],
+};
+
+/** Downloads the page starts: what each object URL held, and the links clicked to save them. */
+function captureDownloads() {
+  const blobs = new Map<string, Blob>();
+  const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+    const url = `blob:test/${blobs.size + 1}`;
+    blobs.set(url, b as Blob);
+    return url;
+  });
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const saved: { href: string; name: string; blob: Blob | undefined }[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    const href = this.getAttribute("href") ?? "";
+    saved.push({ href, name: this.download, blob: blobs.get(href) });
+  });
+  onTestFinished(() => {
+    create.mockRestore();
+    revoke.mockRestore();
+    click.mockRestore();
+  });
+  return { saved, revoke };
 }
 
 function server(extra = {}) {
@@ -190,6 +223,7 @@ describe("settings page", () => {
     pressEscape(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("not shown again"));
     expect(screen.getByDisplayValue("pdt_3_secret")).toBe(key);
     fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -215,7 +249,8 @@ describe("settings page", () => {
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(held()).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
-    await waitFor(() => expect(held()).toBe(false));
+    // A second after the dialog lets go of it.
+    await waitFor(() => expect(held()).toBe(false), { timeout: 3_000 });
   });
 
   it("closes a copied key's dialog without asking", async () => {
@@ -259,7 +294,8 @@ describe("settings page", () => {
     );
     // A creation left running would keep its mutation, and TanStack's checks on it, alive.
     onTestFinished(() => answerPost());
-    const confirm = vi.fn(() => false);
+    // Closing now would lose the key unseen, so there is nothing to confirm, and no yes closes it.
+    const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
     fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
@@ -274,10 +310,22 @@ describe("settings page", () => {
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(
       true,
     );
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Close" }).disabled).toBe(
+      true,
+    );
     pressBackdrop(dialog);
     pressEscape(dialog);
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toBe(dialog);
+
+    // Chrome closes it regardless on a second Escape. The creation runs on with nobody watching,
+    // and TanStack must not re-check it on every tick until it ends.
+    const timers = vi.spyOn(timeoutManager, "setTimeout");
+    onTestFinished(() => timers.mockRestore());
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(timers.mock.calls.filter(([, ms]) => ms < 1_000).length).toBeLessThan(3);
   });
 
   it("revokes every other session after a confirmation, keeping this one", async () => {
@@ -440,6 +488,208 @@ describe("settings page", () => {
     expect(await within(card).findByText("login")).toBeTruthy();
     expect(within(card).queryByRole("alert")).toBeNull();
     expect(api.find("GET", "/audit")).toHaveLength(3);
+  });
+
+  it("downloads the configuration and a database snapshot as files", async () => {
+    // Timeouts only: reading a Blob waits on setImmediate, which the default fakes as well.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    const api = server({ "GET /backup/config": { status: 200, body: CONFIG } });
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", (r: Request) =>
+      new URL(r.url).pathname.endsWith("/api/v1/backup/database")
+        ? Promise.resolve(new Response("SQLite format 3\0pages", { status: 200 }))
+        : answer(r),
+    );
+    const { saved, revoke } = captureDownloads();
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    fireEvent.click(within(card).getByRole("button", { name: "Download configuration" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.name).toMatch(/^predatarr-config-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(JSON.parse((await saved[0]?.blob?.text()) ?? "")).toEqual(CONFIG);
+    expect(api.find("GET", "/backup/config")).toHaveLength(1);
+
+    const auditLoads = api.find("GET", "/audit").length;
+    fireEvent.click(within(card).getByRole("button", { name: "Download database snapshot" }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    // The audit log below records the download.
+    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(auditLoads));
+    expect(saved[1]?.name).toMatch(/^predatarr-\d{4}-\d{2}-\d{2}\.db$/);
+    expect(await saved[1]?.blob?.text()).toBe("SQLite format 3\0pages");
+    // The links never stay in the page, and their URLs are freed afterwards.
+    expect(document.querySelector("a[download]")).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(revoke.mock.calls.map(([u]) => u)).toEqual(saved.map((f) => f.href));
+  });
+
+  it("saves nothing when a download fails or is not a backup", async () => {
+    server({
+      "GET /backup/config": { status: 200, body: "<html>Sign in</html>" },
+      "GET /backup/database": {
+        status: 500,
+        body: apiError("internal", "Something went wrong.", "req-5"),
+      },
+    });
+    const { saved } = captureDownloads();
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    fireEvent.click(within(card).getByRole("button", { name: "Download configuration" }));
+    expect(await within(card).findByText(/not a predatarr backup/)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Download database snapshot" }));
+    expect(await within(card).findByText("Request ID: req-5")).toBeTruthy();
+    expect(saved).toHaveLength(0);
+  });
+
+  it("previews a configuration restore, then applies it after a confirmation", async () => {
+    const report = {
+      dry_run: true,
+      targets_created: ["HD"],
+      targets_updated: ["4K"],
+      instances_restored: ["sonarr"],
+      instances_skipped: ["radarr"],
+      discovery_settings_restored: true,
+      bazarr_not_connected: [],
+      discovery_rules_ignored: 0,
+      indexers_restored: [],
+      indexers_skipped: [],
+      links_skipped: 0,
+      indexer_sync_left_off: [],
+      title_aliases_restored: 0,
+      // A dry run counts the aliases of instances not set up here; an apply adds titles not found.
+      title_aliases_skipped: 1,
+    };
+    const api = server({
+      "POST /backup/config": (c: Call) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("dry_run") === "true"
+            ? report
+            : { ...report, dry_run: false, title_aliases_restored: 1, title_aliases_skipped: 2 },
+      }),
+    });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    const alias = (instance: string, alias: string) => ({
+      instance,
+      instance_kind: "sonarr",
+      media_kind: "series",
+      item_title: "Show",
+      alias,
+      blocked: false,
+    });
+    const doc = {
+      ...CONFIG,
+      title_aliases: [alias("sonarr", "A"), alias("sonarr", "B"), alias("radarr", "C")],
+    };
+    const file = new File([JSON.stringify(doc)], "predatarr-config.json", {
+      type: "application/json",
+    });
+    fireEvent.change(within(card).getByLabelText("Configuration backup"), {
+      target: { files: [file] },
+    });
+    const plan = await within(card).findByRole("region", {
+      name: "What applying “predatarr-config.json” changes",
+    });
+    const terms = (region: HTMLElement) =>
+      Object.fromEntries(
+        [...region.querySelectorAll("dt")].map((dt) => [
+          dt.textContent,
+          dt.nextSibling?.textContent,
+        ]),
+      );
+    expect(terms(plan)).toMatchObject({
+      "New targets (1)": "HD",
+      "Replaced targets (1)": "4K",
+      "Discovery settings": "replaced by the saved ones",
+      "Title aliases and blocks": "2, if their titles are in the library",
+      "Instances not set up here (1)": "radarr; add them with their API key, then restore again",
+      "Title aliases and blocks for instances not set up here":
+        "1; add them with their API key, then restore again",
+    });
+    expect(within(card).getByRole("status").textContent).toMatch(/Nothing has changed yet/);
+    expect(api.find("POST", "/backup/config")).toHaveLength(1);
+    expect(api.find("POST", "/backup/config")[0]?.url.searchParams.get("dry_run")).toBe("true");
+    expect(api.find("POST", "/backup/config")[0]?.body).toEqual(doc);
+
+    const loads = api.find("GET", "/sessions").length;
+    fireEvent.click(within(plan).getByRole("button", { name: "Apply this backup" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply this backup?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply backup" }));
+    const done = await within(card).findByRole("region", {
+      name: "Restored “predatarr-config.json”",
+    });
+    expect(terms(done)).toMatchObject({
+      "Title aliases and blocks put back": "1",
+      "Title aliases and blocks not put back (instance not set up here, or title not in the library)":
+        "2; add or sync the instance, then restore again",
+    });
+    // Focus follows the result, not the vanished Apply button to the top of the page.
+    await waitFor(() => expect(done.contains(document.activeElement)).toBe(true));
+    const applied = api.find("POST", "/backup/config")[1];
+    expect(applied?.url.searchParams.has("dry_run")).toBe(false);
+    expect(applied?.body).toEqual(doc);
+    expect(within(card).queryByRole("button", { name: "Apply this backup" })).toBeNull();
+    // Whatever the page shows may have changed.
+    await waitFor(() => expect(api.find("GET", "/sessions").length).toBeGreaterThan(loads));
+  });
+
+  it("refuses a restore file that is too large, not JSON or not a backup, sending nothing", async () => {
+    const api = server();
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    const input = within(card).getByLabelText("Configuration backup");
+    const pick = (parts: BlobPart[], name = "x.json") =>
+      fireEvent.change(input, { target: { files: [new File(parts, name)] } });
+
+    pick([new Uint8Array(4 * 1024 * 1024 + 1)]);
+    expect(await within(card).findByText(/over 4 MiB/)).toBeTruthy();
+    pick(["not json"]);
+    expect(await within(card).findByText(/not JSON/)).toBeTruthy();
+    pick([JSON.stringify({ ...CONFIG, format: "other" })]);
+    expect(await within(card).findByText(/not a predatarr configuration backup/)).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(api.find("POST", "/backup/config")).toHaveLength(0);
+  });
+
+  it("empties the file picker after each pick, so a fixed file can be picked again", async () => {
+    server({
+      "POST /backup/config": {
+        status: 400,
+        body: apiError("invalid", "The backup holds too many targets or instances.", "req-4"),
+      },
+    });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    const input = within(card).getByLabelText<HTMLInputElement>("Configuration backup");
+    // A browser fires no change for the file its picker already holds; only emptying it helps.
+    const emptied = vi.spyOn(input, "value", "set");
+    const pick = (parts: BlobPart[]) =>
+      fireEvent.change(input, { target: { files: [new File(parts, "x.json")] } });
+    pick(["not json"]);
+    expect(await within(card).findByText(/not JSON/)).toBeTruthy();
+    expect(emptied).toHaveBeenLastCalledWith("");
+    emptied.mockClear();
+    pick([JSON.stringify(CONFIG)]);
+    expect(await within(card).findByText("Request ID: req-4")).toBeTruthy();
+    expect(emptied).toHaveBeenLastCalledWith("");
+  });
+
+  it("shows why the server rejects a restore and offers nothing to apply", async () => {
+    server({
+      "POST /backup/config": {
+        status: 400,
+        body: apiError("invalid", "The backup holds too many targets or instances.", "req-4"),
+      },
+    });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    fireEvent.change(within(card).getByLabelText("Configuration backup"), {
+      target: { files: [new File([JSON.stringify(CONFIG)], "big.json")] },
+    });
+    expect(await within(card).findByText("Request ID: req-4")).toBeTruthy();
+    expect(within(card).getByText("The backup holds too many targets or instances.")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Apply this backup" })).toBeNull();
   });
 
   it("gives the exact time behind a session's last visit and a key's last use", async () => {

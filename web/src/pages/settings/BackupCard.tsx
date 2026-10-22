@@ -1,0 +1,358 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, baseUrl, unwrap, type Schemas } from "../../api/client";
+import { Alert, Button, Card, Confirm, ErrorText, Field, ui } from "../../components/ui";
+import { formatCount } from "../../lib/format";
+import { AUDIT } from "./queries";
+import s from "./Settings.module.css";
+
+type Backup = "config" | "database";
+type Config = Schemas["ConfigBackup"];
+type Report = Schemas["RestoreReport"];
+
+/** The largest restore the server takes (its RESTORE_MAX_BYTES). */
+const RESTORE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Every SQLite database file starts with these bytes. */
+const SQLITE_MAGIC = "SQLite format 3\0";
+
+/** How long a download's object URL outlives its click: some browsers read it only afterwards. */
+const REVOKE_AFTER_MS = 30_000;
+
+/** What a predatarr configuration export says it is. The server checks everything else. */
+function isConfigBackup(v: unknown): v is Config {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    "format" in v &&
+    v.format === "predatarr-config" &&
+    "version" in v &&
+    v.version === 1
+  );
+}
+
+async function isBackup(what: Backup, blob: Blob): Promise<boolean> {
+  if (what === "database") {
+    return (await blob.slice(0, SQLITE_MAGIC.length).text()) === SQLITE_MAGIC;
+  }
+  try {
+    return isConfigBackup(JSON.parse(await blob.text()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A backup as the server sent it. Not through `api`, which parses JSON: the snapshot is a binary
+ * file, and the export is kept byte for byte. An answer that is not a backup (a reverse proxy's
+ * sign-in page, say) is refused rather than saved as one.
+ */
+async function fetchBackup(what: Backup): Promise<Blob> {
+  const blob = await unwrap(
+    (async () => {
+      const response = await globalThis.fetch(
+        new Request(`${baseUrl()}/api/v1/backup/${what}`, { credentials: "same-origin" }),
+      );
+      if (response.ok) return { data: await response.blob(), response };
+      return { error: (await response.json().catch(() => undefined)) as unknown, response };
+    })(),
+  );
+  if (!(await isBackup(what, blob))) {
+    throw new ApiError(
+      502,
+      "not_a_backup",
+      "The answer was not a predatarr backup. If a reverse proxy signs you in, reload the page and retry.",
+    );
+  }
+  return blob;
+}
+
+/** Today in local time as YYYY-MM-DD, for file names that sort. */
+function today() {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Hand `blob` to the browser's downloads as `name`, through a short-lived object URL. */
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.hidden = true;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+}
+
+/** A picked restore file, or why it is not one. Read only once its size is known to be sane. */
+async function readBackup(file: File): Promise<{ doc: Config } | { error: string }> {
+  if (file.size > RESTORE_MAX_BYTES) {
+    return { error: "The file is over 4 MiB, more than a configuration backup can be." };
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(await file.text());
+  } catch {
+    return { error: "The file is not JSON. Choose a configuration backup downloaded above." };
+  }
+  if (!isConfigBackup(doc)) {
+    return { error: "This is not a predatarr configuration backup this version can read." };
+  }
+  return { doc };
+}
+
+/**
+ * What a restore changes, or changed, and what it leaves out. `aliases` is how many title aliases
+ * the file holds: a dry run cannot tell how many will find their title.
+ */
+function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: number }) {
+  const r = report;
+  const done: [string, string][] = [];
+  const left: [string, string][] = [];
+  const named = (into: [string, string][], label: string, names: string[], then = "") => {
+    if (names.length === 0) return;
+    into.push([`${label} (${formatCount(names.length)})`, names.join(", ") + then]);
+  };
+  const counted = (into: [string, string][], label: string, n: number, then = "") => {
+    if (n > 0) into.push([label, formatCount(n) + then]);
+  };
+  named(done, "New targets", r.targets_created);
+  named(done, "Replaced targets", r.targets_updated);
+  named(done, "Instances given their saved settings and tag assignments", r.instances_restored);
+  named(done, "Indexers given their saved settings and links", r.indexers_restored);
+  if (r.discovery_settings_restored) {
+    done.push(["Discovery settings", "replaced by the saved ones"]);
+  }
+  if (r.dry_run) {
+    counted(
+      done,
+      "Title aliases and blocks",
+      aliases - r.title_aliases_skipped,
+      ", if their titles are in the library",
+    );
+  } else {
+    counted(done, "Title aliases and blocks put back", r.title_aliases_restored);
+  }
+  const addThem = "; add them with their API key, then restore again";
+  named(left, "Instances not set up here", r.instances_skipped, addThem);
+  named(left, "Indexers not set up here", r.indexers_skipped, addThem);
+  counted(left, "Indexer links to instances not set up here", r.links_skipped);
+  named(left, "Index sync left off on", r.indexer_sync_left_off, "; switch it on there when ready");
+  named(left, "Subtitles set to report, as Bazarr is not connected", r.bazarr_not_connected);
+  counted(left, "Discovery rules, which a restore leaves alone", r.discovery_rules_ignored);
+  // A dry run looks up no title: what it leaves out are the aliases of missing instances.
+  if (r.dry_run) {
+    counted(
+      left,
+      "Title aliases and blocks for instances not set up here",
+      r.title_aliases_skipped,
+      addThem,
+    );
+  } else {
+    counted(
+      left,
+      "Title aliases and blocks not put back (instance not set up here, or title not in the library)",
+      r.title_aliases_skipped,
+      "; add or sync the instance, then restore again",
+    );
+  }
+  const list = (rows: [string, string][]) => (
+    <dl className={s.report}>
+      {rows.map(([label, text]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  return (
+    <>
+      {done.length > 0 ? list(done) : <p>Nothing in this file applies here.</p>}
+      {left.length > 0 && (
+        <Alert tone="warn" icon="⚠">
+          <strong>Left out</strong>
+          {list(left)}
+        </Alert>
+      )}
+    </>
+  );
+}
+
+/** Restore a configuration backup: pick a file, see what it changes, then apply it. */
+function RestoreSection() {
+  const qc = useQueryClient();
+  const doneRef = useRef<HTMLHeadingElement>(null);
+  /** Counts picks, so a slow read of an earlier file never wins over a later one. */
+  const picks = useRef(0);
+  const [fileName, setFileName] = useState("");
+  const [fileError, setFileError] = useState<string>();
+  const [restored, setRestored] = useState<{ name: string; report: Report }>();
+  const preview = useMutation({
+    mutationFn: (doc: Config) =>
+      unwrap(
+        api.POST("/api/v1/backup/config", { params: { query: { dry_run: true } }, body: doc }),
+      ),
+  });
+  const plan = preview.data;
+
+  // The confirmation's opener (Apply) is gone with the plan, so it hands focus to the top of the
+  // page once it closes. Its result takes focus instead, after that hand-off.
+  useEffect(() => {
+    if (!restored) return;
+    const t = setTimeout(() => doneRef.current?.focus());
+    return () => clearTimeout(t);
+  }, [restored]);
+
+  async function pick(file: File | undefined) {
+    const pickNo = ++picks.current;
+    preview.reset();
+    setRestored(undefined);
+    setFileError(undefined);
+    setFileName(file?.name ?? "");
+    if (!file) return;
+    const read = await readBackup(file);
+    if (pickNo !== picks.current) return;
+    if ("error" in read) setFileError(read.error);
+    else preview.mutate(read.doc);
+  }
+
+  async function apply() {
+    // Exactly what the preview was made from.
+    const doc = preview.variables;
+    if (!doc) return;
+    const report = await unwrap(api.POST("/api/v1/backup/config", { body: doc }));
+    setRestored({ name: fileName, report });
+    setFileName("");
+    preview.reset();
+    // Targets, instances, indexers, aliases and discovery settings may all have changed.
+    void qc.invalidateQueries();
+  }
+
+  return (
+    <div className={s.restore}>
+      <div>
+        <h3 className={s.subTitle}>Restore a configuration</h3>
+        <p className={ui.hint}>
+          Targets are created or, under the same name, replaced. Instances and indexers already set
+          up here, matched by name, get their saved settings. Nothing is deleted, and no URL, API
+          key, password or session changes.
+        </p>
+      </div>
+      <Field
+        label="Configuration backup"
+        hint="A .json file downloaded above, up to 4 MiB. You see what it changes before anything is applied."
+        error={fileError}
+      >
+        {(p) => (
+          <input
+            {...p}
+            className={s.file}
+            type="file"
+            accept="application/json,.json"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Emptied at once: a browser fires no change for the file the picker already holds,
+              // and that file, fixed on disk, must be pickable again. The plan names the file.
+              e.target.value = "";
+              void pick(file);
+            }}
+          />
+        )}
+      </Field>
+      <p className={ui.hint} role="status">
+        {preview.isPending
+          ? "Checking what it changes…"
+          : plan
+            ? "Nothing has changed yet. Below is what applying it changes."
+            : restored
+              ? "Restored. See what changed below."
+              : ""}
+      </p>
+      <ErrorText error={preview.error} />
+      {plan && (
+        <section className={s.plan} aria-labelledby="restore-plan-title">
+          <h4 id="restore-plan-title">What applying “{fileName}” changes</h4>
+          <RestoreSummary report={plan} aliases={preview.variables?.title_aliases?.length} />
+          <div>
+            <Confirm
+              trigger={<Button variant="primary">Apply this backup</Button>}
+              title="Apply this backup?"
+              description="The targets, settings and links listed are replaced by the saved ones. Nothing is deleted, and no URL, API key, password or session changes."
+              confirmLabel="Apply backup"
+              onConfirm={apply}
+            />
+          </div>
+        </section>
+      )}
+      {restored && (
+        <section className={s.plan} aria-labelledby="restore-done-title">
+          <h4 id="restore-done-title" ref={doneRef} tabIndex={-1}>
+            Restored “{restored.name}”
+          </h4>
+          <RestoreSummary report={restored.report} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function BackupCard() {
+  const qc = useQueryClient();
+  const download = useMutation({
+    mutationFn: async (what: Backup) =>
+      saveFile(
+        await fetchBackup(what),
+        what === "config" ? `predatarr-config-${today()}.json` : `predatarr-${today()}.db`,
+      ),
+    // The server records a snapshot download.
+    onSuccess: (_, what) => {
+      if (what === "database") void qc.invalidateQueries({ queryKey: AUDIT });
+    },
+  });
+  const button = (what: Backup, label: string) => (
+    <Button
+      busy={download.isPending && download.variables === what}
+      disabled={download.isPending}
+      onClick={() => download.mutate(what)}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <Card aria-labelledby="backup-title">
+      <h2 id="backup-title" className={ui.cardTitle}>
+        Backup
+      </h2>
+      <div className={s.backups}>
+        <div className={s.backup}>
+          <div>
+            <h3 className={s.subTitle}>Configuration</h3>
+            <p className={ui.hint}>
+              Targets, instance and indexer settings, tag assignments, title aliases and discovery
+              settings. It holds no API key, password or session, so it is safe to keep in a
+              repository.
+            </p>
+          </div>
+          {button("config", "Download configuration")}
+        </div>
+        <div className={s.backup}>
+          <div>
+            <h3 className={s.subTitle}>Database snapshot</h3>
+            <p className={ui.hint}>
+              Everything predatarr stores except sessions and its own API keys. The *arr API keys in
+              it are encrypted with the secret key file: back that file up as well, a restore needs
+              both.
+            </p>
+          </div>
+          {button("database", "Download database snapshot")}
+        </div>
+        <ErrorText error={download.error} />
+        <RestoreSection />
+      </div>
+    </Card>
+  );
+}

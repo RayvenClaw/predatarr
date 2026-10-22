@@ -195,7 +195,24 @@ attributed to one.
 
 ## Backups
 
-Three API endpoints (session cookie or `X-Api-Key`):
+In the GUI, **Settings → Backup** has all of it:
+
+- **Download configuration** saves `predatarr-config-<date>.json`: targets, instance and indexer
+  settings, tag assignments, title aliases and discovery settings. It holds no API key, password or
+  session, so it is safe to keep in a repository.
+- **Download database snapshot** saves `predatarr-<date>.db`: everything predatarr stores except
+  sessions and its own API keys. The *arr API keys in it stay encrypted under the secret key, so back
+  up the secret key file as well (a restore from the snapshot needs both) and keep the two apart.
+  Each snapshot download is recorded in the audit log.
+- **Restore a configuration** takes such a `.json` file (up to 4 MiB) and first runs it as a dry
+  run: it shows what applying it would change, and what it leaves out, before anything changes.
+  *Apply this backup* then applies exactly the previewed file, after a confirmation, and lists what
+  changed. Targets are created or, under the same name, replaced; instances and indexers already set
+  up here, matched by name, get their saved settings. Nothing is deleted, and no URL, API key,
+  password or session changes. Instances and indexers missing here are listed as left out: add
+  them with their API key, then restore again.
+
+For scripted backups, the same three API endpoints (session cookie or `X-Api-Key`):
 
 | Endpoint | What it gives you |
 |---|---|
