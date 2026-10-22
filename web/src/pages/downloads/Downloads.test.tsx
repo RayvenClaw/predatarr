@@ -1,10 +1,21 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useEffect } from "react";
+import { useNavigate } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { QueueAction, QueueEntry } from "../../api/queries";
+import { connectEvents } from "../../lib/events";
+import { formatDateTime } from "../../lib/format";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
+import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { currentLocation, renderPage } from "../../test/render";
 import { DownloadsPage } from "./DownloadsPage";
+
+// Vitest blanks CSS imports and the project has no Node types, so read stylesheets from disk.
+const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
+  readFileSync: (path: string, encoding: "utf8") => string;
+};
 
 // The schema types `detail` as an opaque object.
 const detail = (o: object) => o as unknown as QueueAction["detail"];
@@ -88,6 +99,23 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
 const renderDownloads = (path = "/downloads") =>
   renderPage(<DownloadsPage />, { path, route: "/downloads" });
 
+/** Steps back in the router's history, as the browser's Back button does. */
+function Back() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      Back
+    </button>
+  );
+}
+
+/** The live event stream on the page's own query client, as the app connects it. */
+function Live() {
+  const qc = useQueryClient();
+  useEffect(() => connectEvents(qc, { batchMs: 1 }), [qc]);
+  return null;
+}
+
 /** The data rows of the queue grid: not its header, not its "Show more" row. */
 async function queueRows() {
   const grid = await screen.findByRole("grid", { name: "Queue entries" });
@@ -113,6 +141,29 @@ function hold(api: ReturnType<typeof mockApi>, method: string, path: string) {
 }
 
 describe("downloads page", () => {
+  it("cancels its requests once the page is left", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const view = renderDownloads();
+    const mine = () =>
+      seen.filter((r) => /\/api\/v1\/queue\/(actions|entries)$/.test(new URL(r.url).pathname));
+    // The proposals, the queue and the first page of the history.
+    await waitFor(() => expect(mine()).toHaveLength(3));
+    expect(mine().map((r) => r.signal.aborted)).toEqual([false, false, false]);
+    view.unmount();
+    expect(mine().map((r) => r.signal.aborted)).toEqual([true, true, true]);
+  });
+
+  it("says it is loading while the proposals are on their way", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    renderDownloads();
+    const loading = await screen.findByText("Loading downloads…");
+    expect(loading.closest("[role=status]")).toBeTruthy();
+  });
+
   it("shows a proposed import with its evidence and approves it after confirmation", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },
@@ -138,6 +189,8 @@ describe("downloads page", () => {
     expect(within(card).getByRole("link", { name: "Item 8" }).getAttribute("href")).toBe(
       "/findings?item=8",
     );
+    // When it was proposed, relative, with the exact time in the <time>.
+    expect(card.querySelector("time")?.title).toBe(formatDateTime(1_700_000_100));
 
     fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
@@ -223,9 +276,7 @@ describe("downloads page", () => {
     await waitFor(() => expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1));
   });
 
-  it("locks the row's actions while a decision is in flight and once it is made", async () => {
-    // The proposal stays in the list until the refetch after the decision lands; here the
-    // server keeps answering with it, so the row must not offer Approve again.
+  it("locks the row's actions while a decision is in flight", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },
       "GET /queue/actions": (c) => ({
@@ -248,13 +299,264 @@ describe("downloads page", () => {
     // The decision in flight keeps its button focusable but inert, like any busy button.
     expect(dismiss.getAttribute("aria-disabled")).toBe("true");
 
-    const fetched = api.find("GET", "/queue/actions").length;
     release();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(api.find("GET", "/queue/actions").length).toBeGreaterThan(fetched));
     expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1);
-    expect(approve.disabled).toBe(true);
-    expect(dismiss.disabled).toBe(true);
+  });
+
+  it("takes a decided proposal off the list without reloading the queue", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? [action(5), action(6, { title: "Other.Release" })]
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [entry(1)] },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    renderDownloads();
+    const list = await screen.findByRole("list", { name: "Proposed actions" });
+    await queueRows();
+    const proposedLoads = () =>
+      api
+        .find("GET", "/queue/actions")
+        .filter((c) => c.url.searchParams.get("state") === "proposed");
+    const historyLoads = () =>
+      api
+        .find("GET", "/queue/actions")
+        .filter((c) => c.url.searchParams.get("state") !== "proposed");
+    const before = {
+      proposed: proposedLoads().length,
+      history: historyLoads().length,
+      entries: api.find("GET", "/queue/entries").length,
+    };
+    const card = within(list).getByText("French.2021.German.1080p").closest("li") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => expect(within(list).queryByText("French.2021.German.1080p")).toBeNull());
+    expect(within(list).getByText("Other.Release")).toBeTruthy();
+    // Without live updates the history is reloaded to show the decision; nothing else is.
+    await waitFor(() => expect(historyLoads()).toHaveLength(before.history + 1));
+    expect(proposedLoads()).toHaveLength(before.proposed);
+    expect(api.find("GET", "/queue/entries")).toHaveLength(before.entries);
+  });
+
+  it("says what was decided and keeps focus on the proposals once the card has gone", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? [action(5), action(6, { title: "Other.Release" })]
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/approve": { status: 200, body: action(5, { state: "approved" }) },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(6, { state: "dismissed" }) },
+    });
+    renderDownloads();
+    const list = await screen.findByRole("list", { name: "Proposed actions" });
+    // In place, and empty, before anything is decided.
+    const status = screen
+      .getAllByRole("status")
+      .find((el) => el.textContent === "" && !el.closest("[role=toolbar]")) as HTMLElement;
+    expect(status).toBeTruthy();
+    const card = within(list).getByText("French.2021.German.1080p").closest("li") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+
+    await waitFor(() => expect(card.isConnected).toBe(false));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Needs your decision" }),
+      ),
+    );
+    expect(status.textContent).toBe(
+      "Approved “French.2021.German.1080p”; it runs in a moment, and History shows how it went.",
+    );
+
+    fireEvent.click(within(list).getByRole("button", { name: "Dismiss" }));
+    const dismiss = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dismiss).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(status.textContent).toBe("Dismissed “Other.Release”."));
+    expect(screen.queryByRole("heading", { name: "Needs your decision" })).toBeNull();
+  });
+
+  it("leaves the reload after a decision to the server's event while live", async () => {
+    installEventSource();
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    renderPage(
+      <>
+        <Live />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    act(() => MockEventSource.latest().open());
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+    const loads = api.find("GET", "/queue/actions").length;
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull(),
+    );
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(api.find("GET", "/queue/actions")).toHaveLength(loads);
+
+    act(() => MockEventSource.latest().emit("queue.updated", { instance_id: 1 }));
+    await waitFor(() => expect(api.find("GET", "/queue/actions").length).toBeGreaterThan(loads));
+  });
+
+  it("keeps a decided proposal off the list when an older reload lands after it", async () => {
+    installEventSource();
+    let approved = false;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" && !approved ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/approve": () => {
+        approved = true;
+        return { status: 200, body: action(5, { state: "approved" }) };
+      },
+    });
+    renderPage(
+      <>
+        <Live />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    act(() => MockEventSource.latest().open());
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+    const proposedLoads = () =>
+      api
+        .find("GET", "/queue/actions")
+        .filter((c) => c.url.searchParams.get("state") === "proposed");
+    const before = proposedLoads().length;
+    // From here on the server answers a reload of the proposals at once, but the answer
+    // arrives only on release().
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const answer = api.fetch.getMockImplementation();
+    if (!answer) throw new Error("mockApi has no fetch implementation");
+    api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const res = await answer(req);
+      if (new URL(req.url).searchParams.get("state") === "proposed") await gate;
+      return res;
+    });
+    // Another instance's scan, say, reloads the proposals just before the approval.
+    act(() => MockEventSource.latest().emit("queue.updated", { instance_id: 2 }));
+    await waitFor(() => expect(proposedLoads().length).toBeGreaterThan(before));
+
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull(),
+    );
+    release();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("reloads the proposals when a decision finds one gone stale", async () => {
+    let stale = false;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" && !stale ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/approve": () => {
+        stale = true;
+        return {
+          status: 409,
+          body: apiError("not_proposed", "Only a proposed action can be approved.", "req-409"),
+        };
+      },
+    });
+    renderDownloads();
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+    const loads = api.find("GET", "/queue/actions").length;
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(api.find("GET", "/queue/actions").length).toBeGreaterThan(loads));
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull(),
+    );
+    // The dialog that showed the error left with the card; the error stays on the page.
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Could not approve “French.2021.German.1080p”");
+    expect(alert.textContent).toContain("Only a proposed action can be approved.");
+    expect(within(alert).getByText("Request ID: req-409")).toBeTruthy();
+  });
+
+  it("leaves a failure the card outlives to the card, however the proposal ends later", async () => {
+    installEventSource();
+    let expired = false;
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" && !expired ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/approve": {
+        status: 500,
+        body: apiError("internal", "Something went wrong.", "req-500"),
+      },
+    });
+    renderPage(
+      <>
+        <Live />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    act(() => MockEventSource.latest().open());
+    const card = (await screen.findByText("Import a better download")).closest("li") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    // Still proposed: the dialog says why, and the card once the dialog is closed.
+    expect(await within(dialog).findByText("Request ID: req-500")).toBeTruthy();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(card).getByText("Request ID: req-500")).toBeTruthy();
+
+    // Later the proposal expires, for a reason of its own.
+    expired = true;
+    act(() => MockEventSource.latest().emit("queue.updated", { instance_id: 1 }));
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull(),
+    );
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText(/Could not approve/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("lists what waits in the queue and the history, and filters by instance", async () => {
@@ -285,6 +587,7 @@ describe("downloads page", () => {
     expect(within(queue).getByText("Waiting for import")).toBeTruthy();
     expect(within(queue).getByText("Not better than the current file")).toBeTruthy();
     expect(within(queue).getByText("Stalled")).toBeTruthy();
+    expect(queue.querySelector("time")?.title).toBe(formatDateTime(1_700_000_000));
     expect(screen.getByText(/1 more downloading normally\./)).toBeTruthy();
 
     const past = await screen.findByRole("list", { name: "Past actions" });
@@ -457,8 +760,31 @@ describe("downloads page", () => {
     });
     renderDownloads();
     expect(await screen.findByText("Nothing to do")).toBeTruthy();
-    expect(screen.getByText(/2 downloads are in the queue, all downloading normally/)).toBeTruthy();
+    expect(screen.getByText(/2 downloads in the queue are all downloading normally/)).toBeTruthy();
     expect(screen.queryByRole("grid", { name: "Queue entries" })).toBeNull();
+    // Counted is not enough: they can be listed.
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?show=all"));
+    expect(await queueRows()).toHaveLength(2);
+  });
+
+  it("offers the healthy downloads beside a history too", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [] : [action(3, { state: "done" })],
+      }),
+      "GET /queue/entries": {
+        status: 200,
+        body: [entry(1, { class: "healthy", status: "downloading", note: null })],
+      },
+    });
+    renderDownloads();
+    await screen.findByRole("list", { name: "Past actions" });
+    expect(screen.getByText(/1 download in the queue is downloading normally/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    expect(await queueRows()).toHaveLength(1);
   });
 
   it("scans the instances that have automation on, skipping paused and off ones", async () => {
@@ -479,10 +805,40 @@ describe("downloads page", () => {
     const button = await screen.findByRole("button", { name: "Scan now" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
-    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(await screen.findByText(/^Scan started for Radarr\./)).toBeTruthy();
     expect(api.find("POST", "/instances/1/queue/scan")).toHaveLength(1);
     expect(api.find("POST", "/instances/2/queue/scan")).toHaveLength(0);
     expect(api.find("POST", "/instances/3/queue/scan")).toHaveLength(0);
+  });
+
+  it("leaves the results of Scan now to the event the scan sends", async () => {
+    installEventSource();
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [entry(1)] },
+      "POST /instances/1/queue/scan": { status: 202, body: null },
+    });
+    renderPage(
+      <>
+        <Live />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    act(() => MockEventSource.latest().open());
+    expect(await queueRows()).toHaveLength(1);
+    const button = screen.getByRole("button", { name: "Scan now" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    const before = api.find("GET", "/queue/entries").length;
+    fireEvent.click(button);
+    // The server answers 202 before it scans: a refetch now would only load the old queue.
+    expect(await screen.findByText(/Scan started for Radarr/)).toBeTruthy();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(api.find("GET", "/queue/entries")).toHaveLength(before);
+
+    act(() => MockEventSource.latest().emit("queue.updated", { instance_id: 1 }));
+    await waitFor(() => expect(api.find("GET", "/queue/entries")).toHaveLength(before + 1));
   });
 
   it("leaves disabled instances out of Scan now", async () => {
@@ -503,7 +859,7 @@ describe("downloads page", () => {
     const button = await screen.findByRole("button", { name: "Scan now" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
-    expect((await screen.findByRole("status")).textContent).toContain("Scan started for Radarr.");
+    expect(await screen.findByText(/^Scan started for Radarr\./)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(api.find("POST", "/instances/1/queue/scan")).toHaveLength(1);
     expect(api.find("POST", "/instances/2/queue/scan")).toHaveLength(0);
@@ -528,15 +884,88 @@ describe("downloads page", () => {
     const button = await screen.findByRole("button", { name: "Scan now" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
-    expect((await screen.findByRole("status")).textContent).toContain(
-      "Scan started for Radarr and Anime.",
-    );
+    expect(await screen.findByText(/^Scan started for Radarr and Anime\./)).toBeTruthy();
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("Could not scan Sonarr");
     expect(alert.textContent).toContain("Resume or enable the instance first.");
     expect(within(alert).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
       "/instances/2",
     );
+  });
+
+  it("announces a scan in a status that is in place before it, for this filter only", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on(), { ...on(), id: 2, name: "Sonarr" }] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /instances/1/queue/scan": { status: 202, body: null },
+      "POST /instances/2/queue/scan": {
+        status: 409,
+        body: apiError("instance_paused", "Resume or enable the instance first."),
+      },
+    });
+    renderPage(
+      <>
+        <Back />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    const toolbar = screen.getByRole("toolbar", { name: "Filters" });
+    const status = within(toolbar).getByRole("status");
+    expect(status.textContent).toBe("");
+    const button = within(toolbar).getByRole("button", { name: "Scan now" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(button);
+    await waitFor(() => expect(status.textContent).toMatch(/^Scan started for Radarr\./));
+    expect(screen.getByRole("alert").textContent).toContain("Could not scan Sonarr");
+    // Another filter, by the select or by Back, shows nothing of a scan run under this one.
+    fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "2" } });
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?instance=2"));
+    expect(status.textContent).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "" } });
+    await waitFor(() => expect(currentLocation()).toBe("/downloads"));
+    fireEvent.click(button);
+    await waitFor(() => expect(status.textContent).toMatch(/^Scan started for Radarr\./));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?instance=2"));
+    expect(status.textContent).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says why Scan now is off when every instance with automation is paused", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [{ ...on(), paused_reason: "user" }] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    const one = renderDownloads();
+    expect(await screen.findByText("Nothing to scan: Radarr is paused or disabled.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    one.unmount();
+
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [
+          { ...on(), paused_reason: "user" },
+          { ...on(), id: 2, name: "Sonarr", enabled: false },
+        ],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    expect(
+      await screen.findByText(
+        "Nothing to scan: every instance with queue automation is paused or disabled.",
+      ),
+    ).toBeTruthy();
   });
 
   it("disables Scan now while automation is off", async () => {
@@ -578,7 +1007,7 @@ describe("downloads page", () => {
     expect(proposedCall?.url.searchParams.get("limit")).toBe("200");
   });
 
-  it("pages through a long queue, longest waiting first", async () => {
+  it("reaches the end of a long queue from the keyboard, longest waiting first", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [on()] },
       "GET /queue/actions": { status: 200, body: [] },
@@ -590,25 +1019,81 @@ describe("downloads page", () => {
         ),
       },
     });
-    // jsdom lays nothing out: without a row height every row fits and every page loads at once.
+    // jsdom lays nothing out: without a row height every row would render at once.
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48);
+    onTestFinished(() => height.mockRestore());
+    renderDownloads();
+    const [first] = (await queueRows()) as [HTMLElement];
+    // The whole queue is loaded; only the rows in view are rendered.
+    expect(screen.getByText("120 downloads")).toBeTruthy();
+    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    expect(grid.getAttribute("aria-rowcount")).toBe("121");
+    expect(within(first).getByText("Release 1")).toBeTruthy();
+    expect(within(grid).queryByText("Release 120")).toBeNull();
+
+    // jsdom cannot scroll: do what a browser does when the grid scrolls to a row.
+    Object.defineProperty(grid, "scrollHeight", { configurable: true, value: 48 * 121 });
+    grid.scrollTo = ((to: ScrollToOptions) => {
+      Object.defineProperty(grid, "scrollTop", { configurable: true, value: to.top ?? 0 });
+      fireEvent.scroll(grid);
+    }) as typeof grid.scrollTo;
+    first.focus();
+    fireEvent.keyDown(first, { key: "End" });
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).textContent).toContain("Release 120"),
+    );
+  });
+
+  it("keeps the grid's tab stop when its row is scrolled far out of view", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: Array.from({ length: 120 }, (_, i) =>
+          entry(120 - i, { first_seen_at: 1_700_000_000 + 120 - i }),
+        ),
+      },
+    });
     const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48);
     onTestFinished(() => height.mockRestore());
     renderDownloads();
     await queueRows();
-    expect(screen.getByText("120 downloads · 50 shown")).toBeTruthy();
     const grid = screen.getByRole("grid", { name: "Queue entries" });
-    expect(within(grid).getByText("Release 1")).toBeTruthy();
-    expect(within(grid).queryByText("Release 51")).toBeNull();
-    // Scrolling near the end of a page brings the next one in, as on the Findings page.
-    const scrollTo = (top: number) => {
-      Object.defineProperty(grid, "scrollTop", { configurable: true, value: top });
-      fireEvent.scroll(grid);
-    };
-    scrollTo(48 * 40);
-    expect(await screen.findByText("120 downloads · 100 shown")).toBeTruthy();
-    scrollTo(48 * 90);
-    expect(await screen.findByText("120 downloads")).toBeTruthy();
-    expect(within(grid).getByText("Release 91")).toBeTruthy();
+    Object.defineProperty(grid, "scrollTop", { configurable: true, value: 48 * 90 });
+    fireEvent.scroll(grid);
+    await waitFor(() => expect(within(grid).getByText("Release 91")).toBeTruthy());
+    // Tab from the search box still lands on the row that was active, not past the grid.
+    const stop = grid.querySelector<HTMLElement>('[role=row][tabindex="0"]');
+    expect(stop?.textContent).toContain("Release 1");
+    expect(grid.querySelectorAll('[role=row][tabindex="0"]')).toHaveLength(1);
+  });
+
+  it("keeps the active row on its download when a refresh drops rows above it", async () => {
+    installEventSource();
+    let queue = [entry(1), entry(2), entry(3), entry(4)];
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": () => ({ status: 200, body: queue }),
+    });
+    renderPage(
+      <>
+        <Live />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads", route: "/downloads" },
+    );
+    act(() => MockEventSource.latest().open());
+    const rows = await queueRows();
+    fireEvent.click(within(rows[2] as HTMLElement).getByText("Release 3"));
+    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    expect(grid.querySelector('[role=row][tabindex="0"]')?.textContent).toContain("Release 3");
+
+    queue = [entry(2), entry(3), entry(4)];
+    act(() => MockEventSource.latest().emit("queue.updated", { instance_id: 1 }));
+    await waitFor(() => expect(within(grid).queryByText("Release 1")).toBeNull());
+    expect(grid.querySelector('[role=row][tabindex="0"]')?.textContent).toContain("Release 3");
   });
 
   it("searches the queue and filters it by state, both kept in the URL", async () => {
@@ -654,6 +1139,24 @@ describe("downloads page", () => {
     expect(within(dune).getByText("Dune.2021")).toBeTruthy();
   });
 
+  it("groups the digits of the healthy count", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1),
+          ...Array.from({ length: 1234 }, (_, i) =>
+            entry(i + 2, { class: "healthy", status: "downloading", note: null }),
+          ),
+        ],
+      },
+    });
+    renderDownloads();
+    expect(await screen.findByText(/^1,234 more downloading normally\./)).toBeTruthy();
+  });
+
   it("ignores an unknown state filter in the URL", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [on()] },
@@ -666,6 +1169,73 @@ describe("downloads page", () => {
     renderDownloads("/downloads?show=<script>");
     expect(await queueRows()).toHaveLength(1);
     expect((screen.getByLabelText("Show") as HTMLSelectElement).value).toBe("attention");
+  });
+
+  it("polls the queue and the history only while the live stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [entry(1)] },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderDownloads();
+    await queueRows();
+    const counts = () => [
+      api.find("GET", "/queue/entries").length,
+      api.find("GET", "/queue/actions").length,
+    ];
+    const before = counts();
+    // Live: queue.updated brings every change, so nothing polls.
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(counts()).toEqual(before);
+
+    act(() => MockEventSource.latest().fail());
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    const [entries, actions] = counts() as [number, number];
+    expect(entries).toBeGreaterThan(before[0] as number);
+    // The proposals and the history.
+    expect(actions).toBeGreaterThanOrEqual((before[1] as number) + 2);
+  });
+
+  it("keeps what it shows when a poll fails while the stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    const away = { status: 502, body: apiError("unknown", "Bad gateway.", "req-away") };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) =>
+        down
+          ? away
+          : {
+              status: 200,
+              body:
+                c.url.searchParams.get("state") === "proposed"
+                  ? [action(5)]
+                  : [action(3, { state: "done" })],
+            },
+      "GET /queue/entries": () => (down ? away : { status: 200, body: [entry(1)] }),
+    });
+    renderDownloads();
+    await screen.findByRole("list", { name: "Proposed actions" });
+    await screen.findByRole("list", { name: "Past actions" });
+    await queueRows();
+    const loads = () => api.calls.filter((c) => c.path.startsWith("/queue/")).length;
+    const before = loads();
+
+    down = true;
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    // The proposals, the queue and the history were all asked for again, and failed.
+    await waitFor(() => expect(loads()).toBeGreaterThanOrEqual(before + 3));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByText(/^Could not load/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("list", { name: "Proposed actions" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
+    expect(await queueRows()).toHaveLength(1);
   });
 
   it("shows when the queue could not be loaded, with a retry", async () => {
@@ -729,5 +1299,16 @@ describe("downloads page", () => {
     );
     expect(screen.queryByText("Could not load the history")).toBeNull();
     expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
+  });
+});
+
+describe("downloads stylesheet", () => {
+  // jsdom lays nothing out, and a CSS module hands out a class name for any key.
+  it("wraps file names and the *arr's messages anywhere, so none widens the page", () => {
+    // Relative to web/, where vitest runs.
+    const css = fs.readFileSync("src/pages/downloads/Downloads.module.css", "utf8");
+    for (const rule of [".files", ".messages"]) {
+      expect(css).toMatch(new RegExp(`\\${rule} \\{[^}]*overflow-wrap: anywhere;`));
+    }
   });
 });

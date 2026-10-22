@@ -158,7 +158,10 @@ All need a session or `X-Api-Key`.
 | `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
 
-SSE event `queue.updated`. Instance settings go through the existing `PATCH /instances/{id}`.
+SSE event `queue.updated {instance_id}`: sent after every queue scan that read the queue (also
+one an error cut short, since each scan rewrites the queue and may expire actions) and on every
+approve or dismiss. Clients reload the queue on it; `scan` answers 202 before it scans, so its results
+arrive with this event. Instance settings go through the existing `PATCH /instances/{id}`.
 
 ## 8. Web GUI
 

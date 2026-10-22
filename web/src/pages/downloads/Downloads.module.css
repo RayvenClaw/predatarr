@@ -51,6 +51,8 @@
   font-size: var(--fs-sm);
 }
 
+/* Dotted release names and the *arr's paths have no break opportunity: without this one
+   long name widens the grid past a phone's screen. */
 .files {
   list-style: none;
   margin: 0;
@@ -58,6 +60,7 @@
   display: grid;
   gap: var(--sp-2);
   font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 
 .file {
@@ -80,6 +83,7 @@
   padding-left: var(--sp-4);
   font-size: var(--fs-sm);
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .buttons {
@@ -141,8 +145,7 @@
   min-width: 54rem;
 }
 
-.qRow,
-.qMore {
+.qRow {
   position: absolute;
   top: 0;
   left: 0;
@@ -202,13 +205,6 @@
 .qFullTitle {
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-
-.qMore {
-  display: flex;
-  justify-content: center;
-  padding: var(--sp-3);
-  border-bottom: 0;
 }
 
 /* Cards below 640 px */

@@ -11,15 +11,19 @@ import {
   Chip,
   EmptyState,
   ErrorState,
+  ErrorText,
   PageHeader,
+  RelTime,
   Select,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
+import { useLiveStatus } from "../../lib/events";
 import {
   COMMAND_LABEL,
+  formatCount,
   formatDateTime,
-  formatRelative,
   HUNT_RECORD_LABEL,
   HUNT_RECORD_STATES,
   label,
@@ -27,6 +31,8 @@ import {
 import s from "./Activity.module.css";
 
 export const PAGE = 50;
+/** Without live updates (hunt.updated) the list refreshes this often. */
+const POLL_MS = 60_000;
 
 export interface ActivityFilters {
   instance: number | null;
@@ -71,8 +77,8 @@ function HuntRow({ h }: { h: Hunt }) {
         <Link className={ui.hint} to={`/instances/${h.instance_id}`}>
           {h.instance_name}
         </Link>
-        <span className={s.when} title={formatDateTime(h.created_at)}>
-          {formatRelative(h.created_at)}
+        <span className={s.when}>
+          <RelTime at={h.created_at} />
         </span>
       </div>
       <ul className={s.items} aria-label="Items">
@@ -82,13 +88,13 @@ function HuntRow({ h }: { h: Hunt }) {
           </li>
         ))}
         {h.item_count > h.items.length && (
-          <li className={ui.hint}>+{h.item_count - h.items.length} more</li>
+          <li className={ui.hint}>+{formatCount(h.item_count - h.items.length)} more</li>
         )}
       </ul>
       <dl className={s.facts}>
         <div>
           <dt>Search units</dt>
-          <dd>{h.search_units}</dd>
+          <dd>{formatCount(h.search_units)}</dd>
         </div>
         <div>
           <dt>Created</dt>
@@ -125,18 +131,22 @@ export function ActivityPage() {
     [filters],
   );
   const update = (f: ActivityFilters) => setParams((p) => writeActivity(f, p));
+  // Read while rendering, so a dropped stream starts the polling at once.
+  const live = useLiveStatus() === "open";
 
   const hunts = useInfiniteQuery({
     queryKey: ["hunts", "activity", query],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/hunts", {
           params: { query: { ...query, limit: PAGE, ...(pageParam ? { before: pageParam } : {}) } },
+          signal,
         }),
       ),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]?.id : undefined),
     placeholderData: keepPreviousData,
+    refetchInterval: live ? false : POLL_MS,
   });
   const rows = hunts.data?.pages.flat() ?? [];
 
@@ -178,12 +188,17 @@ export function ActivityPage() {
       </div>
 
       {hunts.isPending && (
-        <div className={s.list} aria-busy="true">
+        <Skeletons className={s.list} label="Loading hunts…">
           <Skeleton height="6rem" />
           <Skeleton height="6rem" />
-        </div>
+        </Skeletons>
       )}
-      {hunts.isError && <ErrorState error={hunts.error} onRetry={() => void hunts.refetch()} />}
+      {/* A failed refresh (the poll runs while the server may well be away) keeps the hunts
+          shown, and a failed "Load more" shows by its button: only a first load that failed
+          has nothing to show. */}
+      {hunts.isError && !hunts.data && (
+        <ErrorState error={hunts.error} onRetry={() => void hunts.refetch()} />
+      )}
       {hunts.data && rows.length === 0 && (
         <Card>
           {filters.instance !== null || filters.state.length > 0 ? (
@@ -211,6 +226,7 @@ export function ActivityPage() {
           </Button>
         </div>
       )}
+      {hunts.isFetchNextPageError && <ErrorText error={hunts.error} />}
     </>
   );
 }

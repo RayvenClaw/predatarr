@@ -124,10 +124,11 @@ export function LogsPage() {
 
   const initial = useQuery({
     queryKey: ["logs", level, q],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/logs", {
           params: { query: { level, limit: INITIAL, ...(q ? { q } : {}) } },
+          signal,
         }),
       ),
     staleTime: Infinity,
@@ -178,13 +179,14 @@ export function LogsPage() {
   }, [buffer]);
   useQuery({
     queryKey: ["logs", "poll", level, q],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const after = lastSeq.current ?? (clearedAt >= 0 ? clearedAt : undefined);
       const more = await unwrap(
         api.GET("/api/v1/logs", {
           params: {
             query: { level, limit: 1000, ...(q ? { q } : {}), ...(after != null ? { after } : {}) },
           },
+          signal,
         }),
       );
       add(more);

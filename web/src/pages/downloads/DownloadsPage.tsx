@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, errorMessage, unwrap } from "../../api/client";
 import {
@@ -25,19 +25,20 @@ import {
   ErrorState,
   ErrorText,
   PageHeader,
+  RelTime,
   RequestId,
   Select,
   Skeleton,
+  Skeletons,
   ui,
   type Tone,
 } from "../../components/ui";
 import { SearchBox } from "../../components/SearchBox";
+import { liveConnected, useLiveStatus } from "../../lib/events";
 import {
   formatBytes,
   formatCount,
-  formatDateTime,
   formatDuration,
-  formatRelative,
   label,
   QUEUE_ARR_BLOCK_LABEL,
   QUEUE_CLASS_LABEL,
@@ -56,6 +57,8 @@ const PAGE = 50;
 const HISTORY = "approved,executing,done,failed,dismissed,expired";
 /** The most proposals one request returns (the API's limit). */
 const PROPOSED_CAP = 200;
+/** Without live updates (queue.updated) the page refreshes this often. */
+const POLL_MS = 60_000;
 
 const STATE_TONE: Record<string, Tone> = {
   proposed: "warn",
@@ -141,7 +144,24 @@ function approvalText(a: QueueAction, inst: Instance | undefined) {
   return parts.join(" ");
 }
 
-function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined }) {
+/** What came of the last decision on a proposal. */
+interface Decision {
+  id: number;
+  title: string;
+  what: "approve" | "dismiss";
+  /** Set once the reload after a failure has taken the proposal off the list. */
+  error?: unknown;
+}
+
+function ActionCard({
+  a,
+  inst,
+  onDecided,
+}: {
+  a: QueueAction;
+  inst: Instance | undefined;
+  onDecided?: (d: Decision) => void;
+}) {
   const qc = useQueryClient();
   const ev = readEvidence(a.detail);
   const decide = useMutation({
@@ -155,11 +175,40 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
               params: { path: { id: a.id } },
             }),
       ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: keys.queue }),
+    onSuccess: async (_, what) => {
+      onDecided?.({ id: a.id, title: a.title, what });
+      const proposals = { queryKey: [...keys.queue, "proposed"] };
+      // A reload of the proposals already on its way may have been answered before this
+      // decision: landing after it, it would bring the card back, Approve and all. It is
+      // dropped, and asked again once the server has the decision.
+      const overtaken = qc.isFetching(proposals) > 0;
+      await qc.cancelQueries(proposals);
+      // The decided proposal leaves every list of proposals at once, the nav badge's too. The
+      // server's queue.updated reloads the rest; without live updates, reload the history here.
+      qc.setQueriesData<QueueAction[]>(proposals, (list) => list?.filter((x) => x.id !== a.id));
+      if (overtaken) void qc.invalidateQueries(proposals);
+      if (!liveConnected()) void qc.invalidateQueries({ queryKey: [...keys.queue, "history"] });
+    },
+    // Mostly a 409: the proposal went stale (expired, or decided in another tab), and the
+    // reload takes its card away, with the dialog showing the error: the page says it then.
+    // A failure the card outlives (a 500, a lost connection) shows on the card alone, so a
+    // later, unrelated end of the proposal cannot raise it out of nowhere.
+    onError: (error, what) => {
+      const proposals = { queryKey: [...keys.queue, "proposed"] };
+      void Promise.all([
+        qc.invalidateQueries(proposals),
+        qc.invalidateQueries({ queryKey: [...keys.queue, "history"] }),
+      ]).then(() => {
+        const listed = qc
+          .getQueriesData<QueueAction[]>({ ...proposals, type: "active" })
+          .some(([, list]) => list?.some((x) => x.id === a.id));
+        if (!listed) onDecided?.({ id: a.id, title: a.title, what, error });
+      });
+    },
   });
   const open = a.state === "proposed";
-  // A decision in flight, or made but not yet refetched, leaves nothing else to decide:
-  // a second one would only earn a 409 "Only a proposed action can be …".
+  // A decision in flight, or made, leaves nothing else to decide: a second one would only
+  // earn a 409 "Only a proposed action can be …".
   const decided = decide.isPending || decide.isSuccess;
   const busy = (what: "approve" | "dismiss") => decide.isPending && decide.variables === what;
   return (
@@ -169,8 +218,8 @@ function ActionCard({ a, inst }: { a: QueueAction; inst: Instance | undefined })
         <strong>{label(QUEUE_REASON_LABEL, a.reason)}</strong>
         <Chip tone="outline">{a.trigger === "manual" ? "Approved by you" : "Automatic"}</Chip>
         <InstanceName id={a.instance_id} name={a.instance_name} />
-        <span className={s.when} title={formatDateTime(a.updated_at)}>
-          {formatRelative(a.updated_at)}
+        <span className={s.when}>
+          <RelTime at={a.updated_at} />
         </span>
       </div>
       <div className={s.title}>{a.title}</div>
@@ -323,21 +372,23 @@ const nameList = new Intl.ListFormat("en", { type: "conjunction" });
 const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name));
 
 export function DownloadsPage() {
-  const qc = useQueryClient();
   const [instance, setInstance] = useInstanceFilter();
   const filter = useQueueFilter();
   const narrow = useMediaQuery("(max-width: 639px)");
   const instances = useInstances();
   // The instance filter narrows everything on the page, whether automation is on included.
   const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);
-  const anyOn = inScope.some(queueOn);
+  const queueInsts = inScope.filter(queueOn);
+  const anyOn = queueInsts.length > 0;
   // Paused and disabled instances answer 409; they are left out rather than failing the click.
-  const scannable = inScope.filter((i) => queueOn(i) && i.enabled && !i.paused_reason);
+  const scannable = queueInsts.filter((i) => i.enabled && !i.paused_reason);
   // One instance refusing must not hide that the others started, so each scan settles alone.
+  // The server answers before it scans; the queue.updated it sends once the scan is done (or
+  // the polling without live updates) brings the results, so nothing is refetched here.
   const scan = useMutation({
-    mutationFn: () =>
+    mutationFn: ({ insts }: { insts: Instance[]; scope: number | null }) =>
       Promise.all(
-        scannable.map((inst) =>
+        insts.map((inst) =>
           unwrap(
             api.POST("/api/v1/instances/{id}/queue/scan", {
               params: { path: { id: inst.id } },
@@ -348,34 +399,55 @@ export function DownloadsPage() {
           ),
         ),
       ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: keys.queue }),
   });
-  const scanStarted = (scan.data ?? []).filter((r) => r.ok).map((r) => r.inst);
-  const scanFailed = (scan.data ?? []).flatMap((r) => (r.ok ? [] : [r]));
+  // A scan's notices belong to the instance filter it ran under; another filter starts without
+  // them, also one reached with Back.
+  const scanned = scan.variables?.scope === instance ? (scan.data ?? []) : [];
+  const scanStarted = scanned.filter((r) => r.ok).map((r) => r.inst);
+  const scanFailed = scanned.flatMap((r) => (r.ok ? [] : [r]));
+  const chooseInstance = (id: number | null) => {
+    scan.reset();
+    setDecision(null);
+    setInstance(id);
+  };
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const proposalsHeading = useRef<HTMLHeadingElement>(null);
+  /** The decided proposal whose card is about to leave, taking focus with it. */
+  const refocus = useRef<number | null>(null);
+  const onDecided = (d: Decision) => {
+    setDecision(d);
+    if (!d.error) refocus.current = d.id;
+  };
   const byId = useMemo(
     () => new Map((instances.data ?? []).map((i) => [i.id, i] as const)),
     [instances.data],
   );
   const scope = instance !== null ? { instance } : {};
+  // Read while rendering, so a dropped stream starts the polling at once.
+  const poll = useLiveStatus() === "open" ? false : POLL_MS;
 
   const proposed = useQuery({
     queryKey: [...keys.queue, "proposed", scope],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/queue/actions", {
           params: { query: { ...scope, state: "proposed", limit: PROPOSED_CAP } },
+          signal,
         }),
       ),
     placeholderData: keepPreviousData,
+    refetchInterval: poll,
   });
   const entries = useQuery({
     queryKey: [...keys.queue, "entries", scope],
-    queryFn: () => unwrap(api.GET("/api/v1/queue/entries", { params: { query: scope } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/queue/entries", { params: { query: scope }, signal })),
     placeholderData: keepPreviousData,
+    refetchInterval: poll,
   });
   const history = useInfiniteQuery({
     queryKey: [...keys.queue, "history", scope],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       unwrap(
         api.GET("/api/v1/queue/actions", {
           params: {
@@ -386,12 +458,32 @@ export function DownloadsPage() {
               ...(pageParam ? { before: pageParam } : {}),
             },
           },
+          signal,
         }),
       ),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]?.id : undefined),
     placeholderData: keepPreviousData,
+    refetchInterval: poll,
   });
+
+  // The card leaves with the button that opened its dialog: focus goes to the proposals'
+  // heading, or to the page once none is left, rather than to <body>. On a timer, so it comes
+  // after the dialog's own attempt to put focus back on that button.
+  useEffect(() => {
+    const id = refocus.current;
+    if (id === null || proposed.data?.some((a) => a.id === id)) return;
+    refocus.current = null;
+    setTimeout(() => (proposalsHeading.current ?? document.getElementById("main"))?.focus());
+  }, [decision, proposed.data]);
+  const decisionText =
+    decision && !decision.error
+      ? decision.what === "approve"
+        ? `Approved “${decision.title}”; it runs in a moment, and History shows how it went.`
+        : `Dismissed “${decision.title}”.`
+      : "";
+  // A failure shows on its card; this is for a proposal the reload after it took off the list.
+  const decisionFailed = decision?.error !== undefined ? decision : null;
 
   const past = history.data?.pages.flat() ?? [];
   // Longest waiting first; the search text is built once per load, not per keystroke.
@@ -411,14 +503,6 @@ export function DownloadsPage() {
         .filter(({ e, text }) => shows(filter.show, e) && (!needle || text.includes(needle)))
         .map(({ e }) => e),
     [indexed, filter.show, needle],
-  );
-  const [shown, setShown] = useState({ key: "", count: PAGE });
-  // A new filter starts again at the first page.
-  const filterKey = `${filter.show}\n${needle}\n${instance}`;
-  const visible = shown.key === filterKey ? shown.count : PAGE;
-  const showMore = useCallback(
-    () => setShown({ key: filterKey, count: visible + PAGE }),
-    [filterKey, visible],
   );
   const filtered = filter.show !== "attention" || needle !== "";
   // The table stays up while a filter is set, so the filter can be cleared again.
@@ -443,7 +527,7 @@ export function DownloadsPage() {
           <span>Instance</span>
           <Select
             value={instance ?? ""}
-            onChange={(e) => setInstance(e.target.value ? Number(e.target.value) : null)}
+            onChange={(e) => chooseInstance(e.target.value ? Number(e.target.value) : null)}
           >
             <option value="">All instances</option>
             {instances.data?.map((i) => (
@@ -456,16 +540,25 @@ export function DownloadsPage() {
         <Button
           busy={scan.isPending}
           disabled={scannable.length === 0}
-          onClick={() => scan.mutate()}
+          onClick={() => scan.mutate({ insts: scannable, scope: instance })}
         >
           Scan now
         </Button>
-      </div>
-      {scanStarted.length > 0 && (
+        {anyOn && scannable.length === 0 && (
+          <span className={ui.hint}>
+            Nothing to scan:{" "}
+            {queueInsts.length === 1
+              ? `${queueInsts[0]?.name} is`
+              : "every instance with queue automation is"}{" "}
+            paused or disabled.
+          </span>
+        )}
+        {/* In place before any scan: a status inserted with its text is often not announced. */}
         <span className={ui.hint} role="status">
-          Scan started for {listNames(scanStarted)}. Results appear here in a moment.
+          {scanStarted.length > 0 &&
+            `Scan started for ${listNames(scanStarted)}. Results appear here in a moment.`}
         </span>
-      )}
+      </div>
       {scanFailed.map(({ inst, error }) => (
         <Alert key={inst.id} tone="danger" icon="✕" role="alert">
           <strong>
@@ -478,16 +571,38 @@ export function DownloadsPage() {
 
       {instances.data && !anyOn && <QueueOff insts={inScope} chosen={instance !== null} />}
 
-      {proposed.isPending && <Skeleton height="6rem" />}
-      {proposed.isError && (
+      {/* In place before any decision, so it is announced; empty, it takes no room. */}
+      <span role="status" className={decisionText ? ui.hint : "visually-hidden"}>
+        {decisionText}
+      </span>
+      {decisionFailed && (
+        <Alert tone="danger" icon="✕" role="alert">
+          <strong>
+            Could not {decisionFailed.what} “{decisionFailed.title}”
+          </strong>
+          <span>{errorMessage(decisionFailed.error)}</span>
+          <RequestId error={decisionFailed.error} />
+        </Alert>
+      )}
+
+      {proposed.isPending && (
+        <Skeletons label="Loading downloads…">
+          <Skeleton height="6rem" />
+        </Skeletons>
+      )}
+      {/* A failed refresh (the polls run while the server may well be away) keeps what is
+          shown; only a first load that failed has nothing to show. Likewise below. */}
+      {proposed.isError && !proposed.data && (
         <ErrorState error={proposed.error} onRetry={() => void proposed.refetch()} />
       )}
       {proposed.data && proposed.data.length > 0 && (
         <section className={s.section} aria-labelledby="dl-proposed">
-          <h2 id="dl-proposed">Needs your decision</h2>
+          <h2 id="dl-proposed" ref={proposalsHeading} tabIndex={-1}>
+            Needs your decision
+          </h2>
           <ol className={s.list} aria-label="Proposed actions">
             {proposed.data.map((a) => (
-              <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} />
+              <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} onDecided={onDecided} />
             ))}
           </ol>
           {proposed.data.length >= PROPOSED_CAP && (
@@ -499,7 +614,7 @@ export function DownloadsPage() {
         </section>
       )}
 
-      {entries.isError && (
+      {entries.isError && !entries.data && (
         <ErrorState
           title="Could not load the queue"
           error={entries.error}
@@ -533,11 +648,10 @@ export function DownloadsPage() {
               {matching.length === indexed.length
                 ? `${formatCount(matching.length)} ${matching.length === 1 ? "download" : "downloads"}`
                 : `${formatCount(matching.length)} of ${formatCount(indexed.length)} downloads match`}
-              {matching.length > visible ? ` · ${formatCount(visible)} shown` : ""}
             </span>
             {filter.show === "attention" && healthy > 0 && (
               <span className={ui.hint}>
-                {healthy} more downloading normally.{" "}
+                {formatCount(healthy)} more downloading normally.{" "}
                 <Button size="sm" variant="ghost" onClick={() => filter.set({ show: "all" })}>
                   Show all
                 </Button>
@@ -557,18 +671,25 @@ export function DownloadsPage() {
                 {needle ? "Try another search." : "No download is in this state."}
               </EmptyState>
             ) : (
-              <QueueTable
-                entries={matching.slice(0, visible)}
-                narrow={narrow}
-                hasMore={matching.length > visible}
-                onLoadMore={showMore}
-              />
+              <QueueTable entries={matching} narrow={narrow} />
             )}
           </Card>
         </section>
       )}
+      {/* Without the queue section its "Show all" is gone too: say so, and offer the list. */}
+      {!showQueue && healthy > 0 && (
+        <span className={ui.hint}>
+          {healthy === 1
+            ? "1 download in the queue is downloading normally."
+            : `${formatCount(healthy)} downloads in the queue are all downloading normally.`}{" "}
+          <Button size="sm" variant="ghost" onClick={() => filter.set({ show: "all" })}>
+            Show them
+          </Button>
+        </span>
+      )}
 
-      {history.isError && !history.isFetchNextPageError && (
+      {/* A failed "Load more" shows by its button. */}
+      {history.isError && !history.data && (
         <ErrorState
           title="Could not load the history"
           error={history.error}
@@ -601,8 +722,6 @@ export function DownloadsPage() {
       {anyOn && nothing && (
         <Card>
           <EmptyState title="Nothing to do">
-            {healthy > 0 &&
-              `${healthy} ${healthy === 1 ? "download is" : "downloads are"} in the queue, all downloading normally. `}
             predatarr checks each queue every hunt cycle. Proposals and the actions it takes appear
             here.
           </EmptyState>

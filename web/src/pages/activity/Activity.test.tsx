@@ -1,8 +1,12 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Hunt } from "../../api/queries";
+import { connectEvents } from "../../lib/events";
+import { formatDateTime } from "../../lib/format";
 import { instance } from "../../test/fixtures";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi } from "../../test/mockApi";
+import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { currentLocation, renderPage } from "../../test/render";
 import { ActivityPage, PAGE, parseActivity, writeActivity } from "./ActivityPage";
 
@@ -48,6 +52,7 @@ describe("activity page", () => {
             outcome: outcome({ error: "instance_unreachable" }),
           }),
           hunt(1),
+          hunt(0, { search_units: 1500, item_count: 12_345 }),
         ],
       },
     });
@@ -56,7 +61,7 @@ describe("activity page", () => {
     const rows = within(list)
       .getAllByRole("listitem")
       .filter((li) => li.parentElement === list);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     const first = rows[0] as HTMLElement;
     expect(within(first).getByText("Not sent")).toBeTruthy();
     expect(within(first).getByText("Season search · season 3")).toBeTruthy();
@@ -69,6 +74,14 @@ describe("activity page", () => {
     );
     const link = within(first).getByRole("link", { name: "The Show S03E01" });
     expect(link.getAttribute("href")).toBe("/findings?item=5");
+    // When, relative, with the exact time for the pointer, screen readers and machines.
+    const when = first.querySelector("time");
+    expect(when?.dateTime).toBe("2023-11-14T22:13:20.000Z");
+    expect(when?.title).toBe(formatDateTime(1_700_000_000));
+    const third = rows[2] as HTMLElement;
+    // Counts group their digits, as everywhere else.
+    expect(within(third).getByText("+12,344 more")).toBeTruthy();
+    expect(within(third).getByText("1,500")).toBeTruthy();
     const second = rows[1] as HTMLElement;
     expect(within(second).getByText("Completed")).toBeTruthy();
     expect(within(second).getByText("1 item checked · all fixed")).toBeTruthy();
@@ -107,6 +120,90 @@ describe("activity page", () => {
       String(100 - PAGE + 1),
     );
     await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+  });
+
+  it("shows a failed Load more by its button and keeps the hunts shown", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /hunts": (c) =>
+        c.url.searchParams.get("before")
+          ? { status: 500, body: apiError("internal", "Something went wrong.", "req-more") }
+          : { status: 200, body: Array.from({ length: PAGE }, (_, i) => hunt(100 - i)) },
+    });
+    renderActivity();
+    const more = await screen.findByRole("button", { name: "Load more" });
+    fireEvent.click(more);
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Request ID: req-more")).toBeTruthy();
+    // Right after the button, not above the list.
+    expect(more.parentElement?.nextElementSibling).toBe(alert);
+    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.getByRole("list", { name: "Hunts" })).toBeTruthy();
+  });
+
+  it("polls only while the live stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /hunts": { status: 200, body: [hunt(1)] },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderActivity();
+    await screen.findByRole("list", { name: "Hunts" });
+    const before = api.find("GET", "/hunts").length;
+    // Live: hunt.updated brings every change, so nothing polls.
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(api.find("GET", "/hunts")).toHaveLength(before);
+
+    act(() => MockEventSource.latest().fail());
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(api.find("GET", "/hunts").length).toBeGreaterThan(before);
+  });
+
+  it("keeps the hunts shown when a poll fails while the stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /hunts": () =>
+        down
+          ? { status: 502, body: apiError("unknown", "Bad gateway.", "req-away") }
+          : { status: 200, body: [hunt(1)] },
+    });
+    renderActivity();
+    await screen.findByRole("list", { name: "Hunts" });
+    const before = api.find("GET", "/hunts").length;
+
+    down = true;
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await waitFor(() => expect(api.find("GET", "/hunts").length).toBeGreaterThan(before));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("list", { name: "Hunts" })).toBeTruthy();
+  });
+
+  it("says it is loading while the first hunts are on their way", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    renderActivity();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Loading hunts…"));
+  });
+
+  it("cancels its request once the page is left", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const view = renderActivity();
+    const hunts = () => seen.filter((r) => new URL(r.url).pathname.endsWith("/api/v1/hunts"));
+    await waitFor(() => expect(hunts()).toHaveLength(1));
+    expect(hunts()[0]?.signal.aborted).toBe(false);
+    view.unmount();
+    expect(hunts()[0]?.signal.aborted).toBe(true);
   });
 
   it("round-trips the filters", () => {

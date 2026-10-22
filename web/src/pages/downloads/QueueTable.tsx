@@ -1,12 +1,11 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import type { QueueEntry } from "../../api/queries";
-import { Button, Chip, cx, type Tone } from "../../components/ui";
+import { Chip, cx, RelTime, type Tone } from "../../components/ui";
 import {
   formatBytes,
   formatDateTime,
-  formatRelative,
   label,
   QUEUE_ARR_BLOCK_LABEL,
   QUEUE_CLASS_LABEL,
@@ -62,42 +61,48 @@ function Details({ e }: { e: QueueEntry }) {
   );
 }
 
-export function QueueTable({
-  entries,
-  narrow,
-  hasMore,
-  onLoadMore,
-}: {
-  entries: QueueEntry[];
-  narrow: boolean;
-  hasMore: boolean;
-  onLoadMore: () => void;
-}) {
+/**
+ * The whole queue as a grid. It is all in memory already; only the rows in view are rendered,
+ * so End and PageDown reach every row.
+ */
+export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow: boolean }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const [active, setActive] = useState(0);
+  // The row that takes Tab, held by its download: a refresh that drops rows above it keeps it.
+  // Its index is the fallback once that download has left.
+  const [active, setActive] = useState({ key: "", index: 0 });
   const wantFocus = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const count = entries.length + (hasMore ? 1 : 0);
+  const count = entries.length;
+  const found = entries.findIndex((e) => entryKey(e) === active.key);
+  const activeIndex = found >= 0 ? found : Math.min(active.index, Math.max(0, count - 1));
+  const activate = (i: number) => {
+    const e = entries[i];
+    if (e && (entryKey(e) !== active.key || i !== active.index)) {
+      setActive({ key: entryKey(e), index: i });
+    }
+  };
+  // The active row is rendered even when scrolled far out of view, so the grid keeps its tab stop.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const rows = defaultRangeExtractor(range);
+      if (activeIndex >= range.count || rows.includes(activeIndex)) return rows;
+      return [...rows, activeIndex].sort((a, b) => a - b);
+    },
+    [activeIndex],
+  );
   // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => (narrow ? 112 : 48),
-    getItemKey: (i) => (entries[i] ? entryKey(entries[i]) : "more"),
+    getItemKey: (i) => (entries[i] ? entryKey(entries[i]) : i),
     overscan: 12,
+    rangeExtractor,
     initialRect: { width: 1024, height: 800 },
   });
   const virtualItems = virtualizer.getVirtualItems();
-
-  // Show the next page when the last rendered row comes near the end.
-  const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? 0;
-  useEffect(() => {
-    if (hasMore && lastIndex >= entries.length - 15) onLoadMore();
-  }, [hasMore, lastIndex, entries.length, onLoadMore]);
-
-  const activeIndex = Math.min(active, Math.max(0, entries.length - 1));
 
   // Move DOM focus to the active row after keyboard navigation (it may render a frame later).
   useLayoutEffect(() => {
@@ -119,7 +124,7 @@ export function QueueTable({
 
   function go(i: number) {
     const to = Math.max(0, Math.min(i, entries.length - 1));
-    setActive(to);
+    activate(to);
     wantFocus.current = true;
     virtualizer.scrollToIndex(to, { align: "auto" });
   }
@@ -188,42 +193,30 @@ export function QueueTable({
       <div className={s.qBody} style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((vi) => {
           const e = entries[vi.index];
+          if (!e) return null;
           const common = {
             "data-index": vi.index,
             ref: virtualizer.measureElement,
             "aria-rowindex": vi.index + 2,
             style: { transform: `translateY(${vi.start}px)` },
           };
-          if (!e) {
-            return (
-              <div key={vi.key} role="row" {...common} className={s.qMore}>
-                <div role="gridcell">
-                  <Button size="sm" onClick={onLoadMore}>
-                    Show more
-                  </Button>
-                </div>
-              </div>
-            );
-          }
           const key = entryKey(e);
           const expanded = open.has(key);
           const chip = (
             <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
           );
-          const seen = (
-            <span title={formatDateTime(e.first_seen_at)}>{formatRelative(e.first_seen_at)}</span>
-          );
+          const seen = <RelTime at={e.first_seen_at} />;
           return (
             <div
               key={vi.key}
               role="row"
               {...common}
               tabIndex={vi.index === activeIndex ? 0 : -1}
-              onFocus={() => setActive(vi.index)}
+              onFocus={() => activate(vi.index)}
               aria-expanded={expanded}
               className={cx(s.qRow, expanded && s.qOpen)}
               onClick={(ev) => {
-                setActive(vi.index);
+                activate(vi.index);
                 if ((ev.target as HTMLElement).closest("a, button")) return;
                 toggle(key);
               }}

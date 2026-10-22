@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Link } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LogEntry } from "../../api/queries";
@@ -267,6 +267,38 @@ describe("logs page", () => {
     await screen.findByText("line 12");
     expect(list.scrollTop).toBe(1000);
     stop();
+  });
+
+  it("cancels the first load and the poll once the page is left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const seen: Request[] = [];
+    // The first load never answers; then a page whose first load did hangs on its poll.
+    let answer = false;
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      if (!answer) return new Promise<Response>(() => {});
+      answer = false;
+      return Promise.resolve(
+        new Response(JSON.stringify([line(1)]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    const first = renderLogs();
+    await waitFor(() => expect(seen).toHaveLength(1));
+    first.unmount();
+    expect(seen[0]?.signal.aborted).toBe(true);
+
+    answer = true;
+    renderLogs();
+    expect(await screen.findByText("line 1")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    const poll = seen.at(-1);
+    expect(poll && new URL(poll.url).searchParams.get("after")).toBe("1");
+    expect(poll?.signal.aborted).toBe(false);
+    cleanup();
+    expect(poll?.signal.aborted).toBe(true);
   });
 
   it("keeps the search box in step with the URL", async () => {
