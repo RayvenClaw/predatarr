@@ -1,14 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { HuntStatusBlock } from "../../components/HuntStatus";
-import {
-  keys,
-  syncAwareInterval,
-  useInstances,
-  type Instance,
-  type InstanceStats,
-} from "../../api/queries";
+import { keys, useInstances, type Instance, type InstanceStats } from "../../api/queries";
 import {
   InstanceAlerts,
   InstanceButtons,
@@ -24,11 +19,14 @@ import {
   ErrorState,
   PageHeader,
   Skeleton,
+  Skeletons,
   ui,
 } from "../../components/ui";
+import { useLiveStatus } from "../../lib/events";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
 import s from "./Dashboard.module.css";
 import { DiscoveryCard } from "./DiscoveryCard";
+import { useNow } from "./useNow";
 
 /**
  * The statuses the kind tiles count (and Blocked counts violations only): their links filter the
@@ -41,7 +39,16 @@ function findingsLink(instanceId: number, extra: Record<string, string>) {
   return `/findings?${p.toString()}`;
 }
 
-function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }) {
+function InstanceCard({
+  inst,
+  stats,
+  countsFailed,
+}: {
+  inst: Instance;
+  stats?: InstanceStats;
+  /** /stats failed and holds nothing to show: say so instead of loading shapes that never end. */
+  countsFailed: boolean;
+}) {
   return (
     <Card className={s.instance} aria-labelledby={`inst-${inst.id}`}>
       {/* Each child below is one row of the grid's subgrid, so the sections of cards side by
@@ -107,11 +114,13 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
             </ul>
           </div>
         </>
+      ) : countsFailed ? (
+        <p className={cx(ui.hint, s.countsSlot)}>Counts unavailable.</p>
       ) : (
-        <>
+        <Skeletons className={s.countsSlot} label={`Loading the counts of ${inst.name}…`}>
           <Skeleton height="5rem" />
           <Skeleton height="5rem" />
-        </>
+        </Skeletons>
       )}
 
       <SyncSummary inst={inst} />
@@ -134,24 +143,60 @@ function InstanceCard({ inst, stats }: { inst: Instance; stats?: InstanceStats }
 }
 
 export function DashboardPage() {
+  // Re-renders the cards on a clock: "Next cycle in 3 minutes" and the other relative times would
+  // otherwise stay put while the data they are told from does not change (a 60 s poll that
+  // answers the same, or no poll at all while the stream is live).
+  useNow(30_000);
   const instances = useInstances({ poll: true });
+  // Read while rendering, so a dropped stream starts the faster poll at once.
+  const live = useLiveStatus() === "open";
   const stats = useQuery({
     queryKey: keys.stats,
-    queryFn: () => unwrap(api.GET("/api/v1/stats")),
-    refetchInterval: () => syncAwareInterval(instances.data),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/stats", { signal })),
+    // Not at sync speed: the counts scan every item, and a sync changes them only when it ends.
+    // Live, item.updated and hunt.updated refresh them; without the stream the end of a sync
+    // shows within 10 s.
+    refetchInterval: live ? 60_000 : 10_000,
   });
+  // /stats answers for every instance, so one it has no entry for came after it (added in
+  // another tab, say, which instance.status shows without touching the counts). Fetch them once
+  // more rather than leave that card loading until the next poll; once per such set, so an
+  // instance removed meanwhile, which the server no longer counts, does not ask again each time
+  // the list changes.
+  const behind =
+    stats.isSuccess && !stats.isFetching && stats.dataUpdatedAt < instances.dataUpdatedAt
+      ? (instances.data ?? [])
+          .filter((i) => !stats.data.some((x) => x.instance_id === i.id))
+          .map((i) => i.id)
+          .join(",")
+      : "";
+  const asked = useRef("");
+  const { refetch: refetchStats } = stats;
+  useEffect(() => {
+    if (!behind || behind === asked.current) return;
+    asked.current = behind;
+    void refetchStats();
+  }, [behind, refetchStats]);
 
   return (
     <>
       <PageHeader title="Dashboard" description="Every connected Radarr and Sonarr at a glance." />
       {instances.isPending && (
-        <div className={s.grid} aria-busy="true">
+        <Skeletons className={s.grid} label="Loading the instances…">
           <Skeleton height="16rem" />
           <Skeleton height="16rem" />
-        </div>
+        </Skeletons>
       )}
       {instances.isError && (
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
+      {/* Above the cards, which point to it: below them it is screens away on a phone. */}
+      {stats.isError && (
+        <ErrorState
+          title="Could not load the counts"
+          error={stats.error}
+          onRetry={() => void stats.refetch()}
+        />
       )}
       {instances.data?.length === 0 && (
         <Card>
@@ -174,6 +219,7 @@ export function DashboardPage() {
               key={inst.id}
               inst={inst}
               stats={stats.data?.find((x) => x.instance_id === inst.id)}
+              countsFailed={stats.isError && !stats.data}
             />
           ))}
           {/* Next to the instances, so a wide screen fills the free columns instead of
@@ -181,7 +227,6 @@ export function DashboardPage() {
           <DiscoveryCard className={s.discovery} />
         </div>
       )}
-      {stats.isError && <ErrorState title="Could not load the counts" error={stats.error} />}
       {instances.data?.length === 0 && <DiscoveryCard className={s.grid} />}
     </>
   );

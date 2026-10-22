@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { Alert, buttonClass, Card, Chip, ui } from "../../components/ui";
-import { formatCount, formatRelative } from "../../lib/format";
+import { Alert, buttonClass, Card, Chip, RelTime, ui } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import { VIEWS, type ViewKey } from "../discovery/model";
 import { useDiscoveryStatus, useRules } from "../discovery/queries";
 import s from "./Dashboard.module.css";
@@ -57,12 +57,23 @@ export function DiscoveryCard({ className }: { className?: string }) {
               <Link to="/upcoming">Upcoming anime</Link>
             </h2>
             <span className={ui.hint}>
-              {st.running
-                ? "Checking AniList now…"
-                : st.last_run
-                  ? `Checked ${formatRelative(st.last_run.started_at)}`
-                  : "Never checked"}
-              {st.enabled ? ` · next ${formatRelative(st.next_run_at)}` : " · automatic checks off"}
+              {st.running ? (
+                "Checking AniList now…"
+              ) : st.last_run ? (
+                <>
+                  Checked <RelTime at={st.last_run.started_at} />
+                </>
+              ) : (
+                "Never checked"
+              )}
+              {st.enabled ? (
+                <>
+                  {" · next "}
+                  <RelTime at={st.next_run_at} empty="not scheduled" />
+                </>
+              ) : (
+                " · automatic checks off"
+              )}
             </span>
           </div>
           {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (

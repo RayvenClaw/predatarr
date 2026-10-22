@@ -41,6 +41,17 @@
   align-self: end;
 }
 
+/*
+ * Stands in for the two rows of counts (loading shapes, or a note that they failed), so the sections
+ * below stay level with the other cards.
+ */
+.countsSlot {
+  grid-row: span 2;
+  display: grid;
+  grid-template-rows: subgrid;
+  margin: 0;
+}
+
 .top {
   display: grid;
   gap: var(--sp-3);

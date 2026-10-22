@@ -58,6 +58,12 @@ describe("dashboard discovery card", () => {
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),
     ).toBeTruthy();
     expect(screen.getByText("3/25 Sonarr changes in the last 24 h")).toBeTruthy();
+    // The last and next check, each with its exact time.
+    const when = screen.getByText(/^Checked/);
+    expect([...when.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual([
+      new Date(STATUS.last_run.started_at * 1000).toISOString(),
+      new Date(STATUS.next_run_at * 1000).toISOString(),
+    ]);
   });
 
   it("sits in the instance grid, so it takes a free column beside the instances", async () => {

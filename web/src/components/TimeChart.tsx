@@ -15,6 +15,12 @@ export interface Series<D extends ChartDay = ChartDay> {
   key: string;
   label: string;
   tone: Tone;
+  /**
+   * A line's SVG stroke-dasharray (solid without), drawn in its legend and tooltip keys too, so
+   * the lines of one chart differ by more than colour. Lines have round caps, which add the
+   * stroke width to each dash: "6 6" draws 8 px dashes, "0 5" dots.
+   */
+  dash?: string;
   /** null leaves a gap in a line. */
   value: (d: D) => number | null;
 }
@@ -55,6 +61,15 @@ function useWidth() {
 function lastIndex(list: readonly (number | null | undefined)[]) {
   for (let i = list.length - 1; i >= 0; i--) if (list[i] != null) return i;
   return -1;
+}
+
+/** A line series' key: a short stretch of its line, dashes included. */
+function LineKey({ tone, dash }: { tone: Tone; dash?: string }) {
+  return (
+    <svg className={cx(s.keyLineSvg, s[tone])} width={18} height={2} aria-hidden>
+      <line x1={1} x2={17} y1={1} y2={1} strokeDasharray={dash} />
+    </svg>
+  );
 }
 
 /** A column with a 4 px rounded top and a square baseline end. */
@@ -127,6 +142,9 @@ export function TimeChart<D extends ChartDay>({
     const at = active ?? n;
     if (e.key === "ArrowLeft") move(at - 1);
     else if (e.key === "ArrowRight") move(active === null ? n - 1 : at + 1);
+    // A week at a time, so a day mid-year is a few presses away rather than a hundred.
+    else if (e.key === "PageUp") move(at - 7);
+    else if (e.key === "PageDown") move(active === null ? n - 1 : at + 7);
     else if (e.key === "Home") move(0);
     else if (e.key === "End") move(n - 1);
     else if (e.key === "Escape") setActive(null);
@@ -149,10 +167,11 @@ export function TimeChart<D extends ChartDay>({
         <ul className={s.legend} aria-label="Legend">
           {series.map((sr) => (
             <li key={sr.key}>
-              <span
-                className={cx(kind === "line" ? s.keyLine : s.keyBox, s[sr.tone])}
-                aria-hidden
-              />
+              {kind === "line" ? (
+                <LineKey tone={sr.tone} dash={sr.dash} />
+              ) : (
+                <span className={cx(s.keyBox, s[sr.tone])} aria-hidden />
+              )}
               {sr.label}
             </li>
           ))}
@@ -163,7 +182,7 @@ export function TimeChart<D extends ChartDay>({
         tabIndex={0}
         role="group"
         aria-roledescription="chart"
-        aria-label={`${label}. Arrow keys move between days; the table view lists every value.`}
+        aria-label={`${label}. Arrow keys move by a day, Page Up and Page Down by a week; the table view lists every value.`}
         aria-describedby={descId}
         onKeyDown={onKeyDown}
         onBlur={() => setActive(null)}
@@ -245,7 +264,11 @@ export function TimeChart<D extends ChartDay>({
               const dots = new Set([last, active ?? -1]);
               return (
                 <g key={sr.key}>
-                  <path className={cx(s.line, s[sr.tone])} d={segments.join("")} />
+                  <path
+                    className={cx(s.line, s[sr.tone])}
+                    d={segments.join("")}
+                    strokeDasharray={sr.dash}
+                  />
                   {[...dots].map((i) => {
                     const v = values[i]?.[si];
                     if (v == null) return null;
@@ -312,7 +335,11 @@ export function TimeChart<D extends ChartDay>({
             <div className={s.tipDate}>{dayLabel(tip.date, true)}</div>
             {series.map((sr, i) => (
               <div className={s.tipRow} key={sr.key}>
-                <span className={cx(s.keyLine, s[sr.tone])} aria-hidden />
+                {kind === "line" ? (
+                  <LineKey tone={sr.tone} dash={sr.dash} />
+                ) : (
+                  <span className={cx(s.keyLine, s[sr.tone])} aria-hidden />
+                )}
                 <strong>{tipRow[i] == null ? "—" : format(tipRow[i])}</strong>
                 <span>{sr.label}</span>
               </div>

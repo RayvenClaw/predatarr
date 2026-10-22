@@ -7,6 +7,8 @@ export const DEFAULT_RANGE = 30;
 export interface HistoryFilters {
   days: number;
   instance: number | null;
+  /** The charts, or the table of every value in them (their text alternative). */
+  view: "chart" | "table";
 }
 
 export function parseHistory(sp: URLSearchParams): HistoryFilters {
@@ -15,6 +17,7 @@ export function parseHistory(sp: URLSearchParams): HistoryFilters {
   return {
     days: (RANGES as readonly number[]).includes(days) ? days : DEFAULT_RANGE,
     instance: Number.isSafeInteger(inst) && inst > 0 ? inst : null,
+    view: sp.get("view") === "table" ? "table" : "chart",
   };
 }
 
@@ -22,8 +25,10 @@ export function writeHistory(f: HistoryFilters, base: URLSearchParams): URLSearc
   const sp = new URLSearchParams(base);
   sp.delete("days");
   sp.delete("instance");
+  sp.delete("view");
   if (f.days !== DEFAULT_RANGE) sp.set("days", String(f.days));
   if (f.instance !== null) sp.set("instance", String(f.instance));
+  if (f.view === "table") sp.set("view", "table");
   return sp;
 }
 

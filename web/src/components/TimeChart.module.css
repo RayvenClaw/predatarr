@@ -1,6 +1,7 @@
 /* Series colors: the validated categorical slots, stepped per mode. Fixed per
    entity, never by rank. The aqua slot is below 3:1 on light: the legend, the
-   tooltip and the table view carry its identity. */
+   tooltip and the table view carry its identity, and a line chart's series
+   differ by dash pattern too. */
 .chart {
   --viz-1: #2a78d6;
   --viz-2: #eb6834;
@@ -64,6 +65,17 @@
   height: 2px;
   border-radius: 1px;
   background: var(--c);
+}
+
+.keyLineSvg {
+  display: block;
+  flex: none;
+}
+
+.keyLineSvg line {
+  stroke: var(--c);
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .keyBox {

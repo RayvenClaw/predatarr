@@ -34,24 +34,29 @@ const counts = (violation: number, missing: number) => ({
 
 describe("filters", () => {
   it("accepts only the known ranges and positive instance ids", () => {
-    expect(parseHistory(new URLSearchParams("days=90&instance=3"))).toEqual({
+    expect(parseHistory(new URLSearchParams("days=90&instance=3&view=table"))).toEqual({
       days: 90,
       instance: 3,
+      view: "table",
     });
-    expect(parseHistory(new URLSearchParams("days=45&instance=-1"))).toEqual({
+    expect(parseHistory(new URLSearchParams("days=45&instance=-1&view=pie"))).toEqual({
       days: 30,
       instance: null,
+      view: "chart",
     });
     expect(parseHistory(new URLSearchParams("days=abc&instance=1.5"))).toEqual({
       days: 30,
       instance: null,
+      view: "chart",
     });
   });
 
   it("leaves defaults out of the URL and keeps other params", () => {
-    const base = new URLSearchParams("x=1&days=7");
-    expect(writeHistory({ days: 30, instance: null }, base).toString()).toBe("x=1");
-    expect(writeHistory({ days: 7, instance: 2 }, base).toString()).toBe("x=1&days=7&instance=2");
+    const base = new URLSearchParams("x=1&days=7&view=table");
+    expect(writeHistory({ days: 30, instance: null, view: "chart" }, base).toString()).toBe("x=1");
+    expect(writeHistory({ days: 7, instance: 2, view: "table" }, base).toString()).toBe(
+      "x=1&days=7&instance=2&view=table",
+    );
   });
 });
 

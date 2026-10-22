@@ -2,7 +2,16 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, type Outcomes } from "../../api/queries";
-import { cx, EmptyState, ErrorText, Skeleton, Tile, Tiles, ui } from "../../components/ui";
+import {
+  cx,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  Skeletons,
+  Tile,
+  Tiles,
+  ui,
+} from "../../components/ui";
 import { formatDate, formatDuration } from "../../lib/format";
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
@@ -171,17 +180,24 @@ function Indexers({ o }: { o: Outcomes }) {
 export function OutcomesSection({ days, instance }: { days: number; instance: number | null }) {
   const q = useQuery({
     queryKey: [...keys.outcomes, { days, instance }],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/stats/outcomes", {
           params: { query: { days, ...(instance !== null ? { instance } : {}) } },
+          signal,
         }),
       ),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
+  // Its own range may still load after the history above has its new one.
+  const dimmed = q.isFetching && q.isPlaceholderData;
   return (
-    <section className={s.stack} aria-labelledby="outcomes-title">
+    <section
+      className={cx(s.stack, dimmed && s.dimmed)}
+      aria-labelledby="outcomes-title"
+      aria-busy={dimmed || undefined}
+    >
       <div>
         <h2 id="outcomes-title" className={s.sectionTitle}>
           Outcomes
@@ -192,8 +208,18 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
           {q.data?.recorded_since ? `; recording began ${formatDate(q.data.recorded_since)}` : ""}.
         </p>
       </div>
-      {q.isPending && <Skeleton height="5rem" />}
-      {q.isError && <ErrorText error={q.error} />}
+      {q.isPending && (
+        <Skeletons label="Loading the outcomes…">
+          <Skeleton height="5rem" />
+        </Skeletons>
+      )}
+      {q.isError && (
+        <ErrorState
+          title="Could not load the outcomes"
+          error={q.error}
+          onRetry={() => void q.refetch()}
+        />
+      )}
       {q.data && (
         <>
           <OutcomeTiles o={q.data} />

@@ -1,10 +1,22 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { keys } from "../../api/queries";
+import { connectEvents } from "../../lib/events";
 import { instance } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
+import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { renderPage } from "../../test/render";
 import { parseFilters } from "../findings/filters";
 import { DashboardPage } from "./DashboardPage";
+
+/** The /stats entry of one instance, with `violation` violations. */
+const counts = (instance_id: number, violation: number) => ({
+  instance_id,
+  statuses: { violation },
+  kinds: {},
+  blocked: 0,
+});
 
 describe("dashboard", () => {
   it("links each tile to a list holding exactly what the tile counts", async () => {
@@ -66,6 +78,164 @@ describe("dashboard", () => {
     fireEvent.click(within(shows).getByRole("button", { name: /Hunt now/ }));
     await within(shows).findByText(/Resume or enable the instance first/);
     await waitFor(() => expect(api.find("POST", "/instances/2/hunt")).toHaveLength(1));
+  });
+
+  it("cancels the counts request once the page is left", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const view = renderPage(<DashboardPage />);
+    const stats = () => seen.find((r) => new URL(r.url).pathname.endsWith("/api/v1/stats"));
+    await waitFor(() => expect(stats()).toBeTruthy());
+    view.unmount();
+    expect(stats()?.signal.aborted).toBe(true);
+  });
+
+  it("does not poll the counts at sync speed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run = { ...instance().run, syncing: true, done: 10, total: 100 };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies", run })] },
+      // An entry for every instance, as the server answers: a missing one is fetched again.
+      "GET /stats": { status: 200, body: [counts(1, 0)] },
+    });
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    await waitFor(() => expect(api.find("GET", "/stats")).toHaveLength(1));
+    // A sync changes the counts only when it ends: without the stream, every 10 s.
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(api.find("GET", "/stats")).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(api.find("GET", "/stats")).toHaveLength(2);
+
+    // Live, events refresh them and the poll is only a slow safety net.
+    installEventSource();
+    const stop = connectEvents(new QueryClient());
+    act(() => MockEventSource.latest().open());
+    const before = api.find("GET", "/stats").length;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(api.find("GET", "/stats")).toHaveLength(before);
+    stop();
+  });
+
+  it("fetches the counts once more for an instance added after them", async () => {
+    let listed = [instance({ id: 1, name: "Movies" })];
+    // The instances the server counts: every one it holds.
+    let counted = [1];
+    const api = mockApi({
+      "GET /instances": () => ({ status: 200, body: listed }),
+      "GET /stats": () => ({ status: 200, body: counted.map((id) => counts(id, id + 1)) }),
+    });
+    let qc: QueryClient | undefined;
+    function Client() {
+      qc = useQueryClient();
+      return null;
+    }
+    renderPage(
+      <>
+        <Client />
+        <DashboardPage />
+      </>,
+    );
+    const refresh = () => act(() => qc?.invalidateQueries({ queryKey: keys.instances }));
+    const statsCalls = () => api.find("GET", "/stats").length;
+    const movies = await screen.findByRole("region", { name: "Movies" });
+    await within(movies).findByRole("link", { name: /^2 Violation$/ });
+    expect(statsCalls()).toBe(1);
+
+    // Added in another tab: instance.status refetches the list, not the counts.
+    listed = [...listed, instance({ id: 2, name: "Shows" })];
+    counted = [1, 2];
+    await refresh();
+    const shows = await screen.findByRole("region", { name: "Shows" });
+    await within(shows).findByRole("link", { name: /^3 Violation$/ });
+    expect(statsCalls()).toBe(2);
+
+    // Added and removed again before this list caught up: the counts leave it out for good.
+    listed = [...listed, instance({ id: 3, name: "Anime" })];
+    await refresh();
+    await screen.findByRole("region", { name: "Anime" });
+    await waitFor(() => expect(statsCalls()).toBe(3));
+    await waitFor(() => expect(qc?.isFetching({ queryKey: keys.stats })).toBe(0));
+    // A later list that still holds it does not ask again.
+    listed = listed.map((i) => (i.id === 1 ? { ...i, name: "Films" } : i));
+    await refresh();
+    await screen.findByRole("region", { name: "Films" });
+    expect(qc?.isFetching({ queryKey: keys.stats })).toBe(0);
+    expect(statsCalls()).toBe(3);
+  });
+
+  it("shows failed counts with a Retry above the cards, not endless loading shapes", async () => {
+    let fail = true;
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "GET /stats": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Something went wrong.", "req-9") }
+          : {
+              status: 200,
+              body: [{ instance_id: 1, statuses: { violation: 2 }, kinds: {}, blocked: 0 }],
+            },
+    });
+    renderPage(<DashboardPage />);
+    const alert = (await screen.findByText("Could not load the counts")).closest("[role=alert]");
+    if (!(alert instanceof HTMLElement)) throw new Error("no alert");
+    expect(alert.textContent).toContain("Request ID: req-9");
+    const card = screen.getByRole("region", { name: "Movies" });
+    expect(within(card).getByText("Counts unavailable.")).toBeTruthy();
+    // Before the cards, which point to it.
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fail = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await within(card).findByRole("link", { name: /^2 Violation$/ });
+    expect(screen.queryByText("Could not load the counts")).toBeNull();
+    expect(within(card).queryByText("Counts unavailable.")).toBeNull();
+  });
+
+  it("says what is loading: the instances, then each card's counts", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+    });
+    // Hold every answer until the first status is checked, and the counts for good.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const answer = api.fetch.getMockImplementation();
+    if (!answer) throw new Error("no fetch mock");
+    api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      await held;
+      if (new URL(req.url).pathname.endsWith("/api/v1/stats")) return new Promise(() => {});
+      return answer(req);
+    });
+    renderPage(<DashboardPage />);
+    const said = (root: HTMLElement) =>
+      within(root)
+        .queryAllByRole("status")
+        .map((el) => el.textContent);
+    await waitFor(() => expect(said(document.body)).toContain("Loading the instances…"));
+    release();
+    const card = await screen.findByRole("region", { name: "Movies" });
+    await waitFor(() => expect(said(card)).toContain("Loading the counts of Movies…"));
+    expect(said(document.body)).not.toContain("Loading the instances…");
+  });
+
+  it("moves its relative times on while the data stays the same", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const at = Math.floor(Date.now() / 1000);
+    const last_sync = { at, ok: true, error: null, report: null };
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies", last_sync })] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderPage(<DashboardPage />);
+    const card = await screen.findByRole("region", { name: "Movies" });
+    expect(within(card).getByText("just now")).toBeTruthy();
+    // Every poll answers the same, so only a clock can move the text on.
+    await act(() => vi.advanceTimersByTimeAsync(180_000));
+    expect(within(card).getByText("3 minutes ago")).toBeTruthy();
   });
 
   it("offers no hunt on a paused instance", async () => {

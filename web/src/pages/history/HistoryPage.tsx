@@ -1,8 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { keys, useInstances, type HistoryDay } from "../../api/queries";
+import { keys, useInstances, type HistoryDay, type Instance } from "../../api/queries";
 import {
   Button,
   Card,
@@ -12,6 +12,7 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  Skeletons,
   ui,
   Tile,
   Tiles,
@@ -25,6 +26,7 @@ import { parseHistory, RANGES, summarize, writeHistory, type Summary } from "./m
 import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 
+/** Statuses, so never told apart by colour alone (SPEC §9.3): solid, dashed, dotted. */
 const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
@@ -32,8 +34,20 @@ const FINDINGS: Series<HistoryDay>[] = [
     tone: "s1",
     value: (d) => d.findings?.violation ?? null,
   },
-  { key: "missing", label: "Missing", tone: "s2", value: (d) => d.findings?.missing ?? null },
-  { key: "unknown", label: "Unknown", tone: "s3", value: (d) => d.findings?.unknown ?? null },
+  {
+    key: "missing",
+    label: "Missing",
+    tone: "s2",
+    dash: "6 6",
+    value: (d) => d.findings?.missing ?? null,
+  },
+  {
+    key: "unknown",
+    label: "Unknown",
+    tone: "s3",
+    dash: "0 5",
+    value: (d) => d.findings?.unknown ?? null,
+  },
 ];
 const SEARCHES: Series<HistoryDay>[] = [
   { key: "searches", label: "Searches", tone: "s1", value: (d) => d.searches },
@@ -83,6 +97,26 @@ function SummaryTiles({ sum }: { sum: Summary }) {
         note={`${plural(sum.imports, "import")}, ${plural(sum.removals, "removal")}.`}
       />
     </Tiles>
+  );
+}
+
+/**
+ * Why the queue chart is empty when queue automation is off for every instance in view, and
+ * where to switch it on: per instance, as on the Downloads page.
+ */
+function QueueOff({ insts }: { insts: readonly Instance[] }) {
+  const only = insts.length === 1 ? insts[0] : undefined;
+  return only && Number.isSafeInteger(only.id) ? (
+    <>
+      Queue automation is off. Turn it on in the{" "}
+      <Link to={`/instances/${only.id}?tab=settings`}>settings of {only.name}</Link>, under Download
+      queue.
+    </>
+  ) : (
+    <>
+      Queue automation is off. Turn it on per instance under <Link to="/instances">Instances</Link>{" "}
+      → Settings → Download queue.
+    </>
   );
 }
 
@@ -138,29 +172,62 @@ function DataTable({ days }: { days: readonly HistoryDay[] }) {
 export function HistoryPage() {
   const [params, setParams] = useSearchParams();
   const f = parseHistory(params);
-  const [table, setTable] = useState(false);
+  const table = f.view === "table";
   const instances = useInstances();
   const history = useQuery({
-    queryKey: [...keys.history, f],
-    queryFn: () =>
+    // Not the view: switching between charts and table shows the same answer.
+    queryKey: [...keys.history, { days: f.days, instance: f.instance }],
+    queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/stats/history", {
           params: {
             query: { days: f.days, ...(f.instance !== null ? { instance: f.instance } : {}) },
           },
+          signal,
         }),
       ),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
-  const set = (next: Partial<typeof f>) =>
-    setParams(writeHistory({ ...f, ...next }, params), { replace: true });
+  // A new entry, as the other pages' filters make, so each Back undoes one range, instance or
+  // view change. None for a press that changes nothing, such as the range already chosen: the
+  // router would push the same URL again and Back would seem to do nothing. Compared as written,
+  // so a hand-typed parameter order is no change either.
+  const set = (next: Partial<typeof f>) => {
+    const sp = writeHistory({ ...f, ...next }, params);
+    if (sp.toString() !== writeHistory(f, params).toString()) setParams(sp);
+  };
+
+  // An instance that no longer exists (a bookmark, a shared link) gets a 404 from both endpoints,
+  // while the select, which has no option for it, already reads "All instances" and so cannot
+  // be chosen. Only a list fetched since the page opened tells: a cached one, which mount does
+  // not refetch within its staleTime, may predate a new instance, so it is fetched again first.
+  const [opened] = useState(Date.now);
+  const unlisted =
+    f.instance !== null &&
+    instances.isSuccess &&
+    !instances.isFetching &&
+    !instances.data.some((i) => i.id === f.instance);
+  const unknown = unlisted && instances.dataUpdatedAt >= opened;
+  const recheck = unlisted && instances.dataUpdatedAt < opened;
+  const { refetch: refetchInstances } = instances;
+  useEffect(() => {
+    if (recheck) void refetchInstances();
+  }, [recheck, refetchInstances]);
+  useEffect(() => {
+    if (unknown)
+      setParams((sp) => writeHistory({ ...parseHistory(sp), instance: null }, sp), {
+        replace: true,
+      });
+  }, [unknown, setParams]);
 
   const days = history.data?.days ?? [];
   const sum = summarize(days);
   const dimmed = history.isFetching && history.isPlaceholderData;
   const hasFindings = days.some((d) => d.findings);
   const anyQueue = sum.imports + sum.removals > 0;
+  const inScope = (instances.data ?? []).filter((i) => f.instance === null || i.id === f.instance);
+  const queueOff = inScope.length > 0 && inScope.every((i) => i.settings.queue_mode === "off");
 
   return (
     <>
@@ -185,23 +252,27 @@ export function HistoryPage() {
           </Select>
         </label>
         <div className={ui.toolbarEnd}>
-          <Button aria-pressed={table} onClick={() => setTable((t) => !t)}>
+          {/* The label names what a press does, so no aria-pressed: "Show charts, pressed" would
+              contradict itself. The view is in the URL, kept on reload and in a shared link, and
+              pushed like the filters, so Back undoes the switch alone. Replaced, it would be
+              missing from every earlier entry, and Back would undo it with the last filter. */}
+          <Button onClick={() => set({ view: table ? "chart" : "table" })}>
             {table ? "Show charts" : "Show as table"}
           </Button>
         </div>
       </div>
 
       {history.isPending && (
-        <div className={s.stack} aria-busy="true">
+        <Skeletons className={s.stack} label="Loading the history…">
           <Skeleton height="5rem" />
           <Skeleton height="16rem" />
-        </div>
+        </Skeletons>
       )}
       {history.isError && (
         <ErrorState error={history.error} onRetry={() => void history.refetch()} />
       )}
       {history.data && (
-        <div className={cx(s.stack, dimmed && s.dimmed)}>
+        <div className={cx(s.stack, dimmed && s.dimmed)} aria-busy={dimmed || undefined}>
           <SummaryTiles sum={sum} />
           {table ? (
             <DataTable days={days} />
@@ -267,15 +338,17 @@ export function HistoryPage() {
                   />
                 ) : (
                   <EmptyState title="No queue actions in this period">
-                    Turn on queue automation per instance under Settings → Download queue.
+                    {queueOff && <QueueOff insts={inScope} />}
                   </EmptyState>
                 )}
               </ChartCard>
             </>
           )}
-          <OutcomesSection days={f.days} instance={f.instance} />
         </div>
       )}
+      {/* Outside the history block: its own request starts at once, and shows even when the
+          history fails. */}
+      <OutcomesSection days={f.days} instance={f.instance} />
     </>
   );
 }

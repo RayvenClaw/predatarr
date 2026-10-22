@@ -1,8 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { HistoryDay, Outcomes } from "../../api/queries";
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { keys, type HistoryDay, type Instance, type Outcomes } from "../../api/queries";
 import { instance } from "../../test/fixtures";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { HistoryPage } from "./HistoryPage";
 
@@ -130,6 +133,29 @@ const render = (path = "/history", body: HistoryDay[] = FULL) => {
   return api;
 };
 
+/** The browser's Back button. */
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+/** The page at `path`, reached from /elsewhere, with a Back button above it. */
+const renderWithBack = (path = "/history") => {
+  mockApi({
+    "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
+    "GET /stats/history": { status: 200, body: { days: FULL } },
+    "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+  });
+  renderPage(
+    <>
+      <BackButton />
+      <HistoryPage />
+    </>,
+    { path, route: "/history", before: ["/elsewhere"] },
+  );
+};
+const back = () => fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+
 describe("history page", () => {
   it("summarises the range and draws every chart", async () => {
     render();
@@ -175,6 +201,100 @@ describe("history page", () => {
     );
   });
 
+  it("steps back through range and instance changes", async () => {
+    renderWithBack();
+    await screen.findByRole("list", { name: "Summary" });
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
+    fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "2" } });
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90&instance=2"));
+
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/history"));
+    expect(screen.getByRole("button", { name: "30 days" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("undoes a switch to the table with one Back, and the range with the next", async () => {
+    renderWithBack();
+    await screen.findByRole("list", { name: "Summary" });
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
+    fireEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90&view=table"));
+
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
+    expect(await screen.findAllByRole("group", { name: /Arrow keys move/ })).toHaveLength(4);
+    expect(screen.getByRole("button", { name: "90 days" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/history"));
+  });
+
+  it("adds no Back step for a press that changes nothing", async () => {
+    renderWithBack();
+    await screen.findByRole("list", { name: "Summary" });
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/elsewhere"));
+  });
+
+  it("adds no Back step for the chosen range in a hand-typed URL", async () => {
+    renderWithBack("/history?instance=2&days=90");
+    await screen.findByRole("option", { name: "Sonarr" });
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    back();
+    await waitFor(() => expect(currentLocation()).toBe("/elsewhere"));
+  });
+
+  it("drops an instance that no longer exists", async () => {
+    const gone = (call: Call, body: unknown) =>
+      call.url.searchParams.get("instance") === "99"
+        ? { status: 404, body: apiError("not_found", "Not found.") }
+        : { status: 200, body };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
+      "GET /stats/history": (call) => gone(call, { days: FULL }),
+      "GET /stats/outcomes": (call) => gone(call, OUTCOMES),
+    });
+    renderPage(<HistoryPage />, { path: "/history?days=90&instance=99", route: "/history" });
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
+    expect(await screen.findByRole("list", { name: "Summary" })).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Outcome figures" })).toBeTruthy();
+    expect(screen.queryByText(/Could not load/)).toBeNull();
+    const last = api.find("GET", "/stats/history").at(-1);
+    expect(last?.url.searchParams.get("days")).toBe("90");
+    expect(last?.url.searchParams.has("instance")).toBe(false);
+  });
+
+  it("fetches a cached instance list again before dropping an instance it lacks", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
+      "GET /stats/history": { status: 200, body: { days: FULL } },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    });
+    // Fetched a second ago, before instance 2 was added: fresh to the app's 5 s staleTime, so
+    // mounting the page alone would not fetch it again.
+    function Cached() {
+      const qc = useQueryClient();
+      useState(() => {
+        qc.setQueryDefaults(keys.instances, { staleTime: 5_000 });
+        qc.setQueryData(keys.instances, [instance()], { updatedAt: Date.now() - 1_000 });
+      });
+      return <HistoryPage />;
+    }
+    renderPage(<Cached />, { path: "/history?days=90&instance=2", route: "/history" });
+    await screen.findByRole("option", { name: "Sonarr", selected: true });
+    expect(api.find("GET", "/instances")).toHaveLength(1);
+    expect(currentLocation()).toBe("/history?days=90&instance=2");
+  });
+
   it("falls back to 30 days for an unknown range", async () => {
     const api = render("/history?days=45");
     await screen.findByRole("list", { name: "Summary" });
@@ -199,6 +319,43 @@ describe("history page", () => {
     await waitFor(() => expect(findings.textContent).not.toContain("Oct 1, 2026"));
   });
 
+  it("tells the findings lines apart without colour", async () => {
+    render();
+    const chart = await screen.findByRole("group", { name: /^Violations, missing and unknown/ });
+    const dashes = (lines: Iterable<Element>) =>
+      [...lines].map((l) => l.getAttribute("stroke-dasharray"));
+    // Solid, dashed, dotted: the lines, their legend keys and their tooltip keys alike.
+    const drawn = [null, "6 6", "0 5"];
+    expect(dashes(chart.querySelectorAll("path"))).toEqual(drawn);
+    const legend = within(chart.parentElement ?? chart).getByRole("list", { name: "Legend" });
+    expect(dashes(legend.querySelectorAll("line"))).toEqual(drawn);
+    chart.focus();
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(dashes(chart.querySelectorAll("svg[width='18'] line"))).toEqual(drawn);
+  });
+
+  it("moves a week at a time with Page Up and Page Down", async () => {
+    render(
+      "/history",
+      days(30, () => ({ searches: 1 })),
+    );
+    const chart = await screen.findByRole("group", { name: /^Searches per day/ });
+    expect(chart.getAttribute("aria-label")).toContain("Page Up and Page Down by a week");
+    chart.focus();
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(chart.textContent).toContain("Oct 30, 2026");
+    fireEvent.keyDown(chart, { key: "PageUp" });
+    expect(chart.textContent).toContain("Oct 23, 2026");
+    fireEvent.keyDown(chart, { key: "PageDown" });
+    expect(chart.textContent).toContain("Oct 30, 2026");
+    // Held at either end.
+    fireEvent.keyDown(chart, { key: "PageDown" });
+    expect(chart.textContent).toContain("Oct 30, 2026");
+    fireEvent.keyDown(chart, { key: "Home" });
+    fireEvent.keyDown(chart, { key: "PageUp" });
+    expect(chart.textContent).toContain("Oct 1, 2026");
+  });
+
   it("lists every value in the table view", async () => {
     render();
     fireEvent.click(await screen.findByRole("button", { name: "Show as table" }));
@@ -213,15 +370,90 @@ describe("history page", () => {
     expect(await screen.findAllByRole("group", { name: /Arrow keys move/ })).toHaveLength(4);
   });
 
+  it("points to an instance's queue settings only where automation is off", async () => {
+    const mode = (queue_mode: Instance["settings"]["queue_mode"]) => ({
+      ...instance().settings,
+      queue_mode,
+    });
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [
+          instance({ id: 1, name: "Movies", settings: mode("propose") }),
+          instance({ id: 2, name: "Shows", settings: mode("off") }),
+        ],
+      },
+      "GET /stats/history": { status: 200, body: { days: days(3) } },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    });
+    const queue = async () => {
+      const state = (await screen.findByText("No queue actions in this period")).parentElement;
+      if (!state) throw new Error("no queue state");
+      return state;
+    };
+    const view = renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    await screen.findByRole("option", { name: "Shows" });
+    // Movies proposes queue actions: nothing to turn on, just none in this period.
+    expect((await queue()).textContent).toBe("No queue actions in this period");
+    view.unmount();
+
+    renderPage(<HistoryPage />, { path: "/history?instance=2", route: "/history" });
+    const link = await within(await queue()).findByRole("link", { name: "settings of Shows" });
+    expect(link.getAttribute("href")).toBe("/instances/2?tab=settings");
+  });
+
+  it("opens on the table the URL asks for, with a toggle whose name is not contradicted", async () => {
+    const api = render("/history?days=7&view=table");
+    expect(await screen.findByRole("table", { name: /Every value in the charts/ })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Show charts" });
+    expect(toggle.hasAttribute("aria-pressed")).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=7"));
+    expect(await screen.findAllByRole("group", { name: /Arrow keys move/ })).toHaveLength(4);
+    // The same answer in another form: not fetched again.
+    expect(api.find("GET", "/stats/history")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history?days=7&view=table"));
+  });
+
   it("says what is missing instead of drawing empty charts", async () => {
     render("/history", days(3));
     await screen.findByRole("list", { name: "Summary" });
     expect(screen.getByText("No counts yet")).toBeTruthy();
     expect(screen.getByText("No searches in this period")).toBeTruthy();
     expect(screen.getByText("No finished hunts in this period")).toBeTruthy();
-    expect(screen.getByText("No queue actions in this period")).toBeTruthy();
+    // Queue automation is off for both instances: where to turn it on, per instance.
+    const queue = screen.getByText("No queue actions in this period").parentElement;
+    if (!queue) throw new Error("no queue state");
+    const link = await within(queue).findByRole("link", { name: "Instances" });
+    expect(link.getAttribute("href")).toBe("/instances");
     expect(screen.queryAllByRole("group", { name: /Arrow keys move/ })).toHaveLength(0);
     expect(screen.getByText("Recorded from the first sync on.")).toBeTruthy();
+  });
+
+  it("cancels its requests once the page is left", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const view = renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    const sent = (path: string) =>
+      seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${path}`));
+    await waitFor(() => expect(sent("/stats/history") && sent("/stats/outcomes")).toBeTruthy());
+    view.unmount();
+    expect(sent("/stats/history")?.signal.aborted).toBe(true);
+    expect(sent("/stats/outcomes")?.signal.aborted).toBe(true);
+  });
+
+  it("says what is loading", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").map((el) => el.textContent)).toEqual(
+        expect.arrayContaining(["Loading the history…", "Loading the outcomes…"]),
+      ),
+    );
   });
 
   it("reports an error and can retry", async () => {
@@ -286,6 +518,68 @@ describe("outcomes", () => {
     expect(one(ix, 1).textContent).toContain("50%");
     expect(one(ix, 2).textContent).toContain("Drone");
     expect(one(ix, 2).textContent).toContain("—");
+  });
+
+  it("loads beside the history, and shows even when the history fails", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats/history": { status: 500, body: apiError("internal", "Boom.") },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    });
+    renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    expect(await screen.findByRole("list", { name: "Outcome figures" })).toBeTruthy();
+    expect(screen.getByText(/Boom\./)).toBeTruthy();
+    expect(api.find("GET", "/stats/outcomes")).toHaveLength(1);
+  });
+
+  it("dims itself while its own range loads, and retries on its own", async () => {
+    let fail = false;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats/history": { status: 200, body: { days: FULL } },
+      "GET /stats/outcomes": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Outcomes broke.") }
+          : { status: 200, body: OUTCOMES },
+    });
+    renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    await screen.findByRole("list", { name: "Outcome figures" });
+    const section = screen.getByRole("region", { name: "Outcomes" });
+    expect(section.getAttribute("aria-busy")).toBeNull();
+
+    // Hold the outcomes for the new range while the history answers at once.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const answer = api.fetch.getMockImplementation();
+    if (!answer) throw new Error("no fetch mock");
+    api.fetch.mockImplementation(async (input: Request | string, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (new URL(req.url).pathname.endsWith("/stats/outcomes")) await held;
+      return answer(req);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    await waitFor(() =>
+      expect(
+        api.find("GET", "/stats/history").some((c) => c.url.searchParams.get("days") === "7"),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Summary" }).closest("[aria-busy]")).toBeNull(),
+    );
+    // The history has its 7 days; the outcomes still show the 30 and say so.
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    release();
+    await waitFor(() => expect(section.getAttribute("aria-busy")).toBeNull());
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    const alert = await within(section).findByRole("alert");
+    expect(alert.textContent).toContain("Could not load the outcomes");
+    expect(alert.textContent).toContain("Outcomes broke.");
+    fail = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(section).queryByRole("alert")).toBeNull());
+    expect(within(section).getByRole("list", { name: "Outcome figures" })).toBeTruthy();
   });
 
   it("says so when nothing has been recorded", async () => {
