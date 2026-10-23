@@ -36,7 +36,7 @@ pub mod routes;
 mod web;
 
 use error::ErrorInfo;
-pub use error::{ApiError, ApiJson, ErrorBody, ErrorDetail};
+pub use error::{ApiError, ApiJson, ApiJsonOrDefault, ErrorBody, ErrorDetail};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 /// A configuration restore takes back a whole export: thousands of title aliases and hundreds of

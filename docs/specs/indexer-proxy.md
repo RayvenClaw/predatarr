@@ -103,7 +103,10 @@ required:
 - The `apikey` parameter is dropped before the request is logged, traced, audited or stored. A test
   asserts no log line, cache key or error body contains it (§13).
 - Rotation (`POST /instances/{id}/proxy-key/rotate`) writes the new key and re-syncs the *arr
-  entries; the old key stops working at once.
+  entries; the old key stops working at once. With `{"create_only": true}` it only creates a
+  first key and answers `409 key_exists` when there is one, so a key a sync made meanwhile is
+  never replaced unasked. A sync that makes the first key likewise never overwrites one stored
+  meanwhile: it uses that one.
 - **Download links carry their own credential.** The *arr fetches a release's `link` exactly as
   given and stores it (`downloadUrl` is visible in its API and database, §12.5), without adding the
   `apikey`. So `/dl/{token}` is authorised by the token alone: an authenticated-encrypted blob bound to one
@@ -410,7 +413,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET/PUT /instances/{id}/indexer-sync` | `{level, proxy_url, drift_check_hours, purge_before_hunt}` **[built]** |
 | `GET /instances/{id}/indexer-sync/preview` | the plan of §6.2: `create`/`update`/`delete`/`unmanaged`, no secrets |
 | `POST /instances/{id}/indexer-sync` | applies; body `{confirm_deletes?: bool}` |
-| `POST /instances/{id}/proxy-key/rotate` | new key, **returned once** so it can be entered in the *arr by hand (I1); once sync exists (I2) the sync pushes it and the GUI never shows it **[built]** |
+| `POST /instances/{id}/proxy-key/rotate` | new key, **returned once** so it can be entered in the *arr by hand (I1); once sync exists (I2) the sync pushes it and the GUI never shows it **[built]**; optional body `{create_only?: bool}`: create only, `409 key_exists` when a key exists |
 | `GET /indexers/{id}/usage?days=` | queries, hits, stale, grabs, errors, latency |
 | `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
 | `POST /prowlarr/inventory` **[built]** | §11, `{url, api_key, allow_http}` → list only, nothing stored |
@@ -419,7 +422,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
-`sync_confirm_required`.
+`sync_confirm_required`, `key_exists`.
 
 ### 10.1 Web GUI: indexer management is its own area **[built]**
 

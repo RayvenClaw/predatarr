@@ -42,6 +42,18 @@ impl Sync {
         self.app.send(post(&self.sync_path(), json!({})).cookie(&self.cookie)).await
     }
 
+    /// Rotate the proxy key; the new key.
+    async fn rotate(&self) -> String {
+        let r = self
+            .app
+            .send(
+                post(&format!("/api/v1/instances/{}/proxy-key/rotate", self.instance), json!({})).cookie(&self.cookie),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["proxy_key"].as_str().unwrap().to_owned()
+    }
+
     async fn preview(&self) -> Resp {
         self.app.send(get(&format!("{}/preview", self.sync_path())).cookie(&self.cookie)).await
     }
@@ -272,6 +284,32 @@ async fn rotating_the_proxy_key_updates_the_entry_and_the_old_key_stops_working(
 }
 
 #[tokio::test]
+async fn a_key_rotated_while_a_sync_reads_the_arr_is_pushed_by_the_next_sync() {
+    let s = setup("radarr").await;
+    let old = s.rotate().await;
+    s.settings("full").await;
+    // The *arr lists its entries slowly: the key is rotated while the sync waits for them.
+    s.arr.set(|st| st.list_delay = Some(std::time::Duration::from_millis(1500)));
+    let listed = s.arr.lists();
+    let meanwhile = async {
+        while s.arr.lists() == listed {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        s.rotate().await
+    };
+    let (r, new) = tokio::join!(s.apply(), meanwhile);
+    assert_eq!(r.body["created"], json!(1), "{}", r.raw);
+    assert_eq!(field(&s.arr.entries()[0], "apiKey"), &json!(old), "the sync pushed the key it had read");
+    // What that sync remembers is the key it pushed, so the next one sees the entry is stale.
+    s.arr.set(|st| st.list_delay = None);
+    let r = s.apply().await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(field(&s.arr.entries()[0], "apiKey"), &json!(new), "the rotated key reached the *arr");
+    let path = format!("/torznab/{}/{}/api?t=caps&apikey={new}", s.instance, s.indexer);
+    assert_eq!(s.app.send(get(&path)).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_large_delete_needs_confirmation() {
     let s = setup("radarr").await;
     let mut ids = vec![s.indexer];
@@ -427,4 +465,52 @@ async fn a_failed_tag_is_reported_for_its_entry() {
     let r = s.apply().await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.body["created"], json!(1));
+}
+
+#[tokio::test]
+async fn a_sync_never_overwrites_a_key_stored_meanwhile() {
+    use predatarr::db::indexers as idx;
+    // On disk: a real pool, where one connection can hold the write lock while another reads.
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    let instance = arr::add_instance(&app.state, "radarr", "http://127.0.0.1:1").await;
+    let aad = idx::proxy_key_aad(instance);
+    // The user creates the instance's first key: stored, not yet committed.
+    let theirs = "k".repeat(64);
+    let mut tx = predatarr::db::begin_write(&app.state.db).await.unwrap();
+    sqlx::query("INSERT INTO proxy_key (instance_id, key_enc, created_at, rotated_at) VALUES (?, ?, 1, 1)")
+        .bind(instance)
+        .bind(app.state.key.encrypt(theirs.as_bytes(), &aad))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    // A sync looks for the key meanwhile, finds none, and waits for the lock to store its own.
+    let indexers = app.state.indexers.clone();
+    let sync = tokio::spawn(async move { indexers.ensure_proxy_key(instance).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!sync.is_finished(), "the sync waits for the write lock");
+    tx.commit().await.unwrap();
+    // It goes on with the user's key, the one the user was shown; it did not replace it.
+    let got = sync.await.unwrap().unwrap();
+    assert_eq!(got.key, theirs);
+    let row = idx::get_proxy_key(&app.state.db, instance).await.unwrap().unwrap();
+    assert_eq!(app.state.key.decrypt(&row.key_enc, &aad).unwrap().as_slice(), theirs.as_bytes());
+    assert_eq!(row.rotated_at, 1);
+}
+
+#[tokio::test]
+async fn a_sync_replaces_a_key_it_cannot_read() {
+    use predatarr::db::indexers as idx;
+    let app = app(&[]).await;
+    let instance = arr::add_instance(&app.state, "radarr", "http://127.0.0.1:1").await;
+    // Sealed for another instance: it opens nothing here, so nobody can be using it.
+    let foreign = app.state.key.encrypt(b"lost", &idx::proxy_key_aad(instance + 1));
+    idx::put_proxy_key(&app.state.db, instance, &foreign, 1).await.unwrap();
+    let got = app.state.indexers.ensure_proxy_key(instance).await.unwrap();
+    let row = idx::get_proxy_key(&app.state.db, instance).await.unwrap().unwrap();
+    let stored = app.state.key.decrypt(&row.key_enc, &idx::proxy_key_aad(instance)).unwrap();
+    assert_eq!(stored.as_slice(), got.key.as_bytes());
+    assert_eq!(got.key.len(), 64);
+    // The same key comes back while it is stored.
+    assert_eq!(app.state.indexers.ensure_proxy_key(instance).await.unwrap().key, got.key);
 }

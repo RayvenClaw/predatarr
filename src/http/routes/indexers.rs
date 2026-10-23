@@ -16,7 +16,7 @@ use crate::arr::{validate_base_url, validate_proxy_url};
 use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
 use crate::http::routes::history::date_of;
-use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::http::{ApiError, ApiJson, ApiJsonOrDefault, AppState, ErrorBody};
 use crate::indexers::service::MAX_CACHE_BYTES;
 use crate::indexers::stats;
 use crate::indexers::sync::{Action, Level};
@@ -721,21 +721,41 @@ pub async fn proxy_key_status(
     }))
 }
 
-/// Create or replace the key this instance presents to `/torznab`. The old key stops working at once.
+#[derive(Deserialize, ToSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyKeyRotate {
+    /// Only create a first key: when the instance has one already (a sync makes it when there is
+    /// none), answer 409 `key_exists` and leave that key alone.
+    #[serde(default)]
+    pub create_only: bool,
+}
+
+/// Create or replace the key this instance presents to `/torznab`. The old key stops working at
+/// once. Without a body, or with `null`, it does what `{"create_only": false}` does.
 #[utoipa::path(
     post, path = "/api/v1/instances/{id}/proxy-key/rotate", tag = "indexers", params(("id" = i64, Path)),
-    responses((status = 200, body = ProxyKeyOut), (status = 404, body = ErrorBody)),
+    request_body = Option<ProxyKeyRotate>,
+    responses((status = 200, body = ProxyKeyOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
 )]
 pub async fn rotate_proxy_key(
     State(st): State<AppState>,
     principal: Principal,
     Path(id): Path<i64>,
+    ApiJsonOrDefault(req): ApiJsonOrDefault<ProxyKeyRotate>,
 ) -> Result<Json<ProxyKeyOut>, ApiError> {
     let inst = load(&st, id).await?;
     let key = crate::secrets::random_token();
+    let key_enc = st.key.encrypt(key.as_bytes(), &db::proxy_key_aad(inst.id));
     let now = crate::now();
-    db::put_proxy_key(&st.db, inst.id, &st.key.encrypt(key.as_bytes(), &db::proxy_key_aad(inst.id)), now).await?;
-    audit(&st, &principal, "proxy_key_rotated", inst.id, json!({})).await?;
+    if req.create_only {
+        if !db::add_proxy_key(&st.db, inst.id, &key_enc, now).await? {
+            return Err(ApiError::new(StatusCode::CONFLICT, "key_exists", "This instance has a key already."));
+        }
+        audit(&st, &principal, "proxy_key_created", inst.id, json!({})).await?;
+    } else {
+        db::put_proxy_key(&st.db, inst.id, &key_enc, now).await?;
+        audit(&st, &principal, "proxy_key_rotated", inst.id, json!({})).await?;
+    }
     st.indexers.request_sync();
     Ok(Json(ProxyKeyOut { proxy_key: key, rotated_at: now }))
 }

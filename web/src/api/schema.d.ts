@@ -763,7 +763,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create or replace the key this instance presents to `/torznab`. The old key stops working at once. */
+        /**
+         * Create or replace the key this instance presents to `/torznab`. The old key stops working at
+         *     once. Without a body, or with `null`, it does what `{"create_only": false}` does.
+         */
         post: operations["rotate_proxy_key"];
         delete?: never;
         options?: never;
@@ -3228,6 +3231,13 @@ export interface components {
             proxy_key: string;
             /** Format: int64 */
             rotated_at: number;
+        };
+        ProxyKeyRotate: {
+            /**
+             * @description Only create a first key: when the instance has one already (a sync makes it when there is
+             *     none), answer 409 `key_exists` and leave that key alone.
+             */
+            create_only?: boolean;
         };
         ProxyKeyStatus: {
             configured: boolean;
@@ -5960,7 +5970,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProxyKeyRotate"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -5970,7 +5984,23 @@ export interface operations {
                     "application/json": components["schemas"]["ProxyKeyOut"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -109,6 +109,10 @@ function Settings({
     onSuccess: (data) => {
       // The answer is the saved settings: Preview and Sync now follow them at once.
       qc.setQueryData(indexerKeys.sync(inst.id), data);
+      // Saving queues a sync, which makes a key if there is none. It runs a few seconds later, so
+      // this reload usually comes too early: at Add and remove or Full the key's state asks again
+      // until a key exists (useProxyKeyStatus), and creating a key checks again first (ProxyKey).
+      void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) });
       onSaved();
     },
   });
@@ -289,17 +293,67 @@ function rotation(level: Level | undefined, name: string) {
   };
 }
 
+/**
+ * The same for a first key, which the rotate call creates: no old key stops working. A sync at
+ * Add and remove or Full puts it into the entries it makes; at Off none runs.
+ */
+function creation(level: Level | undefined, name: string) {
+  if (level === undefined) {
+    return {
+      before: `The key is shown once. Unless index sync is on, enter it in ${name}'s predatarr indexers by hand.`,
+      after: `Unless index sync is on, enter this key in ${name}'s predatarr indexers by hand now.`,
+    };
+  }
+  if (level === "off") {
+    return {
+      before: `The key is shown once. Index sync is off, so enter it in ${name}'s predatarr indexers by hand.`,
+      after: `Index sync is off: enter this key in ${name}'s predatarr indexers by hand now.`,
+    };
+  }
+  return {
+    before: `The key is shown once. The next sync, in a few seconds, puts it into ${name}.`,
+    after:
+      "The next sync puts it into the instance. Copy it only if you set the indexer up by hand.",
+  };
+}
+
 function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined }) {
   const qc = useQueryClient();
-  const text = rotation(level, inst.name);
-  const status = useProxyKeyStatus(inst.id);
+  // At Off no sync runs to make the key; while the level is unknown, none is promised.
+  const syncMakesKey = level === "add_remove" || level === "full";
+  // Until that sync has made it, the state is asked again: "No key yet" must not outlast it.
+  const status = useProxyKeyStatus(inst.id, { syncMakesKey });
+  // Only once the server says there is none: while it loads or failed to answer, one may exist.
+  const first = status.data?.configured === false;
+  // Whether the open dialog creates the first key, recorded as it opens. The poll above can find
+  // the key a sync made while the dialog is open; following it would turn "Create a key?" into
+  // "Rotate the key?" under the pointer and skip the check below, so one click meant to create
+  // would replace the key the sync just put into the instance. The check reports that key and
+  // only then the dialog switches to rotating.
+  const [creating, setCreating] = useState(false);
+  const text = creating ? creation(level, inst.name) : rotation(level, inst.name);
+  const verb = first ? "Create key" : "Rotate key";
+  const confirmVerb = creating ? "Create key" : "Rotate key";
+  const none = syncMakesKey
+    ? "No key yet. The next sync creates one."
+    : "No key yet. Create one below.";
   const rotate = useMutation({
-    mutationFn: () =>
-      unwrap(
+    // The answer keeps whether it made the first key: its note must not follow the status, which
+    // says a key exists as soon as it reloads. Making it, the server only creates: a key that
+    // exists by then answers 409 key_exists instead of being replaced.
+    mutationFn: async (made: boolean) => ({
+      made,
+      ...(await unwrap(
         api.POST("/api/v1/instances/{id}/proxy-key/rotate", {
           params: { path: { id: inst.id } },
+          body: { create_only: made },
         }),
-      ),
+      )),
+    }),
+    // The answer holds the key in plain text, as a new API key's does: the cache forgets it a
+    // second after the page lets go. Not 0: TanStack re-checks a running mutation nobody watches
+    // every gcTime.
+    gcTime: 1_000,
     onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) }),
   });
   return (
@@ -332,7 +386,7 @@ function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined })
               .
             </>
           ) : (
-            "No key yet. Sync creates one."
+            none
           )}
         </p>
       )}
@@ -340,16 +394,52 @@ function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined })
         <Alert tone="info" icon="i" role="status">
           <strong>New key (shown once)</strong>
           <span className={s.keyBox}>{rotate.data.proxy_key}</span>
-          <span>{text.after}</span>
+          <span>
+            {(rotate.data.made ? creation(level, inst.name) : rotation(level, inst.name)).after}
+          </span>
         </Alert>
       )}
       <div className={s.actions}>
         <Confirm
-          trigger={<Button aria-label={`Rotate key of ${inst.name}`}>Rotate key</Button>}
-          title="Rotate the key?"
+          trigger={
+            <Button
+              aria-label={first ? `Create key for ${inst.name}` : `Rotate key of ${inst.name}`}
+            >
+              {verb}
+            </Button>
+          }
+          title={creating ? "Create a key?" : "Rotate the key?"}
           description={text.before}
-          confirmLabel="Rotate key"
-          onConfirm={() => rotate.mutateAsync()}
+          confirmLabel={confirmVerb}
+          // A first key replaces nothing.
+          confirmVariant={creating ? "primary" : "danger"}
+          onOpen={() => setCreating(first)}
+          onConfirm={async () => {
+            if (!creating) return rotate.mutateAsync(false);
+            // Any sync makes the key when there is none, also one this page does not see (the one
+            // a save queues, one after an indexer changed, the drift check). Ask again, so no key
+            // is replaced without the warning: the dialog stays open and now gives it.
+            const meanwhile = () => {
+              setCreating(false);
+              return new ApiError(
+                409,
+                "key_exists",
+                "A key was made meanwhile, so this now rotates it. Check the warning, then confirm again.",
+              );
+            };
+            const now = await status.refetch({ throwOnError: true });
+            if (now.data?.configured) throw meanwhile();
+            try {
+              return await rotate.mutateAsync(true);
+            } catch (e) {
+              // A sync made it after that check: the server kept that key, and says so the same way.
+              if (e instanceof ApiError && e.status === 409 && e.code === "key_exists") {
+                void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) });
+                throw meanwhile();
+              }
+              throw e;
+            }
+          }}
         />
       </div>
     </div>
@@ -406,6 +496,9 @@ function InstanceSync({
       void qc.invalidateQueries({ queryKey: indexerKeys.all });
       void qc.invalidateQueries({ queryKey: indexerKeys.sync(inst.id) });
     },
+    // Past the level check, a sync makes the key if there is none before the *arr is asked or a
+    // confirmation is (ensure_proxy_key in src/indexers/syncer.rs), so also after an error.
+    onSettled: () => void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) }),
   });
   const sync = (confirm: boolean) =>
     run.mutate(confirm, {

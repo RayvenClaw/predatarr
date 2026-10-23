@@ -398,6 +398,43 @@ pub async fn put_proxy_key(db: &SqlitePool, instance_id: i64, key_enc: &[u8], no
     Ok(())
 }
 
+/// Store an instance's first key. `false` when it has one already, which is left as it is.
+pub async fn add_proxy_key(db: &SqlitePool, instance_id: i64, key_enc: &[u8], now: i64) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "INSERT INTO proxy_key (instance_id, key_enc, created_at, rotated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO NOTHING",
+    )
+    .bind(instance_id)
+    .bind(key_enc)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// Replace the key while it still is `old_enc`. `false` when it changed meanwhile.
+pub async fn replace_proxy_key(
+    db: &SqlitePool,
+    instance_id: i64,
+    old_enc: &[u8],
+    key_enc: &[u8],
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE proxy_key SET key_enc = ?, rotated_at = ?, last_used_at = NULL WHERE instance_id = ? AND key_enc = ?",
+    )
+    .bind(key_enc)
+    .bind(now)
+    .bind(instance_id)
+    .bind(old_enc)
+    .execute(db)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
 pub async fn touch_proxy_key(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
     // At most once a minute: this runs on every proxied request.
     sqlx::query("UPDATE proxy_key SET last_used_at = ? WHERE instance_id = ? AND COALESCE(last_used_at, 0) < ?")

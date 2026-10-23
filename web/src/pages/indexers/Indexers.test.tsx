@@ -1,5 +1,8 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { makeQueryClient } from "../../app/App";
 import { indexer, instance } from "../../test/fixtures";
 import { ui } from "../../components/ui";
 import { apiError, mockApi } from "../../test/mockApi";
@@ -486,6 +489,8 @@ describe("loading and failures", () => {
     expect(within(card).getByText("Could not load the key's state")).toBeTruthy();
     expect(within(card).queryByText(/No indexer is linked/)).toBeNull();
     expect(within(card).queryByText(/No key yet/)).toBeNull();
+    // A key may exist: replacing it must still warn that the old one stops working.
+    expect(within(card).getByRole("button", { name: "Rotate key of Movies" })).toBeTruthy();
   });
 
   it("says it is loading the links and the key instead of that there are none", async () => {
@@ -1080,6 +1085,314 @@ describe("index sync page", () => {
     }
   });
 
+  it("offers to create the key, not to rotate it, while there is none", async () => {
+    for (const [level, none, said, after] of [
+      // At Off no sync runs to make the key.
+      [
+        "off",
+        "No key yet. Create one below.",
+        /Index sync is off, so enter it in Movies's predatarr indexers by hand/,
+        /by hand/,
+      ],
+      // Add and remove puts the key into the entries it makes; with no key yet there are none.
+      [
+        "add_remove",
+        "No key yet. The next sync creates one.",
+        /The next sync, in a few seconds, puts it into Movies/,
+        /next sync/,
+      ],
+    ] as const) {
+      let configured = false;
+      const api = mockApi({
+        ...base,
+        "GET /instances/{id}/proxy-key": () => ({
+          status: 200,
+          body: configured
+            ? { configured: true, rotated_at: 300, last_used_at: null }
+            : { configured: false },
+        }),
+        "GET /instances/{id}/indexer-sync": {
+          status: 200,
+          body: { ...SYNC_OFF, level, proxy_url: "http://predatarr:9797" },
+        },
+        "POST /instances/{id}/proxy-key/rotate": () => {
+          configured = true;
+          return { status: 200, body: { proxy_key: "k".repeat(64), rotated_at: 300 } };
+        },
+      });
+      const view = renderPage(<SyncPage />);
+      const card = await screen.findByLabelText("Index sync for Movies");
+      await screen.findByRole("form", { name: "Sync settings for Movies" });
+      expect(await within(card).findByText(none)).toBeTruthy();
+      expect(within(card).queryByRole("button", { name: /Rotate key/ })).toBeNull();
+      expectLabelsInNames(card);
+      fireEvent.click(within(card).getByRole("button", { name: "Create key for Movies" }));
+      const confirm = await screen.findByRole("alertdialog", { name: "Create a key?" });
+      expect(confirm.textContent).toMatch(said);
+      expect(confirm.textContent).not.toMatch(/old key/);
+      fireEvent.click(within(confirm).getByRole("button", { name: "Create key" }));
+      const shown = await screen.findByText("New key (shown once)");
+      // Now that a key exists the button rotates it; the shown key keeps the note of its making.
+      await within(card).findByRole("button", { name: "Rotate key of Movies" });
+      expect(shown.parentElement?.textContent).toMatch(after);
+      // Only creates: the server keeps a key that exists by then.
+      expect(api.find("POST", "/instances/1/proxy-key/rotate").map((c) => c.body)).toEqual([
+        { create_only: true },
+      ]);
+      view.unmount();
+    }
+  });
+
+  /** The key's state, without a key until `made()` says one exists. */
+  const keyState = (made: () => boolean) => () => ({
+    status: 200,
+    body: made()
+      ? { configured: true, rotated_at: 300, last_used_at: null }
+      : { configured: false },
+  });
+
+  it("reloads the key's state after a sync, which makes a missing key", async () => {
+    // A sync makes the key before it can stop to ask for a confirmation, so that one has too.
+    for (const reply of [
+      { status: 200, body: { created: 1, updated: 0, deleted: 0, failed: 0, entries: [] } },
+      { status: 409, body: apiError("sync_confirm_required", "x") },
+    ]) {
+      let synced = false;
+      mockApi({
+        ...base,
+        "GET /instances/{id}/proxy-key": keyState(() => synced),
+        "GET /instances/{id}/indexer-sync": {
+          status: 200,
+          body: { ...SYNC_OFF, level: "full", proxy_url: "http://predatarr:9797" },
+        },
+        "GET /instances/{id}/indexer-sync/preview": { status: 200, body: REMOVALS },
+        "POST /instances/{id}/indexer-sync": () => {
+          synced = true;
+          return reply;
+        },
+      });
+      const view = renderPage(<SyncPage />);
+      const card = await screen.findByLabelText("Index sync for Movies");
+      await within(card).findByRole("button", { name: "Create key for Movies" });
+      fireEvent.click(await within(card).findByRole("button", { name: "Sync now for Movies" }));
+      expect(
+        await within(card).findByRole("button", { name: "Rotate key of Movies" }),
+      ).toBeTruthy();
+      expect(within(card).getByText(/Key created/)).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it("shows the key the sync a save queues makes, once that sync has run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stored = { ...SYNC_OFF, proxy_url: "http://predatarr:9797" };
+    let made = false;
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": keyState(() => made),
+      "GET /instances/{id}/indexer-sync": () => ({ status: 200, body: stored }),
+      "PUT /instances/{id}/indexer-sync": (c) => {
+        stored = { ...stored, ...(c.body as object) };
+        // The save only queues the sync, which makes the key after its debounce (DEBOUNCE in
+        // src/indexers/syncer.rs): the page's reload after the save comes first.
+        setTimeout(() => (made = true), 5_000);
+        return { status: 200, body: stored };
+      },
+    });
+    const asked = () => api.find("GET", "/instances/1/proxy-key").length;
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByRole("button", { name: "Create key for Movies" });
+    // At Off no sync makes the key, so nothing asks again.
+    const atOff = asked();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(asked()).toBe(atOff);
+
+    const form = within(card).getByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "full" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(asked()).toBeGreaterThan(atOff));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    // The reload answered before the sync ran: there is no key yet.
+    expect(made).toBe(false);
+    expect(within(card).getByText("No key yet. The next sync creates one.")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Create key for Movies" })).toBeTruthy();
+
+    // The sync makes the key; the page asks again and shows it.
+    await act(() => vi.advanceTimersByTimeAsync(7_000));
+    expect(made).toBe(true);
+    expect(await within(card).findByRole("button", { name: "Rotate key of Movies" })).toBeTruthy();
+    expect(within(card).getByText(/Key created/)).toBeTruthy();
+    expect(within(card).queryByText(/No key yet/)).toBeNull();
+
+    // With the key there, it stops asking.
+    const withKey = asked();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(asked()).toBe(withKey);
+  });
+
+  it("asks for a key the next sync makes only while the tab is shown", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": { status: 200, body: { configured: false } },
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "add_remove", proxy_url: "http://predatarr:9797" },
+      },
+    });
+    const asked = () => api.find("GET", "/instances/1/proxy-key").length;
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByText("No key yet. The next sync creates one.");
+    try {
+      focusManager.setFocused(false);
+      const hidden = asked();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(asked()).toBe(hidden);
+
+      // Shown again: one reload for the focus, then one every few seconds.
+      focusManager.setFocused(true);
+      await act(() => vi.advanceTimersByTimeAsync(7_000));
+      expect(asked()).toBeGreaterThanOrEqual(hidden + 3);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("checks for a key again before creating one, and warns when one was made", async () => {
+    let made = false;
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": keyState(() => made),
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "add_remove", proxy_url: "http://predatarr:9797" },
+      },
+      "POST /instances/{id}/proxy-key/rotate": {
+        status: 200,
+        body: { proxy_key: "k".repeat(64), rotated_at: 400 },
+      },
+    });
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Create key for Movies" }));
+    const create = await screen.findByRole("alertdialog", { name: "Create a key?" });
+    // A sync nobody watches (a changed indexer, the drift check) makes the key meanwhile.
+    made = true;
+    fireEvent.click(within(create).getByRole("button", { name: "Create key" }));
+
+    // Not replaced on the strength of the old dialog: it now warns, and asks again.
+    const confirm = await screen.findByRole("alertdialog", { name: "Rotate the key?" });
+    expect(within(confirm).getByRole("alert").textContent).toMatch(/A key was made meanwhile/);
+    expect(confirm.textContent).toMatch(/The old key stops working at once/);
+    const rotate = within(confirm).getByRole("button", { name: "Rotate key" });
+    expect(rotate.className).toMatch(/danger/);
+    expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(0);
+
+    fireEvent.click(rotate);
+    const shown = await screen.findByText("New key (shown once)");
+    // The note of a rotation: Add and remove does not put a new key into existing entries.
+    expect(shown.parentElement?.textContent).toMatch(/does not update existing entries.*by hand/);
+    expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(1);
+  });
+
+  it("keeps an open offer to create the key when a poll finds the one a sync made", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let made = false;
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": keyState(() => made),
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "add_remove", proxy_url: "http://predatarr:9797" },
+      },
+      "POST /instances/{id}/proxy-key/rotate": {
+        status: 200,
+        body: { proxy_key: "k".repeat(64), rotated_at: 400 },
+      },
+    });
+    const asked = () => api.find("GET", "/instances/1/proxy-key").length;
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Create key for Movies" }));
+    const create = await screen.findByRole("alertdialog", { name: "Create a key?" });
+
+    // The sync Add and remove runs makes the key while the dialog is open, and the poll finds it.
+    made = true;
+    const before = asked();
+    await act(() => vi.advanceTimersByTimeAsync(3_500));
+    expect(asked()).toBeGreaterThan(before);
+    await within(card).findByText(/Key created/);
+
+    // The open dialog still offers what it did: the same place must not now rotate the key the
+    // sync just put into the instance, which Add and remove would never update there.
+    expect(screen.getByRole("alertdialog", { name: "Create a key?" })).toBe(create);
+    expect(create.textContent).not.toMatch(/old key/);
+    const button = within(create).getByRole("button", { name: "Create key" });
+    expect(button.className).not.toMatch(/danger/);
+    fireEvent.click(button);
+
+    // Its check reports the key, then the dialog warns and asks again.
+    const confirm = await screen.findByRole("alertdialog", { name: "Rotate the key?" });
+    expect(within(confirm).getByRole("alert").textContent).toMatch(/A key was made meanwhile/);
+    expect(confirm.textContent).toMatch(/The old key stops working at once/);
+    const rotate = within(confirm).getByRole("button", { name: "Rotate key" });
+    expect(rotate.className).toMatch(/danger/);
+    expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(0);
+
+    fireEvent.click(rotate);
+    const shown = await screen.findByText("New key (shown once)");
+    expect(shown.parentElement?.textContent).toMatch(/does not update existing entries.*by hand/);
+    expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(1);
+  });
+
+  it("warns the same way when the server finds a key made after the page's check", async () => {
+    // The page's check still finds no key; a sync makes one just before the create arrives, and
+    // the server keeps that one instead of replacing it.
+    let made = false;
+    const api = mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": keyState(() => made),
+      "GET /instances/{id}/indexer-sync": {
+        status: 200,
+        body: { ...SYNC_OFF, level: "add_remove", proxy_url: "http://predatarr:9797" },
+      },
+      "POST /instances/{id}/proxy-key/rotate": (call) => {
+        if ((call.body as { create_only?: boolean } | undefined)?.create_only) {
+          made = true;
+          return { status: 409, body: apiError("key_exists", "This instance has a key already.") };
+        }
+        return { status: 200, body: { proxy_key: "k".repeat(64), rotated_at: 400 } };
+      },
+    });
+    const posted = () => api.find("POST", "/instances/1/proxy-key/rotate").map((c) => c.body);
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    await within(card).findByRole("form", { name: "Sync settings for Movies" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Create key for Movies" }));
+    const create = await screen.findByRole("alertdialog", { name: "Create a key?" });
+    fireEvent.click(within(create).getByRole("button", { name: "Create key" }));
+
+    // The dialog says what the page's own check says, and asks again with the rotation's warning.
+    const confirm = await screen.findByRole("alertdialog", { name: "Rotate the key?" });
+    expect(within(confirm).getByRole("alert").textContent).toMatch(/A key was made meanwhile/);
+    expect(confirm.textContent).toMatch(/The old key stops working at once/);
+    const rotate = within(confirm).getByRole("button", { name: "Rotate key" });
+    expect(rotate.className).toMatch(/danger/);
+    expect(posted()).toEqual([{ create_only: true }]);
+    expect(screen.queryByText("New key (shown once)")).toBeNull();
+    // The card behind it now shows the key the sync made.
+    expect(await within(card).findByText(/Key created/)).toBeTruthy();
+
+    fireEvent.click(rotate);
+    const shown = await screen.findByText("New key (shown once)");
+    expect(shown.parentElement?.textContent).toMatch(/does not update existing entries.*by hand/);
+    expect(posted()).toEqual([{ create_only: true }, { create_only: false }]);
+  });
+
   it("claims no sync level for a rotated key while the settings are not there", async () => {
     mockApi({
       ...base,
@@ -1102,6 +1415,18 @@ describe("index sync page", () => {
     const shown = await screen.findByText("New key (shown once)");
     expect(shown.parentElement?.textContent).not.toMatch(/at this level|is off/);
     expect(shown.parentElement?.textContent).toMatch(/Unless index sync is Full/);
+  });
+
+  it("promises no sync for a missing key while the settings are not there", async () => {
+    mockApi({
+      ...base,
+      "GET /instances/{id}/proxy-key": { status: 200, body: { configured: false } },
+      "GET /instances/{id}/indexer-sync": { status: 500, body: apiError("internal") },
+    });
+    renderPage(<SyncPage />);
+    const card = await screen.findByLabelText("Index sync for Movies");
+    expect(await within(card).findByText("Could not load this")).toBeTruthy();
+    expect(await within(card).findByText("No key yet. Create one below.")).toBeTruthy();
   });
 
   it("shows a rotated proxy key once and never loads it again", async () => {
@@ -1129,6 +1454,38 @@ describe("index sync page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
     expect(await screen.findByText("k".repeat(64))).toBeTruthy();
     expect(api.find("POST", "/instances/1/proxy-key/rotate")).toHaveLength(1);
+  });
+
+  it("forgets a rotated key once the page is left", async () => {
+    mockApi({
+      ...base,
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+      "POST /instances/{id}/proxy-key/rotate": {
+        status: 200,
+        body: { proxy_key: "k".repeat(64), rotated_at: 300 },
+      },
+    });
+    const qc = makeQueryClient();
+    qc.setDefaultOptions({ queries: { retry: false, staleTime: 0, gcTime: Infinity } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <SyncPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const held = () =>
+      qc
+        .getMutationCache()
+        .getAll()
+        .some((m) => JSON.stringify(m.state.data ?? null).includes("k".repeat(64)));
+    fireEvent.click(await screen.findByRole("button", { name: "Rotate key of Movies" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
+    expect(await screen.findByText("k".repeat(64))).toBeTruthy();
+    expect(held()).toBe(true);
+    view.unmount();
+    // A second after the page lets go of it, not TanStack's default five minutes.
+    await waitFor(() => expect(held()).toBe(false), { timeout: 3_000 });
   });
 });
 

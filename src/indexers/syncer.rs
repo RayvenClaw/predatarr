@@ -97,8 +97,20 @@ struct Gathered {
     client: ArrClient,
 }
 
+/// An instance's proxy key with its version, both from one read of the stored row.
+pub struct ProxyKey {
+    pub key: String,
+    pub version: String,
+}
+
+/// Identifies a stored proxy key without revealing it: changes whenever the key does.
+fn key_version(key_enc: &[u8]) -> String {
+    hex::encode(&sha2::Sha256::digest(key_enc)[..12])
+}
+
 impl Indexers {
-    async fn gather(&self, instance_id: i64) -> Result<Gathered, SyncError> {
+    /// What the instance has and should have; each desired entry carries `key_version`.
+    async fn gather(&self, instance_id: i64, key_version: &str) -> Result<Gathered, SyncError> {
         let inst = lib::get_instance(&self.db, instance_id).await?.ok_or(SyncError::NotFound)?;
         let kind = ArrKind::parse(&inst.kind).ok_or(SyncError::Internal)?;
         let settings = db::get_sync(&self.db, instance_id).await?;
@@ -106,7 +118,6 @@ impl Indexers {
         let proxy_url =
             settings.and_then(|s| s.proxy_url).and_then(|u| valid_proxy_url(&u)).ok_or(SyncError::ProxyUrl)?;
         let prefix = format!("{proxy_url}/torznab/{instance_id}");
-        let key_version = self.proxy_key_version(instance_id).await?;
         let mut desired = Vec::new();
         let mut pushed = HashMap::new();
         for link in db::links_for_instance(&self.db, instance_id).await? {
@@ -117,7 +128,7 @@ impl Indexers {
                 continue;
             }
             let Some(ix) = db::get(&self.db, link.indexer_id).await?.filter(|i| i.enabled) else { continue };
-            desired.push((sync::spec_for(kind, &ix, &link, &prefix), key_version.clone()));
+            desired.push((sync::spec_for(kind, &ix, &link, &prefix), key_version.to_owned()));
         }
         let client = arr_client(self, &inst)?;
         let raw: Vec<Value> = client.get("/api/v3/indexer", &[]).await?;
@@ -140,7 +151,8 @@ impl Indexers {
 
     /// What a sync would do. At level `off` it shows what `full` would do.
     pub async fn sync_preview(&self, instance_id: i64) -> Result<Preview, SyncError> {
-        let g = self.gather(instance_id).await?;
+        let key_version = self.proxy_key_version(instance_id).await?;
+        let g = self.gather(instance_id, &key_version).await?;
         let level = if g.level == Level::Off { Level::Full } else { g.level };
         Ok(Preview { level: g.level, plan: sync::plan(level, &g.desired, &g.actual, &g.prefix, &g.pushed) })
     }
@@ -170,12 +182,12 @@ impl Indexers {
         if db::get_sync(&self.db, instance_id).await?.is_none_or(|s| Level::parse(&s.level) == Level::Off) {
             return Err(SyncError::Off);
         }
-        // The key the *arr will present: made now if there is none yet.
+        // The key the *arr will present, made now if there is none yet, with its version from the
+        // same read. Entries get this key, so they are remembered with this version: had it been
+        // read again after the *arr, a rotation landing meanwhile would look pushed already.
         let proxy_key = self.ensure_proxy_key(instance_id).await?;
-        let g = self.gather(instance_id).await?;
-        let key_version = self.proxy_key_version(instance_id).await?;
-        let desired: Vec<(Spec, String)> = g.desired.iter().map(|(s, _)| (s.clone(), key_version.clone())).collect();
-        let plan = sync::plan(g.level, &desired, &g.actual, &g.prefix, &g.pushed);
+        let g = self.gather(instance_id, &proxy_key.version).await?;
+        let plan = sync::plan(g.level, &g.desired, &g.actual, &g.prefix, &g.pushed);
 
         let managed = g.actual.len() - plan.unmanaged.len();
         if plan.deletes() > 3.max(managed / 2) && !confirm_deletes {
@@ -190,7 +202,8 @@ impl Indexers {
         let mut out = SyncResult::default();
         let mut tag_ids = g.tags.clone();
         for action in &plan.actions {
-            let entry = self.run_action(&g, action, &schema, &proxy_key, &key_version, &mut tag_ids, now).await;
+            let entry =
+                self.run_action(&g, action, &schema, &proxy_key.key, &proxy_key.version, &mut tag_ids, now).await;
             match (entry.action, entry.ok) {
                 ("create", true) => out.created += 1,
                 ("update", true) => out.updated += 1,
@@ -200,7 +213,7 @@ impl Indexers {
             out.entries.push(entry);
         }
         // Entries that were already as wanted: remember the *arr's id for them.
-        for (spec, _) in &desired {
+        for (spec, _) in &g.desired {
             if !plan.actions.iter().any(|a| matches!(a, Action::Create { spec: s } | Action::Update { spec: s, .. } if s.indexer_id == spec.indexer_id))
                 && let Some(e) = g.actual.iter().find(|e| e.base_url.trim_end_matches('/') == spec.base_url && e.name == spec.name)
             {
@@ -315,29 +328,38 @@ impl Indexers {
         EntryResult { name: spec.name.clone(), action, ok: false, error: Some(error.to_owned()) }
     }
 
-    /// Identifies the stored proxy key without revealing it: changes whenever the key does.
+    /// The stored proxy key's version; empty while there is none.
     async fn proxy_key_version(&self, instance_id: i64) -> Result<String, SyncError> {
         let row = db::get_proxy_key(&self.db, instance_id).await?;
-        Ok(row.map(|k| hex::encode(&sha2::Sha256::digest(&k.key_enc)[..12])).unwrap_or_default())
+        Ok(row.map(|k| key_version(&k.key_enc)).unwrap_or_default())
     }
 
-    /// The instance's proxy key, created if it has none.
-    pub async fn ensure_proxy_key(&self, instance_id: i64) -> Result<String, SyncError> {
-        if let Some(row) = db::get_proxy_key(&self.db, instance_id).await?
-            && let Ok(plain) = self.key.decrypt(&row.key_enc, &db::proxy_key_aad(instance_id))
-            && let Ok(key) = String::from_utf8(plain.to_vec())
-        {
-            return Ok(key);
+    /// The instance's proxy key with the version of that very key. One is made when there is none,
+    /// and one that cannot be read is replaced, but a key stored meanwhile (the user creating one,
+    /// another sync) is never overwritten: the user may just have been shown it. It is read back
+    /// and used instead.
+    pub async fn ensure_proxy_key(&self, instance_id: i64) -> Result<ProxyKey, SyncError> {
+        let aad = db::proxy_key_aad(instance_id);
+        // Each round reads what is stored: after a write, ours, or the one that beat it.
+        for _ in 0..3 {
+            let row = db::get_proxy_key(&self.db, instance_id).await?;
+            if let Some(row) = &row
+                && let Ok(plain) = self.key.decrypt(&row.key_enc, &aad)
+                && let Ok(key) = String::from_utf8(plain.to_vec())
+            {
+                return Ok(ProxyKey { key, version: key_version(&row.key_enc) });
+            }
+            let key_enc = self.key.encrypt(crate::secrets::random_token().as_bytes(), &aad);
+            match row {
+                None => db::add_proxy_key(&self.db, instance_id, &key_enc, crate::now()).await?,
+                Some(unreadable) => {
+                    tracing::warn!(instance = instance_id, "the stored proxy key cannot be read; replacing it");
+                    db::replace_proxy_key(&self.db, instance_id, &unreadable.key_enc, &key_enc, crate::now()).await?
+                }
+            };
         }
-        let key = crate::secrets::random_token();
-        db::put_proxy_key(
-            &self.db,
-            instance_id,
-            &self.key.encrypt(key.as_bytes(), &db::proxy_key_aad(instance_id)),
-            crate::now(),
-        )
-        .await?;
-        Ok(key)
+        tracing::error!(instance = instance_id, "no readable proxy key could be stored");
+        Err(SyncError::Internal)
     }
 
     // ---- triggers --------------------------------------------------------------------------------

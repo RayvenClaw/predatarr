@@ -234,7 +234,7 @@ fn loggable(value: Option<&str>) -> String {
     value.map_or_else(|| "-".to_owned(), |v| v.chars().take(256).collect())
 }
 
-fn is_json(headers: &HeaderMap) -> bool {
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())

@@ -2,6 +2,7 @@
 //! message; causes go to the log under the same `request_id`.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
@@ -140,6 +141,40 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
             Err(JsonRejection::BytesRejection(e)) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
                 Err(ApiError::PAYLOAD_TOO_LARGE)
             }
+            Err(e) => {
+                tracing::debug!(error = %e, "rejected request body");
+                Err(ApiError::INVALID_REQUEST)
+            }
+        }
+    }
+}
+
+/// `ApiJson<T>` for a call that took no body before it took one: an empty body, or `null` (what
+/// OpenAPI documents for `request_body = Option<T>`), stands for `T::default()`, so the bodiless
+/// call keeps doing what it did. Any other body is checked as `ApiJson` checks it.
+pub struct ApiJsonOrDefault<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Default> FromRequest<S> for ApiJsonOrDefault<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let json = super::auth::is_json(req.headers());
+        let bytes = match Bytes::from_request(req, state).await {
+            Ok(b) => b,
+            Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(ApiError::PAYLOAD_TOO_LARGE),
+            Err(e) => {
+                tracing::debug!(error = %e, "rejected request body");
+                return Err(ApiError::INVALID_REQUEST);
+            }
+        };
+        if bytes.is_empty() {
+            return Ok(Self(T::default()));
+        }
+        if !json {
+            return Err(ApiError::UNSUPPORTED_MEDIA_TYPE);
+        }
+        match Json::<Option<T>>::from_bytes(&bytes) {
+            Ok(Json(value)) => Ok(Self(value.unwrap_or_default())),
             Err(e) => {
                 tracing::debug!(error = %e, "rejected request body");
                 Err(ApiError::INVALID_REQUEST)

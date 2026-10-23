@@ -651,7 +651,9 @@ export function Modal({
 /**
  * Confirmation of a consequential action, destructive unless `confirmVariant` says otherwise.
  * `onConfirm` may throw; the error stays in the dialog. While it runs, Cancel and Escape do
- * nothing, since they could not undo it.
+ * nothing, since they could not undo it. The wording follows the props while the dialog is open;
+ * a caller whose action may change under it records what was offered in `onOpen` and words the
+ * dialog from that.
  */
 export function Confirm({
   trigger,
@@ -659,6 +661,7 @@ export function Confirm({
   description,
   confirmLabel,
   confirmVariant = "danger",
+  onOpen,
   onConfirm,
 }: {
   /** The button that opens it; it gets an `onClick`. */
@@ -668,6 +671,8 @@ export function Confirm({
   confirmLabel: string;
   /** "primary" for an action that destroys nothing, e.g. undoing a block. */
   confirmVariant?: "danger" | "primary";
+  /** Called as the trigger opens the dialog. */
+  onOpen?: () => void;
   onConfirm: () => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
@@ -678,6 +683,7 @@ export function Confirm({
     <>
       {cloneElement(trigger, {
         onClick: () => {
+          onOpen?.();
           setError(null);
           setOpen(true);
         },

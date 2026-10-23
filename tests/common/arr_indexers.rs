@@ -3,6 +3,7 @@
 //! (docs/specs/indexer-proxy-probe/probe-output.txt).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, path_regex};
@@ -18,6 +19,10 @@ pub struct State {
     pub writes: Vec<(String, String, Value)>,
     pub sonarr: bool,
     pub tags: Vec<Value>,
+    /// How many times the entries were listed (counted as the request arrives).
+    pub lists: usize,
+    /// Answer the list this late, so something can happen while a sync waits for it.
+    pub list_delay: Option<Duration>,
 }
 
 #[derive(Clone)]
@@ -29,6 +34,9 @@ impl MockArr {
     }
     pub fn writes(&self) -> Vec<(String, String, Value)> {
         self.0.lock().unwrap().writes.clone()
+    }
+    pub fn lists(&self) -> usize {
+        self.0.lock().unwrap().lists
     }
     pub fn set(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.0.lock().unwrap());
@@ -117,7 +125,13 @@ impl Respond for CreateTag {
 struct List(MockArr);
 impl Respond for List {
     fn respond(&self, _: &Request) -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(Value::Array(self.0.0.lock().unwrap().entries.clone()))
+        let mut s = self.0.0.lock().unwrap();
+        s.lists += 1;
+        let list = ResponseTemplate::new(200).set_body_json(Value::Array(s.entries.clone()));
+        match s.list_delay {
+            Some(d) => list.set_delay(d),
+            None => list,
+        }
     }
 }
 

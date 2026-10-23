@@ -364,6 +364,71 @@ async fn the_proxy_key_is_shown_once_and_stored_encrypted() {
 }
 
 #[tokio::test]
+async fn creating_the_first_proxy_key_never_replaces_one() {
+    let s = setup().await;
+    let (app, c, n, i) = (&s.app, &s.cookie, s.instance, s.indexer);
+    let rotate = format!("/api/v1/instances/{n}/proxy-key/rotate");
+    let opens =
+        |key: String| async move { app.send(get(&format!("/torznab/{n}/{i}/api?t=caps&apikey={key}"))).await.status };
+    let stored = || async move {
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT key_enc FROM proxy_key WHERE instance_id = ?")
+            .bind(n)
+            .fetch_optional(&app.state.db)
+            .await
+            .unwrap()
+    };
+    let before = stored().await;
+    assert!(before.is_some());
+
+    // The instance has a key (a sync may have made it): create-only refuses and leaves it.
+    let refused = s.app.send(post(&rotate, json!({ "create_only": true })).cookie(c)).await;
+    assert_eq!((refused.status, refused.code()), (StatusCode::CONFLICT, "key_exists"), "{}", refused.raw);
+    assert!(refused.body.get("proxy_key").is_none());
+    assert_eq!(stored().await, before);
+    assert_eq!(opens(s.proxy_key.clone()).await, StatusCode::OK);
+    // A body that is not the documented one changes nothing either.
+    for body in [r#"{"create_only":"yes"}"#, r#"{"create_only":true,"other":1}"#, "create_only", "7", "{} {}"] {
+        let r = s.app.send(req(Method::POST, &rotate).body(body.into()).cookie(c)).await;
+        assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "invalid_request"), "{body}: {}", r.raw);
+    }
+    assert_eq!(stored().await, before);
+
+    // Without a body, as before, and with create_only false or a null body, it rotates.
+    let bodiless = s.app.send(req(Method::POST, &rotate).cookie(c)).await;
+    assert_eq!(bodiless.status, StatusCode::OK, "{}", bodiless.raw);
+    let mut last = bodiless.body["proxy_key"].as_str().unwrap().to_owned();
+    assert_ne!(last, s.proxy_key);
+    assert_eq!(opens(s.proxy_key.clone()).await, StatusCode::UNAUTHORIZED, "the old key stops working");
+    for body in [json!({ "create_only": false }), json!({}), Value::Null] {
+        let r = s.app.send(post(&rotate, body.clone()).cookie(c)).await;
+        assert_eq!(r.status, StatusCode::OK, "{body}: {}", r.raw);
+        let key = r.body["proxy_key"].as_str().unwrap().to_owned();
+        assert_ne!(key, last, "{body}");
+        assert_eq!(opens(key.clone()).await, StatusCode::OK, "{body}");
+        last = key;
+    }
+
+    // With no key, create-only makes one; asked again, it finds that one.
+    sqlx::query("DELETE FROM proxy_key").execute(&s.app.state.db).await.unwrap();
+    let made = s.app.send(post(&rotate, json!({ "create_only": true })).cookie(c)).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.raw);
+    let key = made.body["proxy_key"].as_str().unwrap().to_owned();
+    assert_eq!(key.len(), 64);
+    assert_eq!(opens(key.clone()).await, StatusCode::OK);
+    assert!(s.app.audit_actions().await.contains(&"proxy_key_created".to_owned()));
+    let made_again = s.app.send(post(&rotate, json!({ "create_only": true })).cookie(c)).await;
+    assert_eq!((made_again.status, made_again.code()), (StatusCode::CONFLICT, "key_exists"));
+    assert_eq!(opens(key).await, StatusCode::OK);
+    assert_eq!(
+        s.app
+            .send(post("/api/v1/instances/999/proxy-key/rotate", json!({ "create_only": true })).cookie(c))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn the_cache_can_be_inspected_and_purged() {
     let s = setup().await;
     s.api("t=caps").await;

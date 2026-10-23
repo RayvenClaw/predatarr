@@ -34,17 +34,23 @@ type Op<M extends Method, P extends PathsFor<M>> = NonNullable<paths[P][M]>;
 type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
 
 /**
- * `params` (path and query) and the JSON `body`, each required when the operation needs it, and
- * an optional `signal` that cancels the request (pass TanStack's to every queryFn).
+ * `params` (path and query) and the JSON `body`, each required when the operation needs it (a
+ * body may also be optional, or not taken at all), and an optional `signal` that cancels the
+ * request (pass TanStack's to every queryFn).
  */
 type Init<O> = (O extends { parameters: infer X }
   ? RequiredKeys<Pick<X, keyof X & ("path" | "query")>> extends never
     ? { params?: Pick<X, keyof X & ("path" | "query")> }
     : { params: Pick<X, keyof X & ("path" | "query")> }
   : unknown) &
-  (O extends { requestBody: { content: { "application/json": infer B } } }
-    ? { body: B }
-    : { body?: never }) & { signal?: AbortSignal };
+  // No body is `requestBody?: never`; an optional one, `requestBody?: { … }`.
+  (O extends { requestBody?: never }
+    ? { body?: never }
+    : O extends { requestBody: { content: { "application/json": infer B } } }
+      ? { body: B }
+      : O extends { requestBody?: { content: { "application/json": infer B } } }
+        ? { body?: B }
+        : { body?: never }) & { signal?: AbortSignal };
 
 type Args<O> = RequiredKeys<Init<O>> extends never ? [init?: Init<O>] : [init: Init<O>];
 

@@ -52,7 +52,17 @@ export function useSyncSettings(instanceId: number) {
   });
 }
 
-export function useProxyKeyStatus(instanceId: number) {
+/** How often the key's state is asked again while a sync is due to make the key. */
+const KEY_POLL_MS = 3_000;
+
+/**
+ * Whether the instance has a key for its predatarr indexers. `syncMakesKey`: the saved level is
+ * Add and remove or Full, so the next sync makes a missing key. That sync runs seconds after the
+ * save or change that queued it (DEBOUNCE in src/indexers/syncer.rs) and nothing tells the page, so
+ * while the server says there is no key this asks again, and stops at the first key. Never at Off,
+ * where no sync runs; a hidden tab stays quiet, as TanStack does not poll in the background.
+ */
+export function useProxyKeyStatus(instanceId: number, { syncMakesKey = false } = {}) {
   return useQuery({
     queryKey: indexerKeys.proxyKey(instanceId),
     queryFn: ({ signal }) =>
@@ -62,6 +72,8 @@ export function useProxyKeyStatus(instanceId: number) {
           signal,
         }),
       ),
+    refetchInterval: (q) =>
+      syncMakesKey && q.state.data?.configured === false ? KEY_POLL_MS : false,
   });
 }
 

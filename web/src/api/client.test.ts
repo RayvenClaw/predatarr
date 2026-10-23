@@ -52,6 +52,19 @@ describe("api client", () => {
     expect(result.data).toEqual({ id: 1 });
   });
 
+  it("sends an optional body when one is given, and none otherwise", async () => {
+    const seen = stubFetch(() => Response.json({ proxy_key: "k", rotated_at: 1 }));
+    const path = { path: { id: 4 } };
+    await api.POST("/api/v1/instances/{id}/proxy-key/rotate", {
+      params: path,
+      body: { create_only: true },
+    });
+    await api.POST("/api/v1/instances/{id}/proxy-key/rotate", { params: path });
+    expect(await seen[0]?.text()).toBe('{"create_only":true}');
+    expect(await seen[1]?.text()).toBe("");
+    expect(seen[1]?.headers.get("Content-Type")).toBe("application/json");
+  });
+
   it("rejects unknown paths, missing parameters and wrong bodies when type-checked", () => {
     // Never called: `npm run typecheck` fails if any of these compiles.
     const misuse = () => [
@@ -63,6 +76,13 @@ describe("api client", () => {
       api.POST("/api/v1/api-keys", { body: { nam: "ci" } }),
       // @ts-expect-error: a GET has no body
       api.GET("/api/v1/targets", { body: {} }),
+      // @ts-expect-error: this POST takes no body
+      api.POST("/api/v1/auth/logout", { body: {} }),
+      api.POST("/api/v1/instances/{id}/proxy-key/rotate", {
+        params: { path: { id: 1 } },
+        // @ts-expect-error: not a field of the optional request body
+        body: { create: true },
+      }),
     ];
     expect(misuse).toBeTypeOf("function");
   });

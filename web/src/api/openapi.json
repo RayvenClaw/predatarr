@@ -2622,7 +2622,7 @@
         "tags": [
           "indexers"
         ],
-        "summary": "Create or replace the key this instance presents to `/torznab`. The old key stops working at once.",
+        "summary": "Create or replace the key this instance presents to `/torznab`. The old key stops working at\nonce. Without a body, or with `null`, it does what `{\"create_only\": false}` does.",
         "operationId": "rotate_proxy_key",
         "parameters": [
           {
@@ -2635,6 +2635,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ProxyKeyRotate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -2645,7 +2661,25 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -9653,6 +9687,16 @@
             "format": "int64"
           }
         }
+      },
+      "ProxyKeyRotate": {
+        "type": "object",
+        "properties": {
+          "create_only": {
+            "type": "boolean",
+            "description": "Only create a first key: when the instance has one already (a sync makes it when there is\nnone), answer 409 `key_exists` and leave that key alone."
+          }
+        },
+        "additionalProperties": false
       },
       "ProxyKeyStatus": {
         "type": "object",
