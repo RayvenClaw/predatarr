@@ -50,8 +50,10 @@ function IndexerRow({
               <span className={ui.hint}>Used by {plural(used, "instance")}</span>
             </span>
             <span className={ui.hint}>{ix.base_url}</span>
+            {/* Not a live region: the page polls, and every minute "Retrying in 5 minutes" turns
+                into "in 4 minutes", which would be read out again for each backed-off indexer. */}
             {ix.last_error && (
-              <span role="status" className={ui.fieldError}>
+              <span className={ui.fieldError}>
                 <HealthProblem ix={ix} />
               </span>
             )}

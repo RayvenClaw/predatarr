@@ -6,6 +6,8 @@ export interface NavItem {
   icon: string;
   /** Active only on this exact path (the dashboard and the indexer list). */
   end: boolean;
+  /** Pages below `to` with no item of their own that light this one too, although it is `end`. */
+  also?: string[];
 }
 
 export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
@@ -55,6 +57,8 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         label: "Indexers",
         icon: "M4 6h16M4 12h10M4 18h16M18 9l3 3-3 3",
         end: true,
+        // The Prowlarr import is reached from the indexer list and adds to it.
+        also: ["/indexers/import"],
       },
       {
         to: "/indexers/sync",

@@ -3,10 +3,16 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, makeQueryClient } from "../../app/App";
+import { ui } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { renderApp, renderPage } from "../../test/render";
 import { SettingsPage } from "./SettingsPage";
+
+// Vitest blanks CSS imports and the project has no Node types, so read stylesheets from disk.
+const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
+  readFileSync: (path: string, encoding: "utf8") => string;
+};
 
 const ME = { kind: "user", name: "admin" };
 
@@ -589,7 +595,7 @@ describe("settings page", () => {
       target: { files: [file] },
     });
     const plan = await within(card).findByRole("region", {
-      name: "What applying “predatarr-config.json” changes",
+      name: "What applying “predatarr-config.json” writes",
     });
     const terms = (region: HTMLElement) =>
       Object.fromEntries(
@@ -607,7 +613,10 @@ describe("settings page", () => {
       "Title aliases and blocks for instances not set up here":
         "1; add them with their API key, then restore again",
     });
-    expect(within(card).getByRole("status").textContent).toMatch(/Nothing has changed yet/);
+    // A dry run lists what applying writes, not how that differs from what is here.
+    expect(within(card).getByRole("status").textContent).toMatch(
+      /Nothing has changed yet\. .*including what is already the same here/,
+    );
     expect(api.find("POST", "/backup/config")).toHaveLength(1);
     expect(api.find("POST", "/backup/config")[0]?.url.searchParams.get("dry_run")).toBe("true");
     expect(api.find("POST", "/backup/config")[0]?.body).toEqual(doc);
@@ -676,6 +685,60 @@ describe("settings page", () => {
     pick([JSON.stringify(CONFIG)]);
     expect(await within(card).findByText("Request ID: req-4")).toBeTruthy();
     expect(emptied).toHaveBeenLastCalledWith("");
+  });
+
+  it("names the picked file itself, as the emptied native control cannot", async () => {
+    server({
+      "POST /backup/config": {
+        status: 200,
+        body: {
+          dry_run: true,
+          targets_created: ["HD"],
+          targets_updated: [],
+          instances_restored: [],
+          instances_skipped: [],
+          discovery_settings_restored: false,
+          bazarr_not_connected: [],
+          discovery_rules_ignored: 0,
+          indexers_restored: [],
+          indexers_skipped: [],
+          links_skipped: 0,
+          indexer_sync_left_off: [],
+          title_aliases_restored: 0,
+          title_aliases_skipped: 0,
+        },
+      },
+    });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    const input = within(card).getByLabelText<HTMLInputElement>("Configuration backup");
+    // Hidden from sight only: it still takes focus and the keyboard, through its button label.
+    expect(input.classList.contains("visually-hidden")).toBe(true);
+    expect(input.hidden).toBe(false);
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    const choose = within(card).getByText("Choose file…");
+    expect(choose.tagName).toBe("LABEL");
+    expect(choose.getAttribute("for")).toBe(input.id);
+    expect(choose.classList.contains(ui.button as string)).toBe(true);
+    expect(within(card).queryByText("cfg.json")).toBeNull();
+
+    fireEvent.change(input, {
+      target: { files: [new File([JSON.stringify(CONFIG)], "cfg.json")] },
+    });
+    await within(card).findByRole("button", { name: "Apply this backup" });
+    const name = within(card).getByText("cfg.json");
+    expect(name.parentElement).toBe(input.parentElement);
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(name.id);
+  });
+
+  // jsdom draws nothing, and a CSS module hands out a class name for any key.
+  it("rings the file button while its hidden control has keyboard focus", () => {
+    // Relative to web/, where vitest runs.
+    const css = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");
+    expect(css).toMatch(
+      /\.fileInput:focus-visible \+ \.fileButton \{[^}]*outline: 2px solid var\(--accent\);/,
+    );
   });
 
   it("shows why the server rejects a restore and offers nothing to apply", async () => {

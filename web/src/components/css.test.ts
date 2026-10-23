@@ -8,6 +8,7 @@ const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
 // Relative to web/, where vitest runs.
 const styles = fs.readFileSync("src/styles.css", "utf8");
 const ui = fs.readFileSync("src/components/ui.module.css", "utf8");
+const picker = fs.readFileSync("src/components/LanguagePicker.module.css", "utf8");
 
 /** What sits between the braces of the first `header {` in `css`, nested blocks included. */
 function block(css: string, header: string) {
@@ -39,14 +40,76 @@ describe("focus rings", () => {
     expect(ring).toContain("outline-offset: -2px;");
   });
 
+  it("show on a language picker's active option, which has no focus of its own", () => {
+    const ring = block(picker, ".active");
+    expect(ring).toContain("outline: 2px solid var(--accent);");
+    expect(ring).toContain("outline-offset: -2px;");
+  });
+
   it("show on a focused tab panel, whatever the page's panel class says", () => {
     expect(block(ui, ".tabPanel:focus-visible")).toContain("outline: 2px solid var(--accent);");
+  });
+});
+
+describe("modal dialogs", () => {
+  it("dim the scrollbar gutter they cannot cover, and only that", () => {
+    // Nothing paints into the root's gutter but the canvas colour; the image over it keeps
+    // the page on --bg where a short body ends. Moving the sheet or backdrop by
+    // calc(100% - 100vw) does nothing in Chromium, whose 100vw leaves a stable gutter out.
+    const open = block(styles, "html:has(dialog[open])");
+    expect(open).toContain("overflow: hidden;");
+    expect(open).toContain(
+      "background: linear-gradient(var(--bg), var(--bg)) no-repeat var(--overlay-over-bg);",
+    );
+    expect(block(styles, "html")).toContain("scrollbar-gutter: stable;");
   });
 });
 
 describe("icon buttons", () => {
   it("keep their width in a crowded flex row, such as a dialog header", () => {
     expect(block(ui, ".iconButton")).toContain("flex: none;");
+  });
+});
+
+describe("field edges", () => {
+  it("are drawn in the 3:1 control colour on the language picker too, as on text fields", () => {
+    expect(block(ui, ".input,\n.select")).toContain("border: 1px solid var(--border-control);");
+    expect(block(picker, ".control")).toContain("border: 1px solid var(--border-control);");
+  });
+});
+
+describe("disabled fields", () => {
+  it("look disabled, with text kept legible on their sunken fill", () => {
+    // The field's own fill and text colour would otherwise hide the browser's disabled look.
+    // tokens.test.ts holds --text-muted at 4.5:1 on --surface-2 in every theme.
+    const off = block(ui, ".input:disabled,\n.select:disabled");
+    expect(off).toContain("background: var(--surface-2);");
+    expect(off).toContain("color: var(--text-muted);");
+    expect(off).toContain("cursor: not-allowed;");
+  });
+});
+
+describe("sticky save bars", () => {
+  it.each([
+    ["src/pages/instances/Instances.module.css", ".stickyBar"],
+    ["src/pages/targets/Targets.module.css", ".saveBar"],
+  ])("in %s keep a field reached with Tab clear of %s, and the bar where it is", (path, bar) => {
+    const css = fs.readFileSync(path, "utf8");
+    // The bar's height (trackSaveBarHeight), or one row of buttons in its padding and border
+    // until measured, is what the scroll leaves clear, with room for the focus ring on top.
+    expect(block(css, bar)).toContain("position: sticky;");
+    expect(block(css, bar)).toContain("padding: var(--sp-3) var(--sp-4);");
+    expect(block(css, bar)).toContain("border: 1px solid var(--border);");
+    // On the controls the bar can cover, its parent's, but not its own: Chromium scrolls the
+    // page by half a screen whenever one of those inside a reserved strip takes focus.
+    const fields = block(
+      css,
+      `:has(> ${bar}) :is(a, button, input, select, textarea, [tabindex]):not(${bar} *)`,
+    );
+    expect(fields.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")")).toContain(
+      "scroll-margin-bottom: calc(var(--save-bar-h, calc(var(--control-h) + 2 * var(--sp-3) + 2px)) + var(--sp-4));",
+    );
+    expect(css).not.toMatch(/scroll-padding[a-z-]*:/);
   });
 });
 
@@ -68,5 +131,13 @@ describe("fields on touch screens", () => {
     for (const compact of [".toolbar .input,", ".inline select {"]) {
       expect(ui.indexOf(compact)).toBeLessThan(at);
     }
+  });
+
+  it("are 16px in the language picker too, whose search field is a plain input", () => {
+    const at = picker.indexOf("@media (pointer: coarse) {");
+    const touch = block(picker, "@media (pointer: coarse)");
+    expect(block(touch, ".input")).toContain("font-size: 1rem;");
+    // As specific as the field's own rule, so it wins only by coming after it.
+    expect(picker.indexOf(".input {")).toBeLessThan(at);
   });
 });

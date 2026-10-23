@@ -263,6 +263,12 @@ describe("findings table actions", () => {
     // Chrome's second Escape, which the page cannot refuse.
     fireEvent(dialog, new Event("cancel", { cancelable: false }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Its button says the ignore still runs.
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(within(bar).getByRole("button", { name: "Ignore…" }).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(within(bar).getByRole("button", { name: "Hunt" }).getAttribute("aria-busy")).toBeNull();
     answer?.();
     expect(await screen.findByText("Ignored 1 item.")).toBeTruthy();
     expect(screen.queryByText("1 selected")).toBeNull();
@@ -566,6 +572,56 @@ describe("findings keyboard", () => {
     const stops = g.querySelectorAll('[role="row"][tabindex="0"]');
     expect(stops).toHaveLength(1);
     expect(stops[0]?.textContent).toContain("Movie 126 (2020)");
+  });
+
+  it("keeps the focused row, and its focus, while it is scrolled out of the window", async () => {
+    rowHeights();
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderFindings();
+    const g = await grid();
+    const scrollAway = async () => {
+      g.scrollTop = 125 * 48;
+      fireEvent.scroll(g);
+      await waitFor(() =>
+        expect(within(g).queryByRole("link", { name: "Movie 3 (2020)" })).toBeNull(),
+      );
+    };
+    rowFor("Movie 1 (2020)").focus();
+    await scrollAway();
+    expect(document.activeElement).toBe(rowFor("Movie 1 (2020)"));
+    expect(g.querySelectorAll('[role="row"][tabindex="0"]')).toHaveLength(1);
+    // The arrow keys go on from it.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(rowFor("Movie 2 (2020)")));
+    // Once focus has left the grid, the row goes with the window, as does its tab stop.
+    screen.getByLabelText("Search titles").focus();
+    await scrollAway();
+    expect(within(g).queryByRole("link", { name: "Movie 2 (2020)" })).toBeNull();
+    const stops = g.querySelectorAll('[role="row"][tabindex="0"]');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.textContent).toContain("Movie 126 (2020)");
+  });
+
+  it("keeps the focused row scrolled out of the window while another window has focus", async () => {
+    rowHeights();
+    const many = Array.from({ length: 300 }, (_, i) => item(i + 1));
+    server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
+    renderFindings();
+    const g = await grid();
+    const row = rowFor("Movie 1 (2020)");
+    row.focus();
+    g.scrollTop = 125 * 48;
+    fireEvent.scroll(g);
+    await waitFor(() =>
+      expect(within(g).queryByRole("link", { name: "Movie 3 (2020)" })).toBeNull(),
+    );
+    // Alt-Tab: the row hears of a blur to nowhere, yet stays the document's focused element.
+    fireEvent.blur(row, { relatedTarget: null });
+    expect(document.activeElement).toBe(row);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
   });
 });
 
@@ -989,6 +1045,57 @@ describe("item drawer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(currentLocation()).toBe("/activity"));
+  });
+
+  it("still closes the drawer with Back when a search settled after it opened", async () => {
+    server({ "GET /items/{id}": { status: 200, body: DETAIL } });
+    renderFindings("/findings", ["/activity"]);
+    await grid();
+    fireEvent.change(screen.getByLabelText("Search titles"), { target: { value: "Movie" } });
+    fireEvent.click(screen.getByRole("link", { name: "Movie 1 (2020)" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings?item=1&q=Movie"));
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
+    // Back to the list as it was when the item opened, and no entry left behind.
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/activity"));
+  });
+
+  it("gives focus to the grid's current row once the item it opened from left the list", async () => {
+    let ignored = false;
+    server({
+      "GET /items": () => ({
+        status: 200,
+        body: { items: ignored ? ITEMS.filter((i) => i.id !== 2) : ITEMS, next_cursor: null },
+      }),
+      "GET /items/{id}": { status: 200, body: { ...DETAIL, item: item(2) } },
+      "POST /items/actions": () => {
+        ignored = true;
+        return { status: 200, body: { affected: 1 } };
+      },
+    });
+    // Ignored items leave a list of violations. The shell's #main is where Dialog hands focus
+    // when the row it opened from is gone; the page takes it back from there.
+    renderPage(
+      <main id="main" tabIndex={-1}>
+        <FindingsPage />
+      </main>,
+      { path: "/findings?status=violation", route: "/findings" },
+    );
+    const g = await grid();
+    rowFor("Movie 2 (2020)").focus();
+    fireEvent.keyDown(g, { key: "Enter" });
+    const drawer = await screen.findByRole("dialog", { name: "Movie 2 (2020)" });
+    fireEvent.click(await within(drawer).findByRole("button", { name: "Ignore…" }));
+    const confirm = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Ignore" }));
+    expect(await within(drawer).findByText("Item ignored.")).toBeTruthy();
+    // The row the drawer opened from goes with the refreshed list.
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Movie 2 (2020)" })).toBeNull());
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(rowFor("Movie 3 (2020)")));
   });
 
   it("does not claim a hunt was queued when the server skipped the item", async () => {

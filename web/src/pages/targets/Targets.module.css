@@ -128,6 +128,20 @@
   flex-basis: 100%;
 }
 
+/* Tab scrolls a field only as far as the screen's lower edge, which lies under the bar. The
+   controls in the bar's parent, the only ones it can cover, keep its height clear and room for
+   the focus ring below them. trackSaveBarHeight keeps that height on the parent as
+   --save-bar-h, since the bar wraps to two rows on a phone and grows with a failed save's
+   message; until it has, one row of buttons in the bar's padding and border. Not the bar's own
+   controls: Chromium scrolls one inside its scroll margin to mid-screen and the stuck bar goes
+   along, again on every focus; so no scroll-padding on the page either, whose lower edge the
+   stuck bar always sits in. */
+:has(> .saveBar) :is(a, button, input, select, textarea, [tabindex]):not(.saveBar *) {
+  scroll-margin-bottom: calc(
+    var(--save-bar-h, calc(var(--control-h) + 2 * var(--sp-3) + 2px)) + var(--sp-4)
+  );
+}
+
 .preview {
   position: sticky;
   top: var(--sp-4);

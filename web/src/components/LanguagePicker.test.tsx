@@ -128,6 +128,78 @@ describe("language picker", () => {
     expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
   });
 
+  it("opens with nothing active when tabbed to or pressed, so Enter adds no language", () => {
+    const onChange = vi.fn();
+    render(
+      <form>
+        <Picker onChange={onChange} />
+      </form>,
+    );
+    const input = combobox();
+    const expectNoneActive = () => {
+      expect(input.getAttribute("aria-expanded")).toBe("true");
+      expect(input.getAttribute("aria-activedescendant")).toBeNull();
+      const list = screen.getByRole("listbox", { name: "Audio" });
+      expect(within(list).queryAllByRole("option", { selected: true })).toHaveLength(0);
+      // Default-prevented still, as the list is open: the Enter neither picks nor submits.
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.queryByRole("list", { name: "Selected for Audio" })).toBeNull();
+    };
+    fireEvent.focus(input);
+    expectNoneActive();
+    fireEvent.blur(input);
+
+    // Tabbed to again after the arrow keys had moved in the list and focus left, it opens with
+    // nothing active again.
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(activeOption(input)).not.toBeNull();
+    fireEvent.blur(input);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.focus(input);
+    expectNoneActive();
+    fireEvent.blur(input);
+
+    // A press on the focused input, after Escape closed a list the arrow keys had moved in,
+    // opens it with nothing active again.
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(activeOption(input)).not.toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(input);
+    expectNoneActive();
+  });
+
+  it("makes an option active once the user types or moves with the keys", () => {
+    const onChange = vi.fn();
+    render(<Picker onChange={onChange} />);
+    const input = combobox();
+    fireEvent.focus(input);
+    // ArrowDown from none goes to the first option, ArrowUp from none to the last.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(activeOption(input)?.textContent).toContain("English");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenLastCalledWith(["eng"]);
+    // After the pick nothing is active again: a second Enter adds nothing.
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(activeOption(input)?.textContent).toContain("Zulu");
+
+    // Typing makes the first match active; clearing the text again leaves none.
+    fireEvent.change(input, { target: { value: "jap" } });
+    expect(activeOption(input)?.textContent).toContain("Japanese");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
   it("never submits a form with Enter while the list is open", () => {
     render(
       <form>

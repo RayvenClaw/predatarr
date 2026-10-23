@@ -1,8 +1,11 @@
-/** An indexer's health, worded and coloured the same on the indexer list and the cache page. */
+/**
+ * An indexer's health, worded and coloured the same on the indexer list, the cache page and the
+ * statistics page.
+ */
 import { Chip, RelTime } from "../../components/ui";
 import { INDEXER_ERROR, indexerStatus, retryAt, type Indexer } from "./queries";
 
-export function HealthChip({ ix }: { ix: Indexer }) {
+export function HealthChip({ ix }: { ix: Pick<Indexer, "enabled" | "state"> }) {
   const st = indexerStatus(ix);
   return (
     <Chip tone={st.tone} icon={st.icon}>

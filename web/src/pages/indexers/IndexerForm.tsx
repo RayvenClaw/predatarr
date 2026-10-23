@@ -13,6 +13,7 @@ import {
   ui,
 } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { useLeaveGuard } from "../../lib/hooks";
 import { indexerKeys, INDEXER_ERROR, wholeError, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
@@ -83,6 +84,8 @@ export function IndexerForm({
   const [draft, setDraft] = useState(start);
   // A typed key or any other edit is not dropped by a stray Escape or click beside the dialog.
   const dirty = JSON.stringify(draft) !== JSON.stringify(start);
+  // The dialog guards its own close; this guards closing or reloading the tab, as the link form.
+  useLeaveGuard(open && dirty);
   const [touched, setTouched] = useState(false);
   const [testTried, setTestTried] = useState(false);
   const set = (patch: Partial<Draft>) => {

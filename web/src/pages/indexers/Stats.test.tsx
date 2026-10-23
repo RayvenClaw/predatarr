@@ -138,11 +138,12 @@ describe("indexer statistics page", () => {
     const nzbs = within(first)
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    expect(nzbs).toEqual(["Working", "30", "90%", "640 ms", "2.3 s", "75%", "4", "13.5"]);
+    // The state chip carries its glyph, as on the indexer list.
+    expect(nzbs).toEqual(["✓Working", "30", "90%", "640 ms", "2.3 s", "75%", "4", "13.5"]);
     const tracker = within(second)
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    expect(tracker).toEqual(["Backing off", "0", "—", "—", "—", "—", "0", "—"]);
+    expect(tracker).toEqual(["!Backing off", "0", "—", "—", "—", "—", "0", "—"]);
     const tiles = screen.getByRole("list", { name: "Indexer totals" });
     expect(within(tiles).getByText("3 failed (10%).")).toBeTruthy();
     expect(api.calls.find((c) => c.path === "/indexers/stats")?.url.searchParams.get("days")).toBe(
@@ -179,6 +180,44 @@ describe("indexer statistics page", () => {
     // The range changes the request and the URL.
     fireEvent.click(screen.getByRole("button", { name: "90 days" }));
     await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=90&indexer=1"));
+  });
+
+  it("words an indexer's state as the indexer list and the cache page do", async () => {
+    const off = stats({ id: 3, name: "Old", enabled: false });
+    mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [off] } },
+    });
+    const page = renderPage(<StatsPage />, { path: "/indexers/stats" });
+    const table = await screen.findByRole("table", { name: /Every indexer/ });
+    const row = within(table).getByRole("rowheader", { name: "Old" }).closest("tr");
+    if (!row) throw new Error("missing row");
+    // Switched off keeps its "ok" state; it must not read as working.
+    expect(within(row).getByText("Switched off")).toBeTruthy();
+    expect(within(row).queryByText("Working")).toBeNull();
+    page.unmount();
+
+    renderPage(<StatsPage />, { path: "/indexers/stats?indexer=3" });
+    const status = await screen.findByRole("region", { name: "Indexer status" });
+    const chip = within(status).getByText("Switched off");
+    expect(chip.querySelector("[aria-hidden='true']")?.textContent).toBe("–");
+  });
+
+  it("tells the response time lines apart without colour", async () => {
+    mockApi({
+      "GET /indexers/stats": { status: 200, body: { days: 7, indexers: [stats()] } },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    const chart = await screen.findByRole("group", { name: /response time per day/ });
+    const dashes = (lines: Iterable<Element>) =>
+      [...lines].map((l) => l.getAttribute("stroke-dasharray"));
+    // Solid average, dashed 95th percentile: the lines, their legend keys and tooltip keys alike.
+    const drawn = [null, "6 6"];
+    expect(dashes(chart.querySelectorAll("path"))).toEqual(drawn);
+    const legend = within(chart.parentElement ?? chart).getByRole("list", { name: "Legend" });
+    expect(dashes(legend.querySelectorAll("line"))).toEqual(drawn);
+    chart.focus();
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(dashes(chart.querySelectorAll("svg[width='18'] line"))).toEqual(drawn);
   });
 
   it("gives the exact time of the last answer", async () => {

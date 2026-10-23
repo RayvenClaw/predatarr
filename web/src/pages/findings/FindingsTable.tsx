@@ -1,6 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Range,
+  type VirtualItem,
+} from "@tanstack/react-virtual";
+import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -22,6 +28,9 @@ import s from "./Findings.module.css";
 
 /** Marks a drawer opened from this list, so closing it can step back instead of adding an entry. */
 const DRAWER_STATE = { drawer: true };
+
+/** Rows rendered beyond each end of the window. */
+const OVERSCAN = 12;
 
 /**
  * Where the list was scrolled, per history entry: coming Back to Findings (from an instance or
@@ -265,7 +274,7 @@ export function FindingsTable({
   const wantFocus = useRef(false);
   // Whether focus is in the grid. A refresh that drops the focused row (ignored under a status
   // filter, or fixed) takes the focus with it, to <body>, and React passes on no blur for that.
-  const holdsFocus = useRef(false);
+  const [holdsFocus, setHoldsFocus] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   // The sticky header sits in the scroller above the rows. The virtualizer counts it in, as a
@@ -274,6 +283,23 @@ export function FindingsTable({
   useLayoutEffect(() => {
     setHead(headRef.current?.offsetHeight ?? 0);
   }, [narrow]);
+
+  const activeIndex = useMemo(() => {
+    const found = active.key === null ? -1 : entries.findIndex((e) => e.key === active.key);
+    return found >= 0 ? found : Math.min(active.index, Math.max(0, entries.length - 1));
+  }, [active, entries]);
+  const activate = (index: number) => setActive({ key: entries[index]?.key ?? null, index });
+  // While focus is in the grid the active row stays rendered, though scrolled out of the window
+  // (wheel, touch): dropping the focused row would take the focus to <body>. Once focus has left,
+  // the row goes with the window and the first row in view takes the tab stop (see tabStop).
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const rows = defaultRangeExtractor(range);
+      if (!holdsFocus || activeIndex >= range.count || rows.includes(activeIndex)) return rows;
+      return [...rows, activeIndex].sort((a, b) => a - b);
+    },
+    [holdsFocus, activeIndex],
+  );
 
   const count = entries.length + (hasMore ? 1 : 0);
   // Read once: the virtualizer takes both when it is made.
@@ -285,7 +311,8 @@ export function FindingsTable({
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => (entries[i]?.type === "item" ? (narrow ? 128 : 48) : 40),
     getItemKey: (i) => entries[i]?.key ?? "more",
-    overscan: 12,
+    overscan: OVERSCAN,
+    rangeExtractor,
     initialRect: { width: 1024, height: 800 },
     initialOffset: saved?.offset ?? 0,
     initialMeasurementsCache: saved?.sizes ?? [],
@@ -306,21 +333,17 @@ export function FindingsTable({
     [qc, restoreKey, virtualizer],
   );
 
-  // Fetch the next page when the last rendered row comes near the end, once no other fetch runs.
-  // Not again by itself after a failure: that would repeat a failing request without end.
-  const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? 0;
+  // Fetch the next page when the window's last row comes near the end, once no other fetch runs.
+  // Not again by itself after a failure: that would repeat a failing request without end. The
+  // window, not the rows rendered: a focused row kept below it does not mean the list got there.
+  const lastIndex = Math.min((virtualizer.range?.endIndex ?? 0) + OVERSCAN, count - 1);
   const failed = !!loadError;
   useEffect(() => {
     if (hasMore && !fetching && !failed && lastIndex >= entries.length - 15) onLoadMore();
   }, [hasMore, fetching, failed, lastIndex, entries.length, onLoadMore]);
 
-  const activeIndex = useMemo(() => {
-    const found = active.key === null ? -1 : entries.findIndex((e) => e.key === active.key);
-    return found >= 0 ? found : Math.min(active.index, Math.max(0, entries.length - 1));
-  }, [active, entries]);
-  const activate = (index: number) => setActive({ key: entries[index]?.key ?? null, index });
-  // Scrolled away from the active row (mouse, touch, browse mode), the grid still needs one
-  // row in the tab order: the first one in view.
+  // Scrolled away from the active row (mouse, touch, browse mode) after focus left the grid, it
+  // still needs one row in the tab order: the first one in view.
   const tabStop = virtualItems.some((v) => v.index === activeIndex)
     ? activeIndex
     : (virtualItems.find(
@@ -332,10 +355,10 @@ export function FindingsTable({
   // The row that took the place of a focused row a refresh dropped gets the focus instead.
   useLayoutEffect(() => {
     const at = document.activeElement;
-    if (holdsFocus.current && (!at || at === document.body)) {
+    if (holdsFocus && (!at || at === document.body)) {
       tabStopRow(scrollRef.current)?.focus({ preventScroll: true });
     }
-  }, [entries]);
+  }, [entries, holdsFocus]);
 
   // Move DOM focus to the active row after keyboard navigation (it may render a frame later).
   useLayoutEffect(() => {
@@ -565,12 +588,13 @@ export function FindingsTable({
       aria-rowcount={count + 1}
       aria-multiselectable="true"
       onKeyDown={onKeyDown}
-      onFocus={() => {
-        holdsFocus.current = true;
-      }}
+      onFocus={() => setHoldsFocus(true)}
       onBlur={(e) => {
+        // The window lost focus (another window, a browser tab): the row is told of a blur to
+        // nowhere yet stays the focused element, and gets it back on return if still rendered.
+        if (document.activeElement === e.target) return;
         const to = e.relatedTarget;
-        if (!(to instanceof Node && e.currentTarget.contains(to))) holdsFocus.current = false;
+        if (!(to instanceof Node && e.currentTarget.contains(to))) setHoldsFocus(false);
       }}
     >
       {narrow ? (

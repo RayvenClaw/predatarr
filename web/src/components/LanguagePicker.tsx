@@ -40,7 +40,8 @@ function place(list: HTMLElement, control: HTMLElement, up: boolean) {
 
 /**
  * Searchable language picker following the ARIA combobox pattern: a text input with
- * role=combobox that controls a listbox. Arrow keys move, Enter picks, Escape closes the list
+ * role=combobox that controls a listbox. Typing makes the first match active and the arrow keys
+ * move; Enter picks the active option, of which there is none until then. Escape closes the list
  * and then clears the text, Backspace on an empty input removes the last pick, and text left
  * unpicked is dropped when focus leaves.
  */
@@ -76,7 +77,8 @@ export function LanguagePicker({
   const up = useRef<boolean | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
+  // The option Enter picks; -1 for none, until the user types or moves with the keys.
+  const [active, setActive] = useState(-1);
 
   const all = useMemo(
     () => (allowOriginal ? [ORIGINAL, ...languages] : languages),
@@ -99,7 +101,8 @@ export function LanguagePicker({
   const full = max > 1 && value.length >= max;
   const listId = `${id}-list`;
   const optionId = (i: number) => `${id}-opt-${i}`;
-  const activeIndex = Math.min(active, Math.max(0, options.length - 1));
+  const activeIndex = Math.min(active, options.length - 1);
+  const activeOption = open ? options[activeIndex] : undefined;
 
   // Shown as a popover the list sits in the top layer, so a dialog's scroll box and transform
   // neither clip nor shift it. It hangs above the control when it does not fit below and there
@@ -180,10 +183,19 @@ export function LanguagePicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, activeIndex]);
 
+  // Tabbed to or pressed, the list opens with nothing active: Enter then picks nothing, where it
+  // would add the first language to a user who meant to confirm. Text typed earlier keeps its
+  // active match (the window was away, or Escape closed the list).
+  function show() {
+    if (open) return;
+    if (!query.trim()) setActive(-1);
+    setOpen(true);
+  }
+
   function pick(code: string) {
     onChange(max === 1 ? [code] : [...value, code]);
     setQuery("");
-    setActive(0);
+    setActive(-1);
     if (max === 1 || value.length + 1 >= max) setOpen(false);
   }
 
@@ -196,12 +208,18 @@ export function LanguagePicker({
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        if (!open) setOpen(true);
-        else setActive((a) => Math.min(a + 1, options.length - 1));
+        if (!open) {
+          setOpen(true);
+          setActive((a) => Math.max(a, 0));
+        } else setActive((a) => Math.min(a + 1, options.length - 1));
         break;
       case "ArrowUp":
+        // From no active option it goes to the last one, as ArrowDown goes to the first.
         e.preventDefault();
-        setActive((a) => Math.max(a - 1, 0));
+        if (!open) {
+          setOpen(true);
+          setActive((a) => (a < 0 ? options.length - 1 : a));
+        } else setActive((a) => (a < 0 ? options.length - 1 : Math.max(a - 1, 0)));
         break;
       case "Home":
         if (open) {
@@ -216,8 +234,9 @@ export function LanguagePicker({
         }
         break;
       case "Enter": {
-        // With the list open Enter only picks, even with nothing to pick: it never submits.
-        // Nor with text left unpicked (a scroll or Escape closed the list): it opens it again.
+        // With the list open Enter only picks, even with nothing active to pick: it never
+        // submits. Nor with text left unpicked (a scroll or Escape closed the list): it opens it
+        // again.
         if (!open) {
           if (query.trim()) {
             e.preventDefault();
@@ -226,8 +245,7 @@ export function LanguagePicker({
           break;
         }
         e.preventDefault();
-        const opt = options[activeIndex];
-        if (opt) pick(opt.code);
+        if (activeOption) pick(activeOption.code);
         break;
       }
       case "Escape":
@@ -283,7 +301,7 @@ export function LanguagePicker({
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={open && options.length > 0 ? optionId(activeIndex) : undefined}
+          aria-activedescendant={activeOption ? optionId(activeIndex) : undefined}
           aria-describedby={described || undefined}
           aria-invalid={invalid || undefined}
           autoComplete="off"
@@ -293,11 +311,12 @@ export function LanguagePicker({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
-            setActive(0);
+            // The first match, which Enter then picks; none once the text is cleared again.
+            setActive(e.target.value.trim() ? 0 : -1);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
-          onClick={() => setOpen(true)}
+          onFocus={show}
+          onClick={show}
           // Text left unpicked would read as a pick beside the chips. A blur that leaves focus
           // here is the window losing it (another app, devtools): the text waits for the return.
           onBlur={(e) => {

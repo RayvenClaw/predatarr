@@ -8,6 +8,7 @@ import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
 import { makeQueryClient, PageBoundary } from "./App";
+import shellStyles from "./Shell.module.css";
 
 const ME = { kind: "user", name: "admin" };
 
@@ -425,6 +426,35 @@ describe("page errors", () => {
     expect(await screen.findByText("This page failed to load")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     quiet.mockRestore();
+  });
+});
+
+describe("main navigation", () => {
+  const shell = () =>
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+
+  it.each([
+    ["/indexers", "Indexers"],
+    // No item of its own: it belongs to the indexer list it is reached from.
+    ["/indexers/import", "Indexers"],
+    ["/indexers/sync", "Index sync"],
+    ["/indexers/cache", "Cache and health"],
+    ["/indexers/stats", "Statistics"],
+  ])("marks one item current on %s: %s", async (path, label) => {
+    shell();
+    renderApp(path);
+    await screen.findByRole("heading", { level: 1 }, { timeout: 5_000 });
+    const nav = screen.getAllByRole("navigation", { name: "Main" })[0] as HTMLElement;
+    const current = [...nav.querySelectorAll('[aria-current="page"]')];
+    expect(current.map((a) => a.textContent)).toEqual([label]);
+    const lit = [...nav.querySelectorAll("a")].filter((a) =>
+      a.classList.contains(shellStyles.active as string),
+    );
+    expect(lit).toEqual(current);
   });
 });
 

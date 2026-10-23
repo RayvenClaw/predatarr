@@ -8,6 +8,7 @@ import {
   ErrorText,
   Field,
   Select,
+  trackSaveBarHeight,
   ui,
   type FieldControlProps,
 } from "../../components/ui";
@@ -388,7 +389,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       ))}
       {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather than
           below the form, out of view. A disabled Save says what holds it back. */}
-      <div className={s.stickyBar}>
+      <div ref={trackSaveBarHeight} className={s.stickyBar}>
         <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
           {saved ||

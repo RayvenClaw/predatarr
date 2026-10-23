@@ -612,14 +612,16 @@ describe("logs page", () => {
     stop();
   });
 
-  it("pauses and resumes auto-scroll", async () => {
+  it("pauses and resumes auto-scroll, with a toggle whose name is not contradicted", async () => {
     mockApi({ "GET /logs": { status: 200, body: [line(1)] } });
     renderLogs();
     const pause = await screen.findByRole("button", { name: "Pause auto-scroll" });
+    expect(pause.hasAttribute("aria-pressed")).toBe(false);
     fireEvent.click(pause);
-    expect(
-      screen.getByRole("button", { name: /Resume auto-scroll/ }).getAttribute("aria-pressed"),
-    ).toBe("true");
+    const resume = screen.getByRole("button", { name: "Resume auto-scroll" });
+    expect(resume.hasAttribute("aria-pressed")).toBe(false);
+    fireEvent.click(resume);
+    expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
   });
 
   it(
@@ -671,15 +673,13 @@ describe("logs page", () => {
     expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
 
     scrollTo(300);
-    const resume = screen.getByRole("button", { name: "Resume auto-scroll" });
-    expect(resume.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Resume auto-scroll" })).toBeTruthy();
     act(() => es.emit("log", line(11)));
     expect(await screen.findByRole("button", { name: "Resume auto-scroll (1 new)" })).toBeTruthy();
     expect(list.scrollTop).toBe(300);
 
     scrollTo(900);
-    const pause = screen.getByRole("button", { name: "Pause auto-scroll" });
-    expect(pause.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
     act(() => es.emit("log", line(12)));
     await screen.findByText("line 12");
     expect(list.scrollTop).toBe(1000);

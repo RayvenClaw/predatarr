@@ -131,12 +131,30 @@ export function toDef(m: TargetModel): TargetDef {
   };
 }
 
+/**
+ * An alternative's problem, and which of its rules it is about ("both": both rules' languages, or
+ * the whole alternative).
+ */
+export interface AltProblem {
+  text: string;
+  side: "audio" | "subtitles" | "both";
+}
+
 export interface Problems {
   name?: string;
   form?: string;
   /** Per alternative index. */
-  alts: (string | undefined)[];
+  alts: (AltProblem | undefined)[];
 }
+
+/** A rule whose languages the server refuses: none picked (`few`), or more than it takes. */
+interface RuleProblem {
+  side: "audio" | "subtitles";
+  few: boolean;
+}
+
+const ruleProblemText = ({ side, few }: RuleProblem) =>
+  few ? `Pick at least one ${side} language.` : `At most ${MAX_LANGS} ${side} languages.`;
 
 /** The server's validation rules, checked before preview/save to avoid needless 400s. */
 export function validate(m: TargetModel): Problems {
@@ -147,17 +165,23 @@ export function validate(m: TargetModel): Problems {
   if (m.alternatives.length < 1 || m.alternatives.length > MAX_ALTERNATIVES) {
     p.form = `A target needs 1–${MAX_ALTERNATIVES} alternatives.`;
   }
-  p.alts = m.alternatives.map((a) => {
+  p.alts = m.alternatives.map((a): AltProblem | undefined => {
     if (!a.audio.enabled && !a.subtitles.enabled)
-      return "Require audio, subtitles, or both in this alternative.";
-    for (const [what, r] of [
-      ["audio", a.audio],
-      ["subtitles", a.subtitles],
-    ] as const) {
-      if (r.enabled && r.langs.length === 0) return `Pick at least one ${what} language.`;
-      if (r.enabled && r.langs.length > MAX_LANGS) return `At most ${MAX_LANGS} ${what} languages.`;
-    }
-    return undefined;
+      return { text: "Require audio, subtitles, or both in this alternative.", side: "both" };
+    const wrong = (["audio", "subtitles"] as const).flatMap((side): RuleProblem[] => {
+      const n = a[side].langs.length;
+      if (!a[side].enabled || (n > 0 && n <= MAX_LANGS)) return [];
+      return [{ side, few: n === 0 }];
+    });
+    const [first, second] = wrong;
+    if (!first) return undefined;
+    if (!second) return { text: ruleProblemText(first), side: first.side };
+    // Both rules: one problem that names both, so each rule's controls are described by it.
+    let text = `${ruleProblemText(first)} ${ruleProblemText(second)}`;
+    if (first.few && second.few) text = "Pick at least one audio and one subtitles language.";
+    else if (!first.few && !second.few)
+      text = `At most ${MAX_LANGS} audio and ${MAX_LANGS} subtitles languages.`;
+    return { text, side: "both" };
   });
   return p;
 }

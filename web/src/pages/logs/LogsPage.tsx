@@ -485,11 +485,9 @@ export function LogsPage() {
             onChange={(e) => setText(e.target.value)}
           />
         </div>
-        <Button
-          size="sm"
-          aria-pressed={!t.following}
-          onClick={() => dispatch({ type: "follow", on: !t.following })}
-        >
+        {/* The label names what a press does, so no aria-pressed: "Resume auto-scroll, pressed"
+            would contradict itself, as on History's view switch. */}
+        <Button size="sm" onClick={() => dispatch({ type: "follow", on: !t.following })}>
           {t.following
             ? "Pause auto-scroll"
             : `Resume auto-scroll${t.unseen ? ` (${formatCount(t.unseen)} new)` : ""}`}

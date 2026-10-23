@@ -202,6 +202,19 @@
   border-color: var(--text-muted);
 }
 
+/* The fill and text above override the browser's disabled look, so it is drawn here: sunken
+   and muted, its text still 4.5:1 to read. The text fill and opacity keep iOS Safari from
+   fading it further on top. */
+.input:disabled,
+.select:disabled {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-muted);
+  -webkit-text-fill-color: currentcolor;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 .input[aria-invalid="true"] {
   border-color: var(--danger);
 }

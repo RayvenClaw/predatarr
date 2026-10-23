@@ -54,8 +54,8 @@
 }
 
 /*
- * The bulk action's status line. Empty, it leaves the flow (no gap in the panel) but stays a
- * live region, which display: none would not.
+ * A status line: the bulk action's, the settings card's. Empty, it leaves the flow (no gap in
+ * the panel or card) but stays a live region, which display: none would not.
  */
 .note:empty {
   position: absolute;
@@ -284,6 +284,13 @@
 .editorRow {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--sp-3);
+}
+
+/* The settings card, spaced as the rule editor: its title, checkboxes, hints and number row
+   all the same distance apart. */
+.settings {
+  display: grid;
   gap: var(--sp-3);
 }
 

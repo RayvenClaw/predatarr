@@ -163,6 +163,28 @@ export function Card({
   );
 }
 
+/**
+ * Ref for a save bar that sticks to the bottom of the screen: keeps `--save-bar-h` on the bar's
+ * parent at the bar's height, which the parent's other controls keep clear when focus scrolls
+ * them into view (scroll-margin-bottom in the page's stylesheet). The bar wraps to two rows on a
+ * phone and grows with a failed save's message. Hidden with its tab, it has no height and leaves
+ * the stylesheet's one-row default.
+ */
+export function trackSaveBarHeight(bar: HTMLElement | null) {
+  const parent = bar?.parentElement;
+  if (!bar || !parent) return;
+  const observer = new ResizeObserver((entries) => {
+    const height = entries[0]?.borderBoxSize[0]?.blockSize ?? 0;
+    if (height > 0) parent.style.setProperty("--save-bar-h", `${height}px`);
+    else parent.style.removeProperty("--save-bar-h");
+  });
+  observer.observe(bar, { box: "border-box" });
+  return () => {
+    observer.disconnect();
+    parent.style.removeProperty("--save-bar-h");
+  };
+}
+
 /** The browser tab names the page, so several open tabs and the history can be told apart. */
 export function useDocumentTitle(title: string | undefined) {
   useEffect(() => {

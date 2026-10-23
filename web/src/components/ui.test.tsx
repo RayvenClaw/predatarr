@@ -4,6 +4,7 @@ import { BrowserRouter, useSearchParams } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
+import { stubResizeObserver } from "../test/resizeObserver";
 import {
   Button,
   Checkbox,
@@ -16,6 +17,7 @@ import {
   RelTime,
   Skeleton,
   Skeletons,
+  trackSaveBarHeight,
 } from "./ui";
 
 function Rows() {
@@ -681,5 +683,54 @@ describe("relative time", () => {
     const { container } = render(<RelTime at={2 ** 62} />);
     expect(container.querySelector("time")).toBeNull();
     expect(container.textContent).toMatch(/^in /);
+  });
+});
+
+describe("save bar height", () => {
+  // Discard remounts the instance settings form, bar and all, through its key.
+  function Form({ version }: { version: number }) {
+    return (
+      <form key={version} aria-label="Settings">
+        <input aria-label="Max attempts" />
+        <div ref={trackSaveBarHeight}>
+          <button type="submit">Save</button>
+        </div>
+      </form>
+    );
+  }
+
+  it("keeps the bar's height on its parent, for the fields above to keep clear of", () => {
+    const observed = stubResizeObserver();
+    const { rerender, unmount } = render(<Form version={1} />);
+    const form = () => screen.getByRole("form", { name: "Settings" });
+    const bar = () => screen.getByRole("button", { name: "Save" }).parentElement;
+    const height = (el: HTMLElement) => el.style.getPropertyValue("--save-bar-h");
+    const [first] = observed;
+    expect(observed).toHaveLength(1);
+    expect(first?.targets).toEqual([bar()]);
+
+    // Wrapped to two rows on a phone.
+    first?.report(93.5);
+    expect(height(form())).toBe("93.5px");
+    // Hidden with its tab: the stylesheet's one-row default.
+    first?.report(0);
+    expect(height(form())).toBe("");
+    first?.report(62);
+    expect(height(form())).toBe("62px");
+
+    // A new form gets a new observer; the old one stops and leaves its form as it found it.
+    const old = form();
+    rerender(<Form version={2} />);
+    expect(first?.disconnected).toBe(true);
+    expect(height(old)).toBe("");
+    const second = observed[1];
+    expect(second?.targets).toEqual([bar()]);
+    second?.report(78);
+    expect(height(form())).toBe("78px");
+
+    const last = form();
+    unmount();
+    expect(second?.disconnected).toBe(true);
+    expect(height(last)).toBe("");
   });
 });

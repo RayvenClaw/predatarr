@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { Link, Route, Routes, useNavigate } from "react-router";
 import { renderPage } from "../../test/render";
+import { stubResizeObserver, watching } from "../../test/resizeObserver";
 import { formatDateTime } from "../../lib/format";
-import { fromDef, GERMAN_HOUSEHOLD, toDef, validate } from "./model";
+import { fromDef, GERMAN_HOUSEHOLD, MAX_LANGS, toDef, validate } from "./model";
 import { instance } from "../../test/fixtures";
 import { TargetEditorPage } from "./TargetEditorPage";
 import { TargetsPage } from "./TargetsPage";
@@ -105,9 +106,37 @@ describe("target model", () => {
     const p = validate(m);
     expect(p.name).toBe("Enter a name.");
     expect(p.alts).toEqual([
-      "Pick at least one audio language.",
-      "Require audio, subtitles, or both in this alternative.",
+      { text: "Pick at least one audio language.", side: "audio" },
+      { text: "Require audio, subtitles, or both in this alternative.", side: "both" },
     ]);
+  });
+
+  it("names both rules in one problem about both when both are wrong", () => {
+    const m = fromDef(GERMAN_HOUSEHOLD);
+    const alt = m.alternatives[1];
+    if (!alt) throw new Error("two alternatives expected");
+    const problem = () => validate(m).alts[1];
+    alt.audio.langs = [];
+    alt.subtitles.langs = [];
+    expect(problem()).toEqual({
+      text: "Pick at least one audio and one subtitles language.",
+      side: "both",
+    });
+    const many = Array.from({ length: MAX_LANGS + 1 }, (_, i) => `l${i}`);
+    alt.audio.langs = many;
+    alt.subtitles.langs = many;
+    expect(problem()).toEqual({
+      text: `At most ${MAX_LANGS} audio and ${MAX_LANGS} subtitles languages.`,
+      side: "both",
+    });
+    alt.audio.langs = [];
+    expect(problem()).toEqual({
+      text: `Pick at least one audio language. At most ${MAX_LANGS} subtitles languages.`,
+      side: "both",
+    });
+    // One rule wrong: the problem is about that rule alone.
+    alt.subtitles.langs = ["deu"];
+    expect(problem()).toEqual({ text: "Pick at least one audio language.", side: "audio" });
   });
 });
 
@@ -140,6 +169,20 @@ describe("target builder", () => {
     expect(within(bar).queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the save bar's height on the form, for its fields to keep clear of", async () => {
+    const observed = stubResizeObserver();
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const bar = screen.getByRole("button", { name: "Create target" }).parentElement as HTMLElement;
+    const form = bar.parentElement as HTMLElement;
+    expect(form.tagName).toBe("FORM");
+    expect(watching(observed, bar)).toHaveLength(1);
+    // Grown with a failed save's message on a phone.
+    watching(observed, bar)[0]?.report(164);
+    expect(form.style.getPropertyValue("--save-bar-h")).toBe("164px");
+  });
+
   it("shows a taken name on the Name field", async () => {
     routes({
       "POST /targets": () => ({
@@ -169,9 +212,10 @@ describe("target builder", () => {
     expect(await screen.findByDisplayValue("German household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     expect(await screen.findByText('Saved "x".')).toBeTruthy();
-    // The editor at /targets/5 may render a moment later on a busy machine; the note must still
-    // be there once it has.
+    // The editor at /targets/5 may render a moment later on a busy machine, and says it a moment
+    // after that, to be read out; the note must then stay.
     expect(await screen.findByRole("button", { name: "Save target" })).toBeTruthy();
+    expect(await screen.findByText('Saved "x".')).toBeTruthy();
     await new Promise((r) => setTimeout(r, 100));
     expect(screen.getByText('Saved "x".')).toBeTruthy();
   });
@@ -384,6 +428,83 @@ describe("target builder", () => {
     ]);
     pickLanguage(alt1, "Audio languages", "eng", "English");
     expect(ids()).toHaveLength(1);
+  });
+
+  it("describes by an alternative's error only the rule it is about", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const alt2 = alternative(2);
+    await waitFor(() => expect(within(alt2).getByText("German")).toBeTruthy());
+    const said = (el: HTMLElement) =>
+      (el.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent);
+    const control = (role: string, name: string) => within(alt2).getByRole(role, { name });
+    // Audio's error: the audio rule's box and picker hear it, the subtitles rule's do not.
+    fireEvent.keyDown(control("combobox", "Audio languages"), { key: "Backspace" });
+    const audioError = "Pick at least one audio language.";
+    expect(within(alt2).getByText(audioError)).toBeTruthy();
+    expect(said(control("checkbox", "Require audio"))).toEqual([audioError]);
+    expect(said(control("combobox", "Audio languages"))).toContain(audioError);
+    expect(said(control("checkbox", "Require subtitles"))).toEqual([]);
+    expect(said(control("combobox", "Subtitles languages"))).not.toContain(audioError);
+    // And the other way round.
+    pickLanguage(alt2, "Audio languages", "eng", "English");
+    fireEvent.keyDown(control("combobox", "Subtitles languages"), { key: "Backspace" });
+    const subsError = "Pick at least one subtitles language.";
+    expect(within(alt2).getByText(subsError)).toBeTruthy();
+    expect(said(control("checkbox", "Require subtitles"))).toEqual([subsError]);
+    expect(said(control("combobox", "Subtitles languages"))).toContain(subsError);
+    expect(said(control("checkbox", "Require audio"))).toEqual([]);
+    expect(said(control("combobox", "Audio languages"))).not.toContain(subsError);
+  });
+
+  it("marks a stored rule with more languages than allowed as invalid", async () => {
+    // Only a stored definition can hold more: the picker stops adding at the limit.
+    const many = Array.from({ length: MAX_LANGS + 1 }, (_, i) => `l${i}`);
+    routes({
+      "GET /targets/{id}": () => ({
+        status: 200,
+        body: {
+          id: 5,
+          name: "x",
+          definition: { ...GERMAN_HOUSEHOLD, accept: [{ audio: { any_of: many } }] },
+          updated_at: 1,
+          used_by: [],
+        },
+      }),
+    });
+    renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
+    const alt1 = await screen.findByRole("region", { name: "Alternative 1" });
+    expect(within(alt1).getByText(`At most ${MAX_LANGS} audio languages.`)).toBeTruthy();
+    const audio = within(alt1).getByRole("combobox", { name: "Audio languages" });
+    expect(audio.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("describes both language pickers by one error when neither has a language", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    const alt2 = alternative(2);
+    await waitFor(() => expect(within(alt2).getByText("German")).toBeTruthy());
+    const said = (el: HTMLElement) =>
+      (el.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent);
+    const audio = within(alt2).getByRole("combobox", { name: "Audio languages" });
+    const subs = within(alt2).getByRole("combobox", { name: "Subtitles languages" });
+    fireEvent.keyDown(audio, { key: "Backspace" });
+    fireEvent.keyDown(subs, { key: "Backspace" });
+    const error = "Pick at least one audio and one subtitles language.";
+    expect(within(alt2).getByText(error)).toBeTruthy();
+    // Each picker marked invalid hears why.
+    for (const picker of [audio, subs]) {
+      expect(picker.getAttribute("aria-invalid")).toBe("true");
+      expect(said(picker)).toContain(error);
+    }
   });
 
   it("operates the language picker from the keyboard", async () => {

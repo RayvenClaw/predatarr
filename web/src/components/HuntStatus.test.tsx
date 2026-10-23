@@ -1,9 +1,12 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { connectEvents, liveConnected } from "../lib/events";
 import { instance } from "../test/fixtures";
 import { mockApi } from "../test/mockApi";
+import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderPage } from "../test/render";
-import { HuntStatusBlock, Meter } from "./HuntStatus";
+import { HuntStatusBlock, Meter, RecentHunts } from "./HuntStatus";
 
 describe("hunt status block", () => {
   it("shows the caps as meters, queue, outstanding command, cycle error and recent hunts", async () => {
@@ -81,6 +84,44 @@ describe("hunt status block", () => {
     expect(screen.getByRole("link", { name: "all activity" }).getAttribute("href")).toBe(
       "/activity?instance=1",
     );
+  });
+});
+
+describe("recent hunts", () => {
+  it("cancel their request once nothing on screen reads it any more", async () => {
+    const seen: Request[] = [];
+    vi.stubGlobal("fetch", (r: Request) => {
+      seen.push(r);
+      return new Promise<Response>(() => {});
+    });
+    const view = renderPage(<RecentHunts instanceId={1} />);
+    const hunts = () => seen.find((r) => new URL(r.url).pathname.endsWith("/api/v1/hunts"));
+    await waitFor(() => expect(hunts()).toBeTruthy());
+    expect(hunts()?.signal.aborted).toBe(false);
+    view.unmount();
+    expect(hunts()?.signal.aborted).toBe(true);
+  });
+
+  it("are polled only while the live stream is down", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installEventSource();
+    const api = mockApi({ "GET /hunts": { status: 200, body: [] } });
+    // The mock never pings: keep the idle watchdog out of the minute this test waits.
+    const stop = connectEvents(new QueryClient(), { batchMs: 1, idleMs: 10 * 60_000 });
+    onTestFinished(stop);
+    act(() => MockEventSource.latest().open());
+    renderPage(<RecentHunts instanceId={1} />);
+    await screen.findByText("No hunts yet.");
+    const before = api.find("GET", "/hunts").length;
+    // Live: hunt.updated brings every change, so nothing polls.
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(liveConnected()).toBe(true);
+    expect(api.find("GET", "/hunts")).toHaveLength(before);
+
+    act(() => MockEventSource.latest().fail());
+    expect(liveConnected()).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(api.find("GET", "/hunts").length).toBeGreaterThan(before);
   });
 });
 

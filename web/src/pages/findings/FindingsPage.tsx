@@ -350,7 +350,13 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             >
               Reset
             </Button>
-            <Button size="sm" disabled={action.isPending} onClick={() => setIgnoring(true)}>
+            {/* Busy once the browser closed its dialog while the ignore runs, as Hunt is. */}
+            <Button
+              size="sm"
+              busy={action.isPending && running === "ignore" && !ignoring}
+              disabled={action.isPending}
+              onClick={() => setIgnoring(true)}
+            >
               Ignore…
             </Button>
             <Button
@@ -429,10 +435,18 @@ export function FindingsPage() {
   const instances = useInstances();
   const itemParam = Number(params.get("item"));
   const openItem = Number.isSafeInteger(itemParam) && itemParam > 0 ? itemParam : null;
+  const location = useLocation();
+  const navigate = useNavigate();
 
+  // A replace keeps the entry's marker: a search that settles just after an item was opened
+  // lands on the drawer's entry, and closing the drawer must still go back.
   const update = useCallback(
-    (f: Filters, replace = false) => setParams((p) => writeFilters(f, p), { replace }),
-    [setParams],
+    (f: Filters, replace = false) =>
+      setParams((p) => writeFilters(f, p), {
+        replace,
+        state: replace ? location.state : undefined,
+      }),
+    [setParams, location.state],
   );
 
   const items = useInfiniteQuery({
@@ -509,8 +523,6 @@ export function FindingsPage() {
   // Opening from the list adds one history entry, so Back closes the drawer. Closing removes
   // that entry again, so Back afterwards leaves Findings instead of reopening the item. A drawer
   // reached through a link (?item= from another page) is closed by replacing its entry.
-  const location = useLocation();
-  const navigate = useNavigate();
   const openedHere = (location.state as { drawer?: boolean } | null)?.drawer === true;
   const openDrawer = useCallback(
     (id: number) => {
@@ -540,6 +552,22 @@ export function FindingsPage() {
       { replace: true },
     );
   };
+  // A closing drawer gives focus back to the row it opened from. One its action took out of the
+  // list (ignored under a status filter) is gone, and the drawer sends focus to the page: it goes
+  // to the grid's current row instead. After the drawer's own hand-off, which waits for the
+  // closing commit to finish; however the drawer closed (✕, Escape, Back).
+  const drawerOpen = openItem !== null;
+  const drawerWasOpen = useRef(drawerOpen);
+  useEffect(() => {
+    const closed = drawerWasOpen.current && !drawerOpen;
+    drawerWasOpen.current = drawerOpen;
+    if (!closed) return;
+    const timer = setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.id === "main") table.current?.focusRow();
+    });
+    return () => clearTimeout(timer);
+  }, [drawerOpen]);
 
   const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetching } = items;
   // Which request the error came from. A refresh started after a failed next page no longer

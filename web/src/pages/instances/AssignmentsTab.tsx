@@ -12,6 +12,7 @@ import {
   Field,
   Loading,
   Select,
+  trackSaveBarHeight,
   ui,
 } from "../../components/ui";
 import { useLeaveGuard } from "../../lib/hooks";
@@ -57,11 +58,19 @@ function Editor({
   initial,
   targets,
   tags,
+  tagsCurrent,
+  tagsError,
+  onRetryTags,
 }: {
   inst: Instance;
   initial: Assignments;
   targets: Target[];
   tags: Tag[];
+  /** Whether the tags were loaded after the instance's last sync; until then none is described. */
+  tagsCurrent: boolean;
+  /** Why reloading them after that sync failed, if it did. */
+  tagsError: unknown;
+  onRetryTags: () => void;
 }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Assignments>(initial);
@@ -277,8 +286,24 @@ function Editor({
             >
               + Add tag rule
             </Button>
-            {tags.length === 0 && (
-              <p className={ui.hint}>The instance has no tags (they load with the first sync).</p>
+            {tagsError ? (
+              <ErrorState
+                title="Could not reload the tags"
+                error={tagsError}
+                onRetry={onRetryTags}
+              />
+            ) : (
+              tags.length === 0 && (
+                <p className={ui.hint}>
+                  {/* Only a successful sync sets the time, and it has stored the *arr's tags; the
+                      tags on screen say what it stored only once they were loaded after it. */}
+                  {!tagsCurrent
+                    ? "Loading the tags of the last sync…"
+                    : inst.last_sync.at
+                      ? `${inst.name} had no tags at its last sync. Add one there, then sync again.`
+                      : "The instance has no tags (they load with the first sync)."}
+                </p>
+              )
             )}
           </div>
         </section>
@@ -286,7 +311,7 @@ function Editor({
 
       {/* A failed save shows in the bar, which sticks to the bottom of the screen; below it, it
           would be out of view. */}
-      <div className={s.stickyBar}>
+      <div ref={trackSaveBarHeight} className={s.stickyBar}>
         <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
           {note || (dirty ? "Unsaved changes" : "No changes")}
@@ -320,11 +345,33 @@ export function AssignmentsTab({ inst }: { inst: Instance }) {
         }),
       ),
   });
+  // The tags are the *arr's as of a sync, which stores them before it sets its time. Each load
+  // keeps the last sync time the tab knew when it asked: the editor's note on no tags waits for
+  // tags loaded after the latest sync, while they reload or when that failed, and tags cached from
+  // before it are reloaded. The tab stays mounted, so a newer sync reloads them here; a refetch
+  // rather than a key with the time, which would drop the editor while loading.
+  const qc = useQueryClient();
+  const syncedAt = inst.last_sync.at;
+  const known = useRef(syncedAt);
   const tags = useQuery({
     queryKey: ["tags", inst.id],
-    queryFn: ({ signal }) =>
-      unwrap(api.GET("/api/v1/instances/{id}/tags", { params: { path: { id: inst.id } }, signal })),
+    queryFn: async ({ signal }) => {
+      const after = known.current;
+      const list = await unwrap(
+        api.GET("/api/v1/instances/{id}/tags", { params: { path: { id: inst.id } }, signal }),
+      );
+      return { list, after };
+    },
   });
+  const loaded = tags.data !== undefined;
+  const loadedAfter = tags.data?.after;
+  useEffect(() => {
+    known.current = syncedAt;
+    if (loaded && loadedAfter !== syncedAt) {
+      void qc.invalidateQueries({ queryKey: ["tags", inst.id] });
+    }
+  }, [qc, inst.id, syncedAt, loaded, loadedAfter]);
+  const tagsCurrent = loaded && loadedAfter === syncedAt;
   const targets = useTargets();
 
   // A failed refresh keeps the editor and its unsaved draft (the tab stays mounted to keep
@@ -348,7 +395,11 @@ export function AssignmentsTab({ inst }: { inst: Instance }) {
       inst={inst}
       initial={assignments.data}
       targets={targets.data}
-      tags={tags.data}
+      tags={tags.data.list}
+      tagsCurrent={tagsCurrent}
+      // A failed reload of tags that are current changes nothing on screen.
+      tagsError={!tagsCurrent && tags.isError ? tags.error : null}
+      onRetryTags={() => void tags.refetch()}
     />
   );
 }

@@ -4,7 +4,6 @@ import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
   Card,
-  Chip,
   cx,
   EmptyState,
   ErrorState,
@@ -23,17 +22,24 @@ import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
   INDEXER_ERROR,
-  STATE_TEXT,
   useIndexerStats,
   type IndexerStats,
   type StatsDay,
 } from "./queries";
+import { HealthChip } from "./Health";
 import { parseStats, resultsPerAnswer, STATS_RANGES, totals, writeStats } from "./stats";
 import s from "./Indexers.module.css";
 
+// Dashed as well as coloured, so the two lines are told apart without colour too.
 const RESPONSE: Series<StatsDay>[] = [
   { key: "avg", label: "Average", tone: "s1", value: (d) => d.avg_ms ?? null },
-  { key: "p95", label: "95th percentile", tone: "s2", value: (d) => d.p95_ms ?? null },
+  {
+    key: "p95",
+    label: "95th percentile",
+    tone: "s2",
+    dash: "6 6",
+    value: (d) => d.p95_ms ?? null,
+  },
 ];
 const ANSWERS: Series<StatsDay>[] = [
   { key: "queries", label: "From the indexer", tone: "s1", value: (d) => d.queries },
@@ -42,14 +48,6 @@ const ANSWERS: Series<StatsDay>[] = [
 const FAILED: Series<StatsDay>[] = [
   { key: "failed", label: "Failed searches", tone: "s1", value: (d) => d.failed },
 ];
-
-const stateTone = (state: string) =>
-  state === "ok" ? "ok" : state === "degraded" ? "warn" : "danger";
-
-function StateChip({ i }: { i: IndexerStats }) {
-  if (!i.enabled) return <Chip>Off</Chip>;
-  return <Chip tone={stateTone(i.state)}>{STATE_TEXT[i.state] ?? i.state}</Chip>;
-}
 
 function ChartBox({
   title,
@@ -141,7 +139,7 @@ function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
                         </Link>
                       </th>
                       <td>
-                        <StateChip i={i} />
+                        <HealthChip ix={i} />
                       </td>
                       <td>{formatCount(searches)}</td>
                       <td>{formatShare(i.searches_ok, searches)}</td>
@@ -176,7 +174,7 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
       <Card aria-label="Indexer status">
         <div className={s.actions}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>{i.name}</h2>
-          <StateChip i={i} />
+          <HealthChip ix={i} />
           <span className={ui.muted}>
             Last answer <RelTime at={i.last_ok_at} />
           </span>

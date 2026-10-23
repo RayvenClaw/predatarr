@@ -1,7 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError, baseUrl, unwrap, type Schemas } from "../../api/client";
-import { Alert, Button, Card, Confirm, ErrorText, Field, ui } from "../../components/ui";
+import {
+  Alert,
+  Button,
+  buttonClass,
+  Card,
+  Confirm,
+  cx,
+  ErrorText,
+  Field,
+  ui,
+} from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
@@ -105,7 +115,7 @@ async function readBackup(file: File): Promise<{ doc: Config } | { error: string
 }
 
 /**
- * What a restore changes, or changed, and what it leaves out. `aliases` is how many title aliases
+ * What a restore writes, or wrote, and what it leaves out. `aliases` is how many title aliases
  * the file holds: a dry run cannot tell how many will find their title.
  */
 function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: number }) {
@@ -182,10 +192,11 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   );
 }
 
-/** Restore a configuration backup: pick a file, see what it changes, then apply it. */
+/** Restore a configuration backup: pick a file, see what it writes, then apply it. */
 function RestoreSection() {
   const qc = useQueryClient();
   const doneRef = useRef<HTMLHeadingElement>(null);
+  const nameId = useId();
   /** Counts picks, so a slow read of an earlier file never wins over a later one. */
   const picks = useRef(0);
   const [fileName, setFileName] = useState("");
@@ -242,38 +253,52 @@ function RestoreSection() {
       </div>
       <Field
         label="Configuration backup"
-        hint="A .json file downloaded above, up to 4 MiB. You see what it changes before anything is applied."
+        hint="A .json file downloaded above, up to 4 MiB. You see what it writes before anything is applied."
         error={fileError}
       >
         {(p) => (
-          <input
-            {...p}
-            className={s.file}
-            type="file"
-            accept="application/json,.json"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              // Emptied at once: a browser fires no change for the file the picker already holds,
-              // and that file, fixed on disk, must be pickable again. The plan names the file.
-              e.target.value = "";
-              void pick(file);
-            }}
-          />
+          // The native control is emptied after each pick, so it would say "No file chosen" beside
+          // the plan for the file it read. It stays, hidden, for focus and the keyboard; the label
+          // is what shows, with the picked file's name after it.
+          <div className={s.filePick}>
+            <input
+              {...p}
+              aria-describedby={cx(fileName && nameId, p["aria-describedby"]) || undefined}
+              className={cx("visually-hidden", s.fileInput)}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                // Emptied at once: a browser fires no change for the file the picker already
+                // holds, and that file, fixed on disk, must be pickable again.
+                e.target.value = "";
+                void pick(file);
+              }}
+            />
+            <label htmlFor={p.id} className={cx(buttonClass(), s.fileButton)}>
+              Choose file…
+            </label>
+            {fileName && (
+              <span id={nameId} className={s.fileName}>
+                {fileName}
+              </span>
+            )}
+          </div>
         )}
       </Field>
       <p className={ui.hint} role="status">
         {preview.isPending
-          ? "Checking what it changes…"
+          ? "Checking what it writes…"
           : plan
-            ? "Nothing has changed yet. Below is what applying it changes."
+            ? "Nothing has changed yet. Below is all that applying it writes, including what is already the same here."
             : restored
-              ? "Restored. See what changed below."
+              ? "Restored. See what it wrote below."
               : ""}
       </p>
       <ErrorText error={preview.error} />
       {plan && (
         <section className={s.plan} aria-labelledby="restore-plan-title">
-          <h4 id="restore-plan-title">What applying “{fileName}” changes</h4>
+          <h4 id="restore-plan-title">What applying “{fileName}” writes</h4>
           <RestoreSummary report={plan} aliases={preview.variables?.title_aliases?.length} />
           <div>
             <Confirm

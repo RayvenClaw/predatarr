@@ -149,6 +149,10 @@ describe("indexers page", () => {
       .getByText(/Retrying/)
       .querySelector("time");
     expect(retry?.getAttribute("dateTime")).toBe(new Date(4_000_000_000_000).toISOString());
+    // The page polls and the retry time counts down: no live region reads it out each time.
+    for (const region of screen.queryAllByRole("status")) {
+      expect(region.textContent).not.toMatch(/Retrying|refused the API key/);
+    }
   });
 
   it("does not say a backoff that has passed is still retrying", async () => {
@@ -631,6 +635,31 @@ describe("unsaved input", () => {
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(screen.getByRole("dialog")).toBe(second);
     expect(within(second).getByLabelText<HTMLInputElement>("Name").value).toBe("Tracker 2");
+  });
+
+  it("has the browser ask before closing the tab on a typed indexer", async () => {
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    mockApi({ "GET /indexers": { status: 200, body: [] } });
+    renderPage(<IndexersPage />);
+    const [add] = await screen.findAllByRole("button", { name: "Add indexer" });
+    fireEvent.click(add as HTMLElement);
+    const dialog = await screen.findByRole("dialog");
+    /** Whether closing or reloading the tab would ask first. */
+    const unloadAsks = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(unloadAsks()).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "NZBs" } });
+    expect(unloadAsks()).toBe(true);
+    // Dropped on purpose, the indexer leaves nothing to ask about.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(unloadAsks()).toBe(false);
   });
 
   it("asks before the link dialog, Back or a link drop an edited link", async () => {

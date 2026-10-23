@@ -15,6 +15,7 @@ import {
   Loading,
   PageHeader,
   Select,
+  trackSaveBarHeight,
   ui,
   buttonClass,
   useLateText,
@@ -373,7 +374,7 @@ function Editor({ target }: { target?: Target }) {
 
           {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather
               than below the form, out of view. */}
-          <div className={s.saveBar}>
+          <div ref={trackSaveBarHeight} className={s.saveBar}>
             <ErrorText error={nameTaken ? null : save.error} />
             <span className={ui.hint} role="status">
               {saved ||

@@ -7,6 +7,7 @@ import {
   Checkbox,
   Chip,
   Confirm,
+  cx,
   EmptyState,
   ErrorState,
   ErrorText,
@@ -115,8 +116,8 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
   // A checkbox follows the stored value, so it has nothing to put back; a failure shows below.
   const toggle = (p: Partial<DiscoverySettings>) => void save(p).catch(() => {});
   return (
-    <Card>
-      <h2 className={ui.cardTitle}>Settings</h2>
+    <Card className={s.settings}>
+      <h2 className={cx(ui.cardTitle, ui.flush)}>Settings</h2>
       <Checkbox
         label="Check AniList automatically"
         hint="Off: only “Check now” on the Upcoming page runs discovery."
@@ -173,7 +174,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
         onChange={(jikan_fallback) => toggle({ jikan_fallback })}
       />
       {/* Each change saves at once; this says it did (there is no Save button to watch). */}
-      <p className={ui.hint} role="status">
+      <p className={cx(ui.hint, s.note)} role="status">
         {patch.isPending ? "Saving…" : saved ? "Saved." : ""}
       </p>
       <ErrorText error={patch.error} />

@@ -54,6 +54,17 @@ describe.each(Object.entries(THEMES))("%s tokens", (_, theme) => {
     }
   });
 
+  it("dim the scrollbar gutter as the backdrop dims the page background", () => {
+    const overlay = /^rgb\((\d+) (\d+) (\d+) \/ (\d+)%\)$/.exec(theme["--overlay"] ?? "");
+    if (!overlay) throw new Error("--overlay is not rgb(r g b / a%)");
+    const [r, g, b, alpha] = overlay.slice(1).map(Number) as [number, number, number, number];
+    const channel = (hex: string, i: number) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+    [r, g, b].forEach((over, i) => {
+      const seen = (over * alpha + channel(token("--bg"), i) * (100 - alpha)) / 100;
+      expect(Math.abs(channel(token("--overlay-over-bg"), i) - seen)).toBeLessThanOrEqual(1);
+    });
+  });
+
   it("keep secondary text at 4.5:1", () => {
     for (const surface of ["--surface", "--bg", "--surface-2"]) {
       expect(contrast(token("--text-muted"), token(surface))).toBeGreaterThanOrEqual(4.5);

@@ -7,14 +7,14 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { NavLink, useLocation, useNavigationType } from "react-router";
+import { matchPath, NavLink, useLocation, useNavigationType } from "react-router";
 import { Menu, MenuItem, MenuLabel } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
 import { useLogout, type Me } from "./auth";
-import { NAV_GROUPS } from "./nav";
+import { NAV_GROUPS, type NavItem } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
 import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut } from "./QuickJump";
 import qj from "./QuickJump.module.css";
@@ -85,6 +85,10 @@ function Badge({ to, counts }: { to: string; counts: NavCounts }) {
 
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const counts = useNavCounts();
+  const { pathname } = useLocation();
+  // On one of its `also` pages an `end` item matches below its path, so NavLink marks it current
+  // (class and aria-current) as on its own page.
+  const end = (n: NavItem) => n.end && !n.also?.some((p) => matchPath(p, pathname));
   return (
     <nav aria-label="Main" className={s.groups}>
       {NAV_GROUPS.map((g) => (
@@ -97,7 +101,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
               <li key={n.to}>
                 <NavLink
                   to={n.to}
-                  end={n.end}
+                  end={end(n)}
                   onClick={onNavigate}
                   className={({ isActive }) => cx(s.navLink, isActive && s.active)}
                 >

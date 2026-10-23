@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { SearchBox } from "../../components/SearchBox";
 import { Tabs } from "../../components/Tabs";
@@ -185,6 +185,23 @@ export function UpcomingPage() {
   // What the last bulk action did, shown where the bar was: the selection, and the bar with it,
   // is gone after an action.
   const [note, setNote] = useState("");
+  // A new selection begins the next action, so clearing that selection must not bring the old
+  // note (and its announcement) back.
+  if (picked.length > 0 && note) setNote("");
+  // An action done and Clear take the bar away, and with it the focused button: focus would fall
+  // to <body>. It goes to the action's result, said where the bar was (Tab goes on into the list
+  // from there), or after Clear, which says nothing, to the list's select-all; unless something
+  // else took it, or the bar stays for shows ticked while the action ran.
+  const bar = useRef<HTMLDivElement>(null);
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  const selectAll = useRef<HTMLInputElement>(null);
+  const [barGone, setBarGone] = useState<{ to: "note" | "list" } | null>(null);
+  useEffect(() => {
+    if (!barGone || bar.current) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.id === "main")
+      (barGone.to === "note" ? noteRef : selectAll).current?.focus();
+  }, [barGone]);
 
   // The open show is ?show=, so it can be linked and survives a reload. Opening it from the
   // list adds one history entry, so Back closes it (on a phone the sheet fills the screen);
@@ -255,6 +272,7 @@ export function UpcomingPage() {
           // Only the shows sent: ones ticked since, under a new view or filter, stay ticked.
           const done = new Set(ids);
           setSelected((prev) => new Set([...prev].filter((id) => !done.has(id))));
+          setBarGone({ to: "note" });
         },
       },
     );
@@ -299,7 +317,7 @@ export function UpcomingPage() {
       </div>
 
       {picked.length > 0 && (
-        <div className={s.bulk} role="region" aria-label="Selection">
+        <div ref={bar} className={s.bulk} role="region" aria-label="Selection">
           <span>{formatCount(picked.length)} selected</span>
           <Button
             variant="primary"
@@ -320,12 +338,20 @@ export function UpcomingPage() {
           >
             Reset
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setSelected(new Set());
+              setBarGone({ to: "list" });
+            }}
+          >
             Clear
           </Button>
         </div>
       )}
-      <p className={cx(ui.hint, s.note)} role="status">
+      {/* Focusable from script: a finished bulk action hands focus here. */}
+      <p ref={noteRef} className={cx(ui.hint, s.note)} role="status" tabIndex={-1}>
         {picked.length === 0 ? note : ""}
       </p>
       <ErrorText error={action.error} />
@@ -367,6 +393,7 @@ export function UpcomingPage() {
         <>
           <label className={s.selectAll}>
             <input
+              ref={selectAll}
               type="checkbox"
               checked={allSelected}
               onChange={() =>

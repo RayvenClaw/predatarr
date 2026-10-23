@@ -1,9 +1,13 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { keys } from "../../api/queries";
+import { makeQueryClient } from "../../app/App";
 import { apiError, mockApi } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
-import { Link, Route, Routes, useNavigate } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
+import { stubResizeObserver, watching } from "../../test/resizeObserver";
 import { formatDateTime } from "../../lib/format";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { InstanceForm } from "./InstanceForm";
@@ -729,6 +733,23 @@ describe("instances pages", () => {
     expect(within(bar).queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the settings bar's height on the form, for its fields to keep clear of", async () => {
+    const observed = stubResizeObserver();
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const save = await screen.findByRole("button", { name: "Save settings" });
+    const bar = save.parentElement?.parentElement as HTMLElement;
+    const form = bar.parentElement as HTMLElement;
+    expect(form.tagName).toBe("FORM");
+    expect(watching(observed, bar)).toHaveLength(1);
+    // Wrapped to two rows on a phone.
+    watching(observed, bar)[0]?.report(93.5);
+    expect(form.style.getPropertyValue("--save-bar-h")).toBe("93.5px");
+  });
+
   it("keeps the saved confirmation although the save bumps updated_at", async () => {
     let current = INST;
     mockApi({
@@ -1224,6 +1245,31 @@ describe("assignments", () => {
     );
   });
 
+  it("keeps the save bar's height on the editor, for its rules to keep clear of", async () => {
+    const observed = stubResizeObserver();
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    const save = await screen.findByRole("button", { name: "Save assignments" });
+    const bar = save.parentElement?.parentElement as HTMLElement;
+    const editor = bar.parentElement as HTMLElement;
+    expect(within(editor).getByLabelText("Default target")).toBeTruthy();
+    expect(watching(observed, bar)).toHaveLength(1);
+    // Grown with a failed save's message.
+    watching(observed, bar)[0]?.report(113);
+    expect(editor.style.getPropertyValue("--save-bar-h")).toBe("113px");
+  });
+
   it("keeps the editor when a refresh after saving fails", async () => {
     let lists = 0;
     mockApi({
@@ -1303,6 +1349,211 @@ describe("assignments", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ Add tag rule" })),
     );
+  });
+
+  it("says tags load with the first sync only until the instance has synced", async () => {
+    for (const [at, said] of [
+      [null, "The instance has no tags (they load with the first sync)."],
+      [1_700_000_000, "Movies had no tags at its last sync. Add one there, then sync again."],
+    ] as const) {
+      const last_sync = { at, ok: at ? true : null, error: null, report: null };
+      mockApi({
+        "GET /instances": { status: 200, body: [{ ...INST, last_sync }] },
+        "GET /instances/{id}/assignments": {
+          status: 200,
+          body: { default_target_id: null, overrides: [] },
+        },
+        "GET /instances/{id}/tags": { status: 200, body: [] },
+        "GET /targets": { status: 200, body: [] },
+      });
+      const view = renderPage(<InstanceDetailPage />, {
+        path: "/instances/7?tab=assignments",
+        route: "/instances/:id",
+      });
+      expect(await screen.findByText(said)).toBeTruthy();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" }).disabled,
+      ).toBe(true);
+      view.unmount();
+    }
+  });
+
+  it("reloads the tags once the instance has synced again", async () => {
+    let synced = false;
+    const api = mockApi({
+      "GET /instances": () => ({
+        status: 200,
+        body: [
+          {
+            ...INST,
+            last_sync: synced
+              ? { at: 1_700_000_000, ok: true, error: null, report: null }
+              : { at: null, ok: null, error: null, report: null },
+          },
+        ],
+      }),
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      // The sync stores the *arr's tags before it sets its time.
+      "GET /instances/{id}/tags": () => ({
+        status: 200,
+        body: synced ? [{ id: 3, label: "anime" }] : [],
+      }),
+      "GET /targets": { status: 200, body: [] },
+      "POST /instances/{id}/sync": () => {
+        synced = true;
+        return { status: 202 };
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    expect(
+      await screen.findByText("The instance has no tags (they load with the first sync)."),
+    ).toBeTruthy();
+    expect(api.find("GET", "/instances/7/tags")).toHaveLength(1);
+
+    // The Assignments tab stays mounted while the instance syncs from the Overview.
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
+    await waitFor(() => expect(api.find("GET", "/instances/7/tags")).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
+    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" });
+    await waitFor(() => expect(add.disabled).toBe(false));
+    expect(screen.queryByText(/had no tags at its last sync|has no tags/)).toBeNull();
+  });
+
+  it("says what a sync found only once the tags have loaded after it", async () => {
+    for (const reload of ["held", "failed"] as const) {
+      let synced = false;
+      let broken = true;
+      const api = mockApi({
+        "GET /instances": () => ({
+          status: 200,
+          body: [
+            {
+              ...INST,
+              last_sync: synced
+                ? { at: 1_700_000_000, ok: true, error: null, report: null }
+                : { at: null, ok: null, error: null, report: null },
+            },
+          ],
+        }),
+        "GET /instances/{id}/assignments": {
+          status: 200,
+          body: { default_target_id: null, overrides: [] },
+        },
+        "GET /instances/{id}/tags": () =>
+          synced && broken
+            ? { status: 500, body: apiError("internal", "The tags could not be read.") }
+            : { status: 200, body: [] },
+        "GET /targets": { status: 200, body: [] },
+        "POST /instances/{id}/sync": () => {
+          synced = true;
+          return { status: 202 };
+        },
+      });
+      const view = renderPage(<InstanceDetailPage />, {
+        path: "/instances/7?tab=assignments",
+        route: "/instances/:id",
+      });
+      expect(
+        await screen.findByText("The instance has no tags (they load with the first sync)."),
+      ).toBeTruthy();
+      const held = reload === "held" ? hold(api, /\/instances\/7\/tags$/) : [];
+
+      fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
+      // The tab knows of the sync and has asked for its tags again.
+      if (reload === "held") await waitFor(() => expect(held).toHaveLength(1));
+      else await waitFor(() => expect(api.find("GET", "/instances/7/tags")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
+
+      // The tags on screen are from before the sync: nothing is said of what it found.
+      expect(screen.queryByText(/had no tags at its last sync/)).toBeNull();
+      if (reload === "held") {
+        expect(screen.getByText("Loading the tags of the last sync…")).toBeTruthy();
+      } else {
+        const title = await screen.findByText("Could not reload the tags");
+        expect(title.closest('[role="alert"]')?.textContent).toContain(
+          "The tags could not be read.",
+        );
+        expect(screen.queryByText(/had no tags at its last sync/)).toBeNull();
+      }
+      expect(screen.queryByText(/they load with the first sync/)).toBeNull();
+
+      if (reload === "failed") {
+        // Loaded after the sync, the tags are what it found.
+        broken = false;
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(
+          await screen.findByText(
+            "Movies had no tags at its last sync. Add one there, then sync again.",
+          ),
+        ).toBeTruthy();
+        expect(screen.queryByText("Could not reload the tags")).toBeNull();
+      }
+      view.unmount();
+    }
+  });
+
+  it("reloads tags cached from before a sync when the tab comes back", async () => {
+    let synced = false;
+    const api = mockApi({
+      "GET /instances": () => ({
+        status: 200,
+        body: [
+          {
+            ...INST,
+            last_sync: synced
+              ? { at: 1_700_000_000, ok: true, error: null, report: null }
+              : { at: null, ok: null, error: null, report: null },
+          },
+        ],
+      }),
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /instances/{id}/tags": () => ({
+        status: 200,
+        body: synced ? [{ id: 3, label: "anime" }] : [],
+      }),
+      "GET /targets": { status: 200, body: [] },
+    });
+    // The app's own staleTime: what loaded seconds ago is fresh, so coming back reloads nothing.
+    const qc = makeQueryClient();
+    qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, gcTime: Infinity } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/instances/7?tab=assignments"]}>
+          <Link to="/elsewhere">Elsewhere</Link>
+          <Link to="/instances/7?tab=assignments">Back to Movies</Link>
+          <Routes>
+            <Route path="/instances/:id" element={<InstanceDetailPage />} />
+            <Route path="/elsewhere" element={<p>Another page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText("The instance has no tags (they load with the first sync)."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    await screen.findByText("Another page");
+
+    // Meanwhile the instance syncs and the list learns of it; the tags stay cached, and fresh.
+    synced = true;
+    await qc.refetchQueries({ queryKey: keys.instances });
+    fireEvent.click(screen.getByRole("link", { name: "Back to Movies" }));
+    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" });
+    await waitFor(() => expect(add.disabled).toBe(false));
+    expect(api.find("GET", "/instances/7/tags")).toHaveLength(2);
+    expect(screen.queryByText(/had no tags at its last sync|has no tags/)).toBeNull();
   });
 
   it("keeps the saved note after the save refreshes the assignments", async () => {

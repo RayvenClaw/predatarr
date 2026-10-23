@@ -17,7 +17,8 @@
   gap: var(--sp-1);
   min-height: var(--control-h);
   padding: 0.2rem var(--sp-2);
-  border: 1px solid var(--border-strong);
+  /* The edge of a text field, as .input's: 3:1 on every surface it sits on. */
+  border: 1px solid var(--border-control);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -79,6 +80,13 @@
   outline: none;
 }
 
+/* iOS zooms the page into any focused field under 16px and stays zoomed; touch screens get 16px. */
+@media (pointer: coarse) {
+  .input {
+    font-size: 1rem;
+  }
+}
+
 .hint {
   color: var(--text-muted);
   font-size: var(--fs-sm);
@@ -122,9 +130,16 @@
   cursor: pointer;
 }
 
+/*
+ * The option the arrow keys are on: focus stays in the input, so this is the only sign of it.
+ * The tint alone is 1.17:1 and gone in forced colours, so it also gets the menu items' ring,
+ * inset so the scrolling list cannot clip it.
+ */
 .active {
   background: var(--accent-soft);
   color: var(--accent-text);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .code {

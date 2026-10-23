@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import type { Hunt, Instance } from "../api/queries";
+import { useLiveStatus } from "../lib/events";
 import { COMMAND_LABEL, cycleErrorText, formatCount, label } from "../lib/format";
 import { HuntRecordChip, outcomeText } from "./HuntChips";
 import s from "./HuntStatus.module.css";
@@ -54,10 +55,19 @@ function huntSummary(h: Hunt): string {
 }
 
 export function RecentHunts({ instanceId }: { instanceId: number }) {
+  // Live, hunt.updated refreshes the list; without the stream it is polled. Read while
+  // rendering, so a dropped stream starts the poll at once.
+  const live = useLiveStatus() === "open";
   const q = useQuery({
     queryKey: ["hunts", { instance: instanceId, limit: 5 }],
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/hunts", { params: { query: { instance: instanceId, limit: 5 } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/hunts", {
+          params: { query: { instance: instanceId, limit: 5 } },
+          signal,
+        }),
+      ),
+    refetchInterval: live ? false : 60_000,
   });
   if (q.isError) return <ErrorText error={q.error} />;
   if (!q.data) return <p className={ui.hint}>Loading recent hunts…</p>;

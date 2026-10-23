@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { ui } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
 import { instance } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
@@ -17,6 +18,12 @@ import {
   useSuggestions,
 } from "./queries";
 import { UpcomingPage } from "./UpcomingPage";
+import discovery from "./Discovery.module.css";
+
+// Vitest blanks CSS imports and the project has no Node types, so read stylesheets from disk.
+const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
+  readFileSync: (path: string, encoding: "utf8") => string;
+};
 
 const ME = { kind: "user", name: "admin" };
 // The first render of a lazily loaded page waits for its chunk; give it time under load.
@@ -329,6 +336,40 @@ describe("upcoming page", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Added" }));
     await waitFor(() => expect(screen.queryByText(/Rejected 1 show/)).toBeNull());
+  });
+
+  it("keeps focus on the list when the selection bar goes with its focused button", async () => {
+    server();
+    renderUpcoming();
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    const selectAll = screen.getByLabelText(/Select all shown/);
+    // Clear leaves the list as it was: focus goes to its select-all.
+    fireEvent.click(screen.getByLabelText("Select Alpha Show"));
+    const clear = screen.getByRole("button", { name: "Clear" });
+    clear.focus();
+    fireEvent.click(clear);
+    expect(screen.queryByRole("region", { name: "Selection" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(selectAll));
+    // An action's result is said where the bar was, and focus goes there.
+    fireEvent.click(screen.getByLabelText("Select Beta Show"));
+    const reject = screen.getByRole("button", { name: "Reject" });
+    reject.focus();
+    fireEvent.click(reject);
+    const note = await screen.findByText("Rejected 1 show.");
+    await waitFor(() => expect(document.activeElement).toBe(note));
+  });
+
+  it("does not bring an old result back when a new selection is cleared", async () => {
+    server();
+    renderUpcoming();
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.click(screen.getByLabelText("Select Beta Show"));
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("Rejected 1 show.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Select Alpha Show"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("region", { name: "Selection" })).toBeNull();
+    expect(screen.queryByText("Rejected 1 show.")).toBeNull();
   });
 
   it("says how many shows changed before a later part failed", async () => {
@@ -1189,6 +1230,24 @@ describe("discovery page", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByLabelText("Check AniList automatically")).toBeTruthy();
+  });
+
+  // jsdom lays nothing out, and a CSS module hands out a class name for any key.
+  it("spaces the settings card evenly, with no gap for its empty status line", async () => {
+    server();
+    renderApp("/discovery");
+    const title = await screen.findByRole("heading", { name: "Settings" }, LOAD);
+    const card = title.closest("section") as HTMLElement;
+    expect(card.classList.contains(discovery.settings as string)).toBe(true);
+    // The stack's gap spaces the title, not its margin as well.
+    expect(title.classList.contains(ui.flush as string)).toBe(true);
+    const status = within(card).getByRole("status");
+    expect(status.textContent).toBe("");
+    expect(status.classList.contains(discovery.note as string)).toBe(true);
+    // Relative to web/, where vitest runs.
+    const css = fs.readFileSync("src/pages/discovery/Discovery.module.css", "utf8");
+    expect(css).toMatch(/\.settings \{[^}]*display: grid;[^}]*gap: var\(--sp-3\);/);
+    expect(css).toMatch(/\.note:empty \{[^}]*position: absolute;/);
   });
 
   it("scrolls the sources table on its own", async () => {

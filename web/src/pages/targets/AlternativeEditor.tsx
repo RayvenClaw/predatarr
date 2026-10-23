@@ -5,6 +5,7 @@ import { Button, Checkbox, Field, Select, ui } from "../../components/ui";
 import {
   MAX_LANGS,
   type AltModel,
+  type AltProblem,
   type Forced,
   type Mode,
   type RuleModel,
@@ -60,7 +61,7 @@ function RuleEditor({
   rule: RuleModel;
   onChange: (r: RuleModel) => void;
   languages: Language[];
-  /** The alternative's error, while it shows. */
+  /** The alternative's error, while it shows and is about this rule. */
   describedBy?: string;
   children?: ReactNode;
 }) {
@@ -85,7 +86,7 @@ function RuleEditor({
             allowOriginal
             max={MAX_LANGS}
             value={rule.langs}
-            invalid={rule.langs.length === 0}
+            invalid={rule.langs.length === 0 || rule.langs.length > MAX_LANGS}
             describedBy={describedBy}
             hint={
               rule.mode === "any_of"
@@ -112,7 +113,7 @@ export function AlternativeEditor({
 }: {
   index: number;
   alt: AltModel;
-  error?: string;
+  error?: AltProblem;
   languages: Language[];
   canRemove: boolean;
   onChange: (a: AltModel) => void;
@@ -120,8 +121,11 @@ export function AlternativeEditor({
 }) {
   const headingId = useId();
   const errorId = `${headingId}-error`;
-  // The error is the whole alternative's, so its controls take it as their description.
-  const describedBy = error ? errorId : undefined;
+  // The controls of the rule the error is about take it as their description; those of both
+  // rules when it is about both of them, or the whole alternative's ("Require audio,
+  // subtitles, or both").
+  const describedBy = (side: "audio" | "subtitles") =>
+    error && (error.side === side || error.side === "both") ? errorId : undefined;
   const subs = alt.subtitles;
   return (
     <section className={s.alt} aria-labelledby={headingId}>
@@ -144,14 +148,14 @@ export function AlternativeEditor({
         title="Audio"
         rule={alt.audio}
         languages={languages}
-        describedBy={describedBy}
+        describedBy={describedBy("audio")}
         onChange={(audio) => onChange({ ...alt, audio })}
       />
       <RuleEditor
         title="Subtitles"
         rule={subs}
         languages={languages}
-        describedBy={describedBy}
+        describedBy={describedBy("subtitles")}
         onChange={(r) => onChange({ ...alt, subtitles: { ...subs, ...r } })}
       >
         <div className={s.subOptions}>
@@ -207,7 +211,7 @@ export function AlternativeEditor({
       {/* Focusable from script: a blocked save may take focus here. */}
       {error && (
         <p id={errorId} className={ui.fieldError} tabIndex={-1} data-alt-error>
-          {error}
+          {error.text}
         </p>
       )}
     </section>

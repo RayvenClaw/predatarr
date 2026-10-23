@@ -29,6 +29,8 @@
   --info: #2d47b4;
   --info-bg: #e9edfb;
   --overlay: rgb(15 18 25 / 45%);
+  /* --overlay laid over --bg, opaque: the page's background as a modal's backdrop dims it. */
+  --overlay-over-bg: #8d8f94;
   --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 4%);
   --shadow-lg: 0 16px 40px -8px rgb(16 24 40 / 22%), 0 2px 6px rgb(16 24 40 / 8%);
 
@@ -85,6 +87,7 @@
     --info: #a5b4fb;
     --info-bg: #1f2644;
     --overlay: rgb(0 0 0 / 60%);
+    --overlay-over-bg: #060708;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
     --shadow-lg: 0 12px 32px rgb(0 0 0 / 55%);
     color-scheme: dark;
@@ -117,6 +120,7 @@
   --info: #a5b4fb;
   --info-bg: #1f2644;
   --overlay: rgb(0 0 0 / 60%);
+  --overlay-over-bg: #060708;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 55%);
   color-scheme: dark;
@@ -169,8 +173,12 @@ dialog {
   color: inherit;
 }
 
+/* Its scrollbar gutter stays, so nothing behind it moves, yet no backdrop or sheet can paint
+   there and the strip showed undimmed. The canvas colour, seen only in the gutter, takes the
+   dimmed background; the image keeps the page itself on --bg wherever the body ends short. */
 html:has(dialog[open]) {
   overflow: hidden;
+  background: linear-gradient(var(--bg), var(--bg)) no-repeat var(--overlay-over-bg);
 }
 
 h1,
