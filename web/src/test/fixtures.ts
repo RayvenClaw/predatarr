@@ -6,6 +6,7 @@ export const SETTINGS: Instance["settings"] = {
   bazarr_batch: 5,
   bazarr_daily_cap: 50,
   bazarr_wait: 600,
+  hunting_enabled: true,
   titles_enabled: false,
   titles_rewrite: "log",
   titles_expand: true,

@@ -68,8 +68,79 @@ export function parseOffset(text: string): number {
   return m[1] === "-" || m[1] === "−" ? -minutes : minutes;
 }
 
-export const SETTING_GROUPS: { title: string; description: string; specs: Spec[] }[] = [
+/** A feature of an instance. One with a `switch` can be turned off as a whole. */
+export interface SettingSection {
+  id: "sync" | "hunting" | "queue" | "titles";
+  title: string;
+  summary: string;
+  /** What turning it off does, shown while it is off. */
+  offNote?: string;
+  switch?: {
+    key: SettingKey;
+    label: string;
+    isOn: (value: unknown) => boolean;
+    on: unknown;
+    off: unknown;
+  };
+}
+
+export const SETTING_SECTIONS: SettingSection[] = [
   {
+    id: "sync",
+    title: "Library sync",
+    summary: "How predatarr reads the library. Always on: everything else builds on it.",
+  },
+  {
+    id: "hunting",
+    title: "Hunting",
+    summary: "Searches the *arr for missing items and upgrades, when, and how often to retry.",
+    offNote:
+      "Hunting is off: no searches, rescans or subtitle downloads are sent for this instance, not even manual ones. Syncing and the download queue carry on.",
+    switch: {
+      key: "hunting_enabled",
+      label: "Hunt for missing items and upgrades",
+      isOn: (v) => v === true,
+      on: true,
+      off: false,
+    },
+  },
+  {
+    id: "queue",
+    title: "Download manager",
+    summary: "Imports better finished downloads and clears out stuck or useless ones.",
+    offNote: "The download manager is off: predatarr does not touch this instance's queue.",
+    switch: {
+      key: "queue_mode",
+      label: "Manage the download queue",
+      isOn: (v) => v !== "off",
+      // Proposing changes nothing without a person's approval, so it is the safe way in.
+      on: "propose",
+      off: "off",
+    },
+  },
+  {
+    id: "titles",
+    title: "Language titles",
+    summary: "Finds and renames releases named by a German title.",
+    offNote: "Language titles are off: searches and release names are left alone.",
+    switch: {
+      key: "titles_enabled",
+      label: "Use language titles",
+      isOn: (v) => v === true,
+      on: true,
+      off: false,
+    },
+  },
+];
+
+export const SETTING_GROUPS: {
+  section: SettingSection["id"];
+  title: string;
+  description: string;
+  specs: Spec[];
+}[] = [
+  {
+    section: "sync",
     title: "Sync",
     description: "How often predatarr reads the library.",
     specs: [
@@ -104,7 +175,8 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
     ],
   },
   {
-    title: "Hunting",
+    section: "hunting",
+    title: "Searches",
     description: "How many searches predatarr asks the *arr for, and in what order.",
     specs: [
       {
@@ -230,6 +302,7 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
     ],
   },
   {
+    section: "hunting",
     title: "Schedule",
     description:
       "Keep hunting out of busy hours, or restrict it to a night window. Outside the window predatarr still syncs and tracks searches that are running, but sends no new automatic searches or rescans; a hunt you start yourself still goes out (the search caps apply). The offset is fixed and does not follow daylight saving time.",
@@ -276,6 +349,7 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
     ],
   },
   {
+    section: "hunting",
     title: "Retries",
     description: "What happens after a search.",
     specs: [
@@ -323,6 +397,7 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
     ],
   },
   {
+    section: "queue",
     title: "Download queue",
     description:
       "Import finished downloads the *arr would not, when predatarr can verify they are better, and clear out stale downloads. Removing a download takes it out of the *arr and, if enabled, out of the download client. Library files are never deleted by predatarr, but an import replaces the current file the way any upgrade does.",
@@ -407,16 +482,11 @@ export const SETTING_GROUPS: { title: string; description: string; specs: Spec[]
     ],
   },
   {
+    section: "titles",
     title: "Language titles",
     description:
       "Find and rename releases named by a German title, for the indexers predatarr proxies. Off changes nothing.",
     specs: [
-      {
-        key: "titles_enabled",
-        kind: "bool",
-        label: "Use language titles",
-        hint: "Searches also try the item's German title; releases named by it can be renamed.",
-      },
       {
         key: "titles_rewrite",
         kind: "enum",

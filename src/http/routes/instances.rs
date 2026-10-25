@@ -499,6 +499,13 @@ pub async fn hunt_instance(
     if !row.enabled || row.paused_reason.is_some() {
         return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "Resume or enable the instance first."));
     }
+    if !InstanceSettings::from_db(&row.settings_json).hunting_enabled {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "hunting_disabled",
+            "Hunting is turned off for this instance.",
+        ));
+    }
     audit(&st, &principal, "instance_hunt_started", row.id, json!({})).await?;
     st.hunt.start(row.id);
     st.hunt.send(row.id, Control::Cycle);

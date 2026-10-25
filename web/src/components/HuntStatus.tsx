@@ -144,7 +144,13 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {inst.run.planned > 0 && ` · ${formatCount(inst.run.planned)} planned`}
           </dd>
         </div>
-        {inst.settings.window_mode !== "always" && (
+        {!inst.settings.hunting_enabled && (
+          <div>
+            <dt>Hunting</dt>
+            <dd>turned off in the settings</dd>
+          </div>
+        )}
+        {inst.settings.hunting_enabled && inst.settings.window_mode !== "always" && (
           <div>
             <dt>Schedule</dt>
             <dd>

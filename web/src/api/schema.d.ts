@@ -2507,6 +2507,12 @@ export interface components {
             /** @default true */
             hunt_quality: boolean;
             /**
+             * @description Master switch for hunting: off, predatarr sends no searches, rescans or subtitle fetches
+             *     for this instance, automatic or manual. Syncing and the queue are unaffected.
+             * @default true
+             */
+            hunting_enabled: boolean;
+            /**
              * Format: int32
              * @description Seconds a grab may take to import before the hunt counts as stalled.
              * @default 172800

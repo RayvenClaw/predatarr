@@ -387,7 +387,7 @@ impl Titles {
         }
         let mut allowed = false;
         for inst in lib_db::list_instances(&self.db).await?.into_iter().filter(|i| instances.contains(&i.id)) {
-            allowed |= InstanceSettings::from_db(&inst.settings_json).hunting_allowed(now);
+            allowed |= InstanceSettings::from_db(&inst.settings_json).schedule_allows(now);
         }
         if !allowed {
             return Ok(false);

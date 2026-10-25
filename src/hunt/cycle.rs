@@ -637,6 +637,9 @@ pub async fn plan(
 ) -> Result<Vec<Planned>, sqlx::Error> {
     let kind = ArrKind::parse(&inst.kind).unwrap_or(ArrKind::Radarr);
     let mut out = Vec::new();
+    if !settings.hunting_enabled {
+        return Ok(out);
+    }
 
     // Manual hunts come first and ignore batch sizes (caps still apply at dispatch).
     // Subtitle-only items go to Bazarr instead when the instance uses it.

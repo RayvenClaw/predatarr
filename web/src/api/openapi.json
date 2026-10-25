@@ -7910,6 +7910,11 @@
             "type": "boolean",
             "default": true
           },
+          "hunting_enabled": {
+            "type": "boolean",
+            "description": "Master switch for hunting: off, predatarr sends no searches, rescans or subtitle fetches\nfor this instance, automatic or manual. Syncing and the queue are unaffected.",
+            "default": true
+          },
           "import_timeout": {
             "type": "integer",
             "format": "int32",

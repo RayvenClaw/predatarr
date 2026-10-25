@@ -670,6 +670,37 @@ describe("instances pages", () => {
     expect(link.getAttribute("href")).toBe("/findings?instance=7");
   });
 
+  it("turns a whole feature off from its switch, leaving its settings read-only", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "PATCH /instances/{id}": { status: 200, body: INST },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("button", { name: "Hunting On" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Download manager Off" })).toBeTruthy();
+    const batch = screen.getByLabelText("Hunt missing files") as HTMLInputElement;
+    expect(batch.matches(":disabled")).toBe(false);
+
+    fireEvent.click(screen.getByLabelText("Hunt for missing items and upgrades"));
+    expect(batch.matches(":disabled")).toBe(true);
+    expect(within(nav).getByRole("button", { name: "Hunting Off" })).toBeTruthy();
+    expect(screen.getByText(/Hunting is off: no searches/)).toBeTruthy();
+    // Schedule and retries are part of hunting.
+    expect(screen.getByLabelText("Attempts before giving up").matches(":disabled")).toBe(true);
+
+    // Switching the download manager on starts it as "propose", the mode that acts only on approval.
+    fireEvent.click(screen.getByLabelText("Manage the download queue"));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+    expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
+      settings: { hunting_enabled: false, queue_mode: "propose" },
+    });
+  });
+
   it("PATCHes only changed settings, in seconds", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },
@@ -803,7 +834,8 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    expect(all).toHaveLength(48);
+    // 47 fields plus the three features' master switches, which have no field of their own.
+    expect(all).toHaveLength(47);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

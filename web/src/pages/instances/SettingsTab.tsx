@@ -5,6 +5,7 @@ import { keys, type Instance } from "../../api/queries";
 import {
   Button,
   Checkbox,
+  cx,
   ErrorText,
   Field,
   Select,
@@ -23,6 +24,7 @@ import {
   parseOffset,
   rangeError,
   SETTING_GROUPS,
+  SETTING_SECTIONS,
   UNITS,
   unitSeconds,
   type Settings,
@@ -247,14 +249,16 @@ function SettingControl({
         if (spec.kind === "enum") {
           return (
             <Select {...p} value={String(value)} onChange={(e) => onChange(e.target.value)}>
-              {spec.options.map(([v, l]) => {
-                const needsBazarr = spec.key === "subtitle_fix" && v === "bazarr" && !bazarrReady;
-                return (
-                  <option key={v} value={v} disabled={needsBazarr}>
-                    {needsBazarr ? `${l} (connect Bazarr first)` : l}
-                  </option>
-                );
-              })}
+              {spec.options
+                .filter(([v]) => !(spec.key === "queue_mode" && v === "off" && value !== "off"))
+                .map(([v, l]) => {
+                  const needsBazarr = spec.key === "subtitle_fix" && v === "bazarr" && !bazarrReady;
+                  return (
+                    <option key={v} value={v} disabled={needsBazarr}>
+                      {needsBazarr ? `${l} (connect Bazarr first)` : l}
+                    </option>
+                  );
+                })}
             </Select>
           );
         }
@@ -285,6 +289,38 @@ function SettingControl({
   );
 }
 
+/** Jumps to a section of the long form; shows which features are on. */
+function SectionNav({
+  sections,
+}: {
+  sections: { id: string; title: string; on: boolean | null }[];
+}) {
+  return (
+    <nav aria-label="Settings sections" className={s.sectionNav}>
+      {sections.map((sec) => (
+        <button
+          key={sec.id}
+          type="button"
+          className={s.sectionLink}
+          onClick={() => {
+            const el = document.getElementById(`settings-${sec.id}`);
+            el?.scrollIntoView({ behavior: "smooth", block: "start" });
+            el?.focus({ preventScroll: true });
+          }}
+        >
+          {sec.title}
+          {sec.on !== null && " "}
+          {sec.on !== null && (
+            <span className={cx(s.badge, sec.on ? s.badgeOn : s.badgeOff)}>
+              {sec.on ? "On" : "Off"}
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 /** Every InstanceSettings field; PATCHes only what changed. */
 export function SettingsTab({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
@@ -293,14 +329,15 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   // Bumped per field the server replaced, so its input remounts and rereads the value.
   const [versions, setVersions] = useState<Partial<Record<SettingKey, number>>>({});
   const specs = SETTING_GROUPS.flatMap((g) => g.specs);
+  // The sections' master switches are settings of their own, with no field in a group.
+  const switchKeys = SETTING_SECTIONS.flatMap((sec) => (sec.switch ? [sec.switch.key] : []));
+  const tracked: SettingKey[] = [...specs.map((sp) => sp.key), ...switchKeys];
   // Settings changed elsewhere (another tab, removing Bazarr, a restore) replace the fields the
   // person has not touched; their own edits stay. Otherwise Save would write the old values of
   // untouched fields back over the new ones. Compared by value: every refetch is a new object.
   const [base, setBase] = useState(inst.settings);
   if (JSON.stringify(inst.settings) !== JSON.stringify(base)) {
-    const theirs = specs
-      .filter((sp) => inst.settings[sp.key] !== base[sp.key] && draft[sp.key] === base[sp.key])
-      .map((sp) => sp.key);
+    const theirs = tracked.filter((k) => inst.settings[k] !== base[k] && draft[k] === base[k]);
     setBase(inst.settings);
     if (theirs.length > 0) {
       setDraft((d) => ({ ...d, ...Object.fromEntries(theirs.map((k) => [k, inst.settings[k]])) }));
@@ -329,14 +366,12 @@ export function SettingsTab({ inst }: { inst: Instance }) {
     .filter((sp) => idle(sp) && (!!errors[sp.key] || keptUsable.includes(sp.key)))
     .map((sp) => sp.key);
   if (usable.join() !== keptUsable.join()) setKeptUsable(usable);
-  const changed = specs.filter((sp) => draft[sp.key] !== inst.settings[sp.key]);
+  const changed = tracked.filter((k) => draft[k] !== inst.settings[k]);
   useLeaveGuard(changed.length > 0);
 
   const save = useMutation({
     mutationFn: () => {
-      const patch: Partial<Settings> = Object.fromEntries(
-        changed.map((sp) => [sp.key, draft[sp.key]]),
-      );
+      const patch: Partial<Settings> = Object.fromEntries(changed.map((k) => [k, draft[k]]));
       return unwrap(
         api.PATCH("/api/v1/instances/{id}", {
           params: { path: { id: inst.id } },
@@ -363,30 +398,89 @@ export function SettingsTab({ inst }: { inst: Instance }) {
 
   return (
     <form onSubmit={submit} className={s.settingsForm} key={formKey} noValidate>
-      {SETTING_GROUPS.map((g) => (
-        <fieldset key={g.title} className={s.fieldset}>
-          <legend className={s.legend}>{g.title}</legend>
-          <p className={ui.hint}>{g.description}</p>
-          <div className={s.settingsGrid}>
-            {g.specs.map((sp) => (
-              <SettingControl
-                key={`${sp.key}:${versions[sp.key] ?? 0}`}
-                spec={sp}
-                value={draft[sp.key]}
-                error={errors[sp.key] ?? null}
-                bazarrReady={inst.bazarr.configured}
-                disabled={idle(sp) && !usable.includes(sp.key)}
-                onChange={(v) => {
-                  setSaved("");
-                  // An edit answers a failed save; one still running keeps its busy button.
-                  if (save.isError) save.reset();
-                  setDraft((d) => ({ ...d, [sp.key]: v }));
-                }}
-              />
-            ))}
-          </div>
-        </fieldset>
-      ))}
+      <SectionNav
+        sections={SETTING_SECTIONS.map((sec) => ({
+          id: sec.id,
+          title: sec.title,
+          on: sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : null,
+        }))}
+      />
+      {SETTING_SECTIONS.map((sec) => {
+        const on = sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : true;
+        return (
+          <section
+            key={sec.id}
+            id={`settings-${sec.id}`}
+            className={s.section}
+            aria-labelledby={`settings-${sec.id}-title`}
+            // Scrolled to from the nav, which lies above it.
+            tabIndex={-1}
+          >
+            <header className={s.sectionHead}>
+              <div>
+                <h3 id={`settings-${sec.id}-title`} className={s.sectionTitle}>
+                  {sec.title}
+                  {sec.switch && (
+                    <span className={cx(s.badge, on ? s.badgeOn : s.badgeOff)}>
+                      {on ? "On" : "Off"}
+                    </span>
+                  )}
+                </h3>
+                <p className={ui.hint}>{sec.summary}</p>
+              </div>
+              {sec.switch && (
+                <Checkbox
+                  label={sec.switch.label}
+                  checked={on}
+                  onChange={(v) => {
+                    const sw = sec.switch;
+                    if (!sw) return;
+                    setSaved("");
+                    if (save.isError) save.reset();
+                    // Back on from "off" restores what the person had before, if they had
+                    // switched it off in this very edit; otherwise the safe default.
+                    setDraft((d) => ({ ...d, [sw.key]: v ? sw.on : sw.off }));
+                  }}
+                />
+              )}
+            </header>
+            {!on && sec.offNote && (
+              <p className={s.offNote} role="note">
+                {sec.offNote}
+              </p>
+            )}
+            {/* A disabled fieldset disables every control in it, so an off feature's settings
+                stay visible, and can be read, but not changed. */}
+            <fieldset className={s.sectionBody} disabled={!on}>
+              <legend className="visually-hidden">{sec.title} settings</legend>
+              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g) => (
+                <div key={g.title} className={s.fieldset} role="group" aria-label={g.title}>
+                  <h4 className={s.legend}>{g.title}</h4>
+                  <p className={ui.hint}>{g.description}</p>
+                  <div className={s.settingsGrid}>
+                    {g.specs.map((sp) => (
+                      <SettingControl
+                        key={`${sp.key}:${versions[sp.key] ?? 0}`}
+                        spec={sp}
+                        value={draft[sp.key]}
+                        error={errors[sp.key] ?? null}
+                        bazarrReady={inst.bazarr.configured}
+                        disabled={idle(sp) && !usable.includes(sp.key)}
+                        onChange={(v) => {
+                          setSaved("");
+                          // An edit answers a failed save; one still running keeps its busy button.
+                          if (save.isError) save.reset();
+                          setDraft((d) => ({ ...d, [sp.key]: v }));
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </fieldset>
+          </section>
+        );
+      })}
       {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather than
           below the form, out of view. A disabled Save says what holds it back. */}
       <div ref={trackSaveBarHeight} className={s.stickyBar}>

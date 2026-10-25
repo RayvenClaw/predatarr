@@ -242,6 +242,20 @@ async fn a_cycle_searches_eligible_items_and_cools_them_down() {
 }
 
 #[tokio::test]
+async fn turning_hunting_off_stops_every_search_even_a_manual_hunt() {
+    let mut h = Hunt::new(json!({ "hunting_enabled": false })).await;
+    let item = h.item("French").await;
+    hdb::queue_items(&h.app.state.db, &[item], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "{:?}", h.arr.posts());
+    assert!(h.hunts().await.is_empty());
+
+    let cookie = h.app.login().await;
+    let r = h.app.send(common::post(&format!("/api/v1/instances/{}/hunt", h.id), json!({})).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "hunting_disabled"));
+}
+
+#[tokio::test]
 async fn caps_trim_and_then_stop_searches() {
     let mut h = Hunt::new(json!({ "hourly_search_cap": 1 })).await;
     h.tick(true).await;

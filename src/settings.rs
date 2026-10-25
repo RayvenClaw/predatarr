@@ -74,6 +74,9 @@ pub enum WindowMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InstanceSettings {
+    /// Master switch for hunting: off, predatarr sends no searches, rescans or subtitle fetches
+    /// for this instance, automatic or manual. Syncing and the queue are unaffected.
+    pub hunting_enabled: bool,
     /// Seconds between hunt cycles (300 – 86 400).
     pub cycle_interval: u32,
     /// Seconds between full library syncs (3 600 – 604 800).
@@ -168,6 +171,7 @@ pub struct InstanceSettings {
 impl Default for InstanceSettings {
     fn default() -> Self {
         Self {
+            hunting_enabled: true,
             cycle_interval: 15 * MIN,
             full_sync_interval: DAY,
             batch_missing: 5,
@@ -294,8 +298,14 @@ impl InstanceSettings {
         }
     }
 
-    /// May the hunt send commands at `now`? Manual hunts ignore this.
+    /// May the hunt send commands at `now`? Manual hunts ignore the schedule window, not the
+    /// master switch.
     pub fn hunting_allowed(&self, now: i64) -> bool {
+        self.hunting_enabled && self.schedule_allows(now)
+    }
+
+    /// Does the schedule window alone allow hunting at `now`?
+    pub fn schedule_allows(&self, now: i64) -> bool {
         match self.window_mode {
             WindowMode::Always => true,
             WindowMode::OnlyWithin => self.in_window(now),
@@ -305,7 +315,7 @@ impl InstanceSettings {
 
     /// When `hunting_allowed` next changes, within the next eight days.
     pub fn next_window_change(&self, now: i64) -> Option<i64> {
-        if self.window_mode == WindowMode::Always {
+        if self.window_mode == WindowMode::Always || !self.hunting_enabled {
             return None;
         }
         let allowed = self.hunting_allowed(now);
@@ -332,6 +342,16 @@ impl InstanceSettings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn turning_hunting_off_closes_it_whatever_the_schedule_says() {
+        let on = InstanceSettings::default();
+        assert!(on.hunting_allowed(0));
+        let off = on.patched(&json!({ "hunting_enabled": false })).unwrap();
+        assert!(!off.hunting_allowed(0));
+        assert!(off.schedule_allows(0), "the window alone still allows");
+        assert_eq!(off.next_window_change(0), None);
+    }
 
     #[test]
     fn defaults_are_valid() {

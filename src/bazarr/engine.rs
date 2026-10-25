@@ -138,7 +138,7 @@ pub async fn dispatch(
     now: i64,
     events: &broadcast::Sender<Event>,
 ) -> Result<(), SyncError> {
-    if settings.subtitle_fix != SubtitleFix::Bazarr {
+    if !settings.hunting_enabled || settings.subtitle_fix != SubtitleFix::Bazarr {
         return Ok(());
     }
     let queued: Vec<_> =
