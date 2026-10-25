@@ -1,6 +1,7 @@
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  /* --card-min comes from layout.ts, which counts the columns from it for the card widths. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-min, 24rem)), 1fr));
   gap: var(--sp-4);
   align-items: start;
 }
@@ -20,6 +21,21 @@
   align-items: stretch;
 }
 
+/*
+ * Each card sits in an `.item`, the grid cell the layout places and sizes, which also holds its
+ * arrange controls. An instance's item passes the six rows on to the card as a subgrid of its own.
+ */
+.item {
+  position: relative;
+  min-width: 0;
+  grid-row: span 6;
+}
+
+.instanceItem {
+  display: grid;
+  grid-template-rows: subgrid;
+}
+
 .instance {
   display: grid;
   grid-row: span 6;
@@ -31,14 +47,130 @@
  * The discovery card shares the instance grid: spanning the same six rows keeps it from stretching
  * the first row of the instance subgrids, and it keeps its own height instead of the row's.
  */
-.discovery {
+.discoveryItem {
   display: grid;
-  grid-row: span 6;
   align-self: start;
 }
 
 .instance > .footer {
   align-self: end;
+}
+
+/*
+ * A card someone gave a height keeps it: the item stops sharing the rows (it would stretch them),
+ * and what does not fit scrolls inside the card.
+ */
+.item.sized {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  align-self: start;
+}
+
+.sized > .instance {
+  grid-row: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+  overflow: auto;
+}
+
+.sized > .instance > .footer {
+  margin-top: auto;
+}
+
+.sized > section {
+  display: grid;
+  min-height: 0;
+}
+
+.sized > section > .card {
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Arranging: the controls take a strip above each card, the same on all, so rows still line up. */
+.editing .item {
+  padding-top: calc(var(--control-h-sm) + var(--sp-1));
+}
+
+.editing .item > :not(.toolbar, .grip) {
+  outline: 2px dashed var(--border-strong);
+  outline-offset: 2px;
+}
+
+.editing .item.active > :not(.toolbar, .grip) {
+  outline-color: var(--accent);
+  outline-style: solid;
+  box-shadow: var(--shadow-lg);
+}
+
+.toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.toolbarGap {
+  flex: 1;
+}
+
+.span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.handle {
+  font-size: var(--fs-lg);
+  cursor: grab;
+  touch-action: none;
+}
+
+.active .handle {
+  cursor: grabbing;
+}
+
+.grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 var(--radius-lg) 0;
+  background: linear-gradient(
+    135deg,
+    transparent 50%,
+    var(--border-strong) 50%,
+    var(--border-strong) 58%,
+    transparent 58%,
+    transparent 68%,
+    var(--border-strong) 68%,
+    var(--border-strong) 76%,
+    transparent 76%
+  );
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.grip:hover,
+.active .grip {
+  background-color: var(--surface-2);
+}
+
+.grip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The dragged card stays above its neighbours. */
+.editing .active {
+  z-index: 1;
 }
 
 /*

@@ -187,18 +187,3 @@ export function validate(m: TargetModel): Problems {
 }
 
 export const hasProblems = (p: Problems) => !!(p.name || p.form || p.alts.some(Boolean));
-
-/** One-line summary: "deu audio · or original audio + deu subs". */
-export function summarize(def: TargetDef): string {
-  const langs = (r: { any_of?: string[] | null; all_of?: string[] | null }) => {
-    const list = (r.all_of ?? r.any_of ?? []).map((c) => (c === ORIGINAL ? "original" : c));
-    return list.join(r.all_of ? " + " : " / ");
-  };
-  return def.accept
-    .map((a) =>
-      [a.audio && `${langs(a.audio)} audio`, a.subtitles && `${langs(a.subtitles)} subs`]
-        .filter(Boolean)
-        .join(" with "),
-    )
-    .join(" · or ");
-}

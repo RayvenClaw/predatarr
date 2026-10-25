@@ -1,24 +1,36 @@
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
-  gap: var(--sp-5);
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 20rem);
+  gap: var(--sp-4);
   align-items: start;
 }
 
 .editor {
   display: grid;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   min-width: 0;
+}
+
+/* Name and the target-wide quality settings, side by side where they fit. */
+.general {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1fr);
+  gap: var(--sp-3) var(--sp-4);
+  align-items: start;
+}
+
+.cutoff {
+  grid-column: 1 / -1;
 }
 
 .alts {
   display: grid;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
 }
 
 .altWrap {
   display: grid;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
 }
 
 .or {
@@ -28,16 +40,13 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-muted);
-  padding: 0.1rem var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
+  line-height: 1.4;
 }
 
 .alt {
   display: grid;
-  gap: var(--sp-4);
-  padding: var(--sp-4);
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -47,20 +56,52 @@
 
 .altHead {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: var(--sp-2);
+  min-height: var(--control-h);
+  flex-wrap: wrap;
 }
 
+.altTitle {
+  font-size: var(--fs-md);
+}
+
+.altActions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-left: auto;
+}
+
+/* A rule is a row: the Require box in a column of its own, then the mode and the languages. */
 .rule {
   display: grid;
-  gap: var(--sp-3);
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-3);
+  align-items: start;
+}
+
+.ruleHead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--control-h);
 }
 
 .ruleBody {
   display: grid;
-  gap: var(--sp-3);
-  padding-left: var(--sp-5);
+  gap: var(--sp-2) var(--sp-3);
+  align-items: start;
+}
+
+.ruleOff {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 
 .mode {
@@ -68,20 +109,20 @@
   gap: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  padding: 2px;
+  padding: 1px;
   margin: 0;
-  justify-self: start;
 }
 
 .modeOption {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: 0.2rem var(--sp-3);
+  padding: 0.1rem var(--sp-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: var(--fs-sm);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .modeOption:has(input:checked) {
@@ -96,15 +137,47 @@
 
 .subOptions {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
-  gap: var(--sp-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--sp-2) var(--sp-3);
 }
 
-.quality {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
-  gap: var(--sp-4);
-  align-items: start;
+/* Adding alternatives and how far the hunt goes: one row under them. */
+.altFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3) var(--sp-4);
+}
+
+.addAlt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.until {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 24rem;
+  max-width: 36rem;
+}
+
+.until select {
+  flex: 1 1 14rem;
+  width: auto;
+  min-width: 0;
+}
+
+.until label {
+  font-weight: 500;
+  font-size: var(--fs-sm);
+}
+
+.untilHint {
+  flex-basis: 100%;
 }
 
 .saveBar {
@@ -232,8 +305,146 @@
   }
 }
 
-@media (max-width: 479px) {
-  .ruleBody {
-    padding-left: 0;
+@media (max-width: 719px) {
+  .general {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+
+  .general > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* The Require box above its languages instead of beside them. */
+  .rule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The Require box and the mode on one line, above the languages. */
+  .ruleHead {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 0;
+  }
+
+  /* An unchecked box says it on its own; no line of its own for that. */
+  .ruleOff {
+    display: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .general {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- The list of targets ---------------------------------------------------------------- */
+
+.targetCard {
+  padding: 0;
+  overflow: hidden;
+}
+
+.targets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* The whole row opens the target: the name's link covers it, and the links in it stay above. */
+.target {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.target:first-child {
+  border-top: 0;
+}
+
+.target:hover {
+  background: var(--surface-hover);
+}
+
+.targetMain {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+
+.targetName {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.targetName a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.targetName a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.target:hover .targetName a {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.targetMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.targetMeta a {
+  position: relative;
+  z-index: 1;
+}
+
+.accepts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.acceptOr {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.accept {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.acceptKind {
+  color: var(--text-muted);
 }

@@ -55,6 +55,7 @@ export function LanguagePicker({
   hint,
   invalid = false,
   describedBy,
+  hideLabel = false,
 }: {
   label: string;
   languages: Language[];
@@ -67,6 +68,8 @@ export function LanguagePicker({
   invalid?: boolean;
   /** Ids of text elsewhere that also describes it, heard after its hint: an error, say. */
   describedBy?: string;
+  /** Label and hint for screen readers only, where a row heading beside it already names it. */
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const described = [hint ? `${id}-hint` : null, describedBy].filter(Boolean).join(" ");
@@ -269,7 +272,11 @@ export function LanguagePicker({
 
   return (
     <div className={s.picker}>
-      <label className={s.label} htmlFor={`${id}-input`} id={`${id}-label`}>
+      <label
+        className={hideLabel ? "visually-hidden" : s.label}
+        htmlFor={`${id}-input`}
+        id={`${id}-label`}
+      >
         {label}
       </label>
       <div ref={controlRef} className={cx(s.control, invalid && s.invalid)}>
@@ -327,7 +334,7 @@ export function LanguagePicker({
         />
       </div>
       {hint && (
-        <span id={`${id}-hint`} className={s.hint}>
+        <span id={`${id}-hint`} className={hideLabel ? "visually-hidden" : s.hint}>
           {hint}
         </span>
       )}

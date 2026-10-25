@@ -71,7 +71,7 @@ describe("dashboard discovery card", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Upcoming anime" }, LOAD);
     const movies = screen.getByRole("region", { name: "Movies" });
-    expect(card.parentElement).toBe(movies.parentElement);
+    expect(card.parentElement?.parentElement).toBe(movies.parentElement?.parentElement);
   });
 
   it("points to the setup when no rule exists", async () => {

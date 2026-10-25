@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Language } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
-import { Button, Checkbox, Field, Select, ui } from "../../components/ui";
+import { Button, Checkbox, Chip, Field, Select, ui } from "../../components/ui";
 import {
   MAX_LANGS,
   type AltModel,
@@ -29,11 +29,11 @@ function ModeSwitch({
       <legend className="visually-hidden">{name}: how the languages combine</legend>
       {(
         [
-          ["any_of", "Any of"],
-          ["all_of", "All of"],
+          ["any_of", "Any of", "The file needs at least one of these languages."],
+          ["all_of", "All of", "The file needs every one of these languages."],
         ] as const
-      ).map(([m, text]) => (
-        <label key={m} className={s.modeOption} htmlFor={`${id}-${m}`}>
+      ).map(([m, text, title]) => (
+        <label key={m} className={s.modeOption} htmlFor={`${id}-${m}`} title={title}>
           <input
             id={`${id}-${m}`}
             type="radio"
@@ -49,6 +49,10 @@ function ModeSwitch({
   );
 }
 
+/**
+ * One rule as one row: its Require box and (while required) how the languages combine, then the
+ * languages, with whatever else the rule takes below them.
+ */
 function RuleEditor({
   title,
   rule,
@@ -67,21 +71,26 @@ function RuleEditor({
 }) {
   return (
     <div className={s.rule}>
-      <Checkbox
-        label={<strong>Require {title.toLowerCase()}</strong>}
-        checked={rule.enabled}
-        onChange={(enabled) => onChange({ ...rule, enabled })}
-        describedBy={describedBy}
-      />
-      {rule.enabled && (
-        <div className={s.ruleBody}>
+      <div className={s.ruleHead}>
+        <Checkbox
+          label={<strong>Require {title.toLowerCase()}</strong>}
+          checked={rule.enabled}
+          onChange={(enabled) => onChange({ ...rule, enabled })}
+          describedBy={describedBy}
+        />
+        {rule.enabled && (
           <ModeSwitch
             name={title}
             value={rule.mode}
             onChange={(mode) => onChange({ ...rule, mode })}
           />
+        )}
+      </div>
+      {rule.enabled ? (
+        <div className={s.ruleBody}>
           <LanguagePicker
             label={`${title} languages`}
+            hideLabel
             languages={languages}
             allowOriginal
             max={MAX_LANGS}
@@ -97,6 +106,8 @@ function RuleEditor({
           />
           {children}
         </div>
+      ) : (
+        <p className={s.ruleOff}>Not checked</p>
       )}
     </div>
   );
@@ -104,23 +115,30 @@ function RuleEditor({
 
 export function AlternativeEditor({
   index,
+  count,
   alt,
   error,
   languages,
-  canRemove,
+  role,
   onChange,
   onRemove,
+  onMove,
 }: {
   index: number;
+  /** How many alternatives the target has: the last cannot move down, the only one not go. */
+  count: number;
   alt: AltModel;
   error?: AltProblem;
   languages: Language[];
-  canRemove: boolean;
+  /** Whether the hunt stops at this alternative or keeps searching past it; none: any passes. */
+  role?: "preferred" | "fallback";
   onChange: (a: AltModel) => void;
   onRemove: () => void;
+  onMove: (by: -1 | 1) => void;
 }) {
   const headingId = useId();
   const errorId = `${headingId}-error`;
+  const n = index + 1;
   // The controls of the rule the error is about take it as their description; those of both
   // rules when it is about both of them, or the whole alternative's ("Require audio,
   // subtitles, or both").
@@ -131,18 +149,59 @@ export function AlternativeEditor({
     <section className={s.alt} aria-labelledby={headingId}>
       <div className={s.altHead}>
         {/* Focusable from script: removing the alternative before it hands focus here. */}
-        <h3 id={headingId} tabIndex={-1} data-alt-heading>
-          Alternative {index + 1}
+        <h3 id={headingId} tabIndex={-1} data-alt-heading className={s.altTitle}>
+          Alternative {n}
         </h3>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!canRemove}
-          aria-label={`Remove alternative ${index + 1}`}
-          onClick={onRemove}
-        >
-          ✕ Remove
-        </Button>
+        {role === "preferred" && (
+          <Chip tone="ok" title="A file that passes this alternative ends the hunt.">
+            Goal
+          </Chip>
+        )}
+        {role === "fallback" && (
+          <Chip
+            tone="warn"
+            title="A file that passes only this alternative is kept, and the hunt searches an upgrade."
+          >
+            Fallback
+          </Chip>
+        )}
+        <span className={s.altActions}>
+          {count > 1 && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={index === 0}
+                aria-label={`Move alternative ${n} up`}
+                title="Move up"
+                data-alt-move="up"
+                onClick={() => onMove(-1)}
+              >
+                ↑
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={index === count - 1}
+                aria-label={`Move alternative ${n} down`}
+                title="Move down"
+                data-alt-move="down"
+                onClick={() => onMove(1)}
+              >
+                ↓
+              </Button>
+            </>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={count <= 1}
+            aria-label={`Remove alternative ${n}`}
+            onClick={onRemove}
+          >
+            ✕ Remove
+          </Button>
+        </span>
       </div>
       <RuleEditor
         title="Audio"
@@ -171,9 +230,9 @@ export function AlternativeEditor({
                   })
                 }
               >
-                <option value="any">Embedded or external</option>
+                <option value="any">Any source</option>
                 <option value="embedded">Embedded only</option>
-                <option value="external">External files only</option>
+                <option value="external">External only</option>
               </Select>
             )}
           </Field>
@@ -186,9 +245,9 @@ export function AlternativeEditor({
                   onChange({ ...alt, subtitles: { ...subs, forced: e.target.value as Forced } })
                 }
               >
-                <option value="exclude">Don't count forced</option>
-                <option value="include">Count forced too</option>
-                <option value="only">Only forced count</option>
+                <option value="exclude">Not counted</option>
+                <option value="include">Counted too</option>
+                <option value="only">Only forced</option>
               </Select>
             )}
           </Field>
@@ -201,8 +260,8 @@ export function AlternativeEditor({
                   onChange({ ...alt, subtitles: { ...subs, sdh: e.target.value as Sdh } })
                 }
               >
-                <option value="include">Count SDH</option>
-                <option value="exclude">Don't count SDH</option>
+                <option value="include">Counted</option>
+                <option value="exclude">Not counted</option>
               </Select>
             )}
           </Field>

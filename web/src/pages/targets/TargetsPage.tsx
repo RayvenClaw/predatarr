@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { useTargets } from "../../api/queries";
+import { languageName, useLanguages, useTargets, type Language } from "../../api/queries";
 import {
   buttonClass,
   Card,
@@ -12,11 +12,57 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { summarize } from "./model";
+import type { TargetDef } from "./model";
 import { UsedBy } from "./UsedBy";
+import s from "./Targets.module.css";
+
+type Rule = { any_of?: string[] | null; all_of?: string[] | null };
+
+/** "German / English": any of them; "German + English": all of them. */
+function langList(rule: Rule, langs: Language[] | undefined) {
+  const codes = rule.all_of ?? rule.any_of ?? [];
+  return codes.map((c) => languageName(langs, c)).join(rule.all_of ? " + " : " / ");
+}
+
+/** The alternatives a file may pass, each as one pill, in order. */
+function Accepts({ def, langs }: { def: TargetDef; langs: Language[] | undefined }) {
+  return (
+    <ol className={s.accepts} aria-label="Accepts">
+      {def.accept.map((a, i) => (
+        <li key={i}>
+          {i > 0 && <span className={s.acceptOr}>or </span>}
+          <span className={s.accept}>
+            {a.audio && (
+              <span>
+                <span className={s.acceptKind}>Audio</span> {langList(a.audio, langs)}
+              </span>
+            )}
+            {a.audio && a.subtitles && " "}
+            {a.subtitles && (
+              <span>
+                <span className={s.acceptKind}>Subs</span> {langList(a.subtitles, langs)}
+              </span>
+            )}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** The target-wide settings that differ from passing on languages alone. */
+function qualityNotes(def: TargetDef): string[] {
+  const notes: string[] = [];
+  if (def.quality?.min_resolution) notes.push(`≥ ${def.quality.min_resolution}p`);
+  if (def.quality?.use_arr_cutoff) notes.push("*arr cutoff");
+  const until = def.upgrade_until;
+  if (until) notes.push(until === 1 ? "hunts until alt. 1" : `hunts until alts 1–${until}`);
+  return notes;
+}
 
 export function TargetsPage() {
   const targets = useTargets();
+  const languages = useLanguages();
 
   return (
     <>
@@ -31,8 +77,8 @@ export function TargetsPage() {
       />
       {targets.isPending && (
         <Skeletons className={ui.list}>
-          <Skeleton height="4rem" />
-          <Skeleton height="4rem" />
+          <Skeleton height="3rem" />
+          <Skeleton height="3rem" />
         </Skeletons>
       )}
       {/* A failed refresh keeps the list; only a first load that failed has nothing to show. */}
@@ -54,32 +100,36 @@ export function TargetsPage() {
         </Card>
       )}
       {targets.data && targets.data.length > 0 && (
-        <ul className={ui.list}>
-          {targets.data.map((t) => (
-            <li key={t.id}>
-              <Card className={ui.row}>
-                <div className={ui.rowMain}>
-                  <h2 className={ui.rowTitle}>
-                    <Link to={`/targets/${t.id}`}>{t.name}</Link>
-                  </h2>
-                  <span className={ui.hint}>{summarize(t.definition)}</span>
-                </div>
-                <div className={ui.rowMeta}>
-                  {t.used_by.length > 0 ? (
-                    <span className={ui.hint}>
-                      Used by <UsedBy ids={t.used_by} />
+        <Card className={s.targetCard}>
+          <ul className={s.targets}>
+            {targets.data.map((t) => {
+              const notes = qualityNotes(t.definition);
+              return (
+                <li key={t.id} className={s.target}>
+                  <div className={s.targetMain}>
+                    <h2 className={s.targetName}>
+                      <Link to={`/targets/${t.id}`}>{t.name}</Link>
+                    </h2>
+                    <Accepts def={t.definition} langs={languages.data} />
+                  </div>
+                  <div className={s.targetMeta}>
+                    {notes.length > 0 && <span>{notes.join(" · ")}</span>}
+                    {t.used_by.length > 0 ? (
+                      <span>
+                        Used by <UsedBy ids={t.used_by} />
+                      </span>
+                    ) : (
+                      <Chip tone="outline">Unused</Chip>
+                    )}
+                    <span>
+                      updated <RelTime at={t.updated_at} />
                     </span>
-                  ) : (
-                    <Chip tone="outline">Unused</Chip>
-                  )}
-                  <span className={ui.hint}>
-                    updated <RelTime at={t.updated_at} />
-                  </span>
-                </div>
-              </Card>
-            </li>
-          ))}
-        </ul>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
       )}
     </>
   );

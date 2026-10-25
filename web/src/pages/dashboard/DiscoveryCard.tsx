@@ -29,6 +29,13 @@ const TILE_VIEWS: ViewKey[] = ["proposed", "done", "waiting", "rejected"];
 const sum = (counts: Record<string, number>, states: string[]) =>
   states.reduce((n, st) => n + (counts[st] ?? 0), 0);
 
+/** Whether the card shows (its API answered): till then the dashboard keeps no cell for it. */
+export function useDiscoveryShown() {
+  const status = useDiscoveryStatus();
+  const rules = useRules();
+  return !!status.data && !!rules.data;
+}
+
 /**
  * Upcoming-anime discovery at a glance. Hidden if its API isn't reachable. `className` places the
  * section: a cell of the instance grid, or a grid of its own when there are no instances.

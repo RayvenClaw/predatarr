@@ -1,6 +1,6 @@
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { keys } from "../../api/queries";
 import { connectEvents } from "../../lib/events";
 import { instance } from "../../test/fixtures";
@@ -249,5 +249,119 @@ describe("dashboard", () => {
     renderPage(<DashboardPage />);
     const card = await screen.findByRole("region", { name: "Movies" });
     expect(within(card).getByRole("button", { name: /Hunt now/ })).toHaveProperty("disabled", true);
+  });
+});
+
+describe("dashboard layout", () => {
+  const LAYOUT_KEY = "predatarr.dashboard.layout";
+  const two = () =>
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 1, name: "Movies" }), instance({ id: 2, name: "Shows" })],
+      },
+      "GET /stats": { status: 200, body: [] },
+    });
+  const names = () =>
+    screen
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-labelledby"))
+      .filter((id) => id?.startsWith("inst-"));
+  const stored = () => JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null");
+  /** A grid wide enough for three columns, and cards 300 px tall: jsdom lays nothing out. */
+  const wideScreen = () =>
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const width = this.dataset.card ? 384 : 1200;
+      return { width, height: 300, top: 0, left: 0, right: width, bottom: 300 } as DOMRect;
+    });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the arrange controls only while editing", async () => {
+    two();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    expect(screen.queryByRole("group", { name: "Arrange Movies" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
+    expect(screen.getByRole("group", { name: "Arrange Movies" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resize Shows" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("group", { name: "Arrange Movies" })).toBeNull();
+  });
+
+  it("moves a card and keeps the order for the next visit", async () => {
+    two();
+    const page = renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    expect(names()).toEqual(["inst-1", "inst-2"]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
+    const earlier = screen.getByRole("button", { name: "Move Shows earlier" });
+    fireEvent.click(earlier);
+    expect(names()).toEqual(["inst-2", "inst-1"]);
+    // Focus stays on the control, which cannot move the card any further now.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Shows earlier" }));
+    expect(document.activeElement?.getAttribute("aria-disabled")).toBe("true");
+    // The arrow keys on the handle move it too.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Move Shows" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Move Movies" }), { key: "ArrowRight" });
+    expect(names()).toEqual(["inst-2", "inst-1"]);
+    expect(stored().cards.map((c: { id: string }) => c.id)).toEqual([
+      "instance:2",
+      "instance:1",
+      "discovery",
+    ]);
+
+    page.unmount();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    expect(names()).toEqual(["inst-2", "inst-1"]);
+  });
+
+  it("sizes a card in columns and pixels, and resets to the default", async () => {
+    wideScreen();
+    two();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
+    /** The style of the grid cell holding the Movies card. */
+    const cell = () => {
+      const el = screen.getByRole("region", { name: "Movies" }).closest<HTMLElement>("[data-card]");
+      if (!el) throw new Error("the Movies card has no grid cell");
+      return el.style;
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Make Movies wider" }));
+    expect(cell().gridColumn).toBe("span 2");
+    const grip = screen.getByRole("button", { name: "Resize Movies" });
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(cell().gridColumn).toBe("span 3");
+    // Three columns fit: wider stops there.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Resize Movies" }), { key: "ArrowRight" });
+    expect(cell().gridColumn).toBe("span 3");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Resize Movies" }), { key: "ArrowDown" });
+    expect(cell().height).toBe("344px");
+    expect(stored().cards[0]).toEqual({ id: "instance:1", cols: 3, height: 344 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Fit height" }));
+    expect(cell().height).toBe("");
+    expect(stored().cards[0]).toEqual({ id: "instance:1", cols: 3 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset layout" }));
+    expect(cell().gridColumn).toBe("");
+    expect(localStorage.getItem(LAYOUT_KEY)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset layout" })).toBeNull();
+  });
+
+  it("ignores a stored layout it cannot read", async () => {
+    localStorage.setItem(LAYOUT_KEY, '{"cards":[{"id":"instance:1","cols":"wide"}');
+    two();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    expect(names()).toEqual(["inst-1", "inst-2"]);
   });
 });

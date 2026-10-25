@@ -348,6 +348,40 @@ describe("target builder", () => {
     expect(screen.queryByLabelText("Keep hunting until")).toBeNull();
   });
 
+  it("marks which alternatives end the hunt and which are only fallbacks", async () => {
+    routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    expect(within(alternative(1)).queryByText("Goal")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Keep hunting until"), { target: { value: "1" } });
+    expect(within(alternative(1)).getByText("Goal")).toBeTruthy();
+    expect(within(alternative(2)).getByText("Fallback")).toBeTruthy();
+  });
+
+  it("reorders alternatives and keeps focus on the moved one's arrow", async () => {
+    const api = routes();
+    renderNew();
+    await screen.findByDisplayValue("German household");
+    await waitFor(() => expect(within(alternative(1)).getByText("German")).toBeTruthy());
+    expect(
+      within(alternative(1)).getByRole("button", { name: "Move alternative 1 up" }),
+    ).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Move alternative 1 down" }));
+    // Now last, its Down arrow is disabled: focus goes to its Up arrow.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Move alternative 2 up" }),
+      ),
+    );
+    expect(within(alternative(2)).getByText("German")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create target" }));
+    await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
+    expect((api.find("POST", "/targets")[0]?.body as typeof GERMAN_HOUSEHOLD).accept).toEqual([
+      GERMAN_HOUSEHOLD.accept[1],
+      GERMAN_HOUSEHOLD.accept[0],
+    ]);
+  });
+
   it("moves focus on to what followed a removed alternative", async () => {
     routes();
     renderNew();
@@ -724,6 +758,32 @@ describe("target usage", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByRole("link", { name: "German household" })).toBeTruthy();
     expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
+  it("spells out each alternative by language name, with the quality settings", async () => {
+    mockApi({
+      "GET /languages": { status: 200, body: LANGUAGES },
+      "GET /instances": { status: 200, body: [] },
+      "GET /targets": {
+        status: 200,
+        body: [
+          {
+            ...used,
+            definition: {
+              ...GERMAN_HOUSEHOLD,
+              quality: { use_arr_cutoff: true, min_resolution: 1080 },
+            },
+            used_by: [],
+          },
+        ],
+      },
+    });
+    renderPage(<TargetsPage />, { path: "/targets" });
+    const accepts = await screen.findByRole("list", { name: "Accepts" });
+    await waitFor(() =>
+      expect(accepts.textContent).toBe("Audio Germanor Audio Original language Subs German"),
+    );
+    expect(screen.getByText("≥ 1080p · *arr cutoff")).toBeTruthy();
   });
 
   it("names the instances that use a target, linked to their assignments", async () => {

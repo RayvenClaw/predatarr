@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys, useLanguages, type Target } from "../../api/queries";
@@ -18,6 +18,7 @@ import {
   trackSaveBarHeight,
   ui,
   buttonClass,
+  cx,
   useLateText,
   type Crumb,
 } from "../../components/ui";
@@ -33,6 +34,7 @@ import {
   RESOLUTIONS,
   toDef,
   validate,
+  type AltModel,
   type TargetModel,
   type UndeterminedAudio,
 } from "./model";
@@ -77,11 +79,23 @@ function Editor({ target }: { target?: Target }) {
   const alts = useRef<HTMLDivElement>(null);
   const addAlt = useRef<HTMLButtonElement>(null);
   const removedAlt = useRef<number | null>(null);
+  // Moving an alternative keeps focus on its arrow, unless the move took it to the end where that
+  // arrow is disabled: then the other one.
+  const movedAlt = useRef<{ at: number; by: -1 | 1 } | null>(null);
   useEffect(() => {
+    const headings = alts.current?.querySelectorAll<HTMLElement>("[data-alt-heading]");
+    const moved = movedAlt.current;
+    movedAlt.current = null;
+    if (moved) {
+      const alt = headings?.[moved.at]?.closest("section");
+      const [up, down] = alt?.querySelectorAll<HTMLButtonElement>("[data-alt-move]") ?? [];
+      const same = moved.by < 0 ? up : down;
+      (same && !same.disabled ? same : moved.by < 0 ? down : up)?.focus();
+      return;
+    }
     const at = removedAlt.current;
     removedAlt.current = null;
     if (at === null) return;
-    const headings = alts.current?.querySelectorAll<HTMLElement>("[data-alt-heading]");
     (headings?.[at] ?? addAlt.current)?.focus();
   }, [model.alternatives]);
   // Creating navigates to /targets/:id, which mounts a fresh editor: the confirmation travels in
@@ -108,6 +122,8 @@ function Editor({ target }: { target?: Target }) {
   const problems = validate(model);
   const invalid = hasProblems(problems);
   const def = toDef(model);
+  const upgradeUntil = effectiveUpgradeUntil(model);
+  const untilId = useId();
   // What was loaded or last saved, to tell unsaved edits apart.
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(toDef(fromDef(target?.definition ?? GERMAN_HOUSEHOLD))),
@@ -217,7 +233,7 @@ function Editor({ target }: { target?: Target }) {
           noValidate
           aria-label="Target definition"
         >
-          <Card>
+          <Card className={s.general}>
             <Field
               label="Name"
               error={nameTaken ?? (touched || model.name ? problems.name : undefined)}
@@ -233,6 +249,56 @@ function Editor({ target }: { target?: Target }) {
                 />
               )}
             </Field>
+            <Field label="Minimum resolution">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={model.minResolution ?? ""}
+                  onChange={(e) =>
+                    update((m) => ({
+                      ...m,
+                      minResolution: e.target.value ? Number(e.target.value) : null,
+                    }))
+                  }
+                >
+                  <option value="">None</option>
+                  {RESOLUTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}p
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field
+              label="Undetermined audio"
+              hint="Tracks tagged und/unknown, when the release name does not help."
+            >
+              {(p) => (
+                <Select
+                  {...p}
+                  value={model.undeterminedAudio}
+                  onChange={(e) =>
+                    update((m) => ({
+                      ...m,
+                      undeterminedAudio: e.target.value as UndeterminedAudio,
+                    }))
+                  }
+                >
+                  <option value="unknown">Report as unknown</option>
+                  <option value="assume_original">Assume original language</option>
+                  <option value="fail">Count as a violation</option>
+                </Select>
+              )}
+            </Field>
+            <div className={s.cutoff}>
+              <Checkbox
+                label="Use the *arr's cutoff"
+                hint="Violation when the *arr reports the quality cutoff as not met."
+                checked={model.useArrCutoff}
+                onChange={(v) => update((m) => ({ ...m, useArrCutoff: v }))}
+              />
+            </div>
           </Card>
 
           {languages.isError && (
@@ -252,10 +318,13 @@ function Editor({ target }: { target?: Target }) {
                 )}
                 <AlternativeEditor
                   index={i}
+                  count={model.alternatives.length}
                   alt={alt}
                   error={problems.alts[i]}
                   languages={languages.data ?? []}
-                  canRemove={model.alternatives.length > 1}
+                  role={
+                    upgradeUntil === null ? undefined : i < upgradeUntil ? "preferred" : "fallback"
+                  }
                   onChange={(a) =>
                     update((m) => ({
                       ...m,
@@ -269,10 +338,21 @@ function Editor({ target }: { target?: Target }) {
                       alternatives: m.alternatives.filter((x) => x.key !== alt.key),
                     }));
                   }}
+                  onMove={(by) => {
+                    movedAlt.current = { at: i + by, by };
+                    update((m) => {
+                      const next = [...m.alternatives];
+                      [next[i], next[i + by]] = [next[i + by] as AltModel, alt];
+                      return { ...m, alternatives: next };
+                    });
+                  }}
                 />
               </div>
             ))}
-            <div>
+          </div>
+
+          <div className={s.altFooter}>
+            <div className={s.addAlt}>
               <Button
                 ref={addAlt}
                 disabled={model.alternatives.length >= MAX_ALTERNATIVES}
@@ -283,94 +363,38 @@ function Editor({ target }: { target?: Target }) {
                 + Add alternative
               </Button>
               <span className={ui.hint}>
-                {" "}
                 {model.alternatives.length} of {MAX_ALTERNATIVES}
               </span>
             </div>
+            {model.alternatives.length > 1 && (
+              // Label beside the select rather than above it: one line with "+ Add alternative".
+              <div className={s.until}>
+                <label htmlFor={untilId}>Keep hunting until</label>
+                <Select
+                  id={untilId}
+                  aria-describedby={`${untilId}-hint`}
+                  value={upgradeUntil ?? ""}
+                  onChange={(e) =>
+                    update((m) => ({
+                      ...m,
+                      upgradeUntil: e.target.value ? Number(e.target.value) : null,
+                    }))
+                  }
+                >
+                  <option value="">Any alternative passes</option>
+                  {model.alternatives.slice(1).map((alt, i) => (
+                    <option key={alt.key} value={i + 1}>
+                      {i === 0 ? "Alternative 1 passes" : `One of alternatives 1–${i + 1} passes`}
+                    </option>
+                  ))}
+                </Select>
+                <span id={`${untilId}-hint`} className={cx(ui.hint, s.untilHint)}>
+                  A file that passes only a later alternative is kept, but stays a violation the
+                  hunt searches an upgrade for.
+                </span>
+              </div>
+            )}
           </div>
-
-          {model.alternatives.length > 1 && (
-            <Card>
-              <Field
-                label="Keep hunting until"
-                hint="A file that passes only a later alternative is kept, but stays a violation the hunt searches an upgrade for."
-              >
-                {(p) => (
-                  <Select
-                    {...p}
-                    value={effectiveUpgradeUntil(model) ?? ""}
-                    onChange={(e) =>
-                      update((m) => ({
-                        ...m,
-                        upgradeUntil: e.target.value ? Number(e.target.value) : null,
-                      }))
-                    }
-                  >
-                    <option value="">Any alternative passes</option>
-                    {model.alternatives.slice(1).map((alt, i) => (
-                      <option key={alt.key} value={i + 1}>
-                        {i === 0 ? "Alternative 1 passes" : `One of alternatives 1–${i + 1} passes`}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-            </Card>
-          )}
-
-          <Card>
-            <h3 className={ui.cardTitle}>Quality</h3>
-            <div className={s.quality}>
-              <Checkbox
-                label="Use the *arr's cutoff"
-                hint="Violation when the *arr reports the quality cutoff as not met."
-                checked={model.useArrCutoff}
-                onChange={(v) => update((m) => ({ ...m, useArrCutoff: v }))}
-              />
-              <Field label="Minimum resolution">
-                {(p) => (
-                  <Select
-                    {...p}
-                    value={model.minResolution ?? ""}
-                    onChange={(e) =>
-                      update((m) => ({
-                        ...m,
-                        minResolution: e.target.value ? Number(e.target.value) : null,
-                      }))
-                    }
-                  >
-                    <option value="">None</option>
-                    {RESOLUTIONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}p
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-              <Field
-                label="Undetermined audio"
-                hint="For tracks tagged und/unknown when the release name does not help."
-              >
-                {(p) => (
-                  <Select
-                    {...p}
-                    value={model.undeterminedAudio}
-                    onChange={(e) =>
-                      update((m) => ({
-                        ...m,
-                        undeterminedAudio: e.target.value as UndeterminedAudio,
-                      }))
-                    }
-                  >
-                    <option value="unknown">Report as unknown</option>
-                    <option value="assume_original">Assume the original language</option>
-                    <option value="fail">Count as a violation</option>
-                  </Select>
-                )}
-              </Field>
-            </div>
-          </Card>
 
           {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather
               than below the form, out of view. */}

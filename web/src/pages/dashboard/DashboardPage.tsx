@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { HuntStatusBlock } from "../../components/HuntStatus";
@@ -12,6 +12,7 @@ import {
   SyncSummary,
 } from "../../components/InstanceControls";
 import {
+  Button,
   buttonClass,
   cx,
   Card,
@@ -24,8 +25,10 @@ import {
 } from "../../components/ui";
 import { useLiveStatus } from "../../lib/events";
 import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
+import { ArrangeHint, useArrange } from "./Arrange";
 import s from "./Dashboard.module.css";
-import { DiscoveryCard } from "./DiscoveryCard";
+import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
+import { CARD_MIN_REM, instanceCard } from "./layout";
 import { useNow } from "./useNow";
 
 /**
@@ -178,9 +181,38 @@ export function DashboardPage() {
     void refetchStats();
   }, [behind, refetchStats]);
 
+  const [editing, setEditing] = useState(false);
+  const discoveryShown = useDiscoveryShown();
+  const byCard = new Map((instances.data ?? []).map((i) => [instanceCard(i.id), i]));
+  const { cards, setGrid, item, customized, reset } = useArrange(
+    [...byCard.keys(), "discovery"],
+    editing,
+  );
+  const hasCards = !!instances.data?.length;
+
   return (
     <>
-      <PageHeader title="Dashboard" description="Every connected Radarr and Sonarr at a glance." />
+      <PageHeader
+        title="Dashboard"
+        description="Every connected Radarr and Sonarr at a glance."
+        actions={
+          hasCards &&
+          (editing ? (
+            <>
+              {customized && (
+                <Button variant="ghost" onClick={reset}>
+                  Reset layout
+                </Button>
+              )}
+              <Button variant="primary" onClick={() => setEditing(false)}>
+                Done
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => setEditing(true)}>Edit layout</Button>
+          ))
+        }
+      />
       {instances.isPending && (
         <Skeletons className={s.grid} label="Loading the instances…">
           <Skeleton height="16rem" />
@@ -212,19 +244,32 @@ export function DashboardPage() {
           </EmptyState>
         </Card>
       )}
+      {editing && hasCards && <ArrangeHint />}
       {instances.data && instances.data.length > 0 && (
-        <div className={cx(s.grid, s.instances)}>
-          {instances.data.map((inst) => (
-            <InstanceCard
-              key={inst.id}
-              inst={inst}
-              stats={stats.data?.find((x) => x.instance_id === inst.id)}
-              countsFailed={stats.isError && !stats.data}
-            />
-          ))}
-          {/* Next to the instances, so a wide screen fills the free columns instead of
-              starting a row of its own below them. */}
-          <DiscoveryCard className={s.discovery} />
+        <div
+          ref={setGrid}
+          className={cx(s.grid, s.instances, editing && s.editing)}
+          style={{ "--card-min": `${CARD_MIN_REM}rem` } as CSSProperties}
+        >
+          {cards.map((card, index) => {
+            // Next to the instances by default, so a wide screen fills the free columns instead
+            // of starting a row of its own below them.
+            if (card.id === "discovery") {
+              return discoveryShown ? item(card, index, "Upcoming anime", <DiscoveryCard />) : null;
+            }
+            const inst = byCard.get(card.id);
+            if (!inst) return null;
+            return item(
+              card,
+              index,
+              inst.name,
+              <InstanceCard
+                inst={inst}
+                stats={stats.data?.find((x) => x.instance_id === inst.id)}
+                countsFailed={stats.isError && !stats.data}
+              />,
+            );
+          })}
         </div>
       )}
       {instances.data?.length === 0 && <DiscoveryCard className={s.grid} />}
