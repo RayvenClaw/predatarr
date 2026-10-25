@@ -423,6 +423,12 @@ impl Supervisor {
                 .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
             self.emit(Event::ItemsUpdated { instance_id: inst.id });
         }
+        if hint.health {
+            if let Err(e) = crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+                tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed");
+            }
+            self.emit(Event::InstanceStatus { instance_id: inst.id });
+        }
         if hint.status {
             let status = sync::check_status(&client).await?;
             db::set_version(&self.deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
@@ -488,6 +494,15 @@ impl Supervisor {
                 db::record_sync(&self.deps.db, inst.id, Some(started), None, true, None, &json).await?;
                 if let Err(e) = evaluate::instance(&self.deps, inst.id).await {
                     tracing::error!(instance = inst.id, error = %e, "evaluation failed");
+                }
+                // The *arr's own health checks (read-only).
+                match sync::client_for(&self.deps, inst) {
+                    Ok(client) => {
+                        if let Err(e) = crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+                            tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed");
+                        }
+                    }
+                    Err(e) => tracing::warn!(instance = inst.id, error = %e, "no client for the health check"),
                 }
                 // Language formats in `auto`: repair and extend them with what this sync read.
                 if InstanceSettings::from_db(&inst.settings_json).formats_mode == crate::settings::ArrWriteMode::Auto
@@ -563,6 +578,12 @@ impl Supervisor {
             self.emit(Event::HuntUpdated { instance_id: inst.id, hunt_id: *h });
         }
         if cycle_due {
+            // Before planning: the search gate reads it (docs/specs/arr-health.md §4).
+            match crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+                Ok(true) => self.emit(Event::InstanceStatus { instance_id: inst.id }),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed"),
+            }
             *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
             hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;
             // Hunts and imports change findings between syncs; keep today's counts current.

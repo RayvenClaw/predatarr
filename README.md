@@ -128,6 +128,19 @@ above, or your own). If nothing in the language comes meanwhile, the best releas
 - Like the language formats: **Propose** shows the plan on the Preflight tab and writes nothing until
   you apply it; **Auto** applies it after every sync; **Remove predatarr's delay** takes it back.
 
+## Health: what the *arr itself says is wrong
+
+predatarr reads Radarr's and Sonarr's own health checks (System → Status, `GET /api/v3/health`) after
+every sync and hunt cycle, and at once when the webhook reports a change ([spec](docs/specs/arr-health.md)).
+Nothing is written to the *arr. Each check is shown on the instance's Overview with what it breaks for
+predatarr (searches, downloads or imports) and its wiki link; the Dashboard card and the AI API's
+problems name them too.
+
+While the *arr reports **IndexerSearchCheck** ("No indexers available with Automatic Search enabled"),
+predatarr sends no automatic searches: they would all come back empty and count as failed attempts. A
+hunt you start yourself still goes out. Settings → Hunting → "Pause while the *arr says it cannot search"
+switches this off.
+
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they

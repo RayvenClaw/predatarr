@@ -826,6 +826,16 @@ pub enum Gate {
     Caps,
     /// Every indexer linked to the instance has spent its day's query limit.
     Indexers,
+    /// The *arr's health list says it cannot search automatically (docs/specs/arr-health.md §4).
+    ArrHealth,
+}
+
+/// Does the stored health list of the instance say it cannot search?
+pub async fn health_holds(deps: &Deps, instance_id: i64) -> Result<bool, SyncError> {
+    let row = crate::db::arrcfg::health(&deps.db, instance_id).await?;
+    let items: Vec<crate::arrcfg::health::HealthItem> =
+        row.and_then(|r| serde_json::from_str(&r.items_json).ok()).unwrap_or_default();
+    Ok(crate::arrcfg::health::cannot_search(&items))
 }
 
 /// Dispatch the next planned command, if the gates allow (SPEC §5.3).
@@ -867,6 +877,12 @@ pub async fn dispatch_next(
         if crate::db::indexers::all_linked_exhausted(&deps.db, inst.id, crate::db::indexers::day_of(now)).await? {
             queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
             return Ok(Some(Err(Gate::Indexers)));
+        }
+        // The *arr itself says no indexer can search: the search would be "nothing found", and the
+        // item would be charged an attempt for it.
+        if settings.health_gate && health_holds(deps, inst.id).await? {
+            queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
+            return Ok(Some(Err(Gate::ArrHealth)));
         }
     }
     if planned.spec.is_search() {

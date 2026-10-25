@@ -118,3 +118,50 @@ pub async fn profile_tag_counts(db: &SqlitePool, instance_id: i64) -> Result<Vec
     .fetch_all(db)
     .await
 }
+
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct HealthRow {
+    pub items_json: String,
+    pub fetched_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub changed_at: Option<i64>,
+}
+
+pub async fn health(db: &SqlitePool, instance_id: i64) -> Result<Option<HealthRow>, sqlx::Error> {
+    sqlx::query_as("SELECT items_json, fetched_at, last_error, changed_at FROM arr_health WHERE instance_id = ?")
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Store a fresh list; true when it differs from the stored one.
+pub async fn put_health(db: &SqlitePool, instance_id: i64, items_json: &str, now: i64) -> Result<bool, sqlx::Error> {
+    let before = health(db, instance_id).await?;
+    let changed = before.as_ref().is_none_or(|b| b.items_json != items_json);
+    sqlx::query(
+        "INSERT INTO arr_health (instance_id, items_json, fetched_at, last_error, changed_at) VALUES (?, ?, ?, NULL, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET items_json = excluded.items_json, fetched_at = excluded.fetched_at,
+           last_error = NULL, changed_at = CASE WHEN ? THEN excluded.changed_at ELSE arr_health.changed_at END",
+    )
+    .bind(instance_id)
+    .bind(items_json)
+    .bind(now)
+    .bind(now)
+    .bind(changed)
+    .execute(db)
+    .await?;
+    Ok(changed)
+}
+
+/// A failed read keeps the last list.
+pub async fn health_failed(db: &SqlitePool, instance_id: i64, error: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO arr_health (instance_id, last_error) VALUES (?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET last_error = excluded.last_error",
+    )
+    .bind(instance_id)
+    .bind(error)
+    .execute(db)
+    .await?;
+    Ok(())
+}

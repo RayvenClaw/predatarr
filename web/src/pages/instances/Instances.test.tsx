@@ -582,6 +582,7 @@ describe("instances pages", () => {
     await waitFor(() =>
       expect(paths().sort()).toEqual([
         "/assignments",
+        "/health",
         "/indexer-sync",
         "/indexers",
         "/preflight",
@@ -908,7 +909,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
     // 52 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(61);
+    expect(all).toHaveLength(62);
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");
@@ -1962,5 +1963,49 @@ describe("Wait for the wanted language", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(api.find("POST", "/instances/7/delay/apply")).toHaveLength(1));
     expect(api.find("POST", "/instances/7/delay/apply")[0]?.body).toEqual({ plan_hash: "d1" });
+  });
+});
+
+describe("Health from the *arr", () => {
+  it("lists the checks with what they break and says when searches are held back", async () => {
+    const inst = instance({
+      id: 7,
+      name: "Movies",
+      health: {
+        errors: 1,
+        warnings: 1,
+        gate: true,
+        first: "No indexers available with RSS sync enabled",
+      },
+    });
+    mockApi({
+      "GET /instances": { status: 200, body: [inst] },
+      "GET /instances/{id}/health": {
+        status: 200,
+        body: {
+          fetched_at: Math.floor(Date.now() / 1000) - 30,
+          last_error: null,
+          gate: true,
+          items: [
+            {
+              source: "IndexerSearchCheck",
+              type: "warning",
+              message: "No indexers available with Automatic Search enabled",
+              wiki_url: "https://wiki.servarr.com/radarr/system#no-indexers",
+              affects: "search",
+            },
+          ],
+        },
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = await screen.findByRole("region", { name: "Health (from Radarr)" });
+    expect(await within(card).findByText("Searches find nothing")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "What to do" }).getAttribute("href")).toBe(
+      "https://wiki.servarr.com/radarr/system#no-indexers",
+    );
+    expect(within(card).getByText(/Automatic searches are held back/)).toBeTruthy();
+    // The instance's alert says it too.
+    expect(screen.getByText("Radarr reports 1 error, 1 warning")).toBeTruthy();
   });
 });

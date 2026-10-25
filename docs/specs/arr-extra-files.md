@@ -1,6 +1,6 @@
 # Extra files: a "Fix this" button for Radarr's subtitle import
 
-Status: draft 0.1 (2026-10-25). Feature 3 of [arr-settings.md](arr-settings.md), whose shared rules
+Status: built (2026-10-25), except the e2e line of §6. Feature 3 of [arr-settings.md](arr-settings.md), whose shared rules
 apply. Probe findings (**P:**) are from [arr-settings-probe/probe-output.txt](arr-settings-probe/probe-output.txt).
 
 ## 1. Goal

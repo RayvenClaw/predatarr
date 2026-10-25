@@ -45,6 +45,11 @@ export function InstanceState({ inst }: { inst: Instance }) {
   );
 }
 
+/** "1 error", "2 warnings", "" for none. */
+function countText(n: number, what: string) {
+  return n === 0 ? "" : `${n} ${what}${n === 1 ? "" : "s"}`;
+}
+
 export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdit?: boolean }) {
   return (
     <>
@@ -75,6 +80,20 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
         <Alert tone="danger" icon="!">
           <strong>Last sync failed</strong>
           <span>{syncErrorText(inst.last_sync.error)}</span>
+        </Alert>
+      )}
+      {inst.health.errors + inst.health.warnings > 0 && (
+        <Alert tone={inst.health.errors > 0 ? "danger" : "warn"} icon="⚠">
+          <strong>
+            {inst.kind === "radarr" ? "Radarr" : "Sonarr"} reports{" "}
+            {countText(inst.health.errors, "error")}
+            {inst.health.errors > 0 && inst.health.warnings > 0 ? ", " : ""}
+            {countText(inst.health.warnings, "warning")}
+          </strong>
+          {inst.health.first && <span>{inst.health.first}</span>}
+          {inst.health.gate && (
+            <span>Automatic searches are held back until it can search again.</span>
+          )}
         </Alert>
       )}
     </>

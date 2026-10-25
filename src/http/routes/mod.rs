@@ -7,6 +7,7 @@ pub mod discover;
 pub mod extra_files;
 pub mod filter;
 pub mod formats;
+pub mod health;
 pub mod history;
 pub mod hooks;
 pub mod hunts;

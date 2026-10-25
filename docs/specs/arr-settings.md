@@ -1,6 +1,6 @@
 # *arr settings: what predatarr manages in Radarr and Sonarr
 
-Status: draft 0.1 (2026-10-25). Companion to [SPEC.md](../SPEC.md). The umbrella for five feature
+Status: built (2026-10-25): all five features below are implemented and on main. Not run: the real-*arr e2e tests the feature specs list (they need the shared `compose.test.yaml` stack); the probe covered the *arr side. Companion to [SPEC.md](../SPEC.md). The umbrella for five feature
 specs; each has its own document and milestone, built in this order:
 
 | # | Spec | What predatarr does in the *arr | Writes |

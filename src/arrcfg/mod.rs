@@ -17,6 +17,7 @@ use crate::settings::InstanceSettings;
 pub mod delay;
 pub mod extra_files;
 pub mod formats;
+pub mod health;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -564,4 +565,32 @@ pub async fn delay_profiles(deps: &Deps, inst: &InstanceRow, run: Run<'_>, actor
     }
     tracing::info!(instance = inst.id, action = %plan.action, deleted = plan.delete.len(), "delay profile applied");
     Ok(DelayReport { plan, hash, bypass_score: score, applied: true })
+}
+
+// ---- health -------------------------------------------------------------------------------------
+
+/// The instance's health list as stored, validated on the way in.
+pub async fn stored_health(
+    deps: &Deps,
+    instance_id: i64,
+) -> Result<(Vec<health::HealthItem>, Option<db::HealthRow>), Error> {
+    let row = db::health(&deps.db, instance_id).await?;
+    let items = row.as_ref().and_then(|r| serde_json::from_str(&r.items_json).ok()).unwrap_or_default();
+    Ok((items, row))
+}
+
+/// Read `GET /api/v3/health` and store it; true when the list changed. A failed read keeps the
+/// last list and records the error.
+pub async fn refresh_health(deps: &Deps, instance_id: i64, client: &ArrClient) -> Result<bool, Error> {
+    match client.get::<Vec<Value>>("/api/v3/health", &[]).await {
+        Ok(raw) => {
+            let items = health::validate(&raw);
+            let json = serde_json::to_string(&items).map_err(|_| Error::Internal)?;
+            Ok(db::put_health(&deps.db, instance_id, &json, crate::now()).await?)
+        }
+        Err(e) => {
+            db::health_failed(&deps.db, instance_id, e.code()).await?;
+            Err(e.into())
+        }
+    }
 }

@@ -1988,3 +1988,85 @@ async fn an_item_ignored_while_its_planned_search_waits_is_left_out() {
     assert_eq!((hunt.trigger.as_str(), hunt.item_ids(), hunt.search_units), ("manual", vec![dual], 1));
     assert_eq!(h.hunt_state("French").await.0, "idle");
 }
+
+/// `GET /api/v3/health` answering whatever the test sets.
+#[derive(Clone, Default)]
+struct HealthList(Arc<Mutex<Value>>);
+impl Respond for HealthList {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(self.0.lock().unwrap().clone())
+    }
+}
+
+/// What Radarr lists without an indexer (docs/specs/arr-settings-probe/probe-output.txt).
+fn no_indexers() -> Value {
+    json!([
+        { "source": "IndexerRssCheck", "type": "error", "message": "No indexers available with RSS sync enabled, Radarr will not grab new releases automatically",
+          "wikiUrl": "https://wiki.servarr.com/radarr/system#no-indexers-available-with-rss-sync-enabled-radarr-will-not-grab-new-releases-automatically" },
+        { "source": "IndexerSearchCheck", "type": "warning", "message": "No indexers available with Automatic Search enabled, Radarr will not provide any automatic search results",
+          "wikiUrl": "https://wiki.servarr.com/radarr/system#no-indexers-available-with-automatic-search-enabled" }
+    ])
+}
+
+async fn with_health(settings: Value, list: Value) -> (Hunt, HealthList) {
+    let health = HealthList(Arc::new(Mutex::new(list)));
+    // Mounted before the sync inside `Hunt::new` reads it: start from a server of our own.
+    let mut h = Hunt::new(settings).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/health"))
+        .respond_with(health.clone())
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let inst = lib::get_instance(&h.app.state.db, h.id).await.unwrap().unwrap();
+    h.app.state.hunt.sync_now(&inst).await.unwrap();
+    h.plan.clear();
+    (h, health)
+}
+
+#[tokio::test]
+async fn the_arr_saying_it_cannot_search_holds_automatic_searches_back() {
+    let (mut h, health) = with_health(json!({}), no_indexers()).await;
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "{:?}", h.arr.posts());
+    assert_eq!(h.hunt_state_opt("French").await, None, "no attempt is charged");
+    // A hunt a person asks for still goes out.
+    let item = h.item("French").await;
+    hdb::queue_items(&h.app.state.db, &[item], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [8]);
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    // An indexer added: the next cycle reads the list again and searches.
+    *health.0.lock().unwrap() = json!([]);
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 2, "{:?}", h.arr.posts());
+    assert_eq!(movie_ids(&h.arr.posts()[1]), [9]);
+}
+
+#[tokio::test]
+async fn the_health_gate_can_be_switched_off_and_the_api_shows_the_list() {
+    let (mut h, _health) = with_health(json!({ "health_gate": false }), no_indexers()).await;
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1, "with the gate off the cycle searches as before");
+
+    let cookie = h.app.login().await;
+    let r = h.app.send(common::get(&format!("/api/v1/instances/{}/health", h.id)).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["items"][0]["source"], "IndexerRssCheck");
+    assert_eq!(r.body["items"][0]["affects"], "search");
+    assert!(r.body["items"][1]["wiki_url"].as_str().unwrap().starts_with("https://wiki.servarr.com/"));
+    assert_eq!(r.body["gate"], false);
+    let list = h.app.send(common::get("/api/v1/instances").cookie(&cookie)).await;
+    assert_eq!(list.body[0]["health"]["errors"], 1);
+    assert_eq!(list.body[0]["health"]["warnings"], 1);
+    assert!(list.body[0]["health"]["first"].as_str().unwrap().starts_with("No indexers available with RSS"));
+    // The AI API's problems name it.
+    let key = h.app.send(common::post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&cookie)).await;
+    let key = key.body["key"].as_str().unwrap().to_owned();
+    let overview =
+        h.app.send(common::get("/api/v1/ai/overview").header("authorization", &format!("Bearer {key}"))).await;
+    let problems = overview.body["problems"].to_string();
+    assert!(problems.contains("Radarr health: IndexerSearchCheck: No indexers available"), "{problems}");
+}

@@ -121,8 +121,20 @@ pub struct InstanceOut {
     pub hunt: HuntStatus,
     /// The Bazarr connection used for subtitles, if any.
     pub bazarr: BazarrOut,
+    /// The *arr's own health checks, counted (docs/specs/arr-health.md §6).
+    pub health: HealthSummary,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct HealthSummary {
+    pub errors: usize,
+    pub warnings: usize,
+    /// Automatic searches are held back: the *arr says it cannot search.
+    pub gate: bool,
+    /// The first error or warning about searching, downloading or importing.
+    pub first: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -214,6 +226,17 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         schedule_open: settings.hunting_allowed(now),
         schedule_changes_at: settings.next_window_change(now),
     };
+    let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), row.id).await.map_err(|_| ApiError::INTERNAL)?;
+    let health = HealthSummary {
+        errors: checks.iter().filter(|c| c.kind == "error").count(),
+        warnings: checks.iter().filter(|c| c.kind == "warning").count(),
+        gate: settings.health_gate && crate::arrcfg::health::cannot_search(&checks),
+        first: checks
+            .iter()
+            .filter(|c| c.kind != "notice" && crate::arrcfg::health::affects(&c.source) != "other")
+            .map(|c| c.message.clone())
+            .next(),
+    };
     Ok(InstanceOut {
         id: row.id,
         kind: ArrKind::parse(&row.kind).unwrap_or(ArrKind::Radarr),
@@ -229,6 +252,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         run: st.hunt.run_state(row.id),
         hunt,
         bazarr: BazarrOut::from_row(crate::db::bazarr::get(&st.db, row.id).await?),
+        health,
         last_sync: LastSync {
             at: cp.last_full_sync_at,
             ok: cp.last_sync_ok,

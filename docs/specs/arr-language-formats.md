@@ -1,6 +1,6 @@
 # Language custom formats: make the *arr want the language the target wants
 
-Status: draft 0.1 (2026-10-25). Feature 2 of [arr-settings.md](arr-settings.md), whose shared rules
+Status: built (2026-10-25) through F2, except the e2e of §10. Feature 2 of [arr-settings.md](arr-settings.md), whose shared rules
 apply. Probe findings (**P:**) are from [arr-settings-probe/probe-output.txt](arr-settings-probe/probe-output.txt).
 
 ## 1. Goal
@@ -177,8 +177,9 @@ formats**.
 
 ## 9. Interplay
 
-- **Release filter**: it does not evaluate Language conditions; an unevaluated condition only widens the
-  possible score (release-filter.md), so a managed format never makes the filter drop a release.
+- **Release filter**: it scores releases with the instance's custom formats the way the *arr does, and
+  judges Language conditions too. It reads predatarr's formats like any other, so it drops a release only
+  where the *arr, scoring with the same formats, would refuse it as well.
 - **Queue automation** compares custom-format scores as the *arr reports them; a German download now scores
   higher, which is what its "verifiably better" check wants.
 - **Delay profiles** ([arr-delay-profiles.md](arr-delay-profiles.md)) use `formats_score` as their bypass score.
@@ -219,7 +220,7 @@ formats**.
 | # | Question | Recommendation |
 |---|---|---|
 | D1 | `$original` audio: score the *arr's `Original` language (-2)? | Not in v1. "Original" is per item; for an English film it would boost English releases in a German household's profile. Revisit with per-target profiles |
-| D2 | Should index sync set its entries' `multiLanguages` to the wanted languages? | Yes, as a follow-up in indexer-proxy.md: without it MULTi releases score nothing |
+| D2 | Should index sync set its entries' `multiLanguages` to the wanted languages? | Yes, as a follow-up in indexer-proxy.md: without it MULTi releases score nothing. (The release filter already reads the setting since 2026-10-25; writing it is still open.) |
 | D3 | Should `formats_profile_language_any` default to on? It widens what the profile accepts to every language | Yes: the change is listed in the preview and only applied by Apply (or `auto`, which the user chose); off, the rows stay blocked `profile_language_rejects` |
 
 ## 13. Milestones

@@ -24,6 +24,7 @@ export const SETTINGS: Instance["settings"] = {
   delay_mode: "off",
   delay_minutes: 360,
   delay_default_profile: false,
+  health_gate: true,
   batch_upgrade: 5,
   cycle_interval: 900,
   daily_search_cap: 200,
@@ -82,6 +83,7 @@ export function instance(over: Partial<Instance> = {}): Instance {
       allow_http: false,
       api_key_set: false,
     },
+    health: { errors: 0, warnings: 0, gate: false, first: null },
     items: 120,
     run: {
       running: true,

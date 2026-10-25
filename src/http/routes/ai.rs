@@ -60,6 +60,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/instances/{id}/indexer-sync", "", "Indexer sync settings and the last sync result."),
     ("/instances/{id}/webhook", "", "The *arr webhook: level, entry state, last call (never the secret)."),
     ("/instances/{id}/formats", "", "Language custom formats: the plan, read live from the *arr; nothing is written."),
+    (
+        "/instances/{id}/health",
+        "",
+        "The *arr's own health checks, what each breaks for predatarr, and the search gate.",
+    ),
     ("/instances/{id}/proxy-key", "", "Whether the instance has a proxy key, when it was rotated and last used."),
     (
         "/instances/{id}/release-filter",
@@ -131,6 +136,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync"), get(indexers::get_sync_settings))
         .route(&format!("{BASE}/instances/{{id}}/webhook"), get(super::webhook::get_webhook))
         .route(&format!("{BASE}/instances/{{id}}/formats"), get(super::formats::get_formats))
+        .route(&format!("{BASE}/instances/{{id}}/health"), get(super::health::instance_health))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))
@@ -430,6 +436,17 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                     hook_see,
                 ));
             }
+        }
+        let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), i.id).await.map_err(|_| ApiError::INTERNAL)?;
+        for c in checks.iter().filter(|c| c.kind != "notice") {
+            let sev = if c.kind == "error" { "error" } else { "warn" };
+            let app = if i.kind == crate::arr::ArrKind::Radarr { "Radarr" } else { "Sonarr" };
+            problems.push(problem(
+                sev,
+                scope.clone(),
+                format!("{app} health: {}: {}", c.source, c.message),
+                format!("{BASE}/instances/{}/health", i.id),
+            ));
         }
         if let Some(hunt) = &i.hunt.outstanding
             && let Some(at) = hunt.dispatched_at

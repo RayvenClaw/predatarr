@@ -228,6 +228,9 @@ pub struct InstanceSettings {
     pub delay_minutes: u32,
     /// Also set the user's default delay profile, for items without an assignment tag.
     pub delay_default_profile: bool,
+    /// Hold automatic searches back while the *arr's health list says it cannot search
+    /// (docs/specs/arr-health.md §4).
+    pub health_gate: bool,
 }
 
 impl Default for InstanceSettings {
@@ -296,6 +299,7 @@ impl Default for InstanceSettings {
             delay_mode: ArrWriteMode::Off,
             delay_minutes: 360,
             delay_default_profile: false,
+            health_gate: true,
         }
     }
 }

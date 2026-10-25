@@ -256,7 +256,11 @@ impl Predatarr {
             .send(
                 reqwest::Method::POST,
                 "/instances",
-                json!({ "kind": kind, "name": kind, "base_url": url, "api_key": secret("arr_key"), "allow_http": true }),
+                // Neither *arr has an indexer, and the M2 check below wants predatarr to hunt anyway:
+                // without this the *arr's IndexerSearchCheck holds every automatic search back
+                // (docs/specs/arr-health.md §4).
+                json!({ "kind": kind, "name": kind, "base_url": url, "api_key": secret("arr_key"), "allow_http": true,
+                        "settings": { "health_gate": false } }),
             )
             .await;
         let id = inst["id"].as_i64().unwrap();

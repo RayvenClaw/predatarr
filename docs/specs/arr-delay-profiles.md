@@ -1,6 +1,6 @@
 # Delay profiles: wait for the wanted language before grabbing another
 
-Status: draft 0.1 (2026-10-25). Feature 4 of [arr-settings.md](arr-settings.md), whose shared rules
+Status: built (2026-10-25), except the e2e of §6, which is also what settles D1. Feature 4 of [arr-settings.md](arr-settings.md), whose shared rules
 apply. Needs the language score of [arr-language-formats.md](arr-language-formats.md) (or the user's own
 language formats). Probe findings (**P:**) are from [arr-settings-probe/probe-output.txt](arr-settings-probe/probe-output.txt).
 

@@ -816,6 +816,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["instance_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/hunt": {
         parameters: {
             query?: never;
@@ -2590,6 +2606,31 @@ export interface components {
         Health: {
             status: string;
         };
+        HealthCheck: {
+            /** @description What it breaks for predatarr: `search`, `download`, `import` or `other`. */
+            affects: string;
+            message: string;
+            source: string;
+            /** @description `notice`, `warning` or `error`. */
+            type: string;
+            wiki_url?: string | null;
+        };
+        HealthOut: {
+            /** Format: int64 */
+            fetched_at?: number | null;
+            /** @description Automatic searches are held back while `IndexerSearchCheck` is listed (and the gate is on). */
+            gate: boolean;
+            items: components["schemas"]["HealthCheck"][];
+            last_error?: string | null;
+        };
+        HealthSummary: {
+            errors: number;
+            /** @description The first error or warning about searching, downloading or importing. */
+            first?: string | null;
+            /** @description Automatic searches are held back: the *arr says it cannot search. */
+            gate: boolean;
+            warnings: number;
+        };
         /** @description One UTC day, or one UTC hour when asked for hours. */
         HistoryDay: {
             /**
@@ -3024,6 +3065,8 @@ export interface components {
             /** Format: int64 */
             created_at: number;
             enabled: boolean;
+            /** @description The *arr's own health checks, counted (docs/specs/arr-health.md §6). */
+            health: components["schemas"]["HealthSummary"];
             hunt: components["schemas"]["HuntStatus"];
             /** Format: int64 */
             id: number;
@@ -3162,6 +3205,12 @@ export interface components {
              * @default 86400
              */
             full_sync_interval: number;
+            /**
+             * @description Hold automatic searches back while the *arr's health list says it cannot search
+             *     (docs/specs/arr-health.md §4).
+             * @default true
+             */
+            health_gate: boolean;
             /**
              * Format: int32
              * @default 20
@@ -6877,6 +6926,35 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    instance_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthOut"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

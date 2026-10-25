@@ -1,6 +1,6 @@
 # Webhook: the *arr tells predatarr when something happened
 
-Status: draft 0.1 (2026-10-25). Feature 1 of [arr-settings.md](arr-settings.md), whose shared rules
+Status: built (2026-10-25) through W2, except the e2e of §10 (`tests/e2e_webhook.rs`, not written yet: it needs the shared `compose.test.yaml` stack). Feature 1 of [arr-settings.md](arr-settings.md), whose shared rules
 apply. Probe findings (**P:**) are from [arr-settings-probe/probe-output.txt](arr-settings-probe/probe-output.txt)
 (Radarr 6.4.4, Sonarr 4.0.20). Replaces SPEC §1's "webhook-triggered re-evaluation" (Later).
 

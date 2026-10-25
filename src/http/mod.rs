@@ -206,6 +206,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::instances::resume_instance))
         .routes(routes!(routes::instances::instance_tags))
         .routes(routes!(routes::instances::instance_preflight))
+        .routes(routes!(routes::health::instance_health))
         .routes(routes!(routes::formats::get_formats))
         .routes(routes!(routes::formats::apply_formats))
         .routes(routes!(routes::formats::remove_formats))

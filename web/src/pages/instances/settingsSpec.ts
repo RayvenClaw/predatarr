@@ -314,6 +314,12 @@ export const SETTING_GROUPS: {
         max: 1000,
       },
       {
+        key: "health_gate",
+        kind: "bool",
+        label: "Pause while the *arr says it cannot search",
+        hint: "Its health check “No indexers available with Automatic Search” holds automatic searches back; your own hunts still go out.",
+      },
+      {
         key: "order",
         kind: "enum",
         label: "Search order",

@@ -2765,6 +2765,45 @@
         }
       }
     },
+    "/api/v1/instances/{id}/health": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "instance_health",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/hunt": {
       "post": {
         "tags": [
@@ -8572,6 +8611,98 @@
           }
         }
       },
+      "HealthCheck": {
+        "type": "object",
+        "required": [
+          "source",
+          "type",
+          "message",
+          "affects"
+        ],
+        "properties": {
+          "affects": {
+            "type": "string",
+            "description": "What it breaks for predatarr: `search`, `download`, `import` or `other`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "`notice`, `warning` or `error`."
+          },
+          "wiki_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HealthOut": {
+        "type": "object",
+        "required": [
+          "items",
+          "gate"
+        ],
+        "properties": {
+          "fetched_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "gate": {
+            "type": "boolean",
+            "description": "Automatic searches are held back while `IndexerSearchCheck` is listed (and the gate is on)."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            }
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HealthSummary": {
+        "type": "object",
+        "required": [
+          "errors",
+          "warnings",
+          "gate"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first error or warning about searching, downloading or importing."
+          },
+          "gate": {
+            "type": "boolean",
+            "description": "Automatic searches are held back: the *arr says it cannot search."
+          },
+          "warnings": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "HistoryDay": {
         "type": "object",
         "description": "One UTC day, or one UTC hour when asked for hours.",
@@ -9617,6 +9748,7 @@
           "last_sync",
           "hunt",
           "bazarr",
+          "health",
           "created_at",
           "updated_at"
         ],
@@ -9641,6 +9773,10 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "health": {
+            "$ref": "#/components/schemas/HealthSummary",
+            "description": "The *arr's own health checks, counted (docs/specs/arr-health.md §6)."
           },
           "hunt": {
             "$ref": "#/components/schemas/HuntStatus"
@@ -9854,6 +9990,11 @@
             "description": "Seconds between full library syncs (3 600 – 604 800).",
             "default": 86400,
             "minimum": 0
+          },
+          "health_gate": {
+            "type": "boolean",
+            "description": "Hold automatic searches back while the *arr's health list says it cannot search\n(docs/specs/arr-health.md §4).",
+            "default": true
           },
           "hourly_search_cap": {
             "type": "integer",
