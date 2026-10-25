@@ -10,7 +10,14 @@ const HOUR = 3600;
 const DAY = 86400;
 
 export type Spec =
-  | { key: SettingKey; kind: "duration"; label: string; hint: string; min: number; max: number }
+  | {
+      key: SettingKey;
+      kind: "duration";
+      label: string;
+      hint: string;
+      min: number;
+      max: number;
+    }
   | {
       key: SettingKey;
       kind: "int" | "float";
@@ -23,13 +30,37 @@ export type Spec =
   | { key: SettingKey; kind: "bool"; label: string; hint: string }
   /** A list of language codes, picked from the server's list; at least one. */
   | { key: SettingKey; kind: "languages"; label: string; hint: string }
-  | { key: SettingKey; kind: "enum"; label: string; hint: string; options: [string, string][] }
+  | {
+      key: SettingKey;
+      kind: "enum";
+      label: string;
+      hint: string;
+      options: [string, string][];
+    }
   /** Minutes after midnight, edited as HH:MM. */
-  | { key: SettingKey; kind: "clock"; label: string; hint: string; activeWhen?: ActiveWhen }
+  | {
+      key: SettingKey;
+      kind: "clock";
+      label: string;
+      hint: string;
+      activeWhen?: ActiveWhen;
+    }
   /** Weekday bitmask, bit 0 = Monday. */
-  | { key: SettingKey; kind: "days"; label: string; hint: string; activeWhen?: ActiveWhen }
+  | {
+      key: SettingKey;
+      kind: "days";
+      label: string;
+      hint: string;
+      activeWhen?: ActiveWhen;
+    }
   /** Minutes east of UTC. */
-  | { key: SettingKey; kind: "offset"; label: string; hint: string; activeWhen?: ActiveWhen };
+  | {
+      key: SettingKey;
+      kind: "offset";
+      label: string;
+      hint: string;
+      activeWhen?: ActiveWhen;
+    };
 
 /** Whether a field matters for the (draft) settings; one that does not is shown disabled. */
 type ActiveWhen = (settings: Readonly<Record<SettingKey, unknown>>) => boolean;
@@ -72,7 +103,7 @@ export function parseOffset(text: string): number {
 
 /** A feature of an instance. One with a `switch` can be turned off as a whole. */
 export interface SettingSection {
-  id: "sync" | "hunting" | "queue" | "titles" | "filter";
+  id: "sync" | "hunting" | "queue" | "titles" | "filter" | "formats";
   title: string;
   summary: string;
   /** What turning it off does, shown while it is off. */
@@ -144,6 +175,22 @@ export const SETTING_SECTIONS: SettingSection[] = [
       isOn: (v) => v !== "off",
       // Recording changes nothing the *arr sees, so it is the safe way in.
       on: "log",
+      off: "off",
+    },
+  },
+  {
+    id: "formats",
+    title: "Language formats",
+    summary:
+      "Adds a custom format for each language your targets want to the *arr, and scores it in the profiles that need it.",
+    offNote:
+      "Language formats are off: predatarr changes nothing in the *arr's profiles. The Preflight tab shows what it would do.",
+    switch: {
+      key: "formats_mode",
+      label: "Manage language formats",
+      isOn: (v) => v !== "off",
+      // Proposing writes nothing until the plan is applied, so it is the safe way in.
+      on: "propose",
       off: "off",
     },
   },
@@ -277,9 +324,24 @@ export const SETTING_GROUPS: {
         min: HOUR,
         max: 30 * DAY,
       },
-      { key: "hunt_missing", kind: "bool", label: "Hunt missing files", hint: "" },
-      { key: "hunt_quality", kind: "bool", label: "Hunt quality upgrades", hint: "" },
-      { key: "hunt_audio", kind: "bool", label: "Hunt audio language", hint: "" },
+      {
+        key: "hunt_missing",
+        kind: "bool",
+        label: "Hunt missing files",
+        hint: "",
+      },
+      {
+        key: "hunt_quality",
+        kind: "bool",
+        label: "Hunt quality upgrades",
+        hint: "",
+      },
+      {
+        key: "hunt_audio",
+        kind: "bool",
+        label: "Hunt audio language",
+        hint: "",
+      },
       {
         key: "subtitle_fix",
         kind: "enum",
@@ -590,6 +652,51 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Also remove releases that are no upgrade",
         hint: "Judged against the item's file. Interactive searches in the *arr then no longer list them either.",
+      },
+    ],
+  },
+  {
+    section: "formats",
+    title: "Language formats",
+    description:
+      "One custom format per wanted language, named “German Audio (predatarr)”, scored in the quality profiles whose items want that language. This changes how the *arr ranks every release in those profiles.",
+    specs: [
+      {
+        key: "formats_mode",
+        kind: "enum",
+        label: "Changes in the *arr",
+        hint: "Look first: “Propose” shows the plan on the Preflight tab and writes nothing until you apply it.",
+        options: [
+          ["off", "Write nothing"],
+          ["propose", "Propose, apply by hand"],
+          ["auto", "Apply after every sync"],
+        ],
+      },
+      {
+        key: "formats_score",
+        kind: "int",
+        label: "Score of the language format",
+        hint: "1 – 100,000. Higher than your other formats' scores makes the language win.",
+        min: 1,
+        max: 100_000,
+      },
+      {
+        key: "formats_raise_cutoff",
+        kind: "bool",
+        label: "Raise “Upgrade Until Custom Format Score” to that score",
+        hint: "Otherwise a profile at 0 never upgrades for the language.",
+      },
+      {
+        key: "formats_allow_upgrades",
+        kind: "bool",
+        label: "Switch “Upgrades Allowed” on",
+        hint: "Lets the *arr replace files in those profiles for any reason, not only the language.",
+      },
+      {
+        key: "formats_profile_language_any",
+        kind: "bool",
+        label: "Set a Radarr profile's Language to Any",
+        hint: "Radarr's default “Original” rejects a German release of an English film outright.",
       },
     ],
   },

@@ -429,7 +429,15 @@ pub struct QualityProfile {
     pub min_upgrade_format_score: i64,
     #[serde(default)]
     pub format_items: Vec<FormatItem>,
+    /// Radarr only: the language a release must have (`-1` Any, `-2` Original). Sonarr has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<LanguageRef>,
 }
+
+/// Radarr's profile language that accepts every release.
+pub const LANGUAGE_ANY: i64 = -1;
+/// Radarr's profile language that wants the movie's original language.
+pub const LANGUAGE_ORIGINAL: i64 = -2;
 
 /// What `GET /api/v3/moviefile` adds to a movie's file: the *arr computes the custom-format
 /// score there, while the movie listing leaves it out.

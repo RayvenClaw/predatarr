@@ -908,7 +908,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
     // 52 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(53);
+    expect(all).toHaveLength(58);
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");
@@ -1781,5 +1781,86 @@ describe("Webhook card", () => {
     expect(within(card).getByText(/Download ·/)).toBeTruthy();
     expect(within(card).getByText("4 (1 not needed)")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Rotate secret" })).toBeTruthy();
+  });
+});
+
+describe("Fix with predatarr", () => {
+  const row = {
+    profile_id: 1,
+    profile_name: "HD-1080p",
+    items: 12,
+    language: "deu",
+    language_name: "German",
+    score_before: 0,
+    score_after: 1000,
+    scored_by: null,
+    cutoff_before: 0,
+    cutoff_after: 1000,
+    upgrade_allowed_before: true,
+    upgrade_allowed_after: true,
+    language_before: "Original",
+    language_after: "Any",
+    fixable_after: true,
+  };
+  const plan = (mode: string) => ({
+    mode,
+    score: 1000,
+    plan_hash: "abc123",
+    in_sync: false,
+    rows: [row],
+    formats: [{ action: "create", name: "German Audio (predatarr)" }],
+    profiles: [{ profile_id: 1, name: "HD-1080p", changes: ["cutoffFormatScore: 0 → 1000"] }],
+    left: [],
+    unmanaged: [],
+    skipped: [],
+    last_applied_at: null,
+    last_error: null,
+  });
+  const preflight = { status: 200, body: { loaded: true, warnings: [], rows: [] } };
+  const page = () =>
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+
+  it("offers to switch on while off", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": preflight,
+      "GET /instances/{id}/formats": { status: 200, body: plan("off") },
+    });
+    page();
+    const panel = await screen.findByRole("region", { name: "Fix with predatarr" });
+    expect(
+      await within(panel).findByText(/can make 1 of these profile and language work/),
+    ).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "Turn on in Settings" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Apply" })).toBeNull();
+  });
+
+  it("applies the plan it shows, by its hash", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": preflight,
+      "GET /instances/{id}/formats": { status: 200, body: plan("propose") },
+      "POST /instances/{id}/formats/apply": {
+        status: 200,
+        body: { ...plan("propose"), in_sync: true, formats: [], profiles: [] },
+      },
+    });
+    page();
+    const panel = await screen.findByRole("region", { name: "Fix with predatarr" });
+    expect(await within(panel).findByText("Original → Any")).toBeTruthy();
+    expect(within(panel).getAllByText("0 → 1000")).toHaveLength(2);
+    expect(
+      within(panel).getByText(/Create the custom format German Audio \(predatarr\)/),
+    ).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Apply" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Change the *arr's profiles?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/formats/apply")).toHaveLength(1));
+    expect(api.find("POST", "/instances/7/formats/apply")[0]?.body).toEqual({
+      plan_hash: "abc123",
+    });
   });
 });

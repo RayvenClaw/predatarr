@@ -672,6 +672,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/formats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_formats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/formats/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_formats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/formats/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_formats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/hunt": {
         parameters: {
             query?: never;
@@ -1704,6 +1752,11 @@ export interface components {
         };
         /** @enum {string} */
         ArrKind: "radarr" | "sonarr";
+        /**
+         * @description Whether predatarr manages a setting in the *arr (docs/specs/arr-settings.md §2).
+         * @enum {string}
+         */
+        ArrWriteMode: "off" | "propose" | "auto";
         Assignments: {
             /**
              * Format: int64
@@ -2322,6 +2375,64 @@ export interface components {
          * @enum {string}
          */
         Format: "TV" | "TV_SHORT" | "ONA" | "OVA" | "SPECIAL" | "MOVIE" | "MUSIC" | "OTHER";
+        FormatChange: {
+            /** @description `create` or `delete`. */
+            action: string;
+            name: string;
+        };
+        FormatRow: {
+            /** Format: int64 */
+            cutoff_after: number;
+            /** Format: int64 */
+            cutoff_before: number;
+            fixable_after: boolean;
+            /**
+             * Format: int64
+             * @description Items on the profile whose target wants the language.
+             */
+            items: number;
+            language: string;
+            language_after?: string | null;
+            /** @description Radarr's profile language, before and after. */
+            language_before?: string | null;
+            language_name: string;
+            /** Format: int64 */
+            profile_id: number;
+            profile_name: string;
+            /** Format: int64 */
+            score_after: number;
+            /** Format: int64 */
+            score_before: number;
+            /** @description A format of the user's that already scores the language in this profile. */
+            scored_by?: string | null;
+            upgrade_allowed_after: boolean;
+            upgrade_allowed_before: boolean;
+        };
+        FormatsApply: {
+            /** @description The `plan_hash` of the plan that was shown. */
+            plan_hash: string;
+        };
+        FormatsOut: {
+            formats: components["schemas"]["FormatChange"][];
+            /** @description Nothing to write. */
+            in_sync: boolean;
+            /** Format: int64 */
+            last_applied_at?: number | null;
+            last_error?: string | null;
+            /** @description Changes predatarr made that someone changed since; they stay as they are. */
+            left: string[];
+            mode: components["schemas"]["ArrWriteMode"];
+            /** @description Send it back with Apply. */
+            plan_hash: string;
+            profiles: components["schemas"]["ProfileChange"][];
+            rows: components["schemas"]["FormatRow"][];
+            /** Format: int32 */
+            score: number;
+            /** @description Wanted languages without a format, and why. */
+            skipped: string[];
+            /** @description Formats named like predatarr's that it did not make. */
+            unmanaged: string[];
+        };
         Health: {
             status: string;
         };
@@ -2849,6 +2960,32 @@ export interface components {
              * @default true
              */
             filter_upgrades: boolean;
+            /**
+             * @description Switch "Upgrades Allowed" on in the profiles that want a language.
+             * @default false
+             */
+            formats_allow_upgrades: boolean;
+            /**
+             * @description Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.
+             * @default off
+             */
+            formats_mode: components["schemas"]["ArrWriteMode"];
+            /**
+             * @description Radarr: set a profile's language to Any where it would reject the wanted language.
+             * @default true
+             */
+            formats_profile_language_any: boolean;
+            /**
+             * @description Raise a profile's "Upgrade Until Custom Format Score" to `formats_score` when it is lower.
+             * @default true
+             */
+            formats_raise_cutoff: boolean;
+            /**
+             * Format: int32
+             * @description The score predatarr's language formats get in the profiles that want them (1 – 100 000).
+             * @default 1000
+             */
+            formats_score: number;
             /**
              * Format: int32
              * @description Seconds between full library syncs (3 600 – 604 800).
@@ -3627,6 +3764,13 @@ export interface components {
         };
         /** @enum {string} */
         PrincipalKind: "user" | "api_key" | "proxy";
+        ProfileChange: {
+            /** @description What changes, e.g. `German Audio (predatarr): 0 → 1000`, `cutoffFormatScore: 0 → 1000`. */
+            changes: string[];
+            name: string;
+            /** Format: int64 */
+            profile_id: number;
+        };
         /** @enum {string} */
         Protocol: "usenet" | "torrent";
         ProxyKeyOut: {
@@ -6194,6 +6338,129 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_formats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatsOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    apply_formats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormatsApply"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatsOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_formats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatsOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

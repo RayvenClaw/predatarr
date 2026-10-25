@@ -59,6 +59,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/instances/{id}/indexers", "", "Indexer links of the instance: sync state and errors."),
     ("/instances/{id}/indexer-sync", "", "Indexer sync settings and the last sync result."),
     ("/instances/{id}/webhook", "", "The *arr webhook: level, entry state, last call (never the secret)."),
+    ("/instances/{id}/formats", "", "Language custom formats: the plan, read live from the *arr; nothing is written."),
     ("/instances/{id}/proxy-key", "", "Whether the instance has a proxy key, when it was rotated and last used."),
     (
         "/instances/{id}/release-filter",
@@ -129,6 +130,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/indexers"), get(indexers::list_links))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync"), get(indexers::get_sync_settings))
         .route(&format!("{BASE}/instances/{{id}}/webhook"), get(super::webhook::get_webhook))
+        .route(&format!("{BASE}/instances/{{id}}/formats"), get(super::formats::get_formats))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))

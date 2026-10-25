@@ -4,6 +4,7 @@
 
 pub mod formats;
 pub mod judge;
+pub mod pattern;
 pub mod quality;
 
 pub mod service;

@@ -72,6 +72,19 @@ pub enum FilterMode {
     On,
 }
 
+/// Whether predatarr manages a setting in the *arr (docs/specs/arr-settings.md §2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrWriteMode {
+    /// Write nothing; the plan is shown so the user knows what switching on would do.
+    #[default]
+    Off,
+    /// Compute the plan after every sync; write it only when the user applies it.
+    Propose,
+    /// Apply the plan after every sync.
+    Auto,
+}
+
 /// How the hunt schedule window applies (SPEC §5.6).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -199,6 +212,16 @@ pub struct InstanceSettings {
     /// Also drop releases that are surely no upgrade of the item's file (hides them from
     /// interactive searches too).
     pub filter_upgrades: bool,
+    /// Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.
+    pub formats_mode: ArrWriteMode,
+    /// The score predatarr's language formats get in the profiles that want them (1 – 100 000).
+    pub formats_score: u32,
+    /// Raise a profile's "Upgrade Until Custom Format Score" to `formats_score` when it is lower.
+    pub formats_raise_cutoff: bool,
+    /// Switch "Upgrades Allowed" on in the profiles that want a language.
+    pub formats_allow_upgrades: bool,
+    /// Radarr: set a profile's language to Any where it would reject the wanted language.
+    pub formats_profile_language_any: bool,
 }
 
 impl Default for InstanceSettings {
@@ -259,6 +282,11 @@ impl Default for InstanceSettings {
             titles_languages: vec!["de".into(), "en".into(), "ja".into()],
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
+            formats_mode: ArrWriteMode::Off,
+            formats_score: 1000,
+            formats_raise_cutoff: true,
+            formats_allow_upgrades: false,
+            formats_profile_language_any: true,
         }
     }
 }
@@ -303,6 +331,7 @@ impl InstanceSettings {
         range(self.bazarr_daily_cap, 1, 1000, "bazarr_daily_cap must be 1 – 1 000.")?;
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
+        range(self.formats_score, 1, 100_000, "formats_score must be 1 – 100 000.")?;
         let langs = &self.titles_languages;
         if langs.is_empty() {
             return Err("At least one title language must stay on.");

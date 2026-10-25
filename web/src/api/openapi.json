@@ -2276,6 +2276,169 @@
         }
       }
     },
+    "/api/v1/instances/{id}/formats": {
+      "get": {
+        "tags": [
+          "formats"
+        ],
+        "operationId": "get_formats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/formats/apply": {
+      "post": {
+        "tags": [
+          "formats"
+        ],
+        "operationId": "apply_formats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatsApply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/formats/remove": {
+      "post": {
+        "tags": [
+          "formats"
+        ],
+        "operationId": "remove_formats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/hunt": {
       "post": {
         "tags": [
@@ -5753,6 +5916,15 @@
           "sonarr"
         ]
       },
+      "ArrWriteMode": {
+        "type": "string",
+        "description": "Whether predatarr manages a setting in the *arr (docs/specs/arr-settings.md §2).",
+        "enum": [
+          "off",
+          "propose",
+          "auto"
+        ]
+      },
       "Assignments": {
         "type": "object",
         "required": [
@@ -7675,6 +7847,202 @@
           "OTHER"
         ]
       },
+      "FormatChange": {
+        "type": "object",
+        "required": [
+          "action",
+          "name"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`create` or `delete`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "FormatRow": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "profile_name",
+          "items",
+          "language",
+          "language_name",
+          "score_before",
+          "score_after",
+          "cutoff_before",
+          "cutoff_after",
+          "upgrade_allowed_before",
+          "upgrade_allowed_after",
+          "fixable_after"
+        ],
+        "properties": {
+          "cutoff_after": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cutoff_before": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fixable_after": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items on the profile whose target wants the language."
+          },
+          "language": {
+            "type": "string"
+          },
+          "language_after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Radarr's profile language, before and after."
+          },
+          "language_name": {
+            "type": "string"
+          },
+          "profile_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "score_after": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "score_before": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scored_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A format of the user's that already scores the language in this profile."
+          },
+          "upgrade_allowed_after": {
+            "type": "boolean"
+          },
+          "upgrade_allowed_before": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FormatsApply": {
+        "type": "object",
+        "required": [
+          "plan_hash"
+        ],
+        "properties": {
+          "plan_hash": {
+            "type": "string",
+            "description": "The `plan_hash` of the plan that was shown."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormatsOut": {
+        "type": "object",
+        "required": [
+          "mode",
+          "score",
+          "plan_hash",
+          "in_sync",
+          "rows",
+          "formats",
+          "profiles",
+          "left",
+          "unmanaged",
+          "skipped"
+        ],
+        "properties": {
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatChange"
+            }
+          },
+          "in_sync": {
+            "type": "boolean",
+            "description": "Nothing to write."
+          },
+          "last_applied_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "left": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Changes predatarr made that someone changed since; they stay as they are."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ArrWriteMode"
+          },
+          "plan_hash": {
+            "type": "string",
+            "description": "Send it back with Apply."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileChange"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatRow"
+            }
+          },
+          "score": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Wanted languages without a format, and why."
+          },
+          "unmanaged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Formats named like predatarr's that it did not make."
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -8917,6 +9285,33 @@
             "type": "boolean",
             "description": "Also drop releases that are surely no upgrade of the item's file (hides them from\ninteractive searches too).",
             "default": true
+          },
+          "formats_allow_upgrades": {
+            "type": "boolean",
+            "description": "Switch \"Upgrades Allowed\" on in the profiles that want a language.",
+            "default": false
+          },
+          "formats_mode": {
+            "$ref": "#/components/schemas/ArrWriteMode",
+            "description": "Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.",
+            "default": "off"
+          },
+          "formats_profile_language_any": {
+            "type": "boolean",
+            "description": "Radarr: set a profile's language to Any where it would reject the wanted language.",
+            "default": true
+          },
+          "formats_raise_cutoff": {
+            "type": "boolean",
+            "description": "Raise a profile's \"Upgrade Until Custom Format Score\" to `formats_score` when it is lower.",
+            "default": true
+          },
+          "formats_score": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The score predatarr's language formats get in the profiles that want them (1 – 100 000).",
+            "default": 1000,
+            "minimum": 0
           },
           "full_sync_interval": {
             "type": "integer",
@@ -10773,6 +11168,30 @@
           "api_key",
           "proxy"
         ]
+      },
+      "ProfileChange": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "name",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What changes, e.g. `German Audio (predatarr): 0 → 1000`, `cutoffFormatScore: 0 → 1000`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Protocol": {
         "type": "string",

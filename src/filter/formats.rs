@@ -2,21 +2,18 @@
 //! a format predatarr cannot evaluate with certainty is `Unknown`, never guessed.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::arr::ArrKind;
 use crate::arr::models::{CustomFormat, QualityProfile, Specification};
 use crate::rules::Tri;
 
+pub use super::pattern::{MAX_PATTERN, Pattern};
 use super::quality::Parsed;
 
-/// Longest pattern compiled; longer ones are unknown.
-pub const MAX_PATTERN: usize = 1000;
 /// Most specifications compiled per instance; the rest are unknown.
 pub const MAX_SPECS: usize = 2000;
-const BACKTRACK_LIMIT: usize = 100_000;
-const SIZE_LIMIT: usize = 1 << 20;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// Sizes this close to a size limit are unknown (rounding in the *arr is not ours).
 const SIZE_SLACK: f64 = 1024.0 * 1024.0;
@@ -24,48 +21,6 @@ const SIZE_SLACK: f64 = 1024.0 * 1024.0;
 pub type Matches = Arc<[(i64, Tri)]>;
 /// Titles whose results are remembered per instance; the memo is emptied when full.
 const MEMO_MAX: usize = 20_000;
-
-/// A pattern from the *arr, compiled with bounds. Disabled for good after it once runs into the
-/// backtracking limit (spec §6.4).
-pub struct Pattern {
-    re: fancy_regex::Regex,
-    blown: AtomicBool,
-}
-
-impl Pattern {
-    fn compile(src: &str) -> Option<Self> {
-        // .NET character-class subtraction (`[a-z-[aeiou]]`) and `{,n}` (a literal there) compile in
-        // Rust with another meaning; better unknown than a confident wrong answer.
-        if src.len() > MAX_PATTERN || src.contains("-[") || src.contains("{,") {
-            return None;
-        }
-        let re = fancy_regex::RegexBuilder::new(&format!("(?i){src}"))
-            .backtrack_limit(BACKTRACK_LIMIT)
-            .delegate_size_limit(SIZE_LIMIT)
-            .delegate_dfa_size_limit(SIZE_LIMIT)
-            .build()
-            .ok()?;
-        Some(Self { re, blown: AtomicBool::new(false) })
-    }
-
-    fn matches(&self, hay: &str) -> Tri {
-        if self.blown.load(Ordering::Relaxed) {
-            return Tri::Unknown;
-        }
-        match self.re.is_match(hay) {
-            Ok(true) => Tri::Pass,
-            Ok(false) => Tri::Fail,
-            Err(_) => {
-                self.blown.store(true, Ordering::Relaxed);
-                Tri::Unknown
-            }
-        }
-    }
-
-    pub fn blown(&self) -> bool {
-        self.blown.load(Ordering::Relaxed)
-    }
-}
 
 enum Check {
     Title(Pattern),
@@ -415,7 +370,7 @@ mod tests {
                 5,
                 serde_json::json!([
                     spec("ReleaseTitleSpecification", "x264".into(), false, false),
-                    spec("ReleaseTitleSpecification", "[a-z-[aeiou]]".into(), true, false)
+                    spec("ReleaseTitleSpecification", "(?(?=a)ab|cd)".into(), true, false)
                 ]),
             ),
             cf(6, serde_json::json!([spec("ReleaseGroupSpecification", "^GRP$".into(), false, false)])),

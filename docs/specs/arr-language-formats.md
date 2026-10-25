@@ -96,7 +96,7 @@ deleted, and if it takes the name predatarr wants, the row says so ("rename *Ger
 Switching from `propose`/`auto` to `off` asks whether to **remove** predatarr's formats and undo its profile
 changes (§6.3) or **keep** them as they are (they stay predatarr's and are picked up again when switched on).
 
-## 5. Plan and apply (`src/arrcfg/formats.rs`: a pure planner plus an applier)
+## 5. Plan and apply (`src/arrcfg/formats.rs`: a pure planner; `src/arrcfg/mod.rs`: the applier)
 
 Plan, from one read of `GET /api/v3/customformat`, `GET /api/v3/qualityprofile`, `GET /api/v3/language`
 (the sync's metadata cache is reused when it is under 60 s old) and the stored changes:
@@ -104,7 +104,6 @@ Plan, from one read of `GET /api/v3/customformat`, `GET /api/v3/qualityprofile`,
 | Action | When |
 |---|---|
 | `create_format(lang)` | a wanted language has no managed format |
-| `fix_format(id)` | a managed format's specification drifted (`auto` and Apply only) |
 | `set_score(profile, format, from, to)` | a row's desired score differs from the profile's |
 | `raise_cutoff(profile, from, to)` | §3 step 5 |
 | `allow_upgrades(profile)` | §3 step 6 |
@@ -136,7 +135,7 @@ a moment before: only `formatItems[].score` of managed formats, `cutoffFormatSco
 
 | Table | Columns |
 |---|---|
-| `arr_format` | `instance_id`, `lang` (predatarr code) PK pair; `arr_format_id`, `arr_language_id`, `created_at`, `last_synced_at`, `last_error` |
+| `arr_formats` | `instance_id` PK; `last_applied_at`, `last_result` (what the last apply did), `last_error`. Which formats are predatarr's is read from the *arr each time (§3.1), not stored |
 | `arr_change` (shared with [arr-extra-files.md](arr-extra-files.md)) | `instance_id`, `object` (`profile:<id>`, `mediamanagement`), `field` (`score:<format id>`, `cutoffFormatScore`, `upgradeAllowed`, `language`, …) PK triple; `feature` (`formats`, `extra_files`), `before_json`, `after_json`, `changed_at` |
 
 Settings (in `InstanceSettings`, validated like the others): `formats_mode` (`off`/`propose`/`auto`),

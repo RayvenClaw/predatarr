@@ -1,6 +1,7 @@
 //! predatarr: language-aware Radarr/Sonarr hunting. See `docs/SPEC.md`.
 
 pub mod arr;
+pub mod arrcfg;
 pub mod bazarr;
 pub mod config;
 pub mod db;

@@ -89,6 +89,26 @@ movie appears in Findings at once, and queue automation looks at a fresh grab im
 - predatarr changes or removes only its own connection (its name, address and user prove it);
   switching the webhook off removes it. Polling keeps running, so nothing is lost if a call is.
 
+## Language formats: make the *arr want the language
+
+A German release only wins in Radarr and Sonarr when a custom format scores it, and is only imported
+over an English file when the profile's "Upgrade Until Custom Format Score" leaves room for it. The
+Preflight tab shows each profile where that is missing (`profile_ignores_language`), and Radarr's
+default profile language *Original*, which rejects a German release of an English film outright
+(`profile_language_rejects`). With **Language formats** (Instance → Settings; off by default)
+predatarr fixes that itself ([spec](docs/specs/arr-language-formats.md)):
+
+- one custom format per wanted language, `German Audio (predatarr)`, scored (`formats_score`, default
+  1000) in exactly the profiles whose items want it; a profile that already scores the language through
+  a format of yours is left alone;
+- the profile's "Upgrade Until Custom Format Score" raised to that score, on Radarr a profile language
+  that rejects the wanted one set to *Any*, and (only with its own switch) "Upgrades Allowed" on.
+
+Start with **Propose**: the Preflight tab lists every change, profile by profile, and nothing is written
+until you press Apply. **Auto** applies the plan after every sync. predatarr changes only its own formats
+and those few profile fields, sends each profile back whole, and records what a field held before:
+**Remove predatarr's formats** deletes its formats and puts back each field nobody changed since.
+
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they

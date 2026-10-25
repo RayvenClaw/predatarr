@@ -263,6 +263,7 @@ export const BLOCKED_LABEL: Record<string, string> = {
   profile_ignores_language: "Profile does not score the language",
   cutoff_below_target: "Profile cutoff below the target",
   extras_not_imported: "Extra files are not imported",
+  profile_language_rejects: "Profile language rejects the wanted one",
 };
 
 export const WARNING_LABEL: Record<string, string> = {

@@ -387,6 +387,11 @@ impl Supervisor {
         let _ = self.send(id, Control::Nudge);
     }
 
+    /// Tell the GUI that the instance's items (findings) changed.
+    pub fn notify_items(&self, id: i64) {
+        self.emit(Event::ItemsUpdated { instance_id: id });
+    }
+
     /// Take the instance's pending hint.
     fn take_hint(&self, id: i64) -> Hint {
         std::mem::take(&mut *self.shared_for(id).hint.lock().unwrap_or_else(|e| e.into_inner()))
@@ -483,6 +488,18 @@ impl Supervisor {
                 db::record_sync(&self.deps.db, inst.id, Some(started), None, true, None, &json).await?;
                 if let Err(e) = evaluate::instance(&self.deps, inst.id).await {
                     tracing::error!(instance = inst.id, error = %e, "evaluation failed");
+                }
+                // Language formats in `auto`: repair and extend them with what this sync read.
+                if InstanceSettings::from_db(&inst.settings_json).formats_mode == crate::settings::ArrWriteMode::Auto
+                    && let Err(e) = crate::arrcfg::language_formats(
+                        &self.deps,
+                        inst,
+                        crate::arrcfg::Run::Apply { expected: None },
+                        "predatarr",
+                    )
+                    .await
+                {
+                    tracing::warn!(instance = inst.id, code = e.code(), "applying the language formats failed");
                 }
                 tracing::info!(
                     instance = inst.id,

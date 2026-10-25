@@ -462,10 +462,20 @@ impl ArrClient {
     /// Remove one notification entry (`DELETE /api/v3/notification/{id}`): only predatarr's webhook.
     /// Never retried. `Ok(false)` means it was already gone.
     pub async fn delete_notification(&self, id: i64) -> Result<bool, ArrError> {
+        self.delete_one("/api/v3/notification/", id).await
+    }
+
+    /// Remove one custom format (`DELETE /api/v3/customformat/{id}`): only predatarr's own.
+    /// Never retried. `Ok(false)` means it was already gone.
+    pub async fn delete_custom_format(&self, id: i64) -> Result<bool, ArrError> {
+        self.delete_one("/api/v3/customformat/", id).await
+    }
+
+    async fn delete_one(&self, prefix: &str, id: i64) -> Result<bool, ArrError> {
         if id <= 0 {
             return Err(ArrError::Forbidden("endpoint"));
         }
-        let url = self.url(&format!("/api/v3/notification/{id}"), &[]);
+        let url = self.url(&format!("{prefix}{id}"), &[]);
         let (status, _) = self.exchange(Method::DELETE, &url, None, Size::Normal, BODY_CAP, true).await?;
         match status.as_u16() {
             200..=299 => Ok(true),
@@ -532,11 +542,16 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
         Method::DELETE if path.contains("/api/v3/notification/") => {
             return guard_id_deletion(&path, url, "/api/v3/notification/");
         }
+        Method::DELETE if path.contains("/api/v3/customformat/") => {
+            return guard_id_deletion(&path, url, "/api/v3/customformat/");
+        }
         Method::DELETE => return guard_queue_removal(&path, url),
         Method::POST | Method::PUT => {}
         _ => return Err(ArrError::Forbidden("method")),
     }
-    if path.ends_with("/bulk") || path.contains("/editor") || path.contains("file") {
+    // A quality profile is written whole, by id (arr-language-formats.md §5.1); "profile" holds "file".
+    let profile_put = *method == Method::PUT && ends_with_id(&path, "/api/v3/qualityprofile/");
+    if path.ends_with("/bulk") || path.contains("/editor") || (path.contains("file") && !profile_put) {
         return Err(ArrError::Forbidden("endpoint"));
     }
     if path.ends_with("/api/v3/command") {
@@ -549,6 +564,12 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
             return Err(ArrError::Forbidden("command"));
         }
     }
+    // Custom formats: only predatarr's own (arr-language-formats.md §5.1).
+    if path.contains("/api/v3/customformat")
+        && !body.and_then(|b| b.get("name")).and_then(|n| n.as_str()).is_some_and(|n| n.ends_with(" (predatarr)"))
+    {
+        return Err(ArrError::Forbidden("body"));
+    }
     // Notifications: only predatarr's webhook (docs/specs/arr-webhook.md §6.6).
     if path.contains("/api/v3/notification")
         && body.and_then(|b| b.get("implementation")).and_then(|i| i.as_str()) != Some("Webhook")
@@ -559,6 +580,12 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
         return Err(ArrError::Forbidden("body"));
     }
     Ok(())
+}
+
+/// Does `path` end in `<prefix><digits>`?
+fn ends_with_id(path: &str, prefix: &str) -> bool {
+    path.rsplit_once(prefix)
+        .is_some_and(|(_, id)| (1..=18).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `DELETE <prefix>{id}`: one entry by numeric id, no query. predatarr only sends it for entries
@@ -691,6 +718,17 @@ mod tests {
         assert!(!forbidden(Method::DELETE, "/api/v3/notification/3", None));
         assert!(forbidden(Method::DELETE, "/api/v3/notification/x", None));
         assert!(forbidden(Method::DELETE, "/api/v3/notification/3?force=true", None));
+        // Quality profiles: a whole profile by id, never created; formats: predatarr's only.
+        assert!(!forbidden(Method::PUT, "/api/v3/qualityprofile/3", Some(json!({ "id": 3 }))));
+        assert!(forbidden(Method::POST, "/api/v3/qualityprofile", Some(json!({}))));
+        assert!(forbidden(Method::PUT, "/api/v3/qualityprofile/3/x", Some(json!({}))));
+        assert!(forbidden(Method::PUT, "/api/v3/delayprofile/3", Some(json!({}))), "not before its feature");
+        let mine = json!({ "name": "German Audio (predatarr)" });
+        assert!(!forbidden(Method::POST, "/api/v3/customformat", Some(mine.clone())));
+        assert!(!forbidden(Method::PUT, "/api/v3/customformat/4", Some(mine)));
+        assert!(forbidden(Method::POST, "/api/v3/customformat", Some(json!({ "name": "German DL" }))));
+        assert!(!forbidden(Method::DELETE, "/api/v3/customformat/4", None));
+        assert!(forbidden(Method::DELETE, "/api/v3/qualityprofile/4", None));
     }
 
     #[test]

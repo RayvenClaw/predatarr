@@ -136,7 +136,7 @@ pub(crate) fn parse_each<T: DeserializeOwned>(
         .collect()
 }
 
-async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow, ArrError> {
+pub(crate) async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow, ArrError> {
     let mut skipped = 0;
     let languages: Vec<LanguageRef> =
         parse_each(client.get("/api/v3/language", &[]).await?, |l: &LanguageRef| l.name.len() <= 64, &mut skipped);

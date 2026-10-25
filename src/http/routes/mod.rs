@@ -4,6 +4,7 @@ pub mod backup;
 pub mod bazarr;
 pub mod discover;
 pub mod filter;
+pub mod formats;
 pub mod history;
 pub mod hooks;
 pub mod hunts;

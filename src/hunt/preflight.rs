@@ -8,7 +8,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::sync::Meta;
-use crate::arr::models::QualityProfile;
+use crate::arr::models::{LANGUAGE_ANY, LANGUAGE_ORIGINAL, QualityProfile};
 use crate::lang::Lang;
 use crate::rules::{FileEvidence, Finding, Status, TargetDef, kinds};
 
@@ -16,6 +16,7 @@ pub const UPGRADES_DISABLED: &str = "upgrades_disabled";
 pub const PROFILE_IGNORES_LANGUAGE: &str = "profile_ignores_language";
 pub const CUTOFF_BELOW_TARGET: &str = "cutoff_below_target";
 pub const EXTRAS_NOT_IMPORTED: &str = "extras_not_imported";
+pub const PROFILE_LANGUAGE_REJECTS: &str = "profile_language_rejects";
 
 /// What to change in the *arr so a blocked finding becomes fixable.
 pub fn fix_text(reason: &str) -> &'static str {
@@ -26,6 +27,9 @@ pub fn fix_text(reason: &str) -> &'static str {
              the item's quality profile, and raise \"Upgrade Until Custom Format Score\" above the file's score."
         }
         CUTOFF_BELOW_TARGET => "Raise the quality profile's cutoff to at least the target's minimum resolution.",
+        PROFILE_LANGUAGE_REJECTS => {
+            "Set the quality profile's Language to Any: it rejects releases in the wanted language for this item."
+        }
         EXTRAS_NOT_IMPORTED => {
             "Turn on \"Import Extra Files\" in Media Management and list your subtitle extensions (e.g. srt)."
         }
@@ -41,6 +45,8 @@ pub struct Preflight {
     format_names: HashMap<i64, String>,
     /// predatarr language → *arr language ids with that meaning.
     lang_ids: HashMap<Lang, Vec<i64>>,
+    /// *arr language id → predatarr language.
+    arr_langs: HashMap<i64, Lang>,
     extras_ok: bool,
 }
 
@@ -74,9 +80,11 @@ pub struct PreflightReport {
 impl Preflight {
     pub fn new(meta: &Meta) -> Self {
         let mut lang_ids: HashMap<Lang, Vec<i64>> = HashMap::new();
+        let mut arr_langs = HashMap::new();
         for l in &meta.languages {
             if let Some(lang) = Lang::parse(&l.name) {
                 lang_ids.entry(lang).or_default().push(l.id);
+                arr_langs.insert(l.id, lang);
             }
         }
         let extras_ok = meta.media.as_ref().is_some_and(|m| {
@@ -92,6 +100,7 @@ impl Preflight {
             format_langs: meta.custom_formats.iter().map(|c| (c.id, c.language_ids())).collect(),
             format_names: meta.custom_formats.iter().map(|c| (c.id, c.name.clone())).collect(),
             lang_ids,
+            arr_langs,
             extras_ok,
         }
     }
@@ -122,6 +131,17 @@ impl Preflight {
         // cutoffFormatScore (unless the quality cutoff isn't met either).
         let below_cutoff = file.is_none_or(|f| f.cf_score < p.cutoff_format_score || f.cutoff_not_met);
         below_cutoff && !self.language_formats(p, lang).is_empty()
+    }
+
+    /// Does Radarr's profile language reject every release in the `wanted` languages for an item
+    /// originally in `original`? *Any* never does; *Original* does when the item's original
+    /// language is not wanted (an unknown one is given the benefit of the doubt).
+    pub fn language_rejects(&self, p: &QualityProfile, wanted: &[Lang], original: Option<Lang>) -> bool {
+        match p.language.as_ref().map(|l| l.id) {
+            None | Some(LANGUAGE_ANY) => false,
+            Some(LANGUAGE_ORIGINAL) => original.is_some_and(|o| !wanted.contains(&o)),
+            Some(id) => self.arr_langs.get(&id).is_some_and(|l| !wanted.contains(l)),
+        }
     }
 
     /// The blocked reason for a violation, or `None` if a search can help.
@@ -156,7 +176,10 @@ impl Preflight {
             }
         }
         if finding.kinds & kinds::AUDIO != 0 {
-            if target.preferred_audio_langs(original).into_iter().any(|l| self.language_fixable(p, l, file)) {
+            let wanted = target.preferred_audio_langs(original);
+            if !wanted.is_empty() && self.language_rejects(p, &wanted, original) {
+                first_reason = Some(PROFILE_LANGUAGE_REJECTS);
+            } else if wanted.into_iter().any(|l| self.language_fixable(p, l, file)) {
                 fixable = true;
             } else {
                 first_reason = Some(PROFILE_IGNORES_LANGUAGE);
@@ -186,7 +209,30 @@ impl Preflight {
         for p in profiles {
             for &lang in langs {
                 let formats = self.language_formats(p, lang);
-                let (ok, reason, fix) = if !p.upgrade_allowed {
+                let language = p.language.as_ref().map(|l| l.id);
+                let rejects = match language {
+                    None | Some(LANGUAGE_ANY) => false,
+                    // Original rejects the language for every item originally in another one.
+                    Some(LANGUAGE_ORIGINAL) => true,
+                    Some(id) => self.arr_langs.get(&id) != Some(&lang),
+                };
+                let (ok, reason, fix) = if rejects {
+                    let named = p.language.as_ref().map(|l| l.name.as_str()).unwrap_or("");
+                    (
+                        false,
+                        Some(PROFILE_LANGUAGE_REJECTS),
+                        Some(format!(
+                            "The {} profile's Language is {named}, so Radarr rejects {} releases{}. Set it to Any.",
+                            p.name,
+                            lang.name(),
+                            if language == Some(LANGUAGE_ORIGINAL) {
+                                " of items originally in another language"
+                            } else {
+                                ""
+                            },
+                        )),
+                    )
+                } else if !p.upgrade_allowed {
                     (
                         false,
                         Some(UPGRADES_DISABLED),
@@ -309,6 +355,40 @@ mod tests {
         assert_eq!(ok.blocked(&finding, Some(99), &t, None, Some(&file)), None);
         let empty = Meta { languages: vec![], profiles: vec![], custom_formats: vec![], tags: vec![], media: None };
         assert_eq!(Preflight::new(&empty).blocked(&finding, Some(1), &t, None, Some(&file)), None);
+    }
+
+    #[test]
+    fn radarrs_profile_language_can_reject_the_wanted_one() {
+        let t = target(None);
+        let (finding, file) = violation(&t, "eng", false, 1080);
+        let with = |language: serde_json::Value| {
+            let mut m = meta(true, 100, 200, true);
+            m.profiles[0].language = serde_json::from_value(language).ok();
+            Preflight::new(&m)
+        };
+        let deu = Lang::parse("deu");
+        let eng = Lang::parse("eng");
+        // Any, or no language (Sonarr): scored formats decide, as before.
+        assert_eq!(
+            with(serde_json::json!({"id": -1, "name": "Any"})).blocked(&finding, Some(1), &t, eng, Some(&file)),
+            None
+        );
+        assert_eq!(with(serde_json::Value::Null).blocked(&finding, Some(1), &t, eng, Some(&file)), None);
+        // Original: a German release of an English film is rejected; of a German film it is not.
+        let original = with(serde_json::json!({"id": -2, "name": "Original"}));
+        assert_eq!(original.blocked(&finding, Some(1), &t, eng, Some(&file)), Some(PROFILE_LANGUAGE_REJECTS));
+        assert_eq!(original.blocked(&finding, Some(1), &t, deu, Some(&file)), None);
+        assert_eq!(original.blocked(&finding, Some(1), &t, None, Some(&file)), None, "unknown original: not blocked");
+        // A fixed language other than the wanted one.
+        let english = with(serde_json::json!({"id": 1, "name": "English"}));
+        assert_eq!(english.blocked(&finding, Some(1), &t, eng, Some(&file)), Some(PROFILE_LANGUAGE_REJECTS));
+        assert_eq!(
+            with(serde_json::json!({"id": 4, "name": "German"})).blocked(&finding, Some(1), &t, eng, Some(&file)),
+            None
+        );
+        let report = english.report(&[deu.unwrap()], &HashMap::from([(1, 3)]), false);
+        assert_eq!(report.rows[0].reason.as_deref(), Some(PROFILE_LANGUAGE_REJECTS));
+        assert!(report.rows[0].fix.as_deref().unwrap().contains("Set it to Any"));
     }
 
     #[test]
