@@ -272,6 +272,60 @@ function SessionsCard() {
   );
 }
 
+/** What differs between the two kinds of key the page manages. */
+type KeyKind = {
+  /** Singular, as in "Create an API key". */
+  noun: string;
+  queryKey: string[];
+  /** The card's heading and its table's label. */
+  plural: string;
+  cardHint: string;
+  dialogHint: string;
+  nameHint: string;
+  create: (name: string) => Promise<Schemas["CreatedApiKey"]>;
+  list: (signal: AbortSignal) => Promise<Schemas["ApiKeyInfo"][]>;
+  remove: (id: number) => Promise<Result<unknown>>;
+  /** The button that opens the dialog, and the one that submits it. */
+  openLabel: string;
+  submitLabel: string;
+  empty: string;
+  revokeNote: string;
+};
+
+const API_KEYS: KeyKind = {
+  noun: "API key",
+  queryKey: ["api-keys"],
+  plural: "API keys",
+  cardHint: "For scripts and integrations. Every key has full access.",
+  dialogHint: "API keys let scripts call predatarr's API with the X-Api-Key header.",
+  nameHint: "Where the key is used, e.g. “backup script”.",
+  create: (name) => unwrap(api.POST("/api/v1/api-keys", { body: { name } })),
+  list: (signal) => unwrap(api.GET("/api/v1/api-keys", { signal })),
+  remove: (id) => api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id } } }),
+  openLabel: "+ Create key",
+  submitLabel: "Create key",
+  empty: "No API keys",
+  revokeNote: "Requests with this key fail from now on. This cannot be undone.",
+};
+
+const AI_KEYS: KeyKind = {
+  noun: "AI key",
+  queryKey: ["ai-keys"],
+  plural: "AI keys",
+  cardHint:
+    "For an AI agent that debugs this installation. A key can only read (settings, instances, indexers, hunts, queue, logs…) and never sees a stored API key or password.",
+  dialogHint:
+    "The agent calls GET /api/v1/ai with “Authorization: Bearer <key>”. The key reads everything the GUI shows, changes nothing, and opens no other endpoint.",
+  nameHint: "Which agent uses it, e.g. “Claude Code”.",
+  create: (name) => unwrap(api.POST("/api/v1/ai-keys", { body: { name } })),
+  list: (signal) => unwrap(api.GET("/api/v1/ai-keys", { signal })),
+  remove: (id) => api.DELETE("/api/v1/ai-keys/{id}", { params: { path: { id } } }),
+  openLabel: "+ Create AI key",
+  submitLabel: "Create AI key",
+  empty: "No AI keys",
+  revokeNote: "The agent loses access from now on. This cannot be undone.",
+};
+
 /** Asked before a key that was not copied goes: nothing can show it again. */
 const KEY_DISCARD = "Close? This key is not shown again, and predatarr cannot recover it.";
 
@@ -279,7 +333,7 @@ const KEY_DISCARD = "Close? This key is not shown again, and predatarr cannot re
  * A Dialog rather than a Modal: while the key is being created, Escape and ✕ must do nothing,
  * yet Chrome's forced close (a second Escape) must still unmount it. A Modal reports both alike.
  */
-function NewKeyDialog({ onClose }: { onClose: () => void }) {
+function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void }) {
   const qc = useQueryClient();
   const id = useId();
   const [name, setName] = useState("");
@@ -293,12 +347,12 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
     !trimmed || trimmed.length > KEY_NAME_MAX ? `Use 1–${KEY_NAME_MAX} characters.` : undefined;
 
   const create = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/api-keys", { body: { name: trimmed } })),
+    mutationFn: () => kind.create(trimmed),
     // The answer holds the key in plain text: the cache forgets it a second after the dialog
     // lets go. Not 0: TanStack re-checks a running mutation nobody watches every gcTime.
     gcTime: 1_000,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["api-keys"] });
+      void qc.invalidateQueries({ queryKey: kind.queryKey });
       void qc.invalidateQueries({ queryKey: AUDIT });
     },
   });
@@ -344,10 +398,10 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
     >
       <div className={ui.dialogHeader}>
         <div>
-          <h2 id={`${id}-title`}>{created ? "Your new API key" : "Create an API key"}</h2>
+          <h2 id={`${id}-title`}>{created ? `Your new ${kind.noun}` : `Create an ${kind.noun}`}</h2>
           {!created && (
             <p id={`${id}-desc`} className={ui.dialogDescription}>
-              API keys let scripts call predatarr&apos;s API with the X-Api-Key header.
+              {kind.dialogHint}
             </p>
           )}
         </div>
@@ -391,7 +445,7 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <form
-          id="new-key-form"
+          id={`new-key-form-${kind.queryKey[0]}`}
           className={s.form}
           noValidate
           onSubmit={(e) => {
@@ -400,11 +454,7 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
             if (!nameError) create.mutate();
           }}
         >
-          <Field
-            label="Name"
-            hint="Where the key is used, e.g. “backup script”."
-            error={touched ? nameError : undefined}
-          >
+          <Field label="Name" hint={kind.nameHint} error={touched ? nameError : undefined}>
             {(p) => (
               <input
                 {...p}
@@ -429,8 +479,13 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
             <Button disabled={create.isPending} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" form="new-key-form" variant="primary" busy={create.isPending}>
-              Create key
+            <Button
+              type="submit"
+              form={`new-key-form-${kind.queryKey[0]}`}
+              variant="primary"
+              busy={create.isPending}
+            >
+              {kind.submitLabel}
             </Button>
           </>
         )}
@@ -439,30 +494,31 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ApiKeysCard() {
+function KeysCard({ kind }: { kind: KeyKind }) {
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const titleId = `${kind.queryKey[0]}-title`;
   const keysQ = useQuery({
-    queryKey: ["api-keys"],
-    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/api-keys", { signal })),
+    queryKey: kind.queryKey,
+    queryFn: ({ signal }) => kind.list(signal),
   });
   return (
-    <Card aria-labelledby="keys-title">
+    <Card aria-labelledby={titleId}>
       <div className={ui.cardHeader}>
         <div>
-          <h2 id="keys-title" className={ui.cardTitle}>
-            API keys
+          <h2 id={titleId} className={ui.cardTitle}>
+            {kind.plural}
           </h2>
-          <p className={ui.hint}>For scripts and integrations. Every key has full access.</p>
+          <p className={ui.hint}>{kind.cardHint}</p>
         </div>
-        <Button onClick={() => setCreating(true)}>+ Create key</Button>
+        <Button onClick={() => setCreating(true)}>{kind.openLabel}</Button>
       </div>
       {keysQ.isPending && <Loading />}
       {keysQ.isError && <ErrorState error={keysQ.error} onRetry={() => void keysQ.refetch()} />}
-      {keysQ.data?.length === 0 && <EmptyState title="No API keys" />}
+      {keysQ.data?.length === 0 && <EmptyState title={kind.empty} />}
       {keysQ.data && keysQ.data.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label="API keys">
+          <table className={ui.table} aria-label={kind.plural}>
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -489,16 +545,14 @@ function ApiKeysCard() {
                         </Button>
                       }
                       title={`Revoke "${k.name}"?`}
-                      description="Requests with this key fail from now on. This cannot be undone."
+                      description={kind.revokeNote}
                       confirmLabel="Revoke key"
                       onConfirm={async () => {
                         try {
-                          await revoke(
-                            api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id: k.id } } }),
-                          );
+                          await revoke(kind.remove(k.id));
                         } finally {
                           void qc.invalidateQueries({ queryKey: AUDIT });
-                          await qc.invalidateQueries({ queryKey: ["api-keys"] });
+                          await qc.invalidateQueries({ queryKey: kind.queryKey });
                         }
                       }}
                     />
@@ -509,7 +563,7 @@ function ApiKeysCard() {
           </table>
         </div>
       )}
-      {creating && <NewKeyDialog onClose={() => setCreating(false)} />}
+      {creating && <NewKeyDialog kind={kind} onClose={() => setCreating(false)} />}
     </Card>
   );
 }
@@ -604,7 +658,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Your account, sessions, API keys, backups and audit log."
+        description="Your account, sessions, API and AI keys, backups and audit log."
       />
       <div className={s.grid}>
         {isUser ? (
@@ -619,7 +673,8 @@ export function SettingsPage() {
           </Card>
         )}
         <SessionsCard />
-        <ApiKeysCard />
+        <KeysCard kind={API_KEYS} />
+        <KeysCard kind={AI_KEYS} />
         <BackupCard />
         <AuditCard />
       </div>

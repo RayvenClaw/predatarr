@@ -464,6 +464,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /events` | SSE: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and `ping` (`{}`): first, then every 15 s whatever else is sent, so a client can tell a dead stream from a quiet one by 45 s without any event. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
+| `GET, POST, DELETE /ai-keys` · `GET /ai/…` | Read-only keys for AI agents and the read-only API they open (own credentials, GET only). See [specs/ai-api.md](specs/ai-api.md). |
 | `GET /openapi.json` | |
 
 - **Errors:** `{"error":{"code":"instance_unreachable","message":"Could not reach the instance.","request_id":"…"}}`.
@@ -577,6 +578,8 @@ and the indexers table.
   must equal `PREDATARR_PUBLIC_ORIGIN` (or the request's own origin).
 - **API keys:** `pdt_<id>_<secret>` with 32 random bytes. Only the SHA-256 is stored. Comparison
   uses `subtle::ConstantTimeEq`.
+- **AI keys:** `pdai_<id>_<secret>`, stored and compared like API keys, but valid only on `/api/v1/ai` (read-only);
+  API keys, sessions and the proxy header are not accepted there. See [specs/ai-api.md](specs/ai-api.md).
 - **Proxy mode:** the user header is honoured only from `PREDATARR_TRUSTED_PROXIES`. The same
   header from any other peer → 401 and an audit entry.
 - **Authorization:** every authenticated principal is admin in v1. Roles come later, still behind

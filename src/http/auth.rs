@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
-use axum::http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
@@ -18,6 +18,8 @@ use crate::http::{ApiError, AppState};
 use crate::secrets::{is_lower_hex, sha256};
 
 pub const API_KEY_HEADER: &str = "x-api-key";
+/// AI keys read `pdai_<id>_<64 hex>`: a prefix of their own, so a key can't be mistaken for an API key.
+pub const AI_KEY_PREFIX: &str = "pdai_";
 pub const SESSION_COOKIE: &str = "predatarr_session";
 pub const SESSION_IDLE_SECS: i64 = 7 * 86_400;
 pub const SESSION_ABSOLUTE_SECS: i64 = 30 * 86_400;
@@ -28,9 +30,23 @@ const PROXY_USER_MAX: usize = 256;
 /// Who made the request. Every principal is an admin in v1.
 #[derive(Debug, Clone)]
 pub enum Principal {
-    User { id: i64, username: String, session_id: i64 },
-    ApiKey { id: i64, name: String },
-    Proxy { username: String },
+    User {
+        id: i64,
+        username: String,
+        session_id: i64,
+    },
+    ApiKey {
+        id: i64,
+        name: String,
+    },
+    Proxy {
+        username: String,
+    },
+    /// A read-only AI agent key. It only opens `/api/v1/ai`; `authenticate` never yields it.
+    Ai {
+        id: i64,
+        name: String,
+    },
 }
 
 impl Principal {
@@ -40,6 +56,7 @@ impl Principal {
             Self::User { username, .. } => format!("user:{username}"),
             Self::ApiKey { id, .. } => format!("api_key:{id}"),
             Self::Proxy { username } => format!("proxy:{username}"),
+            Self::Ai { id, .. } => format!("ai_key:{id}"),
         }
     }
 }
@@ -96,7 +113,12 @@ async fn authenticate(st: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) 
 
 /// Parse `pdt_<id>_<64 hex>`.
 fn parse_api_key(raw: &str) -> Option<(i64, &str)> {
-    let (id, secret) = raw.strip_prefix("pdt_")?.split_once('_')?;
+    parse_key(raw, "pdt_")
+}
+
+/// Parse `<prefix><id>_<64 hex>`.
+fn parse_key<'a>(raw: &'a str, prefix: &str) -> Option<(i64, &'a str)> {
+    let (id, secret) = raw.strip_prefix(prefix)?.split_once('_')?;
     if id.is_empty() || id.len() > 18 || !id.bytes().all(|b| b.is_ascii_digit()) || !is_lower_hex(secret, 64) {
         return None;
     }
@@ -106,6 +128,10 @@ fn parse_api_key(raw: &str) -> Option<(i64, &str)> {
 
 pub fn format_api_key(id: i64, secret: &str) -> String {
     format!("pdt_{id}_{secret}")
+}
+
+pub fn format_ai_key(id: i64, secret: &str) -> String {
+    format!("{AI_KEY_PREFIX}{id}_{secret}")
 }
 
 /// The id and name of the API key in `value`, if it is well-formed and matches a stored one.
@@ -145,7 +171,41 @@ pub(crate) async fn still_valid(st: &AppState, headers: &HeaderMap, principal: &
         },
         // The trusted proxy vouches for every request; there is nothing stored to re-check.
         Principal::Proxy { .. } => true,
+        // No event stream is open to AI keys.
+        Principal::Ai { .. } => false,
     })
+}
+
+/// The AI key of a request: `Authorization: Bearer <key>` or `X-Api-Key: <key>`.
+fn ai_key_value(headers: &HeaderMap) -> Option<&str> {
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim());
+    bearer.or_else(|| headers.get(API_KEY_HEADER).and_then(|v| v.to_str().ok()))
+}
+
+/// Wraps `/api/v1/ai`: only a valid AI key passes, and only for reading. Session cookies, API keys
+/// and the proxy header open nothing here, so a leaked AI key can't reach the rest of the API and
+/// the regular credentials can't be used to impersonate an agent.
+pub async fn require_ai_key(State(st): State<AppState>, mut req: Request, next: Next) -> Result<Response, ApiError> {
+    let Some((id, secret)) = ai_key_value(req.headers()).and_then(|v| parse_key(v, AI_KEY_PREFIX)) else {
+        return Err(ApiError::UNAUTHORIZED);
+    };
+    let Some((name, stored)) = db::ai_key_hash(&st.db, id).await? else {
+        return Err(ApiError::UNAUTHORIZED);
+    };
+    if !bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) {
+        return Err(ApiError::UNAUTHORIZED);
+    }
+    db::touch_ai_key(&st.db, id, crate::now()).await?;
+    if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return Err(ApiError::METHOD_NOT_ALLOWED);
+    }
+    req.extensions_mut().insert(Principal::Ai { id, name });
+    Ok(next.run(req).await)
 }
 
 fn valid_proxy_user(name: &str) -> bool {

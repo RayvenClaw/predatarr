@@ -211,6 +211,42 @@ pub async fn delete_api_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Erro
     Ok(res.rows_affected() > 0)
 }
 
+pub async fn insert_ai_key(db: &SqlitePool, name: &str, key_sha256: &[u8; 32], now: i64) -> Result<i64, sqlx::Error> {
+    let res = sqlx::query("INSERT INTO ai_key (name, key_sha256, created_at) VALUES (?, ?, ?)")
+        .bind(name)
+        .bind(&key_sha256[..])
+        .bind(now)
+        .execute(db)
+        .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// The stored secret hash and name for AI key `id`.
+pub async fn ai_key_hash(db: &SqlitePool, id: i64) -> Result<Option<(String, Vec<u8>)>, sqlx::Error> {
+    sqlx::query_as("SELECT name, key_sha256 FROM ai_key WHERE id = ?").bind(id).fetch_optional(db).await
+}
+
+pub async fn touch_ai_key(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE ai_key SET last_used_at = ? WHERE id = ?").bind(now).bind(id).execute(db).await?;
+    Ok(())
+}
+
+pub async fn list_ai_keys(db: &SqlitePool) -> Result<Vec<ApiKeyRow>, sqlx::Error> {
+    let rows: Vec<(i64, String, i64, Option<i64>)> =
+        sqlx::query_as("SELECT id, name, created_at, last_used_at FROM ai_key ORDER BY id LIMIT 1000")
+            .fetch_all(db)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, created_at, last_used_at)| ApiKeyRow { id, name, created_at, last_used_at })
+        .collect())
+}
+
+pub async fn delete_ai_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM ai_key WHERE id = ?").bind(id).execute(db).await?;
+    Ok(res.rows_affected() > 0)
+}
+
 pub async fn audit(
     db: impl SqliteExecutor<'_>,
     now: i64,

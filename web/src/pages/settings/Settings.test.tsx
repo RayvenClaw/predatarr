@@ -81,6 +81,7 @@ function server(extra = {}) {
       ],
     },
     "GET /api-keys": { status: 200, body: [] },
+    "GET /ai-keys": { status: 200, body: [] },
     "GET /audit": (c) => ({
       status: 200,
       body: c.url.searchParams.get("before")
@@ -205,6 +206,50 @@ describe("settings page", () => {
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(screen.getByText("Copy this key now. It is shown only once.")).toBeTruthy();
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
+  });
+
+  it("creates an AI key apart from the API keys and shows it once", async () => {
+    const api = server({
+      "GET /ai-keys": {
+        status: 200,
+        body: [{ id: 5, name: "Claude Code", created_at: 1, last_used_at: null }],
+      },
+      "POST /ai-keys": {
+        status: 201,
+        body: { id: 6, name: "debugger", created_at: 1, key: "pdai_6_secret" },
+      },
+      "DELETE /ai-keys/{id}": { status: 204 },
+    });
+    renderApp("/settings");
+    const table = await screen.findByRole("table", { name: "AI keys" });
+    expect(within(table).getByText("Claude Code")).toBeTruthy();
+    // The API keys card stays empty and keeps its own button.
+    expect(screen.getByText("No API keys")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "+ Create AI key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create an AI key" });
+    expect(within(dialog).getByText(/Authorization: Bearer/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "debugger" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create AI key" }));
+    expect(await screen.findByDisplayValue("pdai_6_secret")).toBeTruthy();
+    expect(api.find("POST", "/ai-keys")[0]?.body).toEqual({ name: "debugger" });
+    expect(api.find("POST", "/api-keys")).toHaveLength(0);
+  });
+
+  it("revokes an AI key", async () => {
+    const api = server({
+      "GET /ai-keys": {
+        status: 200,
+        body: [{ id: 5, name: "Claude Code", created_at: 1, last_used_at: null }],
+      },
+      "DELETE /ai-keys/{id}": { status: 204 },
+    });
+    renderApp("/settings");
+    const table = await screen.findByRole("table", { name: "AI keys" });
+    fireEvent.click(within(table).getByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("alertdialog", { name: 'Revoke "Claude Code"?' });
+    expect(within(dialog).getByText(/The agent loses access/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(api.find("DELETE", "/ai-keys/5")).toHaveLength(1));
   });
 
   it("keeps a new API key on screen until it is acknowledged", async () => {

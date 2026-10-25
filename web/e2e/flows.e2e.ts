@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request, test, type Page } from "@playwright/test";
 
 const password = readFileSync(
   `${process.env.E2E_SECRETS ?? "/run/secrets"}/admin_password`,
@@ -68,6 +68,70 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
     .getByRole("button", { name: /Revoke/ })
     .click();
   await expect(keys.getByRole("cell", { name: keyName })).toHaveCount(0);
+});
+
+test("AI keys: an agent reads everything and sees no credential", async ({ page }) => {
+  const keyName = `e2e agent ${Date.now()}`;
+  const secrets = process.env.E2E_SECRETS ?? "/run/secrets";
+  const arrKey = readFileSync(`${secrets}/arr_key`, "utf8").trim();
+  await signIn(page);
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "+ Create AI key" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(keyName);
+  await dialog.getByRole("button", { name: "Create AI key" }).click();
+  await expect(dialog).toContainText("Your new AI key");
+  const key = await dialog.getByRole("textbox").inputValue();
+  expect(key).toMatch(/^pdai_\d+_[0-9a-f]{64}$/);
+  await dialog.getByRole("button", { name: "I saved it" }).click();
+  const keys = page.getByRole("table", { name: "AI keys" });
+  await expect(keys.getByRole("cell", { name: keyName })).toBeVisible();
+
+  // Without the browser's session, as an agent would call it.
+  const agent = await request.newContext({ ignoreHTTPSErrors: true });
+  const get = (path: string) =>
+    agent.request.get(new URL(path, page.url()).href, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+  const index = await get("/api/v1/ai");
+  expect(index.status()).toBe(200);
+  const paths: string[] = (await index.json()).endpoints.map((e: { path: string }) => e.path);
+  expect(paths.length).toBeGreaterThan(30);
+  for (const path of paths.map((p) => p.replace("{id}", "1"))) {
+    const r = await get(path);
+    // Live reads from the *arr and records that do not exist are the only non-200s.
+    expect([200, 404, 502], path).toContain(r.status());
+    const body = await r.text();
+    for (const secret of [arrKey, password, key]) expect(body, path).not.toContain(secret);
+  }
+  const overview = await (await get("/api/v1/ai/overview")).json();
+  expect(overview.instances.length).toBeGreaterThan(0);
+  expect(overview.instances[0].api_key_set).toBe(true);
+  // The key opens nothing outside /ai, and writes nothing inside it.
+  const instances = await agent.request.get(new URL("/api/v1/instances", page.url()).href, {
+    headers: { Authorization: `Bearer ${key}`, "X-Api-Key": key },
+  });
+  expect(instances.status()).toBe(401);
+  const write = await agent.request.post(new URL("/api/v1/ai/overview", page.url()).href, {
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    data: {},
+  });
+  expect(write.status()).toBe(405);
+  await agent.close();
+
+  await keys
+    .getByRole("row", { name: new RegExp(keyName) })
+    .getByRole("button", { name: "Revoke" })
+    .click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: /Revoke/ })
+    .click();
+  await expect(keys.getByRole("cell", { name: keyName })).toHaveCount(0);
+  const revoked = await page.request.get("/api/v1/ai", {
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  expect(revoked.status()).toBe(401);
 });
 
 test("targets: validation, create, edit and delete", async ({ page }) => {

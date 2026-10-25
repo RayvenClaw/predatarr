@@ -226,6 +226,21 @@ For scripted backups, the same three API endpoints (session cookie or `X-Api-Key
 curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:8080/api/v1/backup/database -o predatarr.db
 ```
 
+## AI agents
+
+An AI agent that helps debug your installation can read it directly. **Settings → AI keys** creates
+a read-only key (shown once, revocable); the agent sends it as `Authorization: Bearer <key>` to
+`GET /api/v1/ai`, which lists everything it can read: an overview with the problems predatarr can
+see itself, the runtime configuration, instances and their settings and sync and hunt state,
+indexers and their errors, queue decisions, items, history, logs, the audit log and the database
+layout. The key opens nothing else, changes nothing, and never sees a stored API key or password
+(the *arr, Bazarr and indexer keys are only reported as set or not; anything credential-shaped in
+a log line is replaced by `[redacted]`). Details: [docs/specs/ai-api.md](docs/specs/ai-api.md).
+
+```sh
+curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:8080/api/v1/ai/overview
+```
+
 ## HTTPS
 
 The session cookie is `Secure`, so browsers on other machines need https. predatarr serves it

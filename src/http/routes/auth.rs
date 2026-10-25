@@ -50,6 +50,8 @@ impl From<&Principal> for Me {
             Principal::User { username, .. } => Me { kind: PrincipalKind::User, name: username.clone() },
             Principal::ApiKey { name, .. } => Me { kind: PrincipalKind::ApiKey, name: name.clone() },
             Principal::Proxy { username } => Me { kind: PrincipalKind::Proxy, name: username.clone() },
+            // Never reaches `/auth/me`: an AI key only opens `/api/v1/ai`.
+            Principal::Ai { name, .. } => Me { kind: PrincipalKind::ApiKey, name: name.clone() },
         }
     }
 }

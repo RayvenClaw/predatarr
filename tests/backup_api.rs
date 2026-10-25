@@ -196,6 +196,8 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     c.seed(&server.uri()).await;
     let key = c.send(Method::POST, "/api/v1/api-keys", json!({ "name": "k" })).await;
     assert_eq!(key.status, StatusCode::CREATED, "{}", key.raw);
+    let ai = c.send(Method::POST, "/api/v1/ai-keys", json!({ "name": "agent" })).await;
+    assert_eq!(ai.status, StatusCode::CREATED, "{}", ai.raw);
 
     let resp = c.get("/api/v1/backup/database").await;
     assert_eq!(resp.status, StatusCode::OK);
@@ -205,7 +207,7 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     assert!(resp.bytes.starts_with(b"SQLite format 3\0"), "not a SQLite file");
     assert_eq!(resp.headers["content-length"].to_str().unwrap(), resp.bytes.len().to_string());
 
-    // The copy opens, keeps the configuration, and holds no session or API key.
+    // The copy opens, keeps the configuration, and holds no session, API key or AI key.
     let copy = c._data.path().join("copy.db");
     std::fs::write(&copy, &resp.bytes).unwrap();
     let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&copy).read_only(true);
@@ -216,6 +218,7 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     };
     assert_eq!(count("session").await, 0);
     assert_eq!(count("api_key").await, 0);
+    assert_eq!(count("ai_key").await, 0);
     assert_eq!(count("target").await, 1);
     assert_eq!(count("instance").await, 1);
     assert_eq!(count("user").await, 1);

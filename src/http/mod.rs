@@ -175,6 +175,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::system::status))
         .routes(routes!(routes::keys::list_api_keys, routes::keys::create_api_key))
         .routes(routes!(routes::keys::delete_api_key))
+        .routes(routes!(routes::keys::list_ai_keys, routes::keys::create_ai_key))
+        .routes(routes!(routes::keys::delete_ai_key))
         .routes(routes!(routes::keys::list_sessions))
         .routes(routes!(routes::keys::delete_session))
         .routes(routes!(routes::instances::list_instances, routes::instances::create_instance))
@@ -291,6 +293,8 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     // `/torznab` has its own credentials (a proxy key or a download token), never a session.
     let mut app = public
         .merge(routes::torznab::router())
+        // `/api/v1/ai` has its own credentials too (an AI key), read-only.
+        .merge(routes::ai::router(state.clone()))
         .merge(protected)
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         // API responses are never cached, unless a handler says otherwise (posters).

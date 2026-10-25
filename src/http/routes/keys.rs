@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use super::valid_id;
 use crate::db::auth as db;
-use crate::http::auth::{Principal, format_api_key};
+use crate::http::auth::{Principal, format_ai_key, format_api_key};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::secrets::{random_token, sha256};
 
@@ -105,6 +105,66 @@ pub async fn delete_api_key(
         return Err(ApiError::NOT_FOUND);
     }
     db::audit(&st.db, crate::now(), &principal.actor(), "api_key_revoked", Some(&format!("api_key:{id}")), json!({}))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read-only keys for AI agents: they open `/api/v1/ai` and nothing else. Only their hash is stored.
+#[utoipa::path(get, path = "/api/v1/ai-keys", tag = "api-keys", responses((status = 200, body = [ApiKeyInfo])))]
+pub async fn list_ai_keys(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<ApiKeyInfo>>, ApiError> {
+    let keys = db::list_ai_keys(&st.db).await?;
+    Ok(Json(
+        keys.into_iter()
+            .map(|k| ApiKeyInfo { id: k.id, name: k.name, created_at: k.created_at, last_used_at: k.last_used_at })
+            .collect(),
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/ai-keys", tag = "api-keys",
+    request_body = CreateApiKey,
+    responses((status = 201, body = CreatedApiKey), (status = 400, body = ErrorBody)),
+)]
+pub async fn create_ai_key(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<CreateApiKey>,
+) -> Result<(StatusCode, Json<CreatedApiKey>), ApiError> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("Name must be 1–64 characters without control characters."));
+    }
+    let secret = random_token();
+    let now = crate::now();
+    let id = db::insert_ai_key(&st.db, name, &sha256(secret.as_bytes()), now).await?;
+    db::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "ai_key_created",
+        Some(&format!("ai_key:{id}")),
+        json!({ "name": name }),
+    )
+    .await?;
+    let created = CreatedApiKey { id, name: name.to_owned(), created_at: now, key: format_ai_key(id, &secret) };
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/ai-keys/{id}", tag = "api-keys",
+    params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_ai_key(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let id = valid_id(id)?;
+    if !db::delete_ai_key(&st.db, id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    db::audit(&st.db, crate::now(), &principal.actor(), "ai_key_revoked", Some(&format!("ai_key:{id}")), json!({}))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

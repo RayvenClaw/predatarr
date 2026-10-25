@@ -838,7 +838,7 @@ async fn apply(
 static SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Copy the live database into `dest` and strip what must not leave the host:
-/// sessions and predatarr API key hashes. The final `VACUUM` rewrites the file so the
+/// sessions and predatarr API and AI key hashes. The final `VACUUM` rewrites the file so the
 /// deleted rows don't linger in free pages.
 async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     let dest_str = dest.to_str().ok_or(ApiError::INTERNAL)?;
@@ -846,6 +846,7 @@ async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     let mut conn = SqliteConnectOptions::new().filename(dest).connect().await?;
     sqlx::query("DELETE FROM session").execute(&mut conn).await?;
     sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
     sqlx::query("VACUUM").execute(&mut conn).await?;
     sqlx::Connection::close(conn).await?;
     Ok(())
