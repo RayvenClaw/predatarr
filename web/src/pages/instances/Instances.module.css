@@ -71,6 +71,14 @@
   align-items: start;
 }
 
+/* A field whose chips need the whole row: the title languages. */
+.wideField {
+  display: grid;
+  gap: var(--sp-1);
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 .duration {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 8.5rem;

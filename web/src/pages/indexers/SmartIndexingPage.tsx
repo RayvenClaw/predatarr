@@ -46,7 +46,7 @@ const STAGES: Stage[] = [
   {
     title: "4. Enrich with language titles",
     built: true,
-    what: "German, English and Japanese titles of your library widen what is searched and recognised.",
+    what: "Your library's titles in the languages you pick widen what is searched and recognised.",
     details: [
       "A search by id can add text searches under the other titles of the item.",
       "A release named by a local title is matched to the item and, if you chose so, renamed to the *arr's title.",

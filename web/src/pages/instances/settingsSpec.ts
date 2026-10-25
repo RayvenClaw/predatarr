@@ -21,6 +21,8 @@ export type Spec =
       step?: number;
     }
   | { key: SettingKey; kind: "bool"; label: string; hint: string }
+  /** A list of language codes, picked from the server's list; at least one. */
+  | { key: SettingKey; kind: "languages"; label: string; hint: string }
   | { key: SettingKey; kind: "enum"; label: string; hint: string; options: [string, string][] }
   /** Minutes after midnight, edited as HH:MM. */
   | { key: SettingKey; kind: "clock"; label: string; hint: string; activeWhen?: ActiveWhen }
@@ -121,7 +123,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
   {
     id: "titles",
     title: "Language titles",
-    summary: "Finds and renames releases named by a German title.",
+    summary: "Finds and renames releases named by a title in another language.",
     offNote: "Language titles are off: searches and release names are left alone.",
     switch: {
       key: "titles_enabled",
@@ -519,12 +521,18 @@ export const SETTING_GROUPS: {
     section: "titles",
     title: "Language titles",
     description:
-      "Find and rename releases named by a German title, for the indexers predatarr proxies. Off changes nothing.",
+      "Find and rename releases named by a title in one of your languages, for the indexers predatarr proxies. Off changes nothing.",
     specs: [
+      {
+        key: "titles_languages",
+        kind: "languages",
+        label: "Title languages",
+        hint: "Which languages to keep titles in. The *arr lists titles without a language, so others would pile up; pick at least one.",
+      },
       {
         key: "titles_rewrite",
         kind: "enum",
-        label: "Releases named by a German title",
+        label: "Releases named by a title in these languages",
         hint: "Look first: “Only record” changes nothing and fills the report on the Titles page.",
         options: [
           ["off", "Leave names alone"],
@@ -535,7 +543,7 @@ export const SETTING_GROUPS: {
       {
         key: "titles_expand",
         kind: "bool",
-        label: "Also search by the German title",
+        label: "Also search by these titles",
         hint: "Extra text searches cost indexer queries; they stop when an indexer is nearly out.",
       },
       {
@@ -547,27 +555,9 @@ export const SETTING_GROUPS: {
         max: 6,
       },
       {
-        key: "titles_lang_de",
-        kind: "bool",
-        label: "German titles",
-        hint: "Which languages to keep titles in. The *arr lists titles without a language, so other languages would pile up; at least one must stay on.",
-      },
-      {
-        key: "titles_lang_en",
-        kind: "bool",
-        label: "English titles",
-        hint: "Titles in English, from IMDb.",
-      },
-      {
-        key: "titles_lang_ja",
-        kind: "bool",
-        label: "Japanese titles",
-        hint: "Titles in Japanese (kana and kanji), from IMDb and the *arr.",
-      },
-      {
         key: "titles_imdb",
         kind: "bool",
-        label: "Read German titles from the IMDb dataset",
+        label: "Read titles from the IMDb dataset",
         hint: "A weekly download of about 0.5 GB, filtered to your library. Nothing about your library is sent.",
       },
       {
@@ -626,6 +616,8 @@ export function unitSeconds(unit: Unit): number {
 /** An error message, or null when `value` is inside the spec's range. */
 export function rangeError(spec: Spec, value: unknown): string | null {
   if (spec.kind === "bool" || spec.kind === "enum") return null;
+  if (spec.kind === "languages")
+    return Array.isArray(value) && value.length > 0 ? null : "Pick at least one language.";
   if (typeof value !== "number" || !Number.isFinite(value)) {
     if (spec.kind === "clock") return "Enter a time like 18:30.";
     if (spec.kind === "offset") return "Enter an offset like +02:00.";

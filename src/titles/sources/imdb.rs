@@ -1,5 +1,5 @@
 //! The IMDb `title.akas` dataset (docs/specs/language-titles.md §5.2): one streaming pass that
-//! keeps only the German-region titles of items in the library. The file is never written to disk
+//! keeps only the titles of items in the library, in the languages instances ask for. The file is never written to disk
 //! and memory is bounded by the library, not by the dataset.
 
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::db::titles::FoundAlias;
 use crate::hex;
-use crate::titles::lang;
+use crate::titles::lang::{self, Langs};
 use crate::titles::library::clean_title;
 
 /// The one host the dataset is fetched from.
@@ -43,11 +43,13 @@ pub struct Parsed {
     pub skipped_lines: u64,
 }
 
-/// A stable digest of the wanted set, so a pass knows whether the library changed since.
-pub fn wanted_hash(wanted: &HashMap<u64, Vec<i64>>) -> String {
+/// A stable digest of the wanted set and the languages kept, so a pass knows whether the library
+/// or the languages changed since.
+pub fn wanted_hash(wanted: &HashMap<u64, Vec<i64>>, keep: Langs) -> String {
     let mut ids: Vec<(u64, &Vec<i64>)> = wanted.iter().map(|(k, v)| (*k, v)).collect();
     ids.sort_by_key(|(k, _)| *k);
     let mut h = Sha256::new();
+    h.update(keep.bits().to_be_bytes());
     for (imdb, media) in ids {
         h.update(imdb.to_be_bytes());
         let mut m = media.clone();
@@ -134,9 +136,9 @@ struct Row {
     alias: FoundAlias,
 }
 
-/// Read the (decompressed) TSV and keep the German, English and Japanese titles of `wanted`
-/// items. Which of them an instance uses is decided when they are read, not here.
-pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Result<Parsed, ParseError> {
+/// Read the (decompressed) TSV and keep the titles of `wanted` items in the languages of `keep`
+/// (every instance's, together). Which of them an instance uses is decided when they are read.
+pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>, keep: Langs) -> Result<Parsed, ParseError> {
     let mut buf = Vec::with_capacity(512);
     let mut total = 0u64;
     let mut out = Parsed::default();
@@ -178,7 +180,7 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Resul
             continue;
         }
         let original = f[cols.original] == "1";
-        let found_lang = lang::imdb_lang(region, language);
+        let found_lang = lang::imdb_lang(region, language).filter(|l| keep.allows(l));
         if found_lang.is_none() && !original {
             continue;
         }
@@ -203,7 +205,10 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Resul
             Some(_) => 2,
             None => 3,
         };
-        let region = region.filter(|r| matches!(*r, "DE" | "AT" | "CH" | "US" | "GB" | "JP")).map(str::to_owned);
+        // Only a kept language's region says something: an original title elsewhere goes without.
+        let region = region
+            .filter(|r| found_lang.is_some() && (2..=4).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_uppercase()))
+            .map(str::to_owned);
         let rows = per_item.entry(id).or_default();
         for media_id in &wanted[&id] {
             rows.push(Row {
@@ -295,9 +300,18 @@ mod tests {
         HashMap::from([(68646, vec![1]), (5753856, vec![2, 3])])
     }
 
-    fn run(lines: &[&str]) -> Parsed {
+    /// The default languages.
+    fn keep() -> Langs {
+        Langs::of(&["de", "en", "ja"])
+    }
+
+    fn run_with(lines: &[&str], keep: Langs) -> Parsed {
         let text = format!("{HEADER}\n{}\n", lines.join("\n"));
-        parse(text.as_bytes(), &wanted()).unwrap()
+        parse(text.as_bytes(), &wanted(), keep).unwrap()
+    }
+
+    fn run(lines: &[&str]) -> Parsed {
+        run_with(lines, keep())
     }
 
     fn titles(p: &Parsed, media: i64) -> Vec<(String, &'static str, Option<String>)> {
@@ -342,6 +356,25 @@ mod tests {
     }
 
     #[test]
+    fn any_supported_language_is_kept_once_asked_for() {
+        let lines = [
+            "tt0068646\t1\tThe Godfather\tUS\ten\t\\N\t\\N\t0",
+            "tt0068646\t2\tDer Pate\tDE\t\\N\t\\N\t\\N\t0",
+            "tt0068646\t3\tEl Padrino\tMX\t\\N\t\\N\t\\N\t0",
+            "tt0068646\t4\tLe Parrain\tFR\t\\N\t\\N\t\\N\t0",
+            "tt0068646\t5\tO Poderoso Chefão\tBR\t\\N\t\\N\t\\N\t0",
+            "tt0068646\t6\t教父\tTW\tcmn\t\\N\t\\N\t0",
+        ];
+        let p = run_with(&lines, Langs::of(&["fr", "zh", "es"]));
+        let mut langs: Vec<_> = p.found.iter().map(|a| (a.title.as_str(), a.lang, a.region.as_deref())).collect();
+        langs.sort();
+        assert_eq!(
+            langs,
+            vec![("El Padrino", "es", Some("MX")), ("Le Parrain", "fr", Some("FR")), ("教父", "zh", Some("TW"))]
+        );
+    }
+
+    #[test]
     fn the_original_title_is_kept_as_original_even_outside_germany() {
         let p = run(&["tt0068646\t9\tIl Padrino\tIT\tit\t\\N\t\\N\t1"]);
         assert_eq!(titles(&p, 1), vec![("Il Padrino".to_owned(), "original", None)]);
@@ -383,8 +416,8 @@ mod tests {
 
     #[test]
     fn a_bad_header_is_an_error() {
-        assert_eq!(parse("a\tb\n".as_bytes(), &wanted()), Err(ParseError::Header));
-        assert_eq!(parse("".as_bytes(), &wanted()), Err(ParseError::Header));
+        assert_eq!(parse("a\tb\n".as_bytes(), &wanted(), keep()), Err(ParseError::Header));
+        assert_eq!(parse("".as_bytes(), &wanted(), keep()), Err(ParseError::Header));
     }
 
     #[test]
@@ -406,7 +439,7 @@ mod tests {
             }
         });
         let reader = std::io::BufReader::new(flate2::read::GzDecoder::new(ChannelReader::new(rx)));
-        let p = parse(reader, &wanted()).unwrap();
+        let p = parse(reader, &wanted(), keep()).unwrap();
         sender.join().unwrap();
         assert_eq!(titles(&p, 1).len(), 1);
     }
@@ -418,13 +451,14 @@ mod tests {
         tx.try_send(Err(())).unwrap();
         drop(tx);
         let reader = std::io::BufReader::new(ChannelReader::new(rx));
-        assert_eq!(parse(reader, &wanted()), Err(ParseError::Read));
+        assert_eq!(parse(reader, &wanted(), keep()), Err(ParseError::Read));
     }
 
     #[test]
-    fn the_hash_follows_the_wanted_set() {
-        let a = wanted_hash(&wanted());
-        assert_eq!(a, wanted_hash(&HashMap::from([(5753856, vec![3, 2]), (68646, vec![1])])));
-        assert_ne!(a, wanted_hash(&HashMap::from([(68646, vec![1])])));
+    fn the_hash_follows_the_wanted_set_and_languages() {
+        let a = wanted_hash(&wanted(), keep());
+        assert_eq!(a, wanted_hash(&HashMap::from([(5753856, vec![3, 2]), (68646, vec![1])]), keep()));
+        assert_ne!(a, wanted_hash(&HashMap::from([(68646, vec![1])]), keep()));
+        assert_ne!(a, wanted_hash(&wanted(), Langs::of(&["de", "en", "ja", "fr"])));
     }
 }

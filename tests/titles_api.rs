@@ -91,6 +91,7 @@ async fn every_endpoint_needs_a_login() {
         (Method::DELETE, "/api/v1/titles/1/aliases/1"),
         (Method::POST, "/api/v1/titles/match"),
         (Method::GET, "/api/v1/titles/sources"),
+        (Method::GET, "/api/v1/titles/languages"),
         (Method::POST, "/api/v1/titles/refresh"),
         (Method::GET, "/api/v1/titles/stats"),
         (Method::GET, "/api/v1/titles/renames"),
@@ -121,6 +122,57 @@ async fn the_list_shows_what_is_resolved_and_what_is_not() {
     for bad in ["status=odd", "limit=0", "limit=201", "offset=-1", "q=%00"] {
         assert_eq!(f.get(&format!("/api/v1/titles?{bad}")).await.status, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn the_list_counts_only_the_titles_in_the_instances_languages() {
+    let f = fx(true).await;
+    let db = &f.app.state.db;
+    let found = |media_id, title: &str, lang| FoundAlias {
+        media_id,
+        title: title.into(),
+        role: "official",
+        region: None,
+        lang,
+    };
+    let found = [
+        found(f.godfather, "Der Pate", "de"),
+        found(f.godfather, "Il padrino", "en"),
+        found(f.matrix, "マトリックス", "ja"),
+    ];
+    tdb::replace_source_aliases(db, "imdb", &[f.godfather, f.matrix], &found, 1).await.unwrap();
+    let german =
+        InstanceSettings { titles_enabled: true, titles_languages: vec!["de".into()], ..InstanceSettings::default() };
+    sqlx::query("UPDATE instance SET settings_json = ?")
+        .bind(serde_json::to_string(&german).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    let item = |list: &Resp, title: &str| {
+        let it = list.body["items"].as_array().unwrap().iter().find(|i| i["title"] == title).unwrap().clone();
+        (it["alias_count"].as_i64().unwrap(), it["best_title"].as_str().map(str::to_owned), it["status"].clone())
+    };
+    let all = f.get("/api/v1/titles").await;
+    assert_eq!(item(&all, "The Godfather"), (1, Some("Der Pate".into()), json!("resolved")));
+    assert_eq!(item(&all, "The Matrix"), (0, None, json!("gap")), "a Japanese title is not counted");
+    let gaps = f.get("/api/v1/titles?status=gap").await;
+    assert_eq!((gaps.body["total"].as_i64(), item(&gaps, "The Matrix").0), (Some(1), 0));
+    assert_eq!(f.get("/api/v1/titles/sources").await.body["resolved"], 1);
+    let d = f.get(&format!("/api/v1/titles/{}", f.godfather)).await;
+    assert_eq!(
+        (d.body["alias_count"].as_i64(), d.body["aliases"].as_array().unwrap().len()),
+        (Some(1), 1),
+        "the dialog lists what the row counts"
+    );
+
+    sqlx::query("UPDATE instance SET settings_json = ?")
+        .bind(serde_json::to_string(&InstanceSettings { titles_enabled: true, ..InstanceSettings::default() }).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    let all = f.get("/api/v1/titles").await;
+    assert_eq!(item(&all, "The Godfather").0, 2);
+    assert_eq!(item(&all, "The Matrix"), (1, Some("マトリックス".into()), json!("resolved")));
 }
 
 #[tokio::test]
@@ -293,4 +345,16 @@ async fn a_refresh_is_audited_under_its_own_source() {
         let newest = audit.body.as_array().unwrap().iter().find(|e| e["action"] == "titles_refresh").unwrap();
         assert_eq!(newest["detail"], json!({ "source": source }));
     }
+}
+
+#[tokio::test]
+async fn the_languages_titles_can_be_kept_in_are_listed_by_name() {
+    let f = fx(true).await;
+    let r = f.get("/api/v1/titles/languages").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let list = r.body.as_array().unwrap();
+    assert_eq!(list.len(), predatarr::titles::lang::LANGUAGES.len());
+    assert!(list.contains(&json!({ "code": "fr", "name": "French" })));
+    let names: Vec<&str> = list.iter().map(|l| l["name"].as_str().unwrap()).collect();
+    assert!(names.is_sorted(), "{names:?}");
 }

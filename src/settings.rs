@@ -180,22 +180,20 @@ pub struct InstanceSettings {
     pub bazarr_wait: u32,
     /// Local language titles (docs/specs/language-titles.md): master switch. Off changes nothing.
     pub titles_enabled: bool,
-    /// What to do with releases named by a German title.
+    /// What to do with releases named by a title in one of `titles_languages`.
     pub titles_rewrite: TitleRewrite,
-    /// Also search by the item's German title, not only by id.
+    /// Also search by the item's titles in `titles_languages`, not only by id.
     pub titles_expand: bool,
     /// Text searches added to an id search (0 – 6).
     pub titles_max_extra_queries: u32,
-    /// Read German titles from the IMDb dataset (one weekly bulk download).
+    /// Read titles from the IMDb dataset (one weekly bulk download).
     pub titles_imdb: bool,
     /// Look up what IMDb lacks on Wikidata (sends public ids of unresolved items).
     pub titles_wikidata: bool,
-    /// Keep German titles. At least one of the three languages must stay on.
-    pub titles_lang_de: bool,
-    /// Keep English titles.
-    pub titles_lang_en: bool,
-    /// Keep Japanese titles.
-    pub titles_lang_ja: bool,
+    /// Languages to keep titles in, as ISO 639-1 codes (`GET /titles/languages` lists them):
+    /// at least one, each once.
+    #[schema(min_items = 1, max_items = 64)]
+    pub titles_languages: Vec<String>,
     /// Release filter (docs/specs/release-filter.md): drop releases the instance would reject anyway.
     pub filter_mode: FilterMode,
     /// Also drop releases that are surely no upgrade of the item's file (hides them from
@@ -258,9 +256,7 @@ impl Default for InstanceSettings {
             titles_max_extra_queries: 3,
             titles_imdb: true,
             titles_wikidata: false,
-            titles_lang_de: true,
-            titles_lang_en: true,
-            titles_lang_ja: true,
+            titles_languages: vec!["de".into(), "en".into(), "ja".into()],
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
         }
@@ -307,8 +303,15 @@ impl InstanceSettings {
         range(self.bazarr_daily_cap, 1, 1000, "bazarr_daily_cap must be 1 – 1 000.")?;
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
-        if !(self.titles_lang_de || self.titles_lang_en || self.titles_lang_ja) {
+        let langs = &self.titles_languages;
+        if langs.is_empty() {
             return Err("At least one title language must stay on.");
+        }
+        if langs.iter().any(|c| crate::titles::lang::find(c).is_none()) {
+            return Err("titles_languages holds a language titles cannot be kept in.");
+        }
+        if langs.iter().enumerate().any(|(i, c)| langs[..i].contains(c)) {
+            return Err("titles_languages lists a language twice.");
         }
         Ok(())
     }
@@ -540,13 +543,20 @@ mod tests {
             json!({ "bazarr_wait": 3601 }),
             json!({ "titles_max_extra_queries": 7 }),
             json!({ "titles_rewrite": "maybe" }),
-            json!({ "titles_lang_de": false, "titles_lang_en": false, "titles_lang_ja": false }),
+            json!({ "titles_languages": [] }),
+            json!({ "titles_languages": ["de", "xx"] }),
+            json!({ "titles_languages": ["de", "de"] }),
+            json!({ "titles_languages": ["DE"] }),
+            json!({ "titles_languages": "de" }),
+            json!({ "titles_languages": [1] }),
             json!({ "subtitle_fix": "bazaar" }),
         ] {
             assert!(base.patched(&bad).is_err(), "{bad}");
         }
         let ok = base.patched(&json!({ "window_mode": "never_within", "window_days": 31, "window_utc_offset": -300 }));
         assert_eq!(ok.unwrap().window_mode, WindowMode::NeverWithin);
+        let langs = base.patched(&json!({ "titles_languages": ["fr", "ko"] })).unwrap();
+        assert_eq!(langs.titles_languages, ["fr", "ko"]);
     }
 
     #[test]

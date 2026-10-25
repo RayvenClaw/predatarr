@@ -25,6 +25,7 @@ export const keys = {
   targets: ["targets"] as const,
   target: (id: number) => ["targets", id] as const,
   languages: ["languages"] as const,
+  titleLanguages: ["titles", "languages"] as const,
   items: ["items"] as const,
   facets: ["facets"] as const,
   item: (id: number) => ["item", id] as const,
@@ -67,6 +68,15 @@ export function useLanguages() {
   return useQuery({
     queryKey: keys.languages,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/languages", { signal })),
+    staleTime: Infinity,
+  });
+}
+
+/** The languages an instance can keep titles in (setting `titles_languages`). */
+export function useTitleLanguages() {
+  return useQuery({
+    queryKey: keys.titleLanguages,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/titles/languages", { signal })),
     staleTime: Infinity,
   });
 }

@@ -118,14 +118,53 @@ async fn titles_in_languages_nobody_asked_for_are_left_out() {
     };
     // IMDb knows this item, so the *arr's Latin titles (they could be any language) are redundant.
     assert_eq!(
-        titles(Langs::ALL).await,
+        titles(Langs::of(&["de", "en", "ja"])).await,
         ["(T)Raumschiff Karneval", "Dreamship Carnival", "ドリーム", "ドリームシップ"]
     );
-    let de_en = Langs { de: true, en: true, ja: false };
+    // Any supported language: a Cyrillic *arr title is kept for Russian, and an IMDb row only
+    // in its own language.
+    assert_eq!(titles(Langs::of(&["ru"])).await, ["Космический океан"]);
+    let de_en = Langs::of(&["de", "en"]);
     assert_eq!(titles(de_en).await, ["(T)Raumschiff Karneval", "Dreamship Carnival"]);
 
-    let inputs = tdb::load_inputs(db, &[(id, Langs { de: false, en: false, ja: true })]).await.unwrap();
+    let inputs = tdb::load_inputs(db, &[(id, Langs::of(&["ja"]))]).await.unwrap();
     let mut got: Vec<_> = inputs[0].aliases.iter().map(|a| a.title.as_str()).collect();
     got.sort();
     assert_eq!(got, ["ドリーム", "ドリームシップ"]);
+}
+
+#[tokio::test]
+async fn the_old_language_switches_become_a_list() {
+    use predatarr::settings::InstanceSettings;
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::sonarr(false).await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let mut old = serde_json::to_value(InstanceSettings { max_attempts: 7, ..InstanceSettings::default() }).unwrap();
+    let obj = old.as_object_mut().unwrap();
+    obj.remove("titles_languages");
+    let cases = [
+        (
+            serde_json::json!({ "titles_lang_de": true, "titles_lang_en": false, "titles_lang_ja": true }),
+            vec!["de", "ja"],
+        ),
+        (serde_json::json!({ "titles_lang_de": false, "titles_lang_en": true, "titles_lang_ja": false }), vec!["en"]),
+        (serde_json::json!({}), vec!["de", "en", "ja"]),
+    ];
+    for (switches, want) in cases {
+        let mut row = old.clone();
+        row.as_object_mut().unwrap().extend(switches.as_object().unwrap().clone());
+        sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+            .bind(row.to_string())
+            .bind(id)
+            .execute(db)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../migrations/0027_title_language_list.sql")).execute(db).await.unwrap();
+        let json: String =
+            sqlx::query_scalar("SELECT settings_json FROM instance WHERE id = ?").bind(id).fetch_one(db).await.unwrap();
+        let s = InstanceSettings::from_db(&json);
+        assert_eq!(s.titles_languages, want, "{json}");
+        assert_eq!(s.max_attempts, 7, "the rest is kept, so the row still reads: {json}");
+    }
 }

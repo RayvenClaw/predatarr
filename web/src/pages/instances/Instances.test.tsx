@@ -731,6 +731,76 @@ describe("instances pages", () => {
     });
   });
 
+  it("picks title languages from a searchable list of every supported one", async () => {
+    const titled = instance({
+      id: 7,
+      name: "Movies",
+      settings: { ...INST.settings, titles_enabled: true },
+    });
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [titled] },
+      "GET /titles/languages": {
+        status: 200,
+        body: [
+          { code: "en", name: "English" },
+          { code: "fr", name: "French" },
+          { code: "de", name: "German" },
+          { code: "ja", name: "Japanese" },
+          { code: "ko", name: "Korean" },
+        ],
+      },
+      "PATCH /instances/{id}": { status: 200, body: titled },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    const picker = await screen.findByRole("combobox", { name: "Title languages" });
+    const chips = () =>
+      within(screen.getByRole("list", { name: "Selected for Title languages" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent?.replace("✕", "").trim());
+    await waitFor(() => expect(chips()).toEqual(["German de", "English en", "Japanese ja"]));
+
+    fireEvent.change(picker, { target: { value: "fre" } });
+    const options = within(screen.getByRole("listbox", { name: "Title languages" }));
+    expect(options.getAllByRole("option").map((o) => o.textContent)).toEqual(["Frenchfr"]);
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove German" }));
+    expect(chips()).toEqual(["English en", "Japanese ja", "French fr"]);
+
+    // Taking a change back leaves nothing to save.
+    fireEvent.click(screen.getByRole("button", { name: "Remove French" }));
+    fireEvent.change(picker, { target: { value: "de" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove English" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Japanese" }));
+    fireEvent.change(picker, { target: { value: "en" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.change(picker, { target: { value: "ja" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(chips()).toEqual(["German de", "English en", "Japanese ja"]);
+    expect(screen.getByText("No changes")).toBeTruthy();
+
+    // An empty list cannot be saved.
+    for (const name of ["German", "English", "Japanese"])
+      fireEvent.click(screen.getByRole("button", { name: `Remove ${name}` }));
+    expect(description(picker)).toContain("Pick at least one language.");
+    const save = screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(picker, { target: { value: "kor" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.change(picker, { target: { value: "fr" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+    expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
+      settings: { titles_languages: ["ko", "fr"] },
+    });
+  });
+
   it("shows a failed settings save in the save bar and says what blocks Save", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [INST] },
@@ -836,8 +906,10 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    // 52 fields plus the three language switches (the features' master switches have no field of their own).
-    expect(all).toHaveLength(55);
+    // 52 fields plus the title languages (the features' master switches have no field of their own).
+    expect(all).toHaveLength(53);
+    expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
+    expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

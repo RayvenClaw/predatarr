@@ -53,7 +53,8 @@ async fn setup(wikidata: bool) -> (common::TestApp, MockServer) {
 }
 
 const ANSWER: &str = r#"{"results":{"bindings":[
-  {"kind":{"value":"imdb"},"v":{"value":"tt0068646"},"l":{"value":"Der Pate"},"a":{"value":"Mario Puzo's Der Pate"}},
+  {"kind":{"value":"imdb"},"v":{"value":"tt0068646"},"l":{"value":"Der Pate","xml:lang":"de"}},
+  {"kind":{"value":"imdb"},"v":{"value":"tt0068646"},"a":{"value":"Mario Puzo's Der Pate","xml:lang":"de"}},
   {"kind":{"value":"imdb"},"v":{"value":"tt0133093"}}
 ]}}"#;
 
@@ -67,6 +68,7 @@ async fn gaps_are_filled_once_and_nothing_is_asked_twice() {
     Mock::given(method("GET"))
         .and(path("/sparql"))
         .and(query_param_contains("query", "tt0068646"))
+        .and(query_param_contains("query", r#"lang(?l) IN ("de", "en", "ja")"#))
         .and(header_exists("user-agent"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ANSWER))
         .mount(&server)

@@ -225,6 +225,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::purge_cache))
         .routes(routes!(routes::titles::list_titles))
         .routes(routes!(routes::titles::title_sources))
+        .routes(routes!(routes::titles::title_languages))
         .routes(routes!(routes::titles::title_stats))
         .routes(routes!(routes::titles::title_renames))
         .routes(routes!(routes::titles::match_release))

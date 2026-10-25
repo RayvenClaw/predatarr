@@ -1292,6 +1292,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/titles/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The languages titles can be kept in (instance setting `titles_languages`), by name. */
+        get: operations["title_languages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/titles/match": {
         parameters: {
             query?: never;
@@ -2767,30 +2784,25 @@ export interface components {
              */
             titles_enabled: boolean;
             /**
-             * @description Also search by the item's German title, not only by id.
+             * @description Also search by the item's titles in `titles_languages`, not only by id.
              * @default true
              */
             titles_expand: boolean;
             /**
-             * @description Read German titles from the IMDb dataset (one weekly bulk download).
+             * @description Read titles from the IMDb dataset (one weekly bulk download).
              * @default true
              */
             titles_imdb: boolean;
             /**
-             * @description Keep German titles. At least one of the three languages must stay on.
-             * @default true
+             * @description Languages to keep titles in, as ISO 639-1 codes (`GET /titles/languages` lists them):
+             *     at least one, each once.
+             * @default [
+             *       "de",
+             *       "en",
+             *       "ja"
+             *     ]
              */
-            titles_lang_de: boolean;
-            /**
-             * @description Keep English titles.
-             * @default true
-             */
-            titles_lang_en: boolean;
-            /**
-             * @description Keep Japanese titles.
-             * @default true
-             */
-            titles_lang_ja: boolean;
+            titles_languages: string[];
             /**
              * Format: int32
              * @description Text searches added to an id search (0 – 6).
@@ -2798,7 +2810,7 @@ export interface components {
              */
             titles_max_extra_queries: number;
             /**
-             * @description What to do with releases named by a German title.
+             * @description What to do with releases named by a title in one of `titles_languages`.
              * @default log
              */
             titles_rewrite: components["schemas"]["TitleRewrite"];
@@ -4024,10 +4036,11 @@ export interface components {
         TitleItem: {
             /**
              * Format: int64
-             * @description How many alternative titles are known (the original-language title is not counted).
+             * @description How many alternative titles in the instance's languages are known (the original-language
+             *     title is not counted): the ones its dialog lists.
              */
             alias_count: number;
-            /** @description The best alternative title: the user's own, else an official German one. */
+            /** @description The best alternative title: the user's own, else an official one (German first). */
             best_title?: string | null;
             /** Format: int64 */
             id: number;
@@ -7351,6 +7364,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    title_languages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LanguageOut"][];
                 };
             };
         };

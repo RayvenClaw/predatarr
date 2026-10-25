@@ -361,14 +361,15 @@ pub struct MediaListRow {
     pub tvdb_id: Option<i64>,
     pub tmdb_id: Option<i64>,
     pub imdb_id: Option<i64>,
+    /// Filled from the item's aliases in its instance's languages ([`summarize`]).
+    #[sqlx(default)]
     pub alias_count: i64,
+    #[sqlx(default)]
     pub best: Option<String>,
 }
 
-const BEST: &str =
-    "(SELECT a.title FROM title_alias a WHERE a.media_id = m.id AND a.blocked = 0 AND a.role != 'original'
-        ORDER BY (a.source = 'manual') DESC, CASE a.role WHEN 'official' THEN 0 ELSE 1 END,
-        CASE a.region WHEN 'DE' THEN 0 WHEN 'AT' THEN 1 WHEN 'CH' THEN 2 ELSE 3 END, a.id LIMIT 1)";
+const MEDIA_COLS: &str = "m.id, m.instance_id, m.kind, m.title, m.year, m.tvdb_id, m.tmdb_id, m.imdb_id";
+const ALIAS_COLS: &str = "id, title, source, role, region, blocked, lang";
 
 fn like(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
@@ -383,39 +384,97 @@ fn like(s: &str) -> String {
     o
 }
 
+fn judge(a: &AliasRow) -> lang::Judged<'_> {
+    lang::Judged { title: &a.title, source: &a.source, role: &a.role, lang: &a.lang }
+}
+
+/// How many alternative titles an item shows (the original-language title and blocks are not
+/// counted) and the best of them: the user's own, else an official German one. `aliases` are
+/// what [`aliases_of`] returns, already reduced to the instance's languages.
+pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
+    let mut shown: Vec<&AliasRow> = aliases.iter().filter(|a| !a.blocked && a.role != "original").collect();
+    let region = |a: &AliasRow| match a.region.as_deref() {
+        Some("DE") => 0,
+        Some("AT") => 1,
+        Some("CH") => 2,
+        _ => 3,
+    };
+    shown.sort_by_key(|a| (a.source != "manual", a.role != "official", region(a), a.id));
+    (shown.len() as i64, shown.first().map(|a| a.title.clone()))
+}
+
+/// The items of the Titles page, each with its counts in the languages its instance asks for
+/// (`langs`; an instance missing there asks for all), so the list counts what an item's dialog
+/// shows and the index uses. `q` matches the title or any alias.
+async fn shown_media(
+    db: &SqlitePool,
+    langs: &HashMap<i64, Langs>,
+    instance_id: Option<i64>,
+    q: Option<&str>,
+) -> Result<Vec<MediaListRow>, sqlx::Error> {
+    let filter = "(?1 IS NULL OR m.instance_id = ?1)
+        AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))";
+    let pattern = q.map(like);
+    let mut rows: Vec<MediaListRow> = sqlx::query_as(&format!(
+        "SELECT {MEDIA_COLS} FROM media_title m WHERE {filter} ORDER BY m.title COLLATE NOCASE, m.id"
+    ))
+    .bind(instance_id)
+    .bind(&pattern)
+    .fetch_all(db)
+    .await?;
+    let aliases: Vec<(i64, AliasRow)> = sqlx::query(&format!(
+        "SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN (SELECT m.id FROM media_title m WHERE {filter})"
+    ))
+    .bind(instance_id)
+    .bind(&pattern)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|r| {
+        (
+            r.get(0),
+            AliasRow {
+                id: r.get(1),
+                title: r.get(2),
+                source: r.get(3),
+                role: r.get(4),
+                region: r.get(5),
+                blocked: r.get(6),
+                lang: r.get(7),
+            },
+        )
+    })
+    .collect();
+    let mut by_media: HashMap<i64, Vec<AliasRow>> = HashMap::new();
+    for (media, a) in aliases {
+        by_media.entry(media).or_default().push(a);
+    }
+    for m in &mut rows {
+        let mut list = by_media.remove(&m.id).unwrap_or_default();
+        lang::retain(langs.get(&m.instance_id).copied().unwrap_or(Langs::ALL), &mut list, judge);
+        (m.alias_count, m.best) = summarize(&list);
+    }
+    Ok(rows)
+}
+
 /// Items for the Titles page. `status` is `resolved` (has an alias) or `gap` (has none).
 pub async fn list_media(
     db: &SqlitePool,
+    langs: &HashMap<i64, Langs>,
     instance_id: Option<i64>,
     q: Option<&str>,
     status: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<MediaListRow>, i64), sqlx::Error> {
-    let filter = "(?1 IS NULL OR m.instance_id = ?1)
-        AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))
-        AND (?3 IS NULL OR (?3 = 'resolved') = EXISTS (SELECT 1 FROM title_alias y WHERE y.media_id = m.id AND y.blocked = 0 AND y.role != 'original'))";
-    let pattern = q.map(like);
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM media_title m WHERE {filter}"))
-        .bind(instance_id)
-        .bind(&pattern)
-        .bind(status)
-        .fetch_one(db)
-        .await?;
-    let rows = sqlx::query_as(&format!(
-        "SELECT m.id, m.instance_id, m.kind, m.title, m.year, m.tvdb_id, m.tmdb_id, m.imdb_id,
-            (SELECT COUNT(*) FROM title_alias c WHERE c.media_id = m.id AND c.blocked = 0 AND c.role != 'original') AS alias_count,
-            {BEST} AS best
-         FROM media_title m WHERE {filter} ORDER BY m.title COLLATE NOCASE, m.id LIMIT ?4 OFFSET ?5"
-    ))
-    .bind(instance_id)
-    .bind(&pattern)
-    .bind(status)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(db)
-    .await?;
-    Ok((rows, total))
+    let mut rows = shown_media(db, langs, instance_id, q).await?;
+    if let Some(status) = status {
+        rows.retain(|m| (status == "resolved") == (m.alias_count > 0));
+    }
+    let total = rows.len() as i64;
+    let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit).unwrap_or(0);
+    Ok((rows.into_iter().skip(skip).take(take).collect(), total))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -429,33 +488,21 @@ pub struct AliasRow {
     pub lang: String,
 }
 
+/// One item, without its counts: [`summarize`] its [`aliases_of`] for them.
 pub async fn get_media(db: &SqlitePool, id: i64) -> Result<Option<MediaListRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "SELECT m.id, m.instance_id, m.kind, m.title, m.year, m.tvdb_id, m.tmdb_id, m.imdb_id,
-            (SELECT COUNT(*) FROM title_alias c WHERE c.media_id = m.id AND c.blocked = 0 AND c.role != 'original') AS alias_count,
-            {BEST} AS best
-         FROM media_title m WHERE m.id = ?"
-    ))
-    .bind(id)
-    .fetch_optional(db)
-    .await
+    sqlx::query_as(&format!("SELECT {MEDIA_COLS} FROM media_title m WHERE m.id = ?")).bind(id).fetch_optional(db).await
 }
 
 /// The aliases of an item that an instance asking for `langs` would use, and its blocks.
 pub async fn aliases_of(db: &SqlitePool, media_id: i64, langs: Langs) -> Result<Vec<AliasRow>, sqlx::Error> {
-    let mut rows: Vec<AliasRow> = sqlx::query_as(
-        "SELECT id, title, source, role, region, blocked, lang FROM title_alias WHERE media_id = ?
-         ORDER BY blocked DESC, (source = 'manual') DESC, CASE role WHEN 'official' THEN 0 WHEN 'alternative' THEN 1 ELSE 2 END, id",
-    )
+    let mut rows: Vec<AliasRow> = sqlx::query_as(&format!(
+        "SELECT {ALIAS_COLS} FROM title_alias WHERE media_id = ?
+         ORDER BY blocked DESC, (source = 'manual') DESC, CASE role WHEN 'official' THEN 0 WHEN 'alternative' THEN 1 ELSE 2 END, id"
+    ))
     .bind(media_id)
     .fetch_all(db)
     .await?;
-    lang::retain(langs, &mut rows, |a| lang::Judged {
-        title: &a.title,
-        source: &a.source,
-        role: &a.role,
-        lang: &a.lang,
-    });
+    lang::retain(langs, &mut rows, judge);
     Ok(rows)
 }
 
@@ -619,16 +666,14 @@ pub async fn rename_log(db: &SqlitePool, instance_id: Option<i64>, limit: i64) -
     .await
 }
 
-/// (items, items with an alias, items with none) over the given instances (all when empty).
-pub async fn coverage(db: &SqlitePool, instance_id: Option<i64>) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT COUNT(*), COALESCE(SUM(EXISTS (SELECT 1 FROM title_alias a WHERE a.media_id = m.id AND a.blocked = 0
-            AND a.role != 'original')), 0) FROM media_title m WHERE (? IS NULL OR m.instance_id = ?)",
-    )
-    .bind(instance_id)
-    .bind(instance_id)
-    .fetch_one(db)
-    .await
+/// (items, items with an alternative title in their instance's languages), of one instance or all.
+pub async fn coverage(
+    db: &SqlitePool,
+    langs: &HashMap<i64, Langs>,
+    instance_id: Option<i64>,
+) -> Result<(i64, i64), sqlx::Error> {
+    let rows = shown_media(db, langs, instance_id, None).await?;
+    Ok((rows.len() as i64, rows.iter().filter(|m| m.alias_count > 0).count() as i64))
 }
 
 // ---- backup ---------------------------------------------------------------------------------------

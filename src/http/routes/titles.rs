@@ -1,5 +1,7 @@
-//! `/titles`: the library's German titles, the user's own aliases and blocks, the sources' state
+//! `/titles`: the library's titles in other languages, the user's own aliases and blocks, the sources' state
 //! and the renaming report (docs/specs/language-titles.md §8).
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -11,10 +13,11 @@ use utoipa::{IntoParams, ToSchema};
 use super::valid_id;
 use crate::db::titles as db;
 use crate::http::auth::Principal;
+use crate::http::routes::targets::LanguageOut;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::settings::InstanceSettings;
 use crate::titles::index::{Ctx, Verdict, Why};
-use crate::titles::lang::Langs;
+use crate::titles::lang::{LANGUAGES, Langs};
 use crate::titles::library::clean_title;
 use crate::titles::normalize::{self, Scratch};
 
@@ -32,9 +35,10 @@ pub struct TitleItem {
     pub tvdb_id: Option<i64>,
     pub tmdb_id: Option<i64>,
     pub imdb_id: Option<i64>,
-    /// How many alternative titles are known (the original-language title is not counted).
+    /// How many alternative titles in the instance's languages are known (the original-language
+    /// title is not counted): the ones its dialog lists.
     pub alias_count: i64,
-    /// The best alternative title: the user's own, else an official German one.
+    /// The best alternative title: the user's own, else an official one (German first).
     pub best_title: Option<String>,
     /// `resolved` (has an alternative title) or `gap`.
     pub status: &'static str,
@@ -96,8 +100,19 @@ pub async fn list_titles(
     if !(1..=200).contains(&limit) || !(0..=1_000_000).contains(&offset) {
         return Err(ApiError::invalid("The limit must be 1 – 200 and the offset 0 or more."));
     }
-    let (rows, total) = db::list_media(&st.db, q.instance_id, text, q.status.as_deref(), limit, offset).await?;
+    let (rows, total) =
+        db::list_media(&st.db, &instance_langs(&st).await?, q.instance_id, text, q.status.as_deref(), limit, offset)
+            .await?;
     Ok(Json(TitleList { total, items: rows.into_iter().map(Into::into).collect() }))
+}
+
+/// The languages each instance asks for, which decide what an item's counts include.
+async fn instance_langs(st: &AppState) -> Result<HashMap<i64, Langs>, ApiError> {
+    Ok(crate::db::library::list_instances(&st.db)
+        .await?
+        .into_iter()
+        .map(|i| (i.id, Langs::from_settings(&InstanceSettings::from_db(&i.settings_json))))
+        .collect())
 }
 
 #[derive(Serialize, ToSchema)]
@@ -121,11 +136,12 @@ pub struct TitleDetail {
 }
 
 async fn detail(st: &AppState, id: i64) -> Result<TitleDetail, ApiError> {
-    let row = db::get_media(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let mut row = db::get_media(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
     let inst = crate::db::library::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let langs = Langs::from_settings(&InstanceSettings::from_db(&inst.settings_json));
-    let aliases = db::aliases_of(&st.db, row.id, langs)
-        .await?
+    let aliases = db::aliases_of(&st.db, row.id, langs).await?;
+    (row.alias_count, row.best) = db::summarize(&aliases);
+    let aliases = aliases
         .into_iter()
         .map(|a| AliasOut {
             id: a.id,
@@ -311,6 +327,15 @@ pub struct SourcesOut {
     pub indexed: i64,
 }
 
+/// The languages titles can be kept in (instance setting `titles_languages`), by name.
+#[utoipa::path(get, path = "/api/v1/titles/languages", tag = "titles", responses((status = 200, body = [LanguageOut])))]
+pub async fn title_languages(_: Principal) -> Json<Vec<LanguageOut>> {
+    let mut out: Vec<LanguageOut> =
+        LANGUAGES.iter().map(|l| LanguageOut { code: l.code.to_owned(), name: l.name.to_owned() }).collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Json(out)
+}
+
 #[utoipa::path(get, path = "/api/v1/titles/sources", tag = "titles", responses((status = 200, body = SourcesOut)))]
 pub async fn title_sources(State(st): State<AppState>, _: Principal) -> Result<Json<SourcesOut>, ApiError> {
     let mut sources = Vec::new();
@@ -326,7 +351,7 @@ pub async fn title_sources(State(st): State<AppState>, _: Principal) -> Result<J
             rows_kept: s.rows_kept,
         });
     }
-    let (items, resolved) = db::coverage(&st.db, None).await?;
+    let (items, resolved) = db::coverage(&st.db, &instance_langs(&st).await?, None).await?;
     Ok(Json(SourcesOut { sources, items, resolved, indexed: st.titles.snapshot().index.len() as i64 }))
 }
 

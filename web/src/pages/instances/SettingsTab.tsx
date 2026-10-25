@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
-import { keys, type Instance } from "../../api/queries";
+import { keys, useTitleLanguages, type Instance } from "../../api/queries";
+import { LanguagePicker } from "../../components/LanguagePicker";
 import {
   Button,
   Checkbox,
@@ -35,6 +36,55 @@ import {
 import s from "./Instances.module.css";
 
 type Draft = Record<SettingKey, unknown>;
+
+/** Whether two setting values are equal: lists by their items, not by identity. */
+function same(a: unknown, b: unknown): boolean {
+  return Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((v, i) => v === b[i])
+    : a === b;
+}
+
+/** A searchable pick of every language the server can keep titles in. */
+function TitleLanguagesControl({
+  spec,
+  value,
+  error,
+  onChange,
+}: {
+  spec: Spec;
+  value: unknown;
+  error: string | null;
+  onChange: (v: unknown) => void;
+}) {
+  const languages = useTitleLanguages();
+  const errId = useId();
+  const codes = Array.isArray(value) ? value.filter((c): c is string => typeof c === "string") : [];
+  const all = languages.data ?? [];
+  return (
+    <div className={s.wideField}>
+      <LanguagePicker
+        label={spec.label}
+        hint={spec.hint}
+        languages={all}
+        max={Math.max(all.length, codes.length, 1)}
+        value={codes}
+        invalid={!!error}
+        describedBy={error ? errId : undefined}
+        onChange={onChange}
+      />
+      {error && (
+        <span id={errId} className={ui.fieldError}>
+          {error}
+        </span>
+      )}
+      {languages.isError && (
+        <span className={ui.fieldError}>
+          Could not load the languages; reload the page to try again.
+        </span>
+      )}
+    </div>
+  );
+}
 
 function DurationInput({
   seconds,
@@ -170,6 +220,9 @@ function SettingControl({
   /** The field does not apply to the current choices (a window while hunting at any time). */
   disabled: boolean;
 }) {
+  if (spec.kind === "languages") {
+    return <TitleLanguagesControl spec={spec} value={value} error={error} onChange={onChange} />;
+  }
   if (spec.kind === "bool") {
     return (
       <Checkbox
@@ -337,7 +390,9 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   // untouched fields back over the new ones. Compared by value: every refetch is a new object.
   const [base, setBase] = useState(inst.settings);
   if (JSON.stringify(inst.settings) !== JSON.stringify(base)) {
-    const theirs = tracked.filter((k) => inst.settings[k] !== base[k] && draft[k] === base[k]);
+    const theirs = tracked.filter(
+      (k) => !same(inst.settings[k], base[k]) && same(draft[k], base[k]),
+    );
     setBase(inst.settings);
     if (theirs.length > 0) {
       setDraft((d) => ({ ...d, ...Object.fromEntries(theirs.map((k) => [k, inst.settings[k]])) }));
@@ -366,7 +421,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
     .filter((sp) => idle(sp) && (!!errors[sp.key] || keptUsable.includes(sp.key)))
     .map((sp) => sp.key);
   if (usable.join() !== keptUsable.join()) setKeptUsable(usable);
-  const changed = tracked.filter((k) => draft[k] !== inst.settings[k]);
+  const changed = tracked.filter((k) => !same(draft[k], inst.settings[k]));
   useLeaveGuard(changed.length > 0);
 
   const save = useMutation({

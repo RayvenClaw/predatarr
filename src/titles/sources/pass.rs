@@ -11,6 +11,7 @@ use super::imdb::{self, AKAS_PATH, ChannelReader, MAX_COMPRESSED, ParseError};
 use super::wikidata;
 use crate::db::titles as db;
 use crate::titles::Titles;
+use crate::titles::lang::Langs;
 
 /// A whole pass must end within this; a slower one is abandoned and the old rows kept.
 const PASS_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
@@ -76,7 +77,7 @@ pub async fn run(t: &Titles) -> Result<Outcome, PassError> {
 }
 
 async fn pass(t: &Titles, now: i64) -> Result<Outcome, PassError> {
-    let instances = t.imdb_instances().await?;
+    let (instances, langs) = t.imdb_instances().await?;
     if instances.is_empty() {
         return Ok(Outcome::Nothing);
     }
@@ -84,7 +85,7 @@ async fn pass(t: &Titles, now: i64) -> Result<Outcome, PassError> {
     if wanted.is_empty() {
         return Ok(Outcome::Nothing);
     }
-    let hash = imdb::wanted_hash(&wanted);
+    let hash = imdb::wanted_hash(&wanted, langs);
     let mut state = db::source_state(t.db(), "imdb").await?;
     let url = format!("{}{AKAS_PATH}", t.imdb_base());
     let mut req = t.http().reqwest().get(&url);
@@ -116,7 +117,7 @@ async fn pass(t: &Titles, now: i64) -> Result<Outcome, PassError> {
     let (tx, rx) = tokio::sync::mpsc::channel(8);
     let for_parse = wanted.clone();
     let parse = tokio::task::spawn_blocking(move || {
-        imdb::parse(BufReader::with_capacity(1 << 16, GzDecoder::new(ChannelReader::new(rx))), &for_parse)
+        imdb::parse(BufReader::with_capacity(1 << 16, GzDecoder::new(ChannelReader::new(rx))), &for_parse, langs)
     });
     let mut received = 0u64;
     let mut too_large = false;
@@ -201,7 +202,7 @@ pub async fn run_wikidata(t: &Titles) -> Result<WikidataReport, PassError> {
 }
 
 async fn wikidata_pass(t: &Titles, now: i64) -> Result<WikidataReport, PassError> {
-    let instances = t.wikidata_instances().await?;
+    let (instances, langs) = t.wikidata_instances().await?;
     if instances.is_empty() {
         return Ok(WikidataReport { asked: 0, hit: 0 });
     }
@@ -212,7 +213,7 @@ async fn wikidata_pass(t: &Titles, now: i64) -> Result<WikidataReport, PassError
             tokio::time::sleep(t.wikidata_delay()).await;
         }
         let ids: Vec<i64> = batch.iter().map(|c| c.media_id).collect();
-        let fetched = fetch_wikidata(t, batch).await;
+        let fetched = fetch_wikidata(t, batch, langs).await;
         let parsed = match fetched {
             Ok(p) => p,
             Err(e) => {
@@ -229,13 +230,17 @@ async fn wikidata_pass(t: &Titles, now: i64) -> Result<WikidataReport, PassError
     Ok(WikidataReport { asked, hit })
 }
 
-async fn fetch_wikidata(t: &Titles, batch: &[wikidata::Candidate]) -> Result<wikidata::Parsed, PassError> {
+async fn fetch_wikidata(
+    t: &Titles,
+    batch: &[wikidata::Candidate],
+    langs: Langs,
+) -> Result<wikidata::Parsed, PassError> {
     let url = format!("{}{}", t.wikidata_base(), wikidata::PATH);
     let mut resp = t
         .http()
         .reqwest()
         .get(&url)
-        .query(&[("query", wikidata::query(batch).as_str())])
+        .query(&[("query", wikidata::query(batch, langs).as_str())])
         .header(reqwest::header::ACCEPT, "application/sparql-results+json")
         .header(reqwest::header::USER_AGENT, t.user_agent())
         .timeout(Duration::from_secs(30))
@@ -255,5 +260,5 @@ async fn fetch_wikidata(t: &Titles, batch: &[wikidata::Candidate]) -> Result<wik
         }
         body.extend_from_slice(&chunk);
     }
-    wikidata::parse(&body, batch).map_err(|_| PassError::Format)
+    wikidata::parse(&body, batch, langs).map_err(|_| PassError::Format)
 }

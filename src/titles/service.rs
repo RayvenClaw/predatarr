@@ -370,21 +370,30 @@ impl Titles {
     }
 
     /// Instances that want German titles from the IMDb dataset.
-    pub(crate) async fn imdb_instances(&self) -> Result<Vec<i64>, sqlx::Error> {
-        let mut out = Vec::new();
+    pub(crate) async fn imdb_instances(&self) -> Result<(Vec<i64>, Langs), sqlx::Error> {
+        self.instances_where(|s| s.titles_imdb).await
+    }
+
+    /// Enabled instances with titles on that pass `filter`, and the languages they ask for together.
+    async fn instances_where(
+        &self,
+        filter: impl Fn(&InstanceSettings) -> bool,
+    ) -> Result<(Vec<i64>, Langs), sqlx::Error> {
+        let (mut out, mut langs) = (Vec::new(), Langs::NONE);
         for inst in lib_db::list_instances(&self.db).await? {
             let s = InstanceSettings::from_db(&inst.settings_json);
-            if inst.enabled && s.titles_enabled && s.titles_imdb {
+            if inst.enabled && s.titles_enabled && filter(&s) {
                 out.push(inst.id);
+                langs = langs.union(Langs::from_settings(&s));
             }
         }
-        Ok(out)
+        Ok((out, langs))
     }
 
     /// Whether an IMDb pass should start now: the library gained titles, or the data is a week
     /// old, but never twice within a day and not again soon after a failure.
     pub async fn imdb_due(&self, now: i64) -> Result<bool, sqlx::Error> {
-        let instances = self.imdb_instances().await?;
+        let (instances, langs) = self.imdb_instances().await?;
         if instances.is_empty() {
             return Ok(false);
         }
@@ -407,7 +416,7 @@ impl Titles {
         if now - last < IMDB_MIN_GAP {
             return Ok(false);
         }
-        let new_titles = state.wanted_hash.as_deref() != Some(imdb::wanted_hash(&wanted).as_str());
+        let new_titles = state.wanted_hash.as_deref() != Some(imdb::wanted_hash(&wanted, langs).as_str());
         Ok(new_titles || state.last_ok_at.is_none_or(|ok| now - ok >= IMDB_REFRESH))
     }
 
@@ -456,20 +465,13 @@ impl Titles {
     }
 
     /// Instances that want Wikidata to fill the gaps.
-    pub(crate) async fn wikidata_instances(&self) -> Result<Vec<i64>, sqlx::Error> {
-        let mut out = Vec::new();
-        for inst in lib_db::list_instances(&self.db).await? {
-            let s = InstanceSettings::from_db(&inst.settings_json);
-            if inst.enabled && s.titles_enabled && s.titles_wikidata {
-                out.push(inst.id);
-            }
-        }
-        Ok(out)
+    pub(crate) async fn wikidata_instances(&self) -> Result<(Vec<i64>, Langs), sqlx::Error> {
+        self.instances_where(|s| s.titles_wikidata).await
     }
 
     /// Whether items are waiting for Wikidata and the last pass is over an hour ago.
     pub async fn wikidata_due(&self, now: i64) -> Result<bool, sqlx::Error> {
-        let instances = self.wikidata_instances().await?;
+        let (instances, _) = self.wikidata_instances().await?;
         if instances.is_empty() {
             return Ok(false);
         }

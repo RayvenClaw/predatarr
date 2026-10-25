@@ -4499,6 +4499,29 @@
         }
       }
     },
+    "/api/v1/titles/languages": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "summary": "The languages titles can be kept in (instance setting `titles_languages`), by name.",
+        "operationId": "title_languages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LanguageOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/titles/match": {
       "post": {
         "tags": [
@@ -8379,28 +8402,27 @@
           },
           "titles_expand": {
             "type": "boolean",
-            "description": "Also search by the item's German title, not only by id.",
+            "description": "Also search by the item's titles in `titles_languages`, not only by id.",
             "default": true
           },
           "titles_imdb": {
             "type": "boolean",
-            "description": "Read German titles from the IMDb dataset (one weekly bulk download).",
+            "description": "Read titles from the IMDb dataset (one weekly bulk download).",
             "default": true
           },
-          "titles_lang_de": {
-            "type": "boolean",
-            "description": "Keep German titles. At least one of the three languages must stay on.",
-            "default": true
-          },
-          "titles_lang_en": {
-            "type": "boolean",
-            "description": "Keep English titles.",
-            "default": true
-          },
-          "titles_lang_ja": {
-            "type": "boolean",
-            "description": "Keep Japanese titles.",
-            "default": true
+          "titles_languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Languages to keep titles in, as ISO 639-1 codes (`GET /titles/languages` lists them):\nat least one, each once.",
+            "default": [
+              "de",
+              "en",
+              "ja"
+            ],
+            "maxItems": 64,
+            "minItems": 1
           },
           "titles_max_extra_queries": {
             "type": "integer",
@@ -8411,7 +8433,7 @@
           },
           "titles_rewrite": {
             "$ref": "#/components/schemas/TitleRewrite",
-            "description": "What to do with releases named by a German title.",
+            "description": "What to do with releases named by a title in one of `titles_languages`.",
             "default": "log"
           },
           "titles_wikidata": {
@@ -11924,14 +11946,14 @@
           "alias_count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many alternative titles are known (the original-language title is not counted)."
+            "description": "How many alternative titles in the instance's languages are known (the original-language\ntitle is not counted): the ones its dialog lists."
           },
           "best_title": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The best alternative title: the user's own, else an official German one."
+            "description": "The best alternative title: the user's own, else an official one (German first)."
           },
           "id": {
             "type": "integer",
