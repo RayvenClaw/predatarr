@@ -11,12 +11,26 @@ use crate::settings::InstanceSettings;
 
 /// Evaluate all items of `instance_id`. Callers hold the instance's eval lock.
 pub async fn instance(deps: &Deps, instance_id: i64) -> Result<usize, BoxError> {
+    run(deps, instance_id, None).await
+}
+
+/// Evaluate only `item_ids`, after a refetch of just those: reading and judging a whole library
+/// for a handful of changed items kept the database busy for seconds, as often as downloads were
+/// imported. Callers hold the instance's eval lock.
+pub async fn items(deps: &Deps, instance_id: i64, item_ids: &[i64]) -> Result<usize, BoxError> {
+    run(deps, instance_id, Some(item_ids)).await
+}
+
+async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>) -> Result<usize, BoxError> {
     let Some(inst) = db::get_instance(&deps.db, instance_id).await? else { return Ok(0) };
     let settings = InstanceSettings::from_db(&inst.settings_json);
     let policy = Policy { monitored_only: settings.monitored_only, skip_unreleased: settings.skip_unreleased };
     let resolver = Resolver::load(&deps.db, instance_id).await?;
     let meta = Meta::from_cache(db::get_cache(&deps.db, instance_id).await?.as_ref());
-    let rows = db::eval_rows(&deps.db, instance_id).await?;
+    let rows = match scope {
+        None => db::eval_rows(&deps.db, instance_id).await?,
+        Some(ids) => db::eval_rows_for(&deps.db, ids).await?,
+    };
     let kind = inst.kind.clone();
     // CPU-bound; 200 000 items must stay well under a second (SPEC §7.7).
     let findings =
@@ -24,7 +38,10 @@ pub async fn instance(deps: &Deps, instance_id: i64) -> Result<usize, BoxError> 
             .await?;
     let n = findings.len();
     let now = crate::now();
-    db::write_findings(&deps.db, instance_id, &findings, now).await?;
+    match scope {
+        None => db::write_findings(&deps.db, instance_id, &findings, now).await?,
+        Some(ids) => db::write_findings_for(&deps.db, instance_id, ids, &findings, now).await?,
+    }
     if let Err(e) = crate::db::history::snapshot(&deps.db, instance_id, now).await {
         tracing::warn!(instance = instance_id, error = %e, "recording the history snapshot failed");
     }

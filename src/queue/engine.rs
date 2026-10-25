@@ -25,8 +25,7 @@ const PAGE_SIZE: usize = 200;
 const MAX_PAGES: usize = 10;
 /// An `executing` action older than this belongs to a crashed run.
 const STUCK_EXECUTING: i64 = 600;
-/// Actions run per scan, and finished downloads judged per scan.
-const EXEC_PER_RUN: usize = 10;
+/// Finished downloads judged per scan.
 const EVAL_PER_RUN: usize = 20;
 /// Files of one download considered (a season pack holds a few dozen).
 const MAX_FILES: usize = 200;
@@ -51,6 +50,8 @@ pub mod reason {
     pub const UNIMPORTABLE: &str = "unimportable";
     /// The *arr says it is no upgrade, and predatarr finds it no better.
     pub const NOT_UPGRADE: &str = "not_upgrade";
+    /// A download still in progress that would be no upgrade once finished.
+    pub const PENDING_NOT_UPGRADE: &str = "pending_not_upgrade";
 }
 
 fn action_for(reason: &str) -> &'static str {
@@ -68,7 +69,7 @@ async fn load_ctx(deps: &Deps, instance_id: i64) -> Result<Ctx, SyncError> {
     Ok(Ctx { resolver, profiles: meta.profiles })
 }
 
-async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, ArrError> {
+pub(crate) async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, ArrError> {
     let unknown = match client.kind {
         ArrKind::Radarr => "includeUnknownMovieItems",
         ArrKind::Sonarr => "includeUnknownSeriesItems",
@@ -324,6 +325,59 @@ async fn judge(
     Ok(None)
 }
 
+/// Judge a download that is still in progress from what the *arr parsed out of its name.
+/// `Some` only when every entry is matched to a known item with a target and is verifiably no
+/// better than what the item has; anything unknown leaves the download alone. The files shown
+/// are one line per entry, in the shape of an import listing.
+async fn precheck(
+    deps: &Deps,
+    inst: &InstanceRow,
+    ctx: &Ctx,
+    kind: ArrKind,
+    g: &Group,
+) -> Result<Option<Vec<Value>>, SyncError> {
+    let mut lines = Vec::new();
+    for rec in &g.records {
+        let (item_kind, arr_id) = match kind {
+            ArrKind::Radarr => ("movie", rec.movie_id),
+            ArrKind::Sonarr => ("episode", rec.episode_id),
+        };
+        let Some(arr_id) = arr_id.filter(|id| *id > 0) else { return Ok(None) };
+        let Some(evidence) = rec.evidence() else { return Ok(None) };
+        let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else { return Ok(None) };
+        let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
+        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(None) };
+        // The item has a file to be compared with; one without is filled by any download.
+        let Some(current) = item.file_json.as_deref().and_then(|j| serde_json::from_str::<FileEvidence>(j).ok()) else {
+            return Ok(None);
+        };
+        let profile = item.quality_profile_id.and_then(|id| ctx.profiles.iter().find(|p| p.id == id));
+        let original = item.original_lang.as_deref().and_then(Lang::parse);
+        let verdict = verify::verify(&Subject { target, original, profile }, Some(&current), &evidence);
+        if verdict.decision != Decision::NotBetter {
+            return Ok(None);
+        }
+        lines.push(json!({
+            "name": clip(rec.title.as_deref().unwrap_or(""), 200),
+            "quality": evidence.quality.name,
+            "languages": evidence.release_langs.iter().map(|t| t.raw.clone()).collect::<Vec<_>>(),
+            "size": evidence.size,
+            "custom_format_score": rec.custom_format_score,
+            "items": [item_title(&item)],
+            "rejections": Vec::<String>::new(),
+            "verdict": verdict,
+            "skip": Value::Null,
+            "selected": false,
+        }));
+    }
+    Ok((!lines.is_empty()).then_some(lines))
+}
+
+/// Is `g` a download still on its way, which `precheck` may judge?
+fn in_progress(g: &Group) -> bool {
+    g.class == Class::Healthy && g.records.iter().all(|r| r.status != "completed")
+}
+
 fn item_title(i: &qdb::ItemFacts) -> String {
     match (i.season, i.episode) {
         (Some(s), Some(e)) => format!("{} S{s:02}E{e:02}", i.title),
@@ -459,6 +513,14 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     for g in &groups {
         let offer = Offer { deps, inst, settings, g, now };
         match g.class {
+            Class::Healthy if settings.queue_precheck_downloads && in_progress(g) => {
+                if let Some(files) = precheck(deps, inst, ctx, client.kind, g).await? {
+                    let mut detail = evidence(g, now, &seen);
+                    detail["files"] = Value::Array(files);
+                    report.proposed +=
+                        offer.make(reason::PENDING_NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
+                }
+            }
             Class::Healthy => {}
             Class::Failed if settings.queue_remove_failed => {
                 let detail = evidence(g, now, &seen);
@@ -471,7 +533,11 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
             Class::ImportWait
                 if settings.queue_import || settings.queue_remove_unimportable || settings.queue_remove_not_upgrade =>
             {
-                let waited = g.blocked_since.is_some_and(|b| now - b >= i64::from(settings.queue_blocked_after));
+                // The *arr's "not an upgrade" is final: it will never import the download, so
+                // there is nothing to give it time for.
+                let arr_final = trust_not_upgrade(settings, g);
+                let waited =
+                    arr_final || g.blocked_since.is_some_and(|b| now - b >= i64::from(settings.queue_blocked_after));
                 if !waited {
                     notes.insert(g.key.clone(), "waiting".into());
                     continue;
@@ -498,8 +564,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                     let items = eval.item_ids();
                     report.proposed += offer.make(reason::BETTER, &items, detail, &mut daily_left).await? as usize;
                 } else if g.arr_block == Some(ArrBlock::NotUpgrade)
-                    && eval.confirms_no_upgrade()
-                    && settings.queue_remove_not_upgrade
+                    && (arr_final || (eval.confirms_no_upgrade() && settings.queue_remove_not_upgrade))
                 {
                     report.proposed += offer.make(reason::NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
                 } else if !eval.has_plan() && !eval.unverifiable && settings.queue_remove_unimportable {
@@ -541,12 +606,28 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
         .collect();
     qdb::replace_seen(&deps.db, inst.id, &rows).await?;
 
+    // Switching to automatic (or room in the daily limit) covers proposals made earlier too:
+    // `Offer::make` only decides for rows it creates.
+    let mut open = qdb::open_actions(&deps.db, inst.id).await?;
+    if settings.queue_mode == QueueMode::Auto {
+        let queued = open.iter().filter(|a| a.state == state::APPROVED).count() as i64;
+        let mut room = daily_left - queued;
+        for a in open.iter_mut().filter(|a| a.state == state::PROPOSED) {
+            if room <= 0 {
+                break;
+            }
+            if qdb::transition(&deps.db, a.id, &[state::PROPOSED], state::APPROVED, None, now).await? {
+                a.state = state::APPROVED.into();
+                room -= 1;
+            }
+        }
+    }
+
     // Run what is approved.
-    let approved: Vec<ActionRow> = qdb::open_actions(&deps.db, inst.id)
-        .await?
+    let approved: Vec<ActionRow> = open
         .into_iter()
         .filter(|a| a.state == state::APPROVED)
-        .take(EXEC_PER_RUN)
+        .take(settings.queue_actions_per_scan as usize)
         .collect();
     for a in approved {
         let Some(g) = groups.iter().find(|g| g.key == a.group_key) else { continue };
@@ -612,6 +693,11 @@ async fn reconcile(
     Ok(())
 }
 
+/// Is the *arr's "not an upgrade" for this download to be acted on as it stands?
+fn trust_not_upgrade(s: &InstanceSettings, g: &Group) -> bool {
+    s.queue_remove_not_upgrade && s.queue_not_upgrade_trust_arr && g.arr_block == Some(ArrBlock::NotUpgrade)
+}
+
 /// Does the download still fall under `reason`, and is that still switched on?
 fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
     match reason {
@@ -619,6 +705,7 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
         reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
         reason::BETTER => g.class == Class::ImportWait && s.queue_import,
         reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
+        reason::PENDING_NOT_UPGRADE => in_progress(g) && s.queue_precheck_downloads,
         reason::NOT_UPGRADE => {
             g.class == Class::ImportWait && g.arr_block == Some(ArrBlock::NotUpgrade) && s.queue_remove_not_upgrade
         }
@@ -696,23 +783,45 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
             if eval.has_plan() || eval.unverifiable {
                 return Ok(Outcome::Expired("no_longer_unimportable"));
             }
-            remove(client, settings, g).await
+            remove(client, settings, g, false).await
         }
         reason::NOT_UPGRADE => {
             let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+            if trust_not_upgrade(settings, g) {
+                // Only a file predatarr would import after all, against the *arr's word, stays.
+                if eval.has_plan() && settings.queue_import {
+                    return Ok(Outcome::Expired("no_longer_applies"));
+                }
+                return remove(client, settings, g, true).await;
+            }
             if !eval.confirms_no_upgrade() {
                 return Ok(Outcome::Expired("no_longer_applies"));
             }
-            remove(client, settings, g).await
+            remove(client, settings, g, false).await
         }
-        _ => remove(client, settings, g).await,
+        reason::PENDING_NOT_UPGRADE => {
+            // Look once more: a download that has turned out better (or whose item changed) stays.
+            if precheck(deps, inst, ctx, client.kind, g).await?.is_none() {
+                return Ok(Outcome::Expired("no_longer_applies"));
+            }
+            // The point is that the release is not fetched again: it is always blocklisted.
+            remove(client, settings, g, true).await
+        }
+        _ => remove(client, settings, g, false).await,
     }
 }
 
-async fn remove(client: &ArrClient, settings: &InstanceSettings, g: &Group) -> Result<Outcome, SyncError> {
+/// Remove the download from the *arr; `blocklist` forces the release onto the blocklist whatever
+/// the setting says.
+async fn remove(
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    g: &Group,
+    blocklist: bool,
+) -> Result<Outcome, SyncError> {
     let opts = RemoveOptions {
         remove_from_client: settings.queue_remove_from_client,
-        blocklist: settings.queue_blocklist,
+        blocklist: blocklist || settings.queue_blocklist,
         // predatarr's own hunts, with their caps, look for a replacement.
         skip_redownload: true,
     };

@@ -100,15 +100,17 @@ pub async fn record_grab(
     item_id: i64,
     hunt_id: Option<i64>,
     indexer: &str,
+    download_id: Option<&str>,
     at: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, upgrade)
+        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, upgrade, download_id)
          VALUES (?1, ?2, ?3, ?4, ?5,
                  EXISTS (SELECT 1 FROM hunt WHERE id = ?3 AND trigger = 'auto')
-                 AND EXISTS (SELECT 1 FROM finding WHERE item_id = ?2 AND (kinds & ?6) = 0))
+                 AND EXISTS (SELECT 1 FROM finding WHERE item_id = ?2 AND (kinds & ?6) = 0), ?7)
          ON CONFLICT (item_id) WHERE result IS NULL DO UPDATE SET hunt_id = excluded.hunt_id,
-           indexer = excluded.indexer, grabbed_at = excluded.grabbed_at, upgrade = excluded.upgrade",
+           indexer = excluded.indexer, grabbed_at = excluded.grabbed_at, upgrade = excluded.upgrade,
+           download_id = excluded.download_id",
     )
     .bind(instance_id)
     .bind(item_id)
@@ -116,9 +118,32 @@ pub async fn record_grab(
     .bind(indexer)
     .bind(at)
     .bind(i64::from(kinds::MISSING))
+    .bind(download_id)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The download each item's pending grab started, by item id. `None` for a grab recorded before
+/// downloads were told apart, or one the *arr's history gave no id for.
+pub async fn pending_downloads(
+    db: &SqlitePool,
+    instance_id: i64,
+) -> Result<std::collections::HashMap<i64, Option<String>>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> =
+        sqlx::query_as("SELECT item_id, download_id FROM grab WHERE instance_id = ? AND result IS NULL")
+            .bind(instance_id)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// How many of a hunt's grabs there were, and how many of those were imported.
+pub async fn hunt_grabs(db: &SqlitePool, hunt_id: i64) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(result IN ('fixed', 'no_fix')), 0) FROM grab WHERE hunt_id = ?")
+        .bind(hunt_id)
+        .fetch_one(db)
+        .await
 }
 
 /// The cycle's upgrades in a sliding window (SPEC §5.2, `daily_upgrade_cap`).
@@ -169,15 +194,18 @@ pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Re
     Ok(Upgrades { imported, downloading, searching })
 }
 
-/// Close the item's pending grab with `result` (fixed, no_fix, failed, stalled).
-pub async fn finish_grab(db: &SqlitePool, item_id: i64, result: &str, now: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE grab SET result = ?, finished_at = ? WHERE item_id = ? AND result IS NULL")
-        .bind(result)
-        .bind(now)
-        .bind(item_id)
-        .execute(db)
-        .await?;
-    Ok(())
+/// Close the item's pending grab with `result` (fixed, no_fix, failed, stalled). Returns the hunt
+/// the grab belonged to, whose outcome may now be told differently.
+pub async fn finish_grab(db: &SqlitePool, item_id: i64, result: &str, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    let hunt: Option<Option<i64>> = sqlx::query_scalar(
+        "UPDATE grab SET result = ?, finished_at = ? WHERE item_id = ? AND result IS NULL RETURNING hunt_id",
+    )
+    .bind(result)
+    .bind(now)
+    .bind(item_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(hunt.flatten())
 }
 
 /// Seconds → (median, 90th percentile) by nearest rank. `None` when empty.

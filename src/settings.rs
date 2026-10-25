@@ -120,6 +120,14 @@ pub struct InstanceSettings {
     /// Remove finished downloads the *arr calls no upgrade ("Not a Custom
     /// Format upgrade…") when predatarr finds them no better either.
     pub queue_remove_not_upgrade: bool,
+    /// Act on the *arr's own "Not an upgrade for existing … file(s)" at once, without waiting
+    /// for `queue_blocked_after` or for predatarr's own comparison to agree, and always
+    /// blocklist the release. Only with `queue_remove_not_upgrade`.
+    pub queue_not_upgrade_trust_arr: bool,
+    /// Check downloads still in progress against the item's target and
+    /// remove (and blocklist) the ones that would be no upgrade, before the
+    /// data is fetched for nothing.
+    pub queue_precheck_downloads: bool,
     /// Seconds without progress before a download counts as stalled (3 600 – 2 592 000).
     pub queue_stalled_after: u32,
     /// Seconds a finished download waits for the *arr to import it before
@@ -131,6 +139,8 @@ pub struct InstanceSettings {
     pub queue_remove_from_client: bool,
     /// Imports and removals per 24 hours in `auto` mode (1 – 1 000).
     pub queue_daily_actions: u32,
+    /// Approved imports and removals run per scan (1 – 1 000); the rest wait for the next scan.
+    pub queue_actions_per_scan: u32,
     /// Whether the window below allows hunting, forbids it, or is ignored.
     pub window_mode: WindowMode,
     /// Window start, minutes after local midnight (0 – 1 439).
@@ -199,11 +209,14 @@ impl Default for InstanceSettings {
             queue_remove_stalled: true,
             queue_remove_unimportable: false,
             queue_remove_not_upgrade: true,
+            queue_not_upgrade_trust_arr: false,
+            queue_precheck_downloads: false,
             queue_stalled_after: DAY,
             queue_blocked_after: 6 * HOUR,
             queue_blocklist: true,
             queue_remove_from_client: true,
             queue_daily_actions: 25,
+            queue_actions_per_scan: 10,
             window_mode: WindowMode::Always,
             window_start: 18 * 60,
             window_end: 23 * 60,
@@ -249,6 +262,7 @@ impl InstanceSettings {
         range(self.queue_stalled_after, HOUR, 30 * DAY, "queue_stalled_after must be 1 h – 30 d.")?;
         range(self.queue_blocked_after, HOUR, 30 * DAY, "queue_blocked_after must be 1 h – 30 d.")?;
         range(self.queue_daily_actions, 1, 1000, "queue_daily_actions must be 1 – 1 000.")?;
+        range(self.queue_actions_per_scan, 1, 1000, "queue_actions_per_scan must be 1 – 1 000.")?;
         range(self.window_start, 0, 1439, "window_start must be 0 – 1 439 minutes after midnight.")?;
         range(self.window_end, 0, 1439, "window_end must be 0 – 1 439 minutes after midnight.")?;
         if self.window_start == self.window_end {
@@ -383,6 +397,8 @@ mod tests {
             json!({ "queue_blocked_after": 30 * 86_400 + 1 }),
             json!({ "queue_daily_actions": 0 }),
             json!({ "queue_daily_actions": 1001 }),
+            json!({ "queue_actions_per_scan": 0 }),
+            json!({ "queue_actions_per_scan": 1001 }),
             json!({ "queue_mode": "sometimes" }),
             json!({ "batch_missing": -1 }),
             json!({ "batch_missing": "5" }),

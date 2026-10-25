@@ -92,6 +92,15 @@ impl Respond for History {
     }
 }
 
+/// `GET /api/v3/queue`: the records a test has put there.
+struct QueuePage(Arc<Mutex<Vec<Value>>>);
+impl Respond for QueuePage {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let records = self.0.lock().unwrap().clone();
+        ResponseTemplate::new(200).set_body_json(json!({ "totalRecords": records.len(), "records": records }))
+    }
+}
+
 struct Queue(Arr);
 impl Respond for Queue {
     fn respond(&self, _: &Request) -> ResponseTemplate {
@@ -256,6 +265,22 @@ async fn turning_hunting_off_stops_every_search_even_a_manual_hunt() {
 }
 
 #[tokio::test]
+async fn history_events_find_their_items_without_reading_the_library() {
+    let h = Hunt::new(json!({})).await;
+    let keys =
+        vec![("movie".to_owned(), 8), ("movie".to_owned(), 9), ("movie".to_owned(), 999), ("episode".to_owned(), 8)];
+    let ids = hdb::item_ids_for(&h.app.state.db, h.id, &keys).await.unwrap();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(ids[&("movie".to_owned(), 8)], h.item("French").await);
+    assert_eq!(ids[&("movie".to_owned(), 9)], h.item("Missing").await);
+    assert!(hdb::item_ids_for(&h.app.state.db, h.id + 1, &keys).await.unwrap().is_empty());
+    let arr = hdb::arr_ids_of(&h.app.state.db, &[h.item("French").await]).await.unwrap();
+    assert_eq!(arr[&h.item("French").await], 8);
+    let of_arr = hdb::item_ids_of_arr(&h.app.state.db, h.id, &[8], &[]).await.unwrap();
+    assert_eq!(of_arr, [h.item("French").await]);
+}
+
+#[tokio::test]
 async fn caps_trim_and_then_stop_searches() {
     let mut h = Hunt::new(json!({ "hourly_search_cap": 1 })).await;
     h.tick(true).await;
@@ -324,6 +349,146 @@ async fn grab_and_import_of_a_fixed_file_resolves_the_item() {
     assert!(closed.is_some());
     // Missing had no events: searched without a grab.
     assert_eq!(h.hunt_state("Missing").await.0, "cooldown");
+}
+
+/// Movie 8 as the library fixture has it, for a refetch that finds nothing changed.
+async fn plain_french(h: &Hunt) {
+    let movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/8"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie))
+        .with_priority(2)
+        .mount(&h.server)
+        .await;
+}
+
+/// Mount a refetch of movie 8 that now has a German file, so an import fixes "French".
+async fn german_french(h: &Hunt) {
+    let mut fixed = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();
+    fixed["movieFile"]["id"] = json!(208);
+    fixed["movieFile"]["mediaInfo"]["audioLanguages"] = json!("ger");
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/8"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixed))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+}
+
+async fn pending_download(h: &Hunt) -> Option<Option<String>> {
+    sqlx::query_scalar("SELECT download_id FROM grab WHERE result IS NULL")
+        .fetch_optional(&h.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn only_the_import_of_the_download_a_hunt_started_settles_it() {
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    plain_french(&h).await;
+    let at = rfc3339(predatarr::now() + 1);
+    let later = rfc3339(predatarr::now() + 2);
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "AAA", "data": { "indexer": "NZBdemo" } }),
+            // Somebody imported another release for the movie meanwhile.
+            json!({ "eventType": "downloadFolderImported", "date": later, "movieId": 8, "downloadId": "BBB" }),
+        ];
+    });
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "grabbed", "the hunt's own download is still on its way");
+    assert_eq!(pending_download(&h).await, Some(Some("AAA".to_owned())));
+
+    // Hours later the download it started is imported.
+    german_french(&h).await;
+    let done = rfc3339(predatarr::now() + 3);
+    h.arr.set(|s| {
+        s.history
+            .push(json!({ "eventType": "downloadFolderImported", "date": done, "movieId": 8, "downloadId": "AAA" }))
+    });
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "resolved");
+    assert_eq!(pending_download(&h).await, None);
+}
+
+#[tokio::test]
+async fn a_hunts_outcome_is_told_again_when_its_download_is_imported() {
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    plain_french(&h).await;
+    let at = rfc3339(predatarr::now() + 1);
+    // The search finishes with a grab and nothing imported yet.
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history =
+            vec![json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "AAA", "data": { "indexer": "NZBdemo" } })];
+    });
+    h.tick(false).await;
+    let outcome = |h: &Hunt| {
+        let db = h.app.state.db.clone();
+        async move {
+            let raw: String =
+                sqlx::query_scalar("SELECT outcome_json FROM hunt ORDER BY id LIMIT 1").fetch_one(&db).await.unwrap();
+            serde_json::from_str::<Value>(&raw).unwrap()
+        }
+    };
+    let first = outcome(&h).await;
+    assert_eq!(
+        (first["grabbed"].as_i64(), first["imported"].as_i64(), first["still_violating"].as_i64()),
+        (Some(1), Some(0), Some(2))
+    );
+
+    german_french(&h).await;
+    let done = rfc3339(predatarr::now() + 2);
+    h.arr.set(|s| {
+        s.history
+            .push(json!({ "eventType": "downloadFolderImported", "date": done, "movieId": 8, "downloadId": "AAA" }))
+    });
+    h.tick(false).await;
+    let after = outcome(&h).await;
+    assert_eq!(
+        (after["grabbed"].as_i64(), after["imported"].as_i64(), after["still_violating"].as_i64()),
+        (Some(1), Some(1), Some(1))
+    );
+}
+
+#[tokio::test]
+async fn a_download_still_in_the_arrs_queue_is_not_stalled() {
+    let mut h = Hunt::new(json!({ "import_timeout": 3600 })).await;
+    h.tick(true).await;
+    plain_french(&h).await;
+    let at = rfc3339(predatarr::now() + 1);
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history =
+            vec![json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "AAA", "data": { "indexer": "NZBdemo" } })];
+    });
+    let listed = Arc::new(Mutex::new(vec![
+        json!({ "id": 5, "downloadId": "AAA", "movieId": 8, "status": "downloading", "title": "Big.Release" }),
+    ]));
+    Mock::given(method("GET"))
+        .and(path("/api/v3/queue"))
+        .respond_with(QueuePage(listed.clone()))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "grabbed");
+    // Far past the timeout, it is still downloading.
+    sqlx::query("UPDATE item_hunt SET grabbed_at = ? WHERE state = 'grabbed'")
+        .bind(predatarr::now() - 5 * 3600)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "grabbed", "the queue still holds it");
+
+    // Gone from the queue and never imported: now it has stalled.
+    listed.lock().unwrap().clear();
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "stalled");
 }
 
 #[tokio::test]

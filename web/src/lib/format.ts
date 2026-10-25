@@ -163,6 +163,7 @@ export const QUEUE_REASON_LABEL: Record<string, string> = {
   stalled: "Remove a stalled download",
   unimportable: "Remove a download that can't be imported",
   not_upgrade: "Remove a download the *arr calls no upgrade",
+  pending_not_upgrade: "Remove a download that would be no upgrade",
 };
 
 /** What the *arr itself says holds a finished download back (`QueueEntry.arr_block`). */

@@ -827,6 +827,8 @@ describe("settings spec", () => {
     expect(rangeError(spec("daily_upgrade_cap"), 50)).toBeNull();
     expect(rangeError(spec("queue_daily_actions"), 0)).not.toBeNull();
     expect(rangeError(spec("queue_daily_actions"), 1000)).toBeNull();
+    expect(rangeError(spec("queue_actions_per_scan"), 0)).not.toBeNull();
+    expect(rangeError(spec("queue_actions_per_scan"), 1000)).toBeNull();
     expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
     expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
     // The message states the range, not the hint's prose.
@@ -834,8 +836,8 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    // 47 fields plus the three features' master switches, which have no field of their own.
-    expect(all).toHaveLength(47);
+    // 50 fields plus the three features' master switches, which have no field of their own.
+    expect(all).toHaveLength(50);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

@@ -50,11 +50,13 @@ anything outside the *arr queue, and deleting library files, series or movies.
 | `queue_remove_stalled` | true | remove downloads without progress for `queue_stalled_after` |
 | `queue_remove_unimportable` | false | remove finished downloads that can't be imported and are provably not better |
 | `queue_remove_not_upgrade` | true | remove finished downloads the *arr calls no upgrade, when predatarr finds them no better either (§5.4) |
+| `queue_precheck_downloads` | false | judge downloads still in progress from the quality, languages and custom format score the *arr parsed from the release name; one verifiably no better than the item's current file gets a *remove* proposal `pending_not_upgrade` (always blocklisted). Unknown quality, item, target or file leaves it alone |
 | `queue_stalled_after` | 24 h (1 h – 30 d) | time without a byte of progress |
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
 | `queue_remove_from_client` | true | also remove the download and its data from the download client |
 | `queue_daily_actions` | 25 (1 – 1000) | automatic actions per 24 h |
+| `queue_actions_per_scan` | 10 (1 – 1000) | approved actions run per scan |
 
 ## 4. When is a download "better"? (`src/queue/verify.rs`)
 
@@ -123,7 +125,7 @@ demand (approval, "scan now").
    don't stop it: the *arr has compared); else none better and none unverifiable and
    `queue_remove_unimportable` → *remove* proposal `unimportable`.
    At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
-5. **Run** (`approved` rows, ≤ 10 per scan). In `auto` mode new actions are created approved
+5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). In `auto` mode new actions are created approved
    while the daily budget lasts, else proposed. Before running, the action must still apply
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,

@@ -582,9 +582,75 @@ pub async fn statuses(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<(i64, Str
     q.build_query_as().fetch_all(db).await
 }
 
-/// Map (kind, arr id) → item id for the instance.
-pub async fn item_ids_by_arr(db: &SqlitePool, instance_id: i64) -> Result<Vec<(String, i64, i64)>, sqlx::Error> {
-    sqlx::query_as("SELECT kind, arr_id, id FROM item WHERE instance_id = ?").bind(instance_id).fetch_all(db).await
+/// The item ids behind these `(kind, arr id)` pairs of an instance; pairs it has no item for are
+/// left out. For a pass that has a few history events to place, not the whole library to read.
+pub async fn item_ids_for(
+    db: &SqlitePool,
+    instance_id: i64,
+    keys: &[(String, i64)],
+) -> Result<std::collections::HashMap<(String, i64), i64>, sqlx::Error> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in keys.chunks(300) {
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT kind, arr_id, id FROM item WHERE instance_id = ");
+        q.push_bind(instance_id).push(" AND (");
+        for (n, (kind, arr_id)) in chunk.iter().enumerate() {
+            if n > 0 {
+                q.push(" OR ");
+            }
+            q.push("(kind = ").push_bind(kind.clone()).push(" AND arr_id = ").push_bind(*arr_id).push(")");
+        }
+        q.push(")");
+        let rows: Vec<(String, i64, i64)> = q.build_query_as().fetch_all(db).await?;
+        out.extend(rows.into_iter().map(|(k, a, id)| ((k, a), id)));
+    }
+    Ok(out)
+}
+
+/// The *arr ids of these items.
+pub async fn arr_ids_of(db: &SqlitePool, item_ids: &[i64]) -> Result<std::collections::HashMap<i64, i64>, sqlx::Error> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in item_ids.chunks(500) {
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT id, arr_id FROM item WHERE id IN (");
+        let mut sep = q.separated(", ");
+        for id in chunk {
+            sep.push_bind(*id);
+        }
+        sep.push_unseparated(")");
+        let rows: Vec<(i64, i64)> = q.build_query_as().fetch_all(db).await?;
+        out.extend(rows);
+    }
+    Ok(out)
+}
+
+/// Ids of the movies and of every episode of the series among these *arr ids.
+pub async fn item_ids_of_arr(
+    db: &SqlitePool,
+    instance_id: i64,
+    movies: &[i64],
+    series: &[i64],
+) -> Result<Vec<i64>, sqlx::Error> {
+    let mut out = Vec::new();
+    for chunk in movies.chunks(500) {
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT id FROM item WHERE instance_id = ");
+        q.push_bind(instance_id).push(" AND kind = 'movie' AND arr_id IN (");
+        let mut sep = q.separated(", ");
+        for id in chunk {
+            sep.push_bind(*id);
+        }
+        sep.push_unseparated(")");
+        out.extend(q.build_query_scalar::<i64>().fetch_all(db).await?);
+    }
+    for chunk in series.chunks(500) {
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT id FROM item WHERE instance_id = ");
+        q.push_bind(instance_id).push(" AND kind = 'episode' AND series_arr_id IN (");
+        let mut sep = q.separated(", ");
+        for id in chunk {
+            sep.push_bind(*id);
+        }
+        sep.push_unseparated(")");
+        out.extend(q.build_query_scalar::<i64>().fetch_all(db).await?);
+    }
+    Ok(out)
 }
 
 /// Aired, monitored episodes per season of a series (for season packs).

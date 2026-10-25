@@ -2541,6 +2541,12 @@ export interface components {
             order: components["schemas"]["Order"];
             /**
              * Format: int32
+             * @description Approved imports and removals run per scan (1 – 1 000); the rest wait for the next scan.
+             * @default 10
+             */
+            queue_actions_per_scan: number;
+            /**
+             * Format: int32
              * @description Seconds a finished download waits for the *arr to import it before
              *     predatarr steps in (3 600 – 2 592 000).
              * @default 21600
@@ -2564,6 +2570,20 @@ export interface components {
             queue_import: boolean;
             /** @default off */
             queue_mode: components["schemas"]["QueueMode"];
+            /**
+             * @description Act on the *arr's own "Not an upgrade for existing … file(s)" at once, without waiting
+             *     for `queue_blocked_after` or for predatarr's own comparison to agree, and always
+             *     blocklist the release. Only with `queue_remove_not_upgrade`.
+             * @default false
+             */
+            queue_not_upgrade_trust_arr: boolean;
+            /**
+             * @description Check downloads still in progress against the item's target and
+             *     remove (and blocklist) the ones that would be no upgrade, before the
+             *     data is fetched for nothing.
+             * @default false
+             */
+            queue_precheck_downloads: boolean;
             /**
              * @description Remove downloads the download client reports as failed.
              * @default true

@@ -546,6 +546,9 @@ pub struct HistoryRecord {
     pub episode_id: Option<i64>,
     #[serde(default)]
     pub series_id: Option<i64>,
+    /// The download this event belongs to: shared by a grab and the import or failure of it.
+    #[serde(default)]
+    pub download_id: Option<String>,
     /// Event details; for a grab, `indexer` names where the release came from.
     #[serde(default)]
     pub data: Option<serde_json::Value>,
@@ -556,7 +559,12 @@ const INDEXER_MAX: usize = 100;
 
 impl HistoryRecord {
     pub fn valid(&self) -> bool {
-        self.event_type.len() <= 64 && ok_opt(&self.date)
+        self.event_type.len() <= 64 && ok_opt(&self.date) && ok_opt(&self.download_id)
+    }
+
+    /// The download id, if the event carries a usable one.
+    pub fn download(&self) -> Option<&str> {
+        self.download_id.as_deref().filter(|d| !d.is_empty())
     }
 
     /// The indexer of a grab, cleaned for storage and display.
@@ -670,9 +678,48 @@ pub struct QueueRecord {
     pub protocol: Option<String>,
     #[serde(default)]
     pub download_client: Option<String>,
+    /// What the *arr parsed from the release name when it grabbed it.
+    #[serde(default)]
+    pub quality: serde_json::Value,
+    #[serde(default)]
+    pub languages: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub custom_format_score: Option<i64>,
 }
 
 impl QueueRecord {
+    /// What predatarr knows about the release before it is downloaded: the
+    /// *arr's parse of its name (quality, languages, custom format score), no
+    /// mediaInfo and no subtitles. `None` without a quality to judge by.
+    pub fn evidence(&self) -> Option<FileEvidence> {
+        let q = serde_json::from_value::<QualityModel>(self.quality.clone()).ok()?.quality;
+        if q.name.is_empty() {
+            return None;
+        }
+        let release_langs = self
+            .languages
+            .iter()
+            .filter_map(|l| l.get("name").and_then(|n| n.as_str()))
+            .map(|n| {
+                let raw: String = n.chars().take(32).collect();
+                let lang = lang::Lang::parse(&raw);
+                Track { raw, lang }
+            })
+            .collect();
+        Some(FileEvidence {
+            release_name: self.title.clone().filter(|s| !s.is_empty()),
+            size: self.size.max(0.0) as i64,
+            release_langs,
+            quality: QualityInfo {
+                resolution: u32::try_from(q.resolution).unwrap_or(0),
+                name: q.name,
+                source: q.source,
+            },
+            cf_score: self.custom_format_score.unwrap_or(0),
+            ..FileEvidence::default()
+        })
+    }
+
     pub fn valid(&self) -> bool {
         self.id > 0
             && ok_opt(&self.download_id)
@@ -683,6 +730,9 @@ impl QueueRecord {
             && ok_opt(&self.output_path)
             && ok_opt(&self.download_client)
             && ok_str(&self.status)
+            && self.languages.len() <= MAX_LANGS
+            && self.quality.to_string().len() <= MAX_STR
+            && self.languages.iter().all(|l| l.to_string().len() <= MAX_STR)
             && self.status_messages.len() <= 64
             && self
                 .status_messages

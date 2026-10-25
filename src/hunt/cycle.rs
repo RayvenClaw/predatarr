@@ -1,7 +1,7 @@
 //! The hunt cycle (SPEC §5.1–§5.4): incremental sync, tracking, selection
 //! and crash-safe dispatch. Called by the instance worker.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
@@ -228,13 +228,29 @@ pub async fn track(
     };
     let raw: Vec<Value> = client.get_list("/api/v3/history/since", &[("date", arr_time(since))]).await?;
     let mut skipped = 0;
-    let events: Vec<HistoryRecord> = parse_each(raw, HistoryRecord::valid, &mut skipped);
+    let mut events: Vec<HistoryRecord> = parse_each(raw, HistoryRecord::valid, &mut skipped);
+    // Oldest first, so a grab is seen before the import of its download whatever order the *arr
+    // lists them in.
+    events.sort_by_key(|e| parse_time(e.date.as_deref()));
 
-    let ids = hdb::item_ids_by_arr(&deps.db, inst.id).await?;
-    let by_arr: HashMap<(String, i64), i64> = ids.into_iter().map(|(k, a, id)| ((k, a), id)).collect();
+    let keys: Vec<(String, i64)> = events
+        .iter()
+        .filter_map(|ev| match (ev.movie_id, ev.episode_id) {
+            (Some(m), _) if m > 0 => Some(("movie".to_owned(), m)),
+            (_, Some(e)) if e > 0 => Some(("episode".to_owned(), e)),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // Only the events' own items, not the whole library: this runs every few seconds.
+    let by_arr = hdb::item_ids_for(&deps.db, inst.id, &keys).await?;
     let tracked: HashMap<i64, hdb::Tracked> =
         hdb::tracked(&deps.db, inst.id).await?.into_iter().map(|t| (t.item_id, t)).collect();
 
+    // The download each pending grab started; kept up to date as grabs are read below.
+    let mut downloads = outcomes::pending_downloads(&deps.db, inst.id).await?;
+    let mut touched_hunts: HashSet<i64> = HashSet::new();
     let mut touched_movies: HashSet<i64> = HashSet::new();
     let mut touched_series: HashSet<i64> = HashSet::new();
     let mut touching: HashSet<i64> = HashSet::new();
@@ -268,21 +284,36 @@ pub async fn track(
         if t.dispatched_at.is_none_or(|d| at + CLOCK_SKEW < d) {
             continue;
         }
-        if ev.is_grab() && t.state != "grabbed" {
-            hdb::set_grabbed(&deps.db, item_id, at, now).await?;
+        // An import or failure that names a different download than the one this hunt started
+        // is somebody else's (a manual import, an earlier grab): it settles nothing here.
+        let ours = |downloads: &HashMap<i64, Option<String>>| match (ev.download(), downloads.get(&item_id)) {
+            (Some(d), Some(Some(started))) => d == started,
+            _ => true,
+        };
+        if ev.is_grab() {
             let indexer = ev.indexer().unwrap_or_else(|| "unknown".into());
-            outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, at).await?;
-            report.grabbed += 1;
-        } else if ev.is_import() {
+            if t.state != "grabbed" {
+                hdb::set_grabbed(&deps.db, item_id, at, now).await?;
+                outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, ev.download(), at).await?;
+                downloads.insert(item_id, ev.download().map(str::to_owned));
+                report.grabbed += 1;
+            } else if ev.download().is_some() && !ours(&downloads) && t.grabbed_at.is_none_or(|g| at > g) {
+                // The *arr grabbed another release for the item (the first one failed, or a
+                // better one turned up): it is the download to follow now.
+                hdb::set_grabbed(&deps.db, item_id, at, now).await?;
+                outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, ev.download(), at).await?;
+                downloads.insert(item_id, ev.download().map(str::to_owned));
+            }
+        } else if ev.is_import() && ours(&downloads) {
             imported.insert(item_id);
-        } else if ev.is_failure() {
+        } else if ev.is_failure() && ours(&downloads) {
             failed.insert(item_id);
         }
     }
     for item in &failed {
         if !imported.contains(item) {
             hdb::end_attempt(&deps.db, *item, true, false, now + cooldown, max_attempts, now).await?;
-            outcomes::finish_grab(&deps.db, *item, "failed", now).await?;
+            touched_hunts.extend(outcomes::finish_grab(&deps.db, *item, "failed", now).await?);
             report.failed += 1;
         }
     }
@@ -290,7 +321,10 @@ pub async fn track(
     // 3. Refetch what changed, then re-evaluate.
     if !touched_movies.is_empty() || !touched_series.is_empty() {
         report.refetched = refetch(deps, inst, client, settings, &touched_movies, &touched_series, now).await?;
-        super::evaluate::instance(deps, inst.id)
+        let movies: Vec<i64> = touched_movies.iter().copied().collect();
+        let series: Vec<i64> = touched_series.iter().copied().collect();
+        let changed = hdb::item_ids_of_arr(&deps.db, inst.id, &movies, &series).await?;
+        super::evaluate::items(deps, inst.id, &changed)
             .await
             .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
         report.items_changed = true;
@@ -303,11 +337,11 @@ pub async fn track(
     for (item, status) in hdb::statuses(&deps.db, &imported).await? {
         if status == "violation" || status == "missing" {
             hdb::end_attempt(&deps.db, item, true, false, now + cooldown, max_attempts, now).await?;
-            outcomes::finish_grab(&deps.db, item, "no_fix", now).await?;
+            touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "no_fix", now).await?);
             report.failed += 1;
         } else {
             hdb::set_resolved(&deps.db, item, now).await?;
-            outcomes::finish_grab(&deps.db, item, "fixed", now).await?;
+            touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "fixed", now).await?);
             outcomes::label_fix(&deps.db, &[item], "hunt", now).await?;
             report.resolved += 1;
         }
@@ -316,6 +350,7 @@ pub async fn track(
 
     // 5. Searched without a grab → cooldown; grabbed without an import in time → stalled.
     let import_timeout = i64::from(settings.import_timeout);
+    let mut live_queue: Option<HashSet<String>> = None;
     for t in hdb::tracked(&deps.db, inst.id).await? {
         let hunt_done = match t.hunt_id {
             Some(h) => hdb::get_hunt(&deps.db, h).await?.is_none_or(|h| h.state != hunt_state::DISPATCHED),
@@ -324,32 +359,70 @@ pub async fn track(
         if t.state == "searched" && hunt_done {
             hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
         } else if t.state == "grabbed" && t.grabbed_at.is_some_and(|g| now - g > import_timeout) {
+            // A big download can outlast the timeout: while the *arr still has it in its queue it
+            // is on its way, not stalled. Whether it ever gets imported, the queue engine's job
+            // to clear it out decides.
+            let started = downloads.get(&t.item_id).cloned().flatten();
+            if let Some(d) = started.as_deref()
+                && in_queue(client, &mut live_queue, d).await
+            {
+                continue;
+            }
             hdb::end_attempt(&deps.db, t.item_id, true, true, now + cooldown, max_attempts, now).await?;
-            outcomes::finish_grab(&deps.db, t.item_id, "stalled", now).await?;
+            touched_hunts.extend(outcomes::finish_grab(&deps.db, t.item_id, "stalled", now).await?);
             report.failed += 1;
         }
     }
     hdb::revive_exhausted(&deps.db, inst.id, i64::from(settings.exhausted_retry_after), now).await?;
     hdb::set_history_since(&deps.db, inst.id, read_at - HISTORY_OVERLAP).await?;
 
-    // Record per-hunt outcomes for the Activity page.
-    for h in &report.finished_hunts {
-        if let Some(row) = hdb::get_hunt(&deps.db, *h).await?.filter(|r| r.command != hdb::BAZARR_COMMAND) {
-            let items = row.item_ids();
-            let st = hdb::statuses(&deps.db, &items).await?;
-            let outcome = json!({ "items": items.len(), "still_violating": st.iter().filter(|(_, s)| s == "violation" || s == "missing").count() });
-            hdb::set_outcome(&deps.db, *h, &outcome).await?;
-        }
+    // Record per-hunt outcomes for the Activity page: when a hunt's command finishes, and again
+    // whenever one of its downloads ends, since a download can finish long after the search.
+    for h in report.finished_hunts.iter().chain(touched_hunts.iter()).collect::<BTreeSet<_>>() {
+        write_outcome(deps, *h).await?;
     }
     Ok(report)
+}
+
+/// Tell a hunt's outcome from where its items stand now: how many it covered, how many still
+/// violate their target, and how many releases it grabbed and got imported. Not for a hunt whose
+/// command is still running or for one made through Bazarr.
+async fn write_outcome(deps: &Deps, hunt_id: i64) -> Result<(), sqlx::Error> {
+    let Some(row) = hdb::get_hunt(&deps.db, hunt_id).await?.filter(|r| r.command != hdb::BAZARR_COMMAND) else {
+        return Ok(());
+    };
+    if matches!(row.state.as_str(), hunt_state::DISPATCHING | hunt_state::DISPATCHED) {
+        return Ok(());
+    }
+    let items = row.item_ids();
+    let st = hdb::statuses(&deps.db, &items).await?;
+    let (grabbed, imported) = outcomes::hunt_grabs(&deps.db, hunt_id).await?;
+    let still = st.iter().filter(|(_, s)| s == "violation" || s == "missing").count();
+    let outcome = json!({ "items": items.len(), "still_violating": still, "grabbed": grabbed, "imported": imported });
+    hdb::set_outcome(&deps.db, hunt_id, &outcome).await
+}
+
+/// Is the download `id` in the *arr's queue? The queue is read once per pass; when it cannot be
+/// read, nothing is known, so the download counts as gone rather than keeping an item waiting.
+async fn in_queue(client: &ArrClient, cache: &mut Option<HashSet<String>>, id: &str) -> bool {
+    if cache.is_none() {
+        let ids = match crate::queue::engine::fetch_queue(client).await {
+            Ok(records) => records.into_iter().filter_map(|r| r.download_id).collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "reading the queue to see whether a grab is still downloading failed");
+                HashSet::new()
+            }
+        };
+        *cache = Some(ids);
+    }
+    cache.as_ref().is_some_and(|q| q.contains(id))
 }
 
 /// A `dispatching` hunt left by a crash: find the command the *arr got, or
 /// give up on it without resending (SPEC §5.3).
 async fn recover(deps: &Deps, client: &ArrClient, h: &hdb::HuntRow, now: i64, cooldown: i64) -> Result<(), SyncError> {
     let items = h.item_ids();
-    let arr: HashMap<i64, i64> =
-        hdb::item_ids_by_arr(&deps.db, h.instance_id).await?.into_iter().map(|(_, arr_id, id)| (id, arr_id)).collect();
+    let arr = hdb::arr_ids_of(&deps.db, &items).await?;
     let arr_ids: Vec<i64> = items.iter().filter_map(|i| arr.get(i).copied()).collect();
     let spec = Spec::from_hunt(h, &arr_ids);
     let commands: Vec<Command> = client.get("/api/v3/command", &[]).await.unwrap_or_default();

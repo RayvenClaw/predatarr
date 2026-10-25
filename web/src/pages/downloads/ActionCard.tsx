@@ -49,7 +49,7 @@ function whyNot(f: FileEvidence) {
   return code ? label(QUEUE_NOTE_LABEL, code) : "";
 }
 
-function Files({ files }: { files: FileEvidence[] }) {
+function Files({ files, pending }: { files: FileEvidence[]; pending?: boolean }) {
   if (!files.length) return null;
   return (
     <ul className={s.files} aria-label="Files in the download">
@@ -66,7 +66,10 @@ function Files({ files }: { files: FileEvidence[] }) {
               {f.verdict.inferred && " (language taken from the release name)"}
             </span>
           ) : (
-            <span className={s.muted}>Not imported: {whyNot(f) || "no reason recorded"}</span>
+            <span className={s.muted}>
+              {pending ? "Would not be an upgrade" : "Not imported"}:{" "}
+              {whyNot(f) || "no reason recorded"}
+            </span>
           )}
         </li>
       ))}
@@ -89,6 +92,9 @@ function approvalText(a: QueueAction, inst: Instance | undefined) {
     return `${a.instance_name} imports the selected files. As with any upgrade it replaces the file the item has now, following its own recycle bin setting. predatarr checks once more right before it asks.`;
   }
   const st = inst?.settings;
+  if (a.reason === "pending_not_upgrade") {
+    return "The download is stopped and removed from the queue, with its data from the download client, and the release is blocklisted so it isn't grabbed again. Library files are not touched. predatarr checks once more right before it asks.";
+  }
   const parts = ["The download is removed from the queue."];
   if (st?.queue_remove_from_client !== false) {
     parts.push("It is also removed from the download client, with its data.");
@@ -212,8 +218,10 @@ export function ActionCard({
               ))}
             </ul>
           )}
-          {(a.reason === "unimportable" || a.reason === "not_upgrade") && (
-            <Files files={ev.files} />
+          {(a.reason === "unimportable" ||
+            a.reason === "not_upgrade" ||
+            a.reason === "pending_not_upgrade") && (
+            <Files files={ev.files} pending={a.reason === "pending_not_upgrade"} />
           )}
           {ev.waitedSecs != null && ev.waitedSecs > 0 && (
             <span className={s.muted}>

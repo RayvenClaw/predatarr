@@ -444,6 +444,18 @@ export const SETTING_GROUPS: {
         hint: "Finished downloads the *arr calls no upgrade (e.g. a lower custom format score) and predatarr finds no better.",
       },
       {
+        key: "queue_not_upgrade_trust_arr",
+        kind: "bool",
+        label: "Trust the *arr on “Not an upgrade”",
+        hint: "Act on its “Not an upgrade for existing file(s)” at once, without waiting or a check of predatarr's own, and always blocklist the release. Needs “Remove downloads that are no upgrade”.",
+      },
+      {
+        key: "queue_precheck_downloads",
+        kind: "bool",
+        label: "Check downloads before they finish",
+        hint: "Downloads still in progress that predatarr finds would be no upgrade are removed and blocklisted, so the data isn't fetched for nothing.",
+      },
+      {
         key: "queue_stalled_after",
         kind: "duration",
         label: "Stalled after",
@@ -476,6 +488,14 @@ export const SETTING_GROUPS: {
         kind: "int",
         label: "Automatic actions per day",
         hint: "1 – 1000; beyond it actions wait for your approval",
+        min: 1,
+        max: 1000,
+      },
+      {
+        key: "queue_actions_per_scan",
+        kind: "int",
+        label: "Actions per scan",
+        hint: "1 – 1000; approved actions run this many at a time, the rest on the next scan",
         min: 1,
         max: 1000,
       },

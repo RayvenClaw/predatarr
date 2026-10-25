@@ -334,6 +334,35 @@ async fn auto_mode_imports_by_itself_within_the_daily_limit() {
 }
 
 #[tokio::test]
+async fn switching_to_auto_mode_also_runs_proposals_made_earlier() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    assert_eq!(q.scan(on(json!({})), 0).await.proposed, 0);
+    assert_eq!(q.scan(on(json!({})), 2 * HOUR).await.proposed, 1);
+    assert_eq!(q.actions().await[0].state, "proposed");
+    assert!(q.arr.posts().is_empty());
+
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR + 60).await;
+    assert_eq!((r.proposed, r.done), (0, 1), "{r:?}");
+    assert_eq!(q.actions().await[0].state, "done");
+    assert_eq!(q.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn approved_actions_run_up_to_the_per_scan_setting() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1"), german_release(12, 1, "DL2")]);
+    let two = on(json!({ "queue_mode": "auto", "queue_actions_per_scan": 2 }));
+    let one = on(json!({ "queue_mode": "auto", "queue_actions_per_scan": 1 }));
+    assert_eq!(q.scan(one.clone(), 0).await.proposed, 0);
+    let r = q.scan(one, 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (2, 1), "one per scan: {r:?}");
+    let r = q.scan(two, 2 * HOUR + 60).await;
+    assert_eq!(r.done, 1, "the other runs on the next scan: {r:?}");
+    assert!(q.actions().await.iter().all(|a| a.state == "done"));
+}
+
+#[tokio::test]
 async fn a_download_that_is_not_better_is_never_imported() {
     let q = Q::new().await;
     let mut spanish = release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0);
@@ -479,6 +508,37 @@ async fn what_the_arr_says_is_kept_and_a_download_it_calls_no_upgrade_is_removed
     assert!(open(&q.actions().await));
     q.scan(on(json!({ "queue_mode": "propose", "queue_remove_not_upgrade": false })), 6 * HOUR).await;
     assert!(!open(&q.actions().await));
+}
+
+#[tokio::test]
+async fn trusting_the_arr_removes_and_blocks_a_no_upgrade_at_once() {
+    let q = Q::new().await;
+    // The listing finds a sample, so predatarr's own check would not agree to remove it.
+    let mut sample = saying(release(13, 9, "DL3", json!([]), 0), CF_NO_UPGRADE);
+    sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    q.offer(vec![sample]);
+
+    // Not trusted: it stays, however long it waits.
+    let base = json!({ "queue_mode": "auto", "queue_blocklist": false, "queue_blocked_after": 3600 });
+    q.scan(base.clone(), 0).await;
+    q.scan(base.clone(), 2 * HOUR).await;
+    assert!(q.arr.deleted().is_empty());
+
+    // Trusted: removed in the very first scan after it is seen, blocklisted though the
+    // general setting is off.
+    let q = Q::new().await;
+    let mut sample = saying(release(13, 9, "DL3", json!([]), 0), CF_NO_UPGRADE);
+    sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    q.offer(vec![sample]);
+    let trusted = json!({
+        "queue_mode": "auto", "queue_blocklist": false, "queue_not_upgrade_trust_arr": true,
+        "queue_blocked_after": 30 * 86_400
+    });
+    let r = q.scan(trusted, 0).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    let deleted = q.arr.deleted();
+    assert_eq!(deleted.len(), 1, "{deleted:?}");
+    assert!(deleted[0].starts_with("/api/v3/queue/13?") && deleted[0].contains("blocklist=true"), "{deleted:?}");
 }
 
 #[tokio::test]
@@ -697,4 +757,51 @@ async fn a_season_pack_is_imported_file_by_file_for_the_episodes_it_was_grabbed_
     let ids: Vec<Value> = files.iter().map(|f| f["episodeIds"].clone()).collect();
     assert!(ids.contains(&json!([14])) && ids.contains(&json!([12])), "{ids:?}");
     assert_eq!(q.actions().await[0].state, "failed");
+}
+
+/// A download still in progress, as the *arr reports it with the quality and languages it parsed.
+fn downloading(id: i64, movie: i64, dl: &str, languages: Value) -> (Value, Value) {
+    let rec = json!({
+        "id": id, "downloadId": dl, "movieId": movie, "title": format!("Release.{dl}"),
+        "status": "downloading", "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading",
+        "statusMessages": [], "size": 5000.0, "sizeleft": 2500.0,
+        "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 },
+                     "revision": { "version": 1 } },
+        "languages": languages, "customFormatScore": 0,
+        "protocol": "torrent", "downloadClient": "qbit"
+    });
+    (rec, Value::Null)
+}
+
+#[tokio::test]
+async fn a_download_in_progress_that_would_be_no_upgrade_is_removed_and_blocklisted() {
+    let q = Q::new().await;
+    let german = json!([{ "id": 4, "name": "German" }]);
+    // Movie 2 already has German and English: nothing downloaded for it can be better.
+    // Movie 8 has French only: the German release would fix it. Movie 4 has no usable file info.
+    let mut no_quality = downloading(13, 8, "DL3", german.clone());
+    no_quality.0["quality"] = Value::Null;
+    q.offer(vec![downloading(11, 2, "DL1", german.clone()), downloading(12, 8, "DL2", german.clone()), no_quality]);
+
+    // Off by default: nothing is judged.
+    assert_eq!(q.scan(on(json!({})), 0).await.proposed, 0);
+    let s = on(json!({ "queue_precheck_downloads": true, "queue_blocklist": false }));
+    let r = q.scan(s.clone(), 60).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let actions = q.actions().await;
+    assert_eq!(
+        (actions[0].action.as_str(), actions[0].reason.as_str(), actions[0].title.as_str()),
+        ("remove", "pending_not_upgrade", "Release.DL1")
+    );
+    let detail: Value = serde_json::from_str(&actions[0].detail_json).unwrap();
+    assert_eq!(detail["files"][0]["verdict"]["decision"], "not_better");
+    assert!(q.arr.deleted().is_empty(), "propose mode changes nothing");
+
+    // Approved, it is removed, blocklisted even though the general switch is off.
+    qdb::approve(&q.app.state.db, actions[0].id, predatarr::now()).await.unwrap();
+    let r = q.scan(s, 120).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    let deleted = q.arr.deleted();
+    assert_eq!(deleted.len(), 1);
+    assert!(deleted[0].starts_with("/api/v3/queue/11?") && deleted[0].contains("blocklist=true"), "{deleted:?}");
 }

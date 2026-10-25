@@ -439,6 +439,27 @@ pub async fn eval_rows(db: &SqlitePool, instance_id: i64) -> Result<Vec<EvalRow>
     .await
 }
 
+/// Ids bound per statement when a lookup is by a list of ids.
+const ID_CHUNK: usize = 500;
+
+/// The evaluation inputs of just these items.
+pub async fn eval_rows_for(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<EvalRow>, sqlx::Error> {
+    let mut out = Vec::with_capacity(item_ids.len());
+    for chunk in item_ids.chunks(ID_CHUNK) {
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
+            "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, file_json
+             FROM item WHERE id IN (",
+        );
+        let mut sep = q.separated(", ");
+        for id in chunk {
+            sep.push_bind(*id);
+        }
+        sep.push_unseparated(")");
+        out.extend(q.build_query_as::<EvalRow>().fetch_all(db).await?);
+    }
+    Ok(out)
+}
+
 pub struct FindingRecord {
     pub item_id: i64,
     pub target_id: Option<i64>,
@@ -487,14 +508,46 @@ pub async fn write_findings(
     findings: &[FindingRecord],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    let stored: Vec<StoredFinding> = sqlx::query_as(
-        "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, f.warnings_json,
-                f.media_info_missing
-         FROM finding f JOIN item i ON i.id = f.item_id WHERE i.instance_id = ?",
-    )
-    .bind(instance_id)
-    .fetch_all(db)
-    .await?;
+    write_findings_in(db, instance_id, None, findings, now).await
+}
+
+/// Like [`write_findings`] for only `scope`'s items: `findings` are theirs, and the findings of
+/// every other item stay as they are.
+pub async fn write_findings_for(
+    db: &SqlitePool,
+    instance_id: i64,
+    scope: &[i64],
+    findings: &[FindingRecord],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    write_findings_in(db, instance_id, Some(scope), findings, now).await
+}
+
+async fn write_findings_in(
+    db: &SqlitePool,
+    instance_id: i64,
+    scope: Option<&[i64]>,
+    findings: &[FindingRecord],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    const COLS: &str = "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, \
+                        f.warnings_json, f.media_info_missing FROM finding f JOIN item i ON i.id = f.item_id";
+    let stored: Vec<StoredFinding> = match scope {
+        None => sqlx::query_as(&format!("{COLS} WHERE i.instance_id = ?")).bind(instance_id).fetch_all(db).await?,
+        Some(ids) => {
+            let mut all = Vec::new();
+            for chunk in ids.chunks(ID_CHUNK) {
+                let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("{COLS} WHERE f.item_id IN ("));
+                let mut sep = q.separated(", ");
+                for id in chunk {
+                    sep.push_bind(*id);
+                }
+                sep.push_unseparated(")");
+                all.extend(q.build_query_as::<StoredFinding>().fetch_all(db).await?);
+            }
+            all
+        }
+    };
     let mut stored: HashMap<i64, StoredFinding> = stored.into_iter().map(|s| (s.item_id, s)).collect();
     let mut bulk = Bulk::new(db);
     for f in findings {

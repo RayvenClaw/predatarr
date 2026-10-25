@@ -7950,6 +7950,13 @@
             "$ref": "#/components/schemas/Order",
             "default": "least_recently_searched"
           },
+          "queue_actions_per_scan": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Approved imports and removals run per scan (1 – 1 000); the rest wait for the next scan.",
+            "default": 10,
+            "minimum": 0
+          },
           "queue_blocked_after": {
             "type": "integer",
             "format": "int32",
@@ -7977,6 +7984,16 @@
           "queue_mode": {
             "$ref": "#/components/schemas/QueueMode",
             "default": "off"
+          },
+          "queue_not_upgrade_trust_arr": {
+            "type": "boolean",
+            "description": "Act on the *arr's own \"Not an upgrade for existing … file(s)\" at once, without waiting\nfor `queue_blocked_after` or for predatarr's own comparison to agree, and always\nblocklist the release. Only with `queue_remove_not_upgrade`.",
+            "default": false
+          },
+          "queue_precheck_downloads": {
+            "type": "boolean",
+            "description": "Check downloads still in progress against the item's target and\nremove (and blocklist) the ones that would be no upgrade, before the\ndata is fetched for nothing.",
+            "default": false
           },
           "queue_remove_failed": {
             "type": "boolean",
