@@ -20,7 +20,7 @@ import {
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
-import { plural } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { dayLabel } from "../../lib/chart";
 import {
   daysOf,
@@ -29,13 +29,19 @@ import {
   parseHistory,
   RANGES,
   summarize,
+  formatRate,
   writeHistory,
   type Summary,
 } from "./model";
-import { RangePicker } from "../../components/RangePicker";
+import { RangePicker, Segmented } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 
 /** Statuses, so never told apart by colour alone (SPEC §9.3): solid, dashed, dotted. */
+const RESOLUTIONS = [
+  { value: "daily", label: "Daily" },
+  { value: "hourly", label: "Hourly" },
+] as const;
+
 const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
@@ -70,14 +76,12 @@ const QUEUE: Series<HistoryDay>[] = [
   { key: "removals", label: "Removals", tone: "s2", value: (d) => d.removals },
 ];
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-
 /** The change since the first day with counts, which may be well after the range start. */
 function change({ attentionNow: now, attentionThen: then, attentionSince: since }: Summary) {
   if (now === null || then === null || since === null) return "Recorded from the first sync on.";
   const diff = now - then;
   if (diff === 0) return `Unchanged since ${dayLabel(since)}.`;
-  return `${diff > 0 ? "Up" : "Down"} ${Math.abs(diff).toLocaleString()} since ${dayLabel(since)}.`;
+  return `${diff > 0 ? "Up" : "Down"} ${formatCount(Math.abs(diff))} since ${dayLabel(since)}.`;
 }
 
 function SummaryTiles({ sum }: { sum: Summary }) {
@@ -85,24 +89,24 @@ function SummaryTiles({ sum }: { sum: Summary }) {
     <Tiles label="Summary">
       <Tile
         label="Needing attention"
-        value={sum.attentionNow === null ? "—" : sum.attentionNow.toLocaleString()}
+        value={sum.attentionNow === null ? "—" : formatCount(sum.attentionNow)}
         note={change(sum)}
       />
       <Tile
         label="Searches"
-        value={sum.searches.toLocaleString()}
+        value={formatCount(sum.searches)}
         note={
           sum.failedHunts > 0 ? `${plural(sum.failedHunts, "hunt")} failed.` : "No failed hunts."
         }
       />
       <Tile
         label="Fixed after a hunt"
-        value={sum.fixRate === null ? "—" : pct(sum.fixRate)}
-        note={`${sum.fixed.toLocaleString()} of ${sum.checked.toLocaleString()} items checked.`}
+        value={sum.fixRate === null ? "—" : formatRate(sum.fixRate)}
+        note={`${formatCount(sum.fixed)} of ${formatCount(sum.checked)} items checked.`}
       />
       <Tile
         label="Download queue"
-        value={(sum.imports + sum.removals).toLocaleString()}
+        value={formatCount(sum.imports + sum.removals)}
         note={`${plural(sum.imports, "import")}, ${plural(sum.removals, "removal")}.`}
       />
     </Tiles>
@@ -167,7 +171,7 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
                 <th scope="row">{dayLabel(d.date, true)}</th>
                 {COLUMNS.map((c) => {
                   const v = c.value(d);
-                  return <td key={c.head}>{v === null ? "—" : v.toLocaleString()}</td>;
+                  return <td key={c.head}>{v === null ? "—" : formatCount(v)}</td>;
                 })}
               </tr>
             ))}
@@ -249,17 +253,12 @@ export function HistoryPage() {
         description="How findings, hunts and downloads changed over time. Days and hours are UTC."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <div className={ui.inline} role="group" aria-label="Resolution">
-          <Button aria-pressed={f.hours === null} onClick={() => set({ hours: null })}>
-            Daily
-          </Button>
-          <Button
-            aria-pressed={f.hours !== null}
-            onClick={() => set({ hours: f.hours ?? DEFAULT_HOURS })}
-          >
-            Hourly
-          </Button>
-        </div>
+        <Segmented
+          label="Resolution"
+          options={RESOLUTIONS}
+          value={f.hours === null ? "daily" : "hourly"}
+          onChange={(v) => set({ hours: v === "daily" ? null : (f.hours ?? DEFAULT_HOURS) })}
+        />
         {f.hours === null ? (
           <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
         ) : (
@@ -296,13 +295,17 @@ export function HistoryPage() {
       </div>
 
       {history.isPending && (
-        <Skeletons className={s.stack} label="Loading the history…">
+        <Skeletons className={s.stack} label="Loading history…">
           <Skeleton height="5rem" />
           <Skeleton height="16rem" />
         </Skeletons>
       )}
       {history.isError && (
-        <ErrorState error={history.error} onRetry={() => void history.refetch()} />
+        <ErrorState
+          title="Could not load the history"
+          error={history.error}
+          onRetry={() => void history.refetch()}
+        />
       )}
       {history.data && (
         <div className={cx(s.stack, dimmed && s.dimmed)} aria-busy={dimmed || undefined}>
@@ -318,9 +321,10 @@ export function HistoryPage() {
                 {hasFindings ? (
                   <TimeChart
                     days={days}
+                    unit={unit}
                     series={FINDINGS}
                     kind="line"
-                    label={`Violations, missing and unknown items per ${unit}, now ${sum.attentionNow ?? 0} needing attention`}
+                    label={`Violations, missing and unknown items per ${unit}, now ${formatCount(sum.attentionNow ?? 0)} needing attention`}
                   />
                 ) : (
                   <EmptyState title="No counts yet">
@@ -335,9 +339,10 @@ export function HistoryPage() {
                 {sum.searches > 0 ? (
                   <TimeChart
                     days={days}
+                    unit={unit}
                     series={SEARCHES}
                     kind="stack"
-                    label={`Searches per ${unit}, ${sum.searches} in total`}
+                    label={`Searches per ${unit}, ${formatCount(sum.searches)} in total`}
                   />
                 ) : (
                   <EmptyState title="No searches in this period" />
@@ -350,9 +355,10 @@ export function HistoryPage() {
                 {sum.checked > 0 ? (
                   <TimeChart
                     days={days}
+                    unit={unit}
                     series={RESULTS}
                     kind="overlay"
-                    label={`Items checked and fixed per ${unit}, ${sum.fixed} of ${sum.checked} fixed`}
+                    label={`Items checked and fixed per ${unit}, ${formatCount(sum.fixed)} of ${formatCount(sum.checked)} fixed`}
                   />
                 ) : (
                   <EmptyState title="No finished hunts in this period" />
@@ -365,9 +371,10 @@ export function HistoryPage() {
                 {anyQueue ? (
                   <TimeChart
                     days={days}
+                    unit={unit}
                     series={QUEUE}
                     kind="stack"
-                    label={`Queue imports and removals per ${unit}, ${sum.imports + sum.removals} in total`}
+                    label={`Queue imports and removals per ${unit}, ${formatCount(sum.imports + sum.removals)} in total`}
                   />
                 ) : (
                   <EmptyState title="No queue actions in this period">

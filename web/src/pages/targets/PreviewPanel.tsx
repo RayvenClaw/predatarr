@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
-import { api, ApiError, unwrap } from "../../api/client";
+import { api, errorMessage, unwrap } from "../../api/client";
 import { useInstances } from "../../api/queries";
 import { KindChips, StatusChip } from "../../components/StatusChips";
 import {
@@ -21,14 +21,15 @@ import { formatCount, itemTitle, KIND_LABEL, label, plural } from "../../lib/for
 import type { TargetDef } from "./model";
 import s from "./Targets.module.css";
 
-/** Dry-run of the current definition, debounced so typing does not flood the server. */
 /** Sample rows shown before "Show all": violations come first, so these are the telling ones. */
 export const SAMPLE_SHOWN = 10;
 
+/** Dry-run of the current definition, debounced so typing does not flood the server. */
 export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean }) {
   const instances = useInstances();
   const [instanceId, setInstanceId] = useState<number | null>(null);
   const [allSamples, setAllSamples] = useState(false);
+  const titleId = useId();
   // The result does not depend on the name (the server only checks that it is well formed), so
   // a fixed one keeps typing a name from re-running the whole library. Validity is debounced
   // with the definition: a definition that was invalid when it settled is never sent.
@@ -60,17 +61,16 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
   // change with every edit.
   let summary = "";
   if (!valid) summary = "Fix the highlighted problems to see the preview.";
-  else if (preview.isError)
-    summary = `Preview failed: ${preview.error instanceof ApiError ? preview.error.message : "something went wrong."}`;
+  else if (preview.isError) summary = `Preview failed: ${errorMessage(preview.error)}`;
   else if (data && !updating) {
     const violations = data.statuses.find((c) => c.key === "violation")?.count ?? 0;
     summary = `${plural(data.total, "item")} evaluated, ${plural(violations, "violation")}.`;
   }
 
   return (
-    <Card className={s.preview} aria-labelledby="preview-title">
+    <Card className={s.preview} aria-labelledby={titleId}>
       <div className={ui.cardHeader}>
-        <h2 id="preview-title" className={s.previewTitle}>
+        <h2 id={titleId} className={s.previewTitle}>
           Live preview
         </h2>
         {updating && <Spinner />}
@@ -99,9 +99,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         {!valid && <p className={ui.muted}>Fix the highlighted problems to see the preview.</p>}
         {valid && preview.isError && (
           <p className={ui.errorText}>
-            <span>
-              {preview.error instanceof ApiError ? preview.error.message : "Preview failed."}
-            </span>
+            <span>{errorMessage(preview.error)}</span>
             <RequestId error={preview.error} />
           </p>
         )}
@@ -148,7 +146,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
                         <KindChips status={x.status} kinds={x.kinds} />
                         {x.audio.length > 0 && (
                           <span className={s.langs}>
-                            <span className={ui.hint}>audio</span>
+                            <span className={ui.hint}>Audio</span>
                             {x.audio.map((l) => (
                               <Lang key={l} code={l} />
                             ))}
@@ -156,7 +154,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
                         )}
                         {x.subtitles.length > 0 && (
                           <span className={s.langs}>
-                            <span className={ui.hint}>subs</span>
+                            <span className={ui.hint}>Subtitles</span>
                             {x.subtitles.map((l) => (
                               <Lang key={l} code={l} />
                             ))}

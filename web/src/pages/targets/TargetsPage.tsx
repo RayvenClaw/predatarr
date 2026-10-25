@@ -30,7 +30,7 @@ function Accepts({ def, langs }: { def: TargetDef; langs: Language[] | undefined
     <ol className={s.accepts} aria-label="Accepts">
       {def.accept.map((a, i) => (
         <li key={i}>
-          {i > 0 && <span className={s.acceptOr}>or </span>}
+          {i > 0 && <span className={s.or}>or </span>}
           <span className={s.accept}>
             {a.audio && (
               <span>
@@ -40,7 +40,7 @@ function Accepts({ def, langs }: { def: TargetDef; langs: Language[] | undefined
             {a.audio && a.subtitles && " "}
             {a.subtitles && (
               <span>
-                <span className={s.acceptKind}>Subs</span> {langList(a.subtitles, langs)}
+                <span className={s.acceptKind}>Subtitles</span> {langList(a.subtitles, langs)}
               </span>
             )}
           </span>
@@ -56,7 +56,8 @@ function qualityNotes(def: TargetDef): string[] {
   if (def.quality?.min_resolution) notes.push(`≥ ${def.quality.min_resolution}p`);
   if (def.quality?.use_arr_cutoff) notes.push("*arr cutoff");
   const until = def.upgrade_until;
-  if (until) notes.push(until === 1 ? "hunts until alt. 1" : `hunts until alts 1–${until}`);
+  if (until)
+    notes.push(until === 1 ? "hunts until alternative 1" : `hunts until alternatives 1–${until}`);
   return notes;
 }
 
@@ -71,7 +72,7 @@ export function TargetsPage() {
         description="What a file must have: audio and subtitle languages, and quality."
         actions={
           <Link className={buttonClass("primary")} to="/targets/new">
-            + New target
+            <span aria-hidden="true">+</span> New target
           </Link>
         }
       />
@@ -91,7 +92,7 @@ export function TargetsPage() {
             title="No targets yet"
             action={
               <Link className={buttonClass("primary")} to="/targets/new">
-                Create a target
+                <span aria-hidden="true">+</span> New target
               </Link>
             }
           >
@@ -122,7 +123,7 @@ export function TargetsPage() {
                       <Chip tone="outline">Unused</Chip>
                     )}
                     <span>
-                      updated <RelTime at={t.updated_at} />
+                      Updated <RelTime at={t.updated_at} />
                     </span>
                   </div>
                 </li>

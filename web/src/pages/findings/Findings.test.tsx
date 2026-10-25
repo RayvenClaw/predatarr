@@ -1024,6 +1024,29 @@ describe("item drawer", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
     await waitFor(() => expect(currentLocation()).toBe("/findings"));
   });
+  it("marks the drawer's Ignore busy, not Hunt now, while an ignore runs", async () => {
+    server({
+      "GET /items/{id}": { status: 200, body: DETAIL },
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    const held = holdRequests((req) => req.method === "POST");
+    renderFindings("/findings?item=1");
+    const drawer = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    fireEvent.click(await within(drawer).findByRole("button", { name: "Ignore…" }));
+    const confirm = await screen.findByRole("dialog", { name: "Ignore 1 item" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(held.requests.some((r) => r.method === "POST")).toBe(true));
+    // Chrome's second Escape, which the page cannot refuse.
+    fireEvent(confirm, new Event("cancel", { cancelable: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ignore 1 item" })).toBeNull());
+    const ignore = within(drawer).getByRole("button", { name: "Ignore…" });
+    expect(ignore.getAttribute("aria-busy")).toBe("true");
+    const hunt = within(drawer).getByRole("button", { name: "Hunt now" });
+    expect(hunt.getAttribute("aria-busy")).toBeNull();
+    held.release();
+    expect(await within(drawer).findByText("Item ignored.")).toBeTruthy();
+  });
+
   it("leaves no history entry behind when the drawer opened from the list closes", async () => {
     server({ "GET /items/{id}": { status: 200, body: DETAIL } });
     renderFindings("/findings", ["/activity"]);

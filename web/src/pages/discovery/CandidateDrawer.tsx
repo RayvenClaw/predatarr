@@ -14,12 +14,14 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, plural } from "../../lib/format";
+import { formatCount, label, plural } from "../../lib/format";
 import {
+  CONFIDENCE_LABEL,
   FORMAT_LABEL,
   NATIVE_LANG,
   STATE_LABEL,
   STATE_TONE,
+  VIA_LABEL,
   WARNING_TEXT,
   formatPartialDate,
   mappingText,
@@ -253,7 +255,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
               </Alert>
             ))}
             <p className={ui.hint}>
-              updated <RelTime at={d.updated_at} />
+              Updated <RelTime at={d.updated_at} />
             </p>
           </>
         ) : (
@@ -298,7 +300,9 @@ function Body({ detail }: { detail: CandidateDetail }) {
       <Section title="TVDB mapping">
         <p>
           {mappingText(m)}
-          {m && ` · via ${m.via} · ${m.confidence}`}
+          {/* A conflict or no mapping says so already; a mapping says where it came from. */}
+          {m?.tvdb_id != null &&
+            ` · ${label(VIA_LABEL, m.via)} · ${label(CONFIDENCE_LABEL, m.confidence)}`}
         </p>
         <ul className={s.trace}>
           {SOURCE_NAMES.map(([key, name]) => {

@@ -5,6 +5,7 @@ import {
   Button,
   Chip,
   Confirm,
+  EmptyState,
   ErrorState,
   ErrorText,
   Field,
@@ -21,7 +22,7 @@ import {
   type TitleItem,
   type TitleList,
 } from "./queries";
-import s from "../indexers/Indexers.module.css";
+import s from "./Titles.module.css";
 
 /** One item's alternative titles: what the sources found, and the user's own and blocks. */
 export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () => void }) {
@@ -93,18 +94,13 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
     >
       {detail.isPending && <Loading />}
       {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
-      {detail.data && (
+      {detail.data?.aliases.length === 0 && <EmptyState title="No alternative titles yet" />}
+      {!!detail.data?.aliases.length && (
         <ul className={cx(ui.list, ui.divided)} aria-label="Titles">
-          {detail.data.aliases.length === 0 && <li>No alternative titles yet.</li>}
           {detail.data.aliases.map((a) => (
             <li key={a.id} className={ui.row}>
               <span className={ui.rowMain}>
-                <span
-                  className={ui.rowTitle}
-                  style={a.blocked ? { textDecoration: "line-through" } : undefined}
-                >
-                  {a.title}
-                </span>
+                <span className={cx(ui.rowTitle, a.blocked && s.blocked)}>{a.title}</span>
                 <span className={ui.rowMeta}>
                   <Chip tone="outline">{ALIAS_SOURCE[a.source] ?? a.source}</Chip>
                   {a.role === "original" && <Chip tone="neutral">Original title</Chip>}

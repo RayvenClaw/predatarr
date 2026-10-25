@@ -33,6 +33,7 @@ function LinkForm({
   link,
   onDone,
   onDirty,
+  onBusy,
 }: {
   indexer: Indexer;
   inst: Instance;
@@ -40,6 +41,8 @@ function LinkForm({
   onDone: () => void;
   /** Whether the form now differs from what it opened with. */
   onDirty: (dirty: boolean) => void;
+  /** Whether a save or removal is running, so the dialog cannot be closed under it. */
+  onBusy: (busy: boolean) => void;
 }) {
   const qc = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -61,7 +64,7 @@ function LinkForm({
     return () => onDirty(false);
   }, [dirty, onDirty]);
   // The dialog guards its own close; this guards leaving the page, by the description's link to
-  // the sync page or by closing the tab.
+  // the Index sync page or by closing the tab.
   useLeaveGuard(dirty);
   const tags = tagText.split(/[\s,]+/).filter(Boolean);
   const tagsBad = tags.length > 10 || tags.some((t) => t.length > 32 || !/^[a-z0-9-]+$/.test(t));
@@ -113,6 +116,11 @@ function LinkForm({
       onDone();
     },
   });
+  const busy = save.isPending || unlink.isPending;
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!seedersError && !priorityError && !tagsBad && !catsError) save.mutate();
@@ -216,7 +224,9 @@ function LinkForm({
       </fieldset>
       <ErrorText error={save.error} />
       <div className={s.actions}>
-        <Button onClick={back}>Back</Button>
+        <Button onClick={back} disabled={busy}>
+          Back
+        </Button>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save
         </Button>
@@ -248,6 +258,7 @@ export function LinkDialog({
   const [pick, setPick] = useState<number | null>(null);
   const inst = instances.data?.find((i) => i.id === pick);
   const [formDirty, setFormDirty] = useState(false);
+  const [formBusy, setFormBusy] = useState(false);
   // Back in the list (Back, Save or Remove), focus returns to the row the form was opened from.
   const rowButtons = useRef(new Map<number, HTMLButtonElement>());
   const returnTo = useRef<number | null>(null);
@@ -263,10 +274,11 @@ export function LinkDialog({
       onOpenChange={onOpenChange}
       title={`Instances using ${indexer.name}`}
       dirty={!!inst && formDirty}
+      busy={!!inst && formBusy}
       description={
         <>
           An instance can only use an indexer it is linked to. Use the{" "}
-          <Link to="/indexers/sync">sync page</Link> to put linked indexers into the instance.
+          <Link to="/indexers/sync">Index sync page</Link> to put linked indexers into the instance.
         </>
       }
       wide
@@ -287,7 +299,7 @@ export function LinkDialog({
                 <span className={ui.rowMain}>
                   <span className={ui.rowTitle}>{i.name}</span>
                   <span className={ui.rowMeta}>
-                    <Chip tone="outline">{i.kind}</Chip>
+                    <Chip tone="outline">{i.kind === "radarr" ? "Radarr" : "Sonarr"}</Chip>
                     {link ? (
                       <Chip tone={link.enabled ? "ok" : "neutral"} icon={link.enabled ? "✓" : "–"}>
                         {link.enabled ? "Linked" : "Linked, switched off"}
@@ -322,6 +334,7 @@ export function LinkDialog({
           link={indexer.links.find((l) => l.instance_id === inst.id)}
           onDone={() => setPick(null)}
           onDirty={setFormDirty}
+          onBusy={setFormBusy}
         />
       )}
     </Modal>

@@ -86,10 +86,10 @@ describe("navigation", () => {
         .getAllByRole("link")
         .map((l) => l.textContent);
     expect(names(hunting)).toEqual(["Dashboard", "Findings", "Targets", "Activity", "History"]);
-    expect(names(screen.getByRole("group", { name: "Download Manager" }))).toEqual(["Downloads"]);
-    expect(names(adding)).toEqual(["Upcoming", "Discovery"]);
-    expect(names(indexers)).toEqual(["Indexers", "Index sync", "Statistics"]);
-    expect(names(screen.getByRole("group", { name: "Smart Indexing" }))).toEqual([
+    expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
+    expect(names(adding)).toEqual(["Upcoming anime", "Discovery"]);
+    expect(names(indexers)).toEqual(["Indexers", "Index sync", "Indexer statistics"]);
+    expect(names(screen.getByRole("group", { name: "Smart indexing" }))).toEqual([
       "Smart indexing flow",
       "Answer statistics",
       "Cache and health",
@@ -241,7 +241,7 @@ describe("indexers page", () => {
     expect(key.type).toBe("password");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByText("Enter a name of up to 64 characters.")).toBeTruthy();
+    expect(await within(dialog).findByText("Use 1–64 characters.")).toBeTruthy();
     expect(
       within(dialog).getByText("Enter a URL starting with https:// (or http://)."),
     ).toBeTruthy();
@@ -333,7 +333,7 @@ describe("indexers page", () => {
     expect(screen.getByText("Enter the indexer's API key.")).toBeTruthy();
     expect(screen.getByLabelText("Indexer API key").getAttribute("aria-invalid")).toBe("true");
     // The name does not matter for a test, so it is not marked yet.
-    expect(screen.queryByText("Enter a name of up to 64 characters.")).toBeNull();
+    expect(screen.queryByText("Use 1–64 characters.")).toBeNull();
     expect(api.find("POST", "/indexers/test")).toHaveLength(0);
 
     fireEvent.change(screen.getByLabelText("Indexer URL"), {
@@ -424,7 +424,7 @@ describe("links between the pages", () => {
     mockApi({ "GET /indexers": { status: 200, body: [] } });
     renderPage(<IndexersPage />);
     await screen.findByText("No indexers yet");
-    expect(href("sync page")).toBe("/indexers/sync");
+    expect(href("Index sync page")).toBe("/indexers/sync");
   });
 
   it("points the link dialog at the sync page", async () => {
@@ -435,7 +435,7 @@ describe("links between the pages", () => {
     renderPage(<IndexersPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
     const dialog = await screen.findByRole("dialog");
-    expect(href("sync page", dialog)).toBe("/indexers/sync");
+    expect(href("Index sync page", dialog)).toBe("/indexers/sync");
   });
 
   it("points a sync card at its instance and, with nothing linked, at the indexers", async () => {
@@ -565,6 +565,36 @@ describe("link form", () => {
   });
 });
 
+describe("link dialog while saving", () => {
+  it("cannot be closed or left while a save runs", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
+      "PUT /instances/{id}/indexers/{indexer_id}": { status: 200, body: link() },
+    });
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (r.method === "PUT") await held;
+      return api.fetch(r);
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Instances for NZBs" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Link Movies" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Back" })).toHaveProperty("disabled", true),
+    );
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveProperty("disabled", true);
+    release();
+    expect(
+      await within(dialog).findByRole("button", { name: /^(Link|Edit) Movies$/ }),
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveProperty("disabled", false);
+  });
+});
+
 describe("unsaved input", () => {
   it("opens the indexer form on its name and asks before dropping a typed indexer", async () => {
     const confirm = vi.fn(() => false);
@@ -673,7 +703,7 @@ describe("unsaved input", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
     // The description's link leaves the page, and the dialog with it.
-    fireEvent.click(within(dialog).getByRole("link", { name: "sync page" }));
+    fireEvent.click(within(dialog).getByRole("link", { name: "Index sync page" }));
     expect(confirm).toHaveBeenCalledTimes(3);
     expect(currentLocation()).toBe("/indexers");
     expect(within(dialog).getByLabelText("Tags")).toBeTruthy();
@@ -1532,7 +1562,7 @@ describe("cache page", () => {
     expect(within(stats).getByText("40")).toBeTruthy();
     expect(within(stats).getByText("of 1.0 GB allowed")).toBeTruthy();
     expect(await screen.findByText("Backing off")).toBeTruthy();
-    expect(screen.getAllByText(/Queries today: 0 \(no limit\)/).length).toBe(2);
+    expect(screen.getAllByText(/Today: 0 queries · 0 downloads/).length).toBe(2);
 
     fireEvent.change(screen.getByLabelText("Indexer"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "search" } });
@@ -1623,8 +1653,8 @@ describe("instance page card", () => {
       },
     });
     renderPage(<IndexersCard inst={instance({ id: 1, name: "Movies" })} />);
-    expect(await screen.findByText(/1 indexer linked, 1 in the instance/)).toBeTruthy();
-    expect(screen.getByText("add and remove")).toBeTruthy();
+    expect(await screen.findByText(/1 indexer linked, 1 in Radarr/)).toBeTruthy();
+    expect(screen.getByText("Add and remove")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Manage indexers" }).getAttribute("href")).toBe(
       "/indexers",
     );
@@ -1671,8 +1701,9 @@ describe("limits, proxy and tags", () => {
     ).toBeTruthy();
     view.unmount();
     renderPage(<CachePage />);
+    // The cache page words the day's usage like the indexer list.
     expect(
-      await screen.findByText(/Queries today: 12,345 of 20,000 · downloads: 1,500 \(no limit\)/),
+      await screen.findByText(/Today: 12,345 of 20,000 queries · 1,500 downloads/),
     ).toBeTruthy();
   });
 
@@ -1693,7 +1724,7 @@ describe("limits, proxy and tags", () => {
       target: { value: "ftp://p" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findAllByText(/A whole number from 1 to 1000000/)).toHaveLength(1);
+    expect(await screen.findAllByText(/A whole number from 1 to 1,000,000/)).toHaveLength(1);
     expect(screen.getByText("A whole number from 1 to 10.")).toBeTruthy();
     expect(
       screen.getByText(/Start with http:\/\/, https:\/\/, socks5:\/\/ or socks5h:\/\//),
@@ -1846,6 +1877,9 @@ describe("prowlarr import page", () => {
       screen.getByLabelText<HTMLInputElement>("Prowlarr API key").value,
       "the key field is cleared",
     ).toBe("");
+    // Each card has a visible heading that names it.
+    expect(screen.getByRole("heading", { name: "Connect to Prowlarr" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Prowlarr's indexers" })).toBeTruthy();
     const table = screen.getByRole("table", { name: "Indexers in Prowlarr" });
     // Four columns of chips and buttons scroll inside their own box on a phone.
     expect(table.parentElement?.classList.contains(ui.tableWrap as string)).toBe(true);
@@ -1907,7 +1941,7 @@ describe("whole numbers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("A whole number from 1 to 50.")).toBeTruthy();
     expect(screen.getByText("A whole number from 5 to 25.")).toBeTruthy();
-    expect(screen.getByText("A whole number from 0 to 60000.")).toBeTruthy();
+    expect(screen.getByText("A whole number from 0 to 60,000.")).toBeTruthy();
     expect(screen.getByLabelText("Priority").getAttribute("aria-invalid")).toBe("true");
     expect(api.find("POST", "/indexers")).toHaveLength(0);
 
@@ -1941,7 +1975,7 @@ describe("whole numbers", () => {
     fireEvent.change(within(dialog).getByLabelText("Priority in this instance"), {
       target: { value: "2.5" },
     });
-    expect(within(dialog).getByText("A whole number from 0 to 1000.")).toBeTruthy();
+    expect(within(dialog).getByText("A whole number from 0 to 1,000.")).toBeTruthy();
     expect(within(dialog).getByText("A whole number from 1 to 50.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(0);

@@ -360,7 +360,7 @@ function Editor({ target }: { target?: Target }) {
                   update((m) => ({ ...m, alternatives: [...m.alternatives, emptyAlt()] }))
                 }
               >
-                + Add alternative
+                <span aria-hidden="true">+</span> Add alternative
               </Button>
               <span className={ui.hint}>
                 {model.alternatives.length} of {MAX_ALTERNATIVES}

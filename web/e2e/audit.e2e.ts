@@ -107,8 +107,11 @@ test("every sub-page leads back up through its breadcrumb", async ({ page }) => 
   for (const [path, parent, parentPath] of [
     ["/indexers/sync", "Indexers", "/indexers"],
     ["/indexers/import", "Indexers", "/indexers"],
-    ["/indexers/cache", "Indexers", "/indexers"],
-    ["/titles", "Indexers", "/indexers"],
+    ["/indexers/cache", "Smart indexing flow", "/smart-indexing"],
+    ["/indexers/stats", "Indexers", "/indexers"],
+    ["/titles", "Smart indexing flow", "/smart-indexing"],
+    ["/indexers/filter", "Smart indexing flow", "/smart-indexing"],
+    ["/smart-indexing/stats", "Smart indexing flow", "/smart-indexing"],
     ["/discovery", "Upcoming anime", "/upcoming"],
     ["/targets/new", "Targets", "/targets"],
     ["/instances/1", "Instances", "/instances"],

@@ -268,14 +268,16 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
       {chips.map((c) => (
         <li key={c.key} className={s.activeChip}>
           <span>{c.text}</span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            icon
+            size="sm"
             className={s.chipRemove}
             aria-label={`Remove filter ${c.text}`}
             onClick={() => onChange(c.clear)}
           >
             ✕
-          </button>
+          </Button>
         </li>
       ))}
       <li>

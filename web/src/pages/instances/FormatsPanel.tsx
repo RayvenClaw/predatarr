@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Alert, Button, Chip, Confirm, ErrorText, RelTime, ui } from "../../components/ui";
+import { Alert, Button, Chip, Confirm, ErrorState, Lang, RelTime, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import s from "./Instances.module.css";
 
@@ -40,13 +40,20 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
 
   const p = plan.data;
   if (plan.isPending) return null;
-  if (!p) return <ErrorText error={plan.error} />;
+  if (!p)
+    return (
+      <ErrorState
+        title="Could not load the language formats"
+        error={plan.error}
+        onRetry={() => void plan.refetch()}
+      />
+    );
   const fixable = p.rows.filter((r) => r.fixable_after).length;
   const staleError = apply.error instanceof ApiError && apply.error.code === "plan_changed";
 
   return (
-    <section aria-label="Fix with predatarr" className={s.stack}>
-      <h4 className={ui.cardTitle}>Fix with predatarr</h4>
+    <section aria-label="Language formats" className={s.stack}>
+      <h2 className={ui.cardTitle}>Language formats</h2>
       {p.mode === "off" ? (
         <p className={ui.hint}>
           {p.in_sync || p.rows.length === 0 ? (
@@ -87,7 +94,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
                 <th scope="col">Language</th>
                 <th scope="col">Items</th>
                 <th scope="col">Score</th>
-                <th scope="col">Upgrade until score</th>
+                <th scope="col">Cutoff score</th>
                 <th scope="col">Upgrades</th>
                 <th scope="col">Profile language</th>
                 <th scope="col">Afterwards</th>
@@ -97,7 +104,9 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
               {p.rows.map((r) => (
                 <tr key={`${r.profile_id}-${r.language}`}>
                   <th scope="row">{r.profile_name}</th>
-                  <td>{r.language_name}</td>
+                  <td>
+                    <Lang code={r.language} /> {r.language_name}
+                  </td>
                   <td>{formatCount(r.items)}</td>
                   <td>
                     {r.scored_by ? `by ${r.scored_by}` : change(r.score_before, r.score_after)}
@@ -158,7 +167,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
       {p.mode === "propose" && !p.in_sync && (
         <div className={ui.actions}>
           <Confirm
-            trigger={<Button variant="primary">Apply</Button>}
+            trigger={<Button variant="primary">Apply the formats</Button>}
             title="Change the *arr's profiles?"
             description="predatarr writes exactly the changes listed. Remove takes them back later."
             confirmLabel="Apply"
@@ -167,12 +176,11 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
           />
         </div>
       )}
-      {staleError ? (
+      {/* The dialog shows the failure; a stale plan also needs the reload explained here. */}
+      {staleError && (
         <p className={ui.errorText} role="alert">
           The *arr or the settings changed meanwhile. Check the new plan above, then apply again.
         </p>
-      ) : (
-        <ErrorText error={apply.error} />
       )}
       {p.mode !== "off" || p.last_applied_at ? (
         <div className={ui.actions}>

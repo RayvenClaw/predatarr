@@ -114,6 +114,52 @@ export const FORMAT_LABEL: Record<string, string> = {
 };
 
 /**
+ * The discovery sources by their API key (the status's `sources`, a show's `source`), in the
+ * order the Sources card lists them.
+ */
+export const SOURCE_LABEL: Record<string, string> = {
+  anilist: "AniList",
+  arm: "ARM (TVDB mapping)",
+  kometa: "Kometa Anime-IDs",
+  fribb: "Fribb anime-lists",
+  kitsu: "Kitsu",
+  jikan: "Jikan",
+};
+
+/** Why a source's last fetch failed (`SourceError::code`, src/discover/net.rs). */
+export const SOURCE_ERROR_LABEL: Record<string, string> = {
+  source_unreachable: "Unreachable",
+  source_rate_limited: "Rate limited",
+  source_error: "Answered with an error",
+  source_response_too_large: "Answer too large",
+  source_invalid_response: "Unreadable answer",
+};
+
+/** How the last check ended, when not "ok" (src/discover/service.rs). */
+export const RUN_OUTCOME_LABEL: Record<string, string> = {
+  partial: "incomplete",
+  truncated: "cut short",
+  failed: "failed",
+};
+
+/** Where a TVDB mapping came from (`Mapping::via`, src/discover/mapping.rs). */
+export const VIA_LABEL: Record<string, string> = {
+  manual: "Picked by hand",
+  arm: "From ARM",
+  kometa: "From Kometa Anime-IDs",
+  fribb: "From Fribb anime-lists",
+  prequel: "From its prequel",
+};
+
+/** How sure a TVDB mapping is (`Confidence`, src/discover/mapping.rs). */
+export const CONFIDENCE_LABEL: Record<string, string> = {
+  confirmed: "Confirmed",
+  inferred: "Inferred",
+  conflict: "Sources disagree",
+  unmapped: "Unmapped",
+};
+
+/**
  * The language of a native title by the show's country of origin, for `lang`, so screen readers
  * pick the right voice. Unknown countries get none rather than a wrong one.
  */

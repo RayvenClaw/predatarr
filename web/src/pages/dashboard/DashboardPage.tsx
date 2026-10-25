@@ -138,7 +138,7 @@ function InstanceCard({
       <div className={s.footer}>
         <InstanceButtons inst={inst} />
         <Link className={buttonClass("ghost", "sm")} to={`/instances/${inst.id}`}>
-          Details →
+          Details <span aria-hidden="true">→</span>
         </Link>
       </div>
     </Card>
@@ -214,7 +214,7 @@ export function DashboardPage() {
         }
       />
       {instances.isPending && (
-        <Skeletons className={s.grid} label="Loading the instances…">
+        <Skeletons className={s.grid} label="Loading instances…">
           <Skeleton height="16rem" />
           <Skeleton height="16rem" />
         </Skeletons>

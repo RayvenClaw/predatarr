@@ -11,6 +11,7 @@ import {
   Field,
   PageHeader,
   ui,
+  cx,
 } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { IndexerForm, type Prefill } from "./IndexerForm";
@@ -62,8 +63,11 @@ export function ImportPage() {
         title="Prowlarr import"
         description="See which of Prowlarr's indexers predatarr can take over. Prowlarr keeps the indexers' own keys to itself, so you enter each key when you add the indexer."
       />
-      <Card aria-label="Connect to Prowlarr">
+      <Card aria-labelledby="prowlarr-connect-title">
         <form className={s.form} onSubmit={submit} noValidate>
+          <h2 id="prowlarr-connect-title" className={cx(ui.cardTitle, ui.flush)}>
+            Connect to Prowlarr
+          </h2>
           <div className={s.two}>
             <Field label="Prowlarr address" error={touched ? urlError : undefined}>
               {(p) => (
@@ -109,8 +113,11 @@ export function ImportPage() {
         </form>
       </Card>
       {data && (
-        <Card aria-label="Prowlarr's indexers">
+        <Card aria-labelledby="prowlarr-indexers-title">
           <div className={s.stack}>
+            <h2 id="prowlarr-indexers-title" className={cx(ui.cardTitle, ui.flush)}>
+              Prowlarr's indexers
+            </h2>
             <p role="status">
               {formatCount(data.portable)} of {formatCount(data.items.length)} can move to
               predatarr.
@@ -145,7 +152,7 @@ export function ImportPage() {
                           {!i.enabled && (
                             <>
                               {" "}
-                              <Chip tone="neutral">off in Prowlarr</Chip>
+                              <Chip tone="neutral">Off in Prowlarr</Chip>
                             </>
                           )}
                         </td>

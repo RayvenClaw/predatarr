@@ -556,7 +556,7 @@ export function FindingsTable({
           <dd>
             <Langs codes={item.audio} />
           </dd>
-          <dt>Subs</dt>
+          <dt>Subtitles</dt>
           <dd>
             <Subs item={item} />
           </dd>
@@ -570,7 +570,7 @@ export function FindingsTable({
           <dd>
             <Hunt item={item} />
           </dd>
-          <dt>Searched</dt>
+          <dt>Last searched</dt>
           <dd>
             <RelTime at={item.last_searched_at} />
           </dd>

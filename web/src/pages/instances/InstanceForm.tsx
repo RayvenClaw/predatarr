@@ -13,7 +13,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
-import { label, SYNC_ERROR_LABEL } from "../../lib/format";
+import { testErrorText } from "../../lib/format";
 import s from "./Instances.module.css";
 
 type Kind = Schemas["ArrKind"];
@@ -328,7 +328,7 @@ export function InstanceForm({
         {test.data && !test.data.ok && (
           <Alert tone="danger" icon="✕">
             <strong>Connection failed</strong>
-            <span>{test.data.message ?? label(SYNC_ERROR_LABEL, test.data.code)}</span>
+            <span>{test.data.message ?? testErrorText(test.data.code)}</span>
           </Alert>
         )}
         <ErrorText error={test.error} />

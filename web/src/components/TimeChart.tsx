@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { compact, dayLabel, labelIndexes, ticks } from "../lib/chart";
+import { formatCount } from "../lib/format";
 import s from "./TimeChart.module.css";
 import { cx } from "./ui";
 
@@ -91,7 +92,15 @@ interface Props<D extends ChartDay> {
   dimmed?: boolean;
   /** How a value reads in the tooltip (the axis stays compact numbers). */
   format?: (v: number) => string;
+  /** What one bucket spans, for the keyboard help. */
+  unit?: "day" | "hour";
 }
+
+/** The keyboard help: an arrow moves one bucket, Page Up and Page Down seven. */
+const KEY_HELP = {
+  day: "Arrow keys move by a day, Page Up and Page Down by a week",
+  hour: "Arrow keys move by an hour, Page Up and Page Down by 7 hours",
+};
 
 export function TimeChart<D extends ChartDay>({
   days,
@@ -99,7 +108,8 @@ export function TimeChart<D extends ChartDay>({
   kind,
   label,
   dimmed = false,
-  format = (v) => v.toLocaleString(),
+  format = formatCount,
+  unit = "day",
 }: Props<D>) {
   const [wrap, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
@@ -182,7 +192,7 @@ export function TimeChart<D extends ChartDay>({
         tabIndex={0}
         role="group"
         aria-roledescription="chart"
-        aria-label={`${label}. Arrow keys move by a day, Page Up and Page Down by a week; the table view lists every value.`}
+        aria-label={`${label}. ${KEY_HELP[unit]}; the table view lists every value.`}
         aria-describedby={descId}
         onKeyDown={onKeyDown}
         onBlur={() => setActive(null)}

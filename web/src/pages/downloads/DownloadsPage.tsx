@@ -290,7 +290,7 @@ export function DownloadsPage() {
   const decisionText =
     decision && !decision.error
       ? decision.what === "approve"
-        ? `Approved “${decision.title}”; it runs in a moment, and History shows how it went.`
+        ? `Approved “${decision.title}”; it runs in a moment, and Past actions below show how it went.`
         : `Dismissed “${decision.title}”.`
       : "";
   // A failure shows on its card; this is for a proposal the reload after it took off the list.
@@ -332,7 +332,7 @@ export function DownloadsPage() {
         title="Downloads"
         description="Finished downloads the *arr would not import, and stale ones in its queue. Imports happen only when predatarr can verify the file is better than the current one."
       />
-      <div className={s.toolbar} role="toolbar" aria-label="Filters">
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Instance</span>
           <Select
@@ -412,7 +412,11 @@ export function DownloadsPage() {
       {/* A failed refresh (the polls run while the server may well be away) keeps what is
           shown; only a first load that failed has nothing to show. Likewise below. */}
       {proposed.isError && !proposed.data && (
-        <ErrorState error={proposed.error} onRetry={() => void proposed.refetch()} />
+        <ErrorState
+          title="Could not load the proposals"
+          error={proposed.error}
+          onRetry={() => void proposed.refetch()}
+        />
       )}
       {proposed.data && proposed.data.length > 0 && (
         <section className={s.section} aria-labelledby="dl-proposed">
@@ -464,7 +468,7 @@ export function DownloadsPage() {
       {showQueue && (
         <section className={s.section} aria-labelledby="dl-queue">
           <h2 id="dl-queue">In the queue</h2>
-          <div className={s.toolbar} role="toolbar" aria-label="Queue filters">
+          <div className={ui.toolbar} role="toolbar" aria-label="Queue filters">
             <SearchBox
               id="queue-search"
               label="Search downloads"
@@ -541,15 +545,15 @@ export function DownloadsPage() {
       {/* A failed "Load more" shows by its button. */}
       {history.isError && !history.data && (
         <ErrorState
-          title="Could not load the history"
+          title="Could not load past actions"
           error={history.error}
           onRetry={() => void history.refetch()}
         />
       )}
 
       {past.length > 0 && (
-        <section className={s.section} aria-labelledby="dl-history">
-          <h2 id="dl-history">History</h2>
+        <section className={s.section} aria-labelledby="dl-past">
+          <h2 id="dl-past">Past actions</h2>
           <ol className={s.list} aria-label="Past actions">
             {past.map((a) => (
               <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} />

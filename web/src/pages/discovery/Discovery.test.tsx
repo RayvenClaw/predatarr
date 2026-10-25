@@ -255,6 +255,51 @@ describe("loading states", () => {
 /** The exact time a relative one inside `el` carries. */
 const exactTime = (el: Element | null) => el?.querySelector("time")?.title;
 
+describe("wording", () => {
+  it("puts the API's codes into words on Upcoming and in the drawer", async () => {
+    server({
+      "GET /discovery/status": {
+        status: 200,
+        body: {
+          ...STATUS,
+          writes_last_24h: 1_200,
+          max_adds_per_day: 2_500,
+          last_run: { ...STATUS.last_run, outcome: "truncated" },
+        },
+      },
+      "GET /discovery/candidates": {
+        status: 200,
+        body: {
+          items: [
+            candidate(1, "Alpha Show"),
+            candidate(2, "Beta Show", { source: "kitsu", episodes: 1 }),
+          ],
+          next_cursor: null,
+        },
+      },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...candidate(1, "Alpha Show"),
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: {},
+        },
+      },
+    });
+    renderUpcoming("/upcoming?show=1");
+    expect(await screen.findByText("Last run cut short", {}, LOAD)).toBeTruthy();
+    expect(screen.getByText(/1,200 of 2,500 Sonarr changes today/)).toBeTruthy();
+    expect(screen.getByText("Via Kitsu")).toBeTruthy();
+    expect(screen.getByText(/12 episodes · Madhouse · 50,000 AniList users/)).toBeTruthy();
+    expect(screen.getByText(/TV · 1 episode · Madhouse$/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Rules and settings" })).toBeTruthy();
+    const sheet = await screen.findByRole("dialog", { name: "Alpha Show" });
+    expect(await within(sheet).findByText("TVDB 400001 · S1 · From ARM · Confirmed")).toBeTruthy();
+  });
+});
+
 describe("relative times", () => {
   it("carry the exact time on Upcoming, in the drawer and on Discovery", async () => {
     server({
@@ -264,7 +309,9 @@ describe("relative times", () => {
           ...STATUS,
           sources: {
             ...STATUS.sources,
-            kitsu: { last_error: "timed_out", last_error_at: 1_700_000_900 },
+            kitsu: { last_error: "source_rate_limited", last_error_at: 1_700_000_900 },
+            // A code this page has no words for yet is still readable.
+            jikan: { last_error: "some_new_code", last_error_at: 1_700_000_900 },
           },
           lists: [{ name: "ARM", entries: 1234, fetched_at: 1_700_000_500, stale: false }],
         },
@@ -284,9 +331,9 @@ describe("relative times", () => {
     expect(exactTime(await screen.findByText(/^Last checked/, {}, LOAD))).toBe(
       formatDateTime(1_700_000_000),
     );
-    expect(exactTime(screen.getByText(/^next/))).toBe(formatDateTime(1_700_040_000));
+    expect(exactTime(screen.getByText(/^Next check/))).toBe(formatDateTime(1_700_040_000));
     const sheet = await screen.findByRole("dialog", { name: "Alpha Show" });
-    expect(exactTime(await within(sheet).findByText(/^updated/))).toBe(
+    expect(exactTime(await within(sheet).findByText(/^Updated/))).toBe(
       formatDateTime(1_700_000_000),
     );
     page.unmount();
@@ -294,7 +341,8 @@ describe("relative times", () => {
     renderApp("/discovery");
     const anilist = (await screen.findByText("AniList", {}, LOAD)).closest("tr");
     expect(exactTime(anilist)).toBe(formatDateTime(1_700_000_000));
-    expect(exactTime(screen.getByText(/^timed out/))).toBe(formatDateTime(1_700_000_900));
+    expect(exactTime(screen.getByText(/^Rate limited/))).toBe(formatDateTime(1_700_000_900));
+    expect(screen.getByText(/^some new code/)).toBeTruthy();
     expect(exactTime(screen.getByText(/entries, fetched/))).toBe(formatDateTime(1_700_000_500));
   });
 });
@@ -513,6 +561,9 @@ describe("upcoming page", () => {
     });
     renderUpcoming("/upcoming?view=done&q=zzz&format=ONA");
     const empty = await screen.findByText(/match the search and filters/, {}, LOAD);
+    // A filtered list says nothing matches, not that the view is empty.
+    expect(screen.getByText("Nothing matches")).toBeTruthy();
+    expect(screen.queryByText("Nothing here")).toBeNull();
     fireEvent.click(
       within(empty.parentElement as HTMLElement).getByRole("button", { name: "Clear filters" }),
     );
@@ -801,7 +852,7 @@ describe("upcoming page", () => {
     });
     renderApp("/upcoming");
     const title = await screen.findByRole("button", { name: "Conflicted Show" }, LOAD);
-    expect(screen.getByText(/ · 1 ep · /)).toBeTruthy();
+    expect(screen.getByText(/ · 1 episode · /)).toBeTruthy();
     fireEvent.click(title);
     const sheet = await screen.findByRole("dialog");
     expect(await within(sheet).findByText(/ · 1 episode$/)).toBeTruthy();
@@ -946,7 +997,7 @@ describe("discovery page", () => {
       }),
     });
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     // Enabled once a Sonarr instance is known.
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
@@ -990,7 +1041,7 @@ describe("discovery page", () => {
       }),
     });
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1010,7 +1061,7 @@ describe("discovery page", () => {
   it("takes focus to the first field in error when it refuses to save", async () => {
     const api = server();
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1053,7 +1104,7 @@ describe("discovery page", () => {
       },
     });
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1081,7 +1132,7 @@ describe("discovery page", () => {
     vi.stubGlobal("confirm", confirm);
     server();
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     const open = async () => {
       fireEvent.click(newRule);
@@ -1121,7 +1172,7 @@ describe("discovery page", () => {
       },
     });
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1132,10 +1183,10 @@ describe("discovery page", () => {
       target: { value: "100.5" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Preview" }));
-    expect(within(dialog).getByText("A whole number from 0 to 10000000.")).toBeTruthy();
+    expect(within(dialog).getByText("A whole number from 0 to 10,000,000.")).toBeTruthy();
     expect(api.find("POST", "/discovery/rules/preview")).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
-    expect(within(dialog).getByText("A whole number from 0 to 1000.")).toBeTruthy();
+    expect(within(dialog).getByText("A whole number from 0 to 1,000.")).toBeTruthy();
     expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
 
     fireEvent.change(within(dialog).getByLabelText("Order"), { target: { value: "2" } });
@@ -1162,7 +1213,7 @@ describe("discovery page", () => {
     const list = (n: number, f: (i: number) => string) =>
       Array.from({ length: n }, (_, i) => f(i)).join(", ");
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1200,7 +1251,7 @@ describe("discovery page", () => {
     installEventSource();
     const api = server();
     renderApp("/discovery");
-    const newRule = await screen.findByRole("button", { name: "+ New rule" }, LOAD);
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
@@ -1226,8 +1277,10 @@ describe("discovery page", () => {
     };
     server({ "GET /discovery/rules": { status: 200, body: [rule] } });
     renderApp("/discovery");
-    const del = await screen.findByRole("button", { name: "Delete" }, LOAD);
+    const del = await screen.findByRole("button", { name: "Delete Seasonal" }, LOAD);
     expect(del.className).toMatch(/danger/);
+    // Each row's buttons name their rule, as on the indexer list.
+    expect(screen.getByRole("button", { name: "Edit Seasonal" })).toBeTruthy();
   });
 
   it("offers a retry when the settings fail to load", async () => {
@@ -1336,7 +1389,7 @@ describe("discovery page", () => {
     fireEvent.change(screen.getByLabelText("Automatic adds per check"), {
       target: { value: "900" },
     });
-    expect(screen.getByText("Use 0 – 100.")).toBeTruthy();
+    expect(screen.getByText("A whole number from 0 to 100.")).toBeTruthy();
     expect(screen.queryByText("Saved.")).toBeNull();
   });
 

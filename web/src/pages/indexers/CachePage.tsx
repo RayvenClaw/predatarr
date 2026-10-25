@@ -6,6 +6,7 @@ import {
   Card,
   Chip,
   Confirm,
+  EmptyState,
   ErrorState,
   ErrorText,
   Field,
@@ -19,12 +20,12 @@ import {
   cx,
 } from "../../components/ui";
 import { formatBytes, formatCount, plural } from "../../lib/format";
-import { HealthChip, HealthProblem } from "./Health";
+import { HealthChip, HealthProblem, usageText } from "./Health";
 import { indexerKeys, useCacheStats, useIndexers } from "./queries";
 import s from "./Indexers.module.css";
 
 const KINDS = [
-  { value: "", label: "Every kind", what: "cached answers" },
+  { value: "", label: "All kinds", what: "cached answers" },
   { value: "rss", label: "RSS polls", what: "cached RSS polls" },
   { value: "search", label: "Searches", what: "cached searches" },
   { value: "caps", label: "Capabilities", what: "cached capabilities" },
@@ -87,7 +88,7 @@ export function CachePage() {
                     purge.reset();
                   }}
                 >
-                  <option value="">Every indexer</option>
+                  <option value="">All indexers</option>
                   {indexers.data?.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.name}
@@ -145,35 +146,28 @@ export function CachePage() {
           {indexers.isError && !indexers.data && (
             <ErrorState error={indexers.error} onRetry={() => void indexers.refetch()} />
           )}
-          {indexers.data?.length === 0 && <p className={ui.muted}>No indexers yet.</p>}
-          <ul className={cx(ui.list, ui.divided)}>
-            {indexers.data?.map((i) => (
-              <li key={i.id} className={ui.row}>
-                <span className={ui.rowMain}>
-                  <span className={ui.rowTitle}>{i.name}</span>
-                  {i.queries_per_day ? (
-                    <Progress
-                      value={i.queries_today}
-                      max={i.queries_per_day}
-                      label={`${i.name}: queries used today`}
-                    />
-                  ) : null}
-                  <span>
-                    Queries today: {formatCount(i.queries_today)}
-                    {i.queries_per_day ? ` of ${formatCount(i.queries_per_day)}` : " (no limit)"} ·
-                    downloads: {formatCount(i.grabs_today)}
-                    {i.grabs_per_day ? ` of ${formatCount(i.grabs_per_day)}` : " (no limit)"}
+          {indexers.data?.length === 0 && <EmptyState title="No indexers yet" />}
+          {!!indexers.data?.length && (
+            <ul className={cx(ui.list, ui.divided)}>
+              {indexers.data.map((i) => (
+                <li key={i.id} className={ui.row}>
+                  <span className={ui.rowMain}>
+                    <span className={ui.rowTitle}>{i.name}</span>
+                    {i.queries_per_day ? (
+                      <Progress
+                        value={i.queries_today}
+                        max={i.queries_per_day}
+                        label={`${i.name}: queries used today`}
+                      />
+                    ) : null}
+                    <span>{usageText(i)}</span>
+                    <HealthProblem ix={i} />
                   </span>
-                  {i.last_error && (
-                    <span className={ui.hint}>
-                      <HealthProblem ix={i} />
-                    </span>
-                  )}
-                </span>
-                <HealthChip ix={i} />
-              </li>
-            ))}
-          </ul>
+                  <HealthChip ix={i} />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </Card>
     </>

@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import { keys, type Instance } from "../api/queries";
-import { formatCount, label, PHASE_LABEL, syncErrorText } from "../lib/format";
+import { formatCount, label, PHASE_LABEL, plural, syncErrorText } from "../lib/format";
 import { Alert, Button, Chip, ErrorText, Progress, RelTime, ui } from "./ui";
 
 /** A one-word state with icon + text. */
@@ -47,7 +47,7 @@ export function InstanceState({ inst }: { inst: Instance }) {
 
 /** "1 error", "2 warnings", "" for none. */
 function countText(n: number, what: string) {
-  return n === 0 ? "" : `${n} ${what}${n === 1 ? "" : "s"}`;
+  return n === 0 ? "" : plural(n, what);
 }
 
 export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdit?: boolean }) {

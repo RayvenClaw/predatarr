@@ -14,21 +14,10 @@
   gap: var(--sp-2);
 }
 
-.cardTitle {
-  margin: 0;
-  font-size: var(--fs-lg);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .stack {
     transition: none;
   }
-}
-
-.sectionTitle {
-  margin: 0;
-  font-size: var(--fs-xl);
-  font-weight: 600;
 }
 
 /* Spend without a result so far. */

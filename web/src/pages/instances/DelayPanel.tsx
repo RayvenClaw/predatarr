@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Button, Chip, Confirm, ErrorText, ui } from "../../components/ui";
+import { Button, Chip, Confirm, ErrorState, ui } from "../../components/ui";
+import { formatCount, formatDuration } from "../../lib/format";
 import s from "./Instances.module.css";
 
 /**
@@ -26,12 +27,19 @@ export function DelayPanel({ inst }: { inst: Instance }) {
   });
   const p = plan.data;
   if (plan.isPending) return null;
-  if (!p) return <ErrorText error={plan.error} />;
+  if (!p)
+    return (
+      <ErrorState
+        title="Could not load the delay profile"
+        error={plan.error}
+        onRetry={() => void plan.refetch()}
+      />
+    );
   const stale = apply.error instanceof ApiError && apply.error.code === "plan_changed";
 
   return (
-    <section aria-label="Wait for the wanted language" className={s.stack}>
-      <h4 className={ui.cardTitle}>Wait for the wanted language</h4>
+    <section aria-label="Delay for the wanted language" className={s.stack}>
+      <h2 className={ui.cardTitle}>Delay for the wanted language</h2>
       {p.blocked === "no_language_score" ? (
         <p className={ui.hint}>
           No custom format scores a wanted language yet, so a delay would hold those releases too.
@@ -39,8 +47,9 @@ export function DelayPanel({ inst }: { inst: Instance }) {
         </p>
       ) : (
         <p className={ui.hint}>
-          The *arr waits {p.minutes} minutes before grabbing a release for these tags; one that
-          scores at least {p.bypass_score} for the language goes at once.{" "}
+          The *arr waits {formatDuration(p.minutes * 60)} before grabbing a release for these tags;
+          one that scores at least {p.bypass_score == null ? "—" : formatCount(p.bypass_score)} for
+          the language goes at once.{" "}
           {p.mode === "off" && (
             <Link to={`/instances/${inst.id}?tab=settings`}>Turn on in Settings</Link>
           )}
@@ -51,7 +60,7 @@ export function DelayPanel({ inst }: { inst: Instance }) {
           {p.tags.map((t) => (
             <li key={t.label}>
               {t.label} ({t.target}):{" "}
-              {t.covered ? <Chip tone="ok">covered</Chip> : <span>not covered, {t.why_not}</span>}
+              {t.covered ? <Chip tone="ok">Covered</Chip> : <span>not covered, {t.why_not}</span>}
             </li>
           ))}
         </ul>
@@ -86,12 +95,11 @@ export function DelayPanel({ inst }: { inst: Instance }) {
           />
         </div>
       )}
-      {stale ? (
+      {/* The dialog shows the failure; a stale plan also needs the reload explained here. */}
+      {stale && (
         <p className={ui.errorText} role="alert">
           The *arr or the settings changed meanwhile. Check the new plan, then apply again.
         </p>
-      ) : (
-        <ErrorText error={apply.error} />
       )}
       {p.mode !== "off" && (
         <div className={ui.actions}>

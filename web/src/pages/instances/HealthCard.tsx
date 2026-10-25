@@ -17,6 +17,12 @@ const TONE: Record<string, "danger" | "warn" | "neutral"> = {
   notice: "neutral",
 };
 
+const TYPE_TEXT: Record<string, string> = {
+  error: "Error",
+  warning: "Warning",
+  notice: "Notice",
+};
+
 /** The *arr's own health checks (docs/specs/arr-health.md): read-only. */
 export function HealthCard({ inst }: { inst: Instance }) {
   const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
@@ -30,7 +36,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
   const d = health.data;
   return (
     <Card aria-label={`Health (from ${app})`}>
-      <h3 className={ui.cardTitle}>Health (from {app})</h3>
+      <h2 className={ui.cardTitle}>Health (from {app})</h2>
       <div className={s.stack}>
         {d && d.items.length === 0 && <p className={ui.hint}>{app} reports no problems.</p>}
         {d?.gate && (
@@ -43,7 +49,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
           <ul className={s.stack} aria-label={`${app} health checks`}>
             {d.items.map((i) => (
               <li key={`${i.source}-${i.message}`}>
-                <Chip tone={TONE[i.type] ?? "warn"}>{i.type}</Chip>{" "}
+                <Chip tone={TONE[i.type] ?? "warn"}>{TYPE_TEXT[i.type] ?? i.type}</Chip>{" "}
                 <strong>{AFFECTS[i.affects]}</strong>
                 <br />
                 <span>{i.message}</span>{" "}
@@ -58,7 +64,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
         )}
         {d && (
           <p className={ui.hint}>
-            Read <RelTime at={d.fetched_at} empty="not yet" />
+            Read <RelTime at={d.fetched_at} empty="none yet" />
             {d.last_error && ` · the last read failed (${d.last_error})`}
           </p>
         )}

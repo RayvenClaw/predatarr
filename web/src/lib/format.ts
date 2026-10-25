@@ -291,6 +291,12 @@ export function syncErrorText(code: string | null | undefined): string {
   return SYNC_ERROR_LABEL[code] ?? `The last sync failed (${code}).`;
 }
 
+/** A refused connection test's text, when the *arr sent no message of its own. */
+export function testErrorText(code: string | null | undefined): string {
+  if (!code) return "The connection test failed.";
+  return SYNC_ERROR_LABEL[code] ?? `The connection test failed (${code}).`;
+}
+
 export const PHASE_LABEL: Record<string, string> = {
   connecting: "Connecting",
   metadata: "Reading profiles and tags",

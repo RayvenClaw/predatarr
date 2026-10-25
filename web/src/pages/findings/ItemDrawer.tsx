@@ -288,7 +288,13 @@ function Body({ detail }: { detail: ItemDetail }) {
                 Unignore
               </Button>
             ) : (
-              <Button size="sm" disabled={action.isPending} onClick={() => setIgnoring(true)}>
+              // Busy once the browser closed its dialog while the ignore runs.
+              <Button
+                size="sm"
+                busy={action.isPending && running === "ignore" && !ignoring}
+                disabled={action.isPending}
+                onClick={() => setIgnoring(true)}
+              >
                 Ignore…
               </Button>
             )}
@@ -488,7 +494,9 @@ function Body({ detail }: { detail: ItemDetail }) {
         onOpenChange={setIgnoring}
         busy={action.isPending}
         error={action.error}
-        onConfirm={(options) =>
+        onConfirm={(options) => {
+          setRunning("ignore");
+          setNote("");
           action.mutate(
             { action: "ignore", ids: [item.id], options },
             {
@@ -497,8 +505,8 @@ function Body({ detail }: { detail: ItemDetail }) {
                 setNote("Item ignored.");
               },
             },
-          )
-        }
+          );
+        }}
       />
     </div>
   );

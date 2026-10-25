@@ -531,8 +531,9 @@ describe("instances pages", () => {
       </>,
       { path: "/instances/7", before: ["/"] },
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete instance" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete Movies?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete instance" }));
     await waitFor(() => expect(currentLocation()).toBe("/instances"));
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(currentLocation()).toBe("/"));
@@ -594,6 +595,22 @@ describe("instances pages", () => {
     expect(held.filter((r) => !r.signal.aborted).map((r) => r.url)).toEqual([]);
   });
 
+  it("words a refused connection test from its code, as the edit dialog does", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "POST /instances/{id}/test": {
+        status: 200,
+        body: { ok: false, code: "instance_auth_failed", message: null },
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = (await screen.findByRole("heading", { name: "Connection" }))
+      .parentElement as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Test connection" }));
+    expect(await within(card).findByText("Connection failed")).toBeTruthy();
+    expect(within(card).getByText("The instance rejected the API key.")).toBeTruthy();
+  });
+
   it("shows only the latest connection action's result, a success too", async () => {
     let patches = 0;
     mockApi({
@@ -607,14 +624,14 @@ describe("instances pages", () => {
     renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
     const card = (await screen.findByRole("heading", { name: "Connection" }))
       .parentElement as HTMLElement;
-    fireEvent.click(within(card).getByRole("button", { name: "Disable" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Disable instance" }));
     expect(await within(card).findByText("Could not save the instance.")).toBeTruthy();
 
     fireEvent.click(within(card).getByRole("button", { name: "Test connection" }));
     expect(await within(card).findByText("Connected · version 5.14.0")).toBeTruthy();
     expect(within(card).queryByText("Could not save the instance.")).toBeNull();
 
-    fireEvent.click(within(card).getByRole("button", { name: "Disable" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Disable instance" }));
     await waitFor(() =>
       expect(within(card).getByRole("status").textContent).toBe("Movies disabled."),
     );
@@ -1785,7 +1802,7 @@ describe("Webhook card", () => {
   });
 });
 
-describe("Fix with predatarr", () => {
+describe("Language formats panel", () => {
   const row = {
     profile_id: 1,
     profile_name: "HD-1080p",
@@ -1831,12 +1848,12 @@ describe("Fix with predatarr", () => {
       "GET /instances/{id}/formats": { status: 200, body: plan("off") },
     });
     page();
-    const panel = await screen.findByRole("region", { name: "Fix with predatarr" });
+    const panel = await screen.findByRole("region", { name: "Language formats" });
     expect(
       await within(panel).findByText(/can make 1 of these profile and language work/),
     ).toBeTruthy();
     expect(within(panel).getByRole("link", { name: "Turn on in Settings" })).toBeTruthy();
-    expect(within(panel).queryByRole("button", { name: "Apply" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Apply the formats" })).toBeNull();
   });
 
   it("applies the plan it shows, by its hash", async () => {
@@ -1850,13 +1867,13 @@ describe("Fix with predatarr", () => {
       },
     });
     page();
-    const panel = await screen.findByRole("region", { name: "Fix with predatarr" });
+    const panel = await screen.findByRole("region", { name: "Language formats" });
     expect(await within(panel).findByText("Original → Any")).toBeTruthy();
     expect(within(panel).getAllByText("0 → 1000")).toHaveLength(2);
     expect(
       within(panel).getByText(/Create the custom format German Audio \(predatarr\)/),
     ).toBeTruthy();
-    fireEvent.click(within(panel).getByRole("button", { name: "Apply" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Apply the formats" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Change the *arr's profiles?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(api.find("POST", "/instances/7/formats/apply")).toHaveLength(1));
@@ -1912,7 +1929,7 @@ describe("Fix extra files", () => {
   });
 });
 
-describe("Wait for the wanted language", () => {
+describe("Delay panel", () => {
   it("lists the tags it covers and applies the plan by its hash", async () => {
     const delay = {
       mode: "propose",
@@ -1952,8 +1969,8 @@ describe("Wait for the wanted language", () => {
       path: "/instances/7?tab=preflight",
       route: "/instances/:id",
     });
-    const panel = await screen.findByRole("region", { name: "Wait for the wanted language" });
-    expect(await within(panel).findByText(/waits 360 minutes/)).toBeTruthy();
+    const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
+    expect(await within(panel).findByText(/waits 6 h before/)).toBeTruthy();
     expect(within(panel).getByText(/not covered, its target wants English/)).toBeTruthy();
     expect(within(panel).getByText(/Items without an assignment tag/)).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Apply the delay" }));

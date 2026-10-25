@@ -46,13 +46,13 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
   const keyName = `e2e key ${Date.now()}`;
   await signIn(page);
   await page.goto("/settings");
-  await page.getByRole("button", { name: "+ Create key" }).click();
-  // The dialog's own button: "Create key" is also a substring of the page's "+ Create key".
+  await page.getByRole("button", { name: "Create API key", exact: true }).click();
+  // The dialog's own button: the page's button behind it has the same name.
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Create key" }).click(); // empty name
+  await dialog.getByRole("button", { name: "Create API key" }).click(); // empty name
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Name").fill(keyName);
-  await dialog.getByRole("button", { name: "Create key" }).click();
+  await dialog.getByRole("button", { name: "Create API key" }).click();
   await expect(page.getByRole("dialog")).toContainText("Your new API key");
   await page.getByRole("button", { name: "I saved it" }).click();
   const keys = page.getByRole("table", { name: "API keys" });
@@ -76,7 +76,7 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   const arrKey = readFileSync(`${secrets}/arr_key`, "utf8").trim();
   await signIn(page);
   await page.goto("/settings");
-  await page.getByRole("button", { name: "+ Create AI key" }).click();
+  await page.getByRole("button", { name: "Create AI key", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill(keyName);
   await dialog.getByRole("button", { name: "Create AI key" }).click();
@@ -90,7 +90,7 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   // Without the browser's session, as an agent would call it.
   const agent = await request.newContext({ ignoreHTTPSErrors: true });
   const get = (path: string) =>
-    agent.request.get(new URL(path, page.url()).href, {
+    agent.get(new URL(path, page.url()).href, {
       headers: { Authorization: `Bearer ${key}` },
     });
   const index = await get("/api/v1/ai");
@@ -108,16 +108,21 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   expect(overview.instances.length).toBeGreaterThan(0);
   expect(overview.instances[0].api_key_set).toBe(true);
   // The key opens nothing outside /ai, and writes nothing inside it.
-  const instances = await agent.request.get(new URL("/api/v1/instances", page.url()).href, {
+  const instances = await agent.get(new URL("/api/v1/instances", page.url()).href, {
     headers: { Authorization: `Bearer ${key}`, "X-Api-Key": key },
   });
   expect(instances.status()).toBe(401);
-  const write = await agent.request.post(new URL("/api/v1/ai/overview", page.url()).href, {
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+  // With its own origin, so the origin guard lets it through to the route, which refuses it.
+  const write = await agent.post(new URL("/api/v1/ai/overview", page.url()).href, {
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      Origin: new URL(page.url()).origin,
+    },
     data: {},
   });
   expect(write.status()).toBe(405);
-  await agent.close();
+  await agent.dispose();
 
   await keys
     .getByRole("row", { name: new RegExp(keyName) })
@@ -138,7 +143,8 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   const name = `e2e target ${Date.now()}`;
   await signIn(page);
   await page.goto("/targets");
-  await page.getByRole("link", { name: "+ New target" }).click();
+  // The header's link; an empty list offers the same one again.
+  await page.getByRole("link", { name: "New target" }).first().click();
   await page.getByRole("button", { name: "Create target" }).click();
   await expect(page).toHaveURL(/targets\/new/);
   await page.getByLabel("Name").fill(name);

@@ -30,7 +30,7 @@
 }
 
 .keyBox {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--mono);
   word-break: break-all;
   user-select: all;
 }
@@ -68,5 +68,5 @@
 
 .stageTitle {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-lg);
 }

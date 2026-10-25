@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 import type { Tone } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 
 export type Indexer = Schemas["IndexerOut"];
 export type IndexerLink = Schemas["LinkOut"];
@@ -140,9 +141,13 @@ export function wholeIn(text: string, min: number, max: number): boolean {
   return text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max;
 }
 
+/** "A whole number from 0 to 60,000.": the wording of every whole-number field's error. */
+export const wholeText = (min: number, max: number) =>
+  `A whole number from ${formatCount(min)} to ${formatCount(max)}.`;
+
 /** The field error for text that is not a whole number from `min` to `max`. */
 export function wholeError(text: string, min: number, max: number): string | undefined {
-  return wholeIn(text, min, max) ? undefined : `A whole number from ${min} to ${max}.`;
+  return wholeIn(text, min, max) ? undefined : wholeText(min, max);
 }
 
 export const STATE_TEXT: Record<string, string> = {

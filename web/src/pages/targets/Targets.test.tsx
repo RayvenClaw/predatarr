@@ -289,7 +289,7 @@ describe("target builder", () => {
     fireEvent.click(within(alt1).getByLabelText("All of"));
     pickLanguage(alt1, "Audio languages", "eng", "English");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add alternative" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add alternative" }));
     const alt2 = alternative(2);
     fireEvent.click(within(alt2).getByLabelText("Require audio"));
     fireEvent.click(within(alt2).getByLabelText("Require subtitles"));
@@ -385,7 +385,7 @@ describe("target builder", () => {
     routes();
     renderNew();
     await screen.findByDisplayValue("German household");
-    fireEvent.click(screen.getByRole("button", { name: "+ Add alternative" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add alternative" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove alternative 1" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
@@ -394,9 +394,7 @@ describe("target builder", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove alternative 2" }));
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "+ Add alternative" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add alternative" })),
     );
   });
 
@@ -780,7 +778,7 @@ describe("target usage", () => {
     renderPage(<TargetsPage />, { path: "/targets" });
     const accepts = await screen.findByRole("list", { name: "Accepts" });
     await waitFor(() =>
-      expect(accepts.textContent).toBe("Audio Germanor Audio Original language Subs German"),
+      expect(accepts.textContent).toBe("Audio Germanor Audio Original language Subtitles German"),
     );
     expect(screen.getByText("≥ 1080p · *arr cutoff")).toBeTruthy();
   });

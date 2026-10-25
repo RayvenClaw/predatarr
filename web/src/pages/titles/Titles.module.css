@@ -1,0 +1,27 @@
+.stack {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* Refetching keeps the frame: the previous render stays, dimmed. */
+.dimmed {
+  opacity: 0.6;
+}
+
+/* A blocked title stays listed, struck through, so the block can be lifted. */
+.blocked {
+  text-decoration: line-through;
+}

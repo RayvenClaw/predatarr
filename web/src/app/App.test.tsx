@@ -215,11 +215,11 @@ describe("shell", () => {
     const hunting = await within(nav).findByRole("group", { name: "Hunting for upgrades" });
     const adding = within(nav).getByRole("group", { name: "Adding anime" });
     expect(within(hunting).getByRole("link", { name: "Findings" })).toBeTruthy();
-    expect(within(hunting).queryByRole("link", { name: "Upcoming" })).toBeNull();
-    const downloads = within(nav).getByRole("group", { name: "Download Manager" });
+    expect(within(hunting).queryByRole("link", { name: "Upcoming anime" })).toBeNull();
+    const downloads = within(nav).getByRole("group", { name: "Download manager" });
     expect(within(downloads).getByRole("link", { name: "Downloads" })).toBeTruthy();
     expect(within(hunting).queryByRole("link", { name: "Downloads" })).toBeNull();
-    expect(within(adding).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    expect(within(adding).getByRole("link", { name: "Upcoming anime" })).toBeTruthy();
     expect(within(adding).getByRole("link", { name: "Discovery" })).toBeTruthy();
   });
 
@@ -246,7 +246,7 @@ describe("shell", () => {
       await within(nav).findByRole("link", { name: "Downloads, 2 waiting for your decision" }),
     ).toBeTruthy();
     // Nothing to review: no badge.
-    expect(within(nav).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    expect(within(nav).getByRole("link", { name: "Upcoming anime" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Dashboard · predatarr"));
   });
 
@@ -461,7 +461,7 @@ describe("main navigation", () => {
     ["/indexers/import", "Indexers"],
     ["/indexers/sync", "Index sync"],
     ["/indexers/cache", "Cache and health"],
-    ["/indexers/stats", "Statistics"],
+    ["/indexers/stats", "Indexer statistics"],
     ["/smart-indexing", "Smart indexing flow"],
     ["/smart-indexing/stats", "Answer statistics"],
     ["/indexers/filter", "Release filter"],
@@ -495,12 +495,7 @@ describe("breadcrumbs", () => {
     ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
     ["/titles", "/smart-indexing", "Smart indexing flow", "Language titles"],
     ["/indexers/filter", "/smart-indexing", "Smart indexing flow", "Release filter"],
-    [
-      "/smart-indexing/stats",
-      "/smart-indexing",
-      "Smart indexing flow",
-      "Smart indexing statistics",
-    ],
+    ["/smart-indexing/stats", "/smart-indexing", "Smart indexing flow", "Answer statistics"],
     ["/discovery", "/upcoming", "Upcoming anime", "Discovery"],
     ["/targets/new", "/targets", "Targets", "New target"],
     // Unknown ids keep the trail, so there is always a way back up.

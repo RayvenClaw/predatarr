@@ -11,6 +11,7 @@ import {
   SyncSummary,
 } from "../../components/InstanceControls";
 import {
+  Alert,
   Button,
   Card,
   Chip,
@@ -20,11 +21,12 @@ import {
   ErrorText,
   Loading,
   PageHeader,
+  RelTime,
   ui,
   buttonClass,
   type Crumb,
 } from "../../components/ui";
-import { formatCount, formatDateTime, formatDuration } from "../../lib/format";
+import { formatCount, formatDuration, testErrorText } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
 import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
@@ -60,7 +62,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       setOutcome(
         r.ok
           ? { kind: "connected", text: `Connected${r.version ? ` · version ${r.version}` : ""}` }
-          : { kind: "refused", text: r.message ?? "The connection test failed." },
+          : { kind: "refused", text: r.message ?? testErrorText(r.code) },
       );
       void qc.invalidateQueries({ queryKey: keys.instances });
     },
@@ -87,7 +89,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   return (
     <div className={s.overview}>
       <Card>
-        <h3 className={ui.cardTitle}>Status</h3>
+        <h2 className={ui.cardTitle}>Status</h2>
         <div className={s.stack}>
           <InstanceAlerts inst={inst} />
           <SyncProgress inst={inst} />
@@ -103,7 +105,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
                 <>
                   {" "}
                   <Chip tone="warn" icon="⚠">
-                    plain HTTP allowed
+                    Plain HTTP allowed
                   </Chip>
                 </>
               )}
@@ -129,16 +131,18 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       </Card>
 
       <Card>
-        <h3 className={ui.cardTitle}>Hunting</h3>
+        <h2 className={ui.cardTitle}>Hunting</h2>
         <HuntStatusBlock inst={inst} />
       </Card>
 
       <Card>
-        <h3 className={ui.cardTitle}>Last sync report</h3>
+        <h2 className={ui.cardTitle}>Last sync report</h2>
         {report ? (
           <dl className={s.facts}>
             <dt>Finished</dt>
-            <dd>{formatDateTime(inst.last_sync.at)}</dd>
+            <dd>
+              <RelTime at={inst.last_sync.at} />
+            </dd>
             <dt>Items</dt>
             <dd>{formatCount(report.items)}</dd>
             <dt>Skipped records</dt>
@@ -160,7 +164,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             <dd>{report.version}</dd>
           </dl>
         ) : (
-          <p className={ui.muted}>No successful sync yet.</p>
+          <p className={ui.hint}>No successful sync yet.</p>
         )}
       </Card>
 
@@ -173,7 +177,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       <IndexersCard inst={inst} />
 
       <Card>
-        <h3 className={ui.cardTitle}>Connection</h3>
+        <h2 className={ui.cardTitle}>Connection</h2>
         <div className={s.stack}>
           <div className={ui.actions}>
             <Button onClick={onEdit}>Edit connection</Button>
@@ -181,10 +185,10 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
               Test connection
             </Button>
             <Button busy={enable.isPending} onClick={() => enable.mutate(!inst.enabled)}>
-              {inst.enabled ? "Disable" : "Enable"}
+              {inst.enabled ? "Disable instance" : "Enable instance"}
             </Button>
             <Confirm
-              trigger={<Button variant="danger">Delete</Button>}
+              trigger={<Button variant="danger">Delete instance</Button>}
               title={`Delete ${inst.name}?`}
               description="This removes the instance, its findings and its assignments from predatarr. Nothing changes in the *arr."
               confirmLabel="Delete instance"
@@ -212,7 +216,12 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
               </Chip>
             )}
             {outcome?.kind === "note" && <span className={ui.hint}>{outcome.text}</span>}
-            {outcome?.kind === "refused" && <p className={ui.errorText}>{outcome.text}</p>}
+            {outcome?.kind === "refused" && (
+              <Alert tone="danger" icon="✕">
+                <strong>Connection failed</strong>
+                <span>{outcome.text}</span>
+              </Alert>
+            )}
           </div>
           <ErrorText error={outcome?.kind === "error" ? outcome.error : null} />
         </div>

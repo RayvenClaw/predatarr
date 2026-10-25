@@ -12,19 +12,10 @@ import {
   Tiles,
   ui,
 } from "../../components/ui";
-import { formatDate, formatDuration } from "../../lib/format";
+import { formatCount as n, formatDate, formatDuration, KIND_LABEL } from "../../lib/format";
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
-
-const KIND_LABEL: Record<string, string> = {
-  missing: "Missing",
-  audio: "Audio language",
-  subtitle: "Subtitles",
-  quality: "Quality",
-};
-
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const n = (v: number) => v.toLocaleString();
+import { formatRate } from "./model";
 
 function OutcomeTiles({ o }: { o: Outcomes }) {
   const sum = o.summary;
@@ -167,7 +158,7 @@ function Indexers({ o }: { o: Outcomes }) {
               <td>{n(i.failed)}</td>
               <td>{n(i.stalled)}</td>
               <td>{n(i.pending)}</td>
-              <td>{i.fix_rate == null ? "—" : pct(i.fix_rate)}</td>
+              <td>{i.fix_rate == null ? "—" : formatRate(i.fix_rate)}</td>
             </tr>
           ))}
         </tbody>
@@ -199,9 +190,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
       aria-busy={dimmed || undefined}
     >
       <div>
-        <h2 id="outcomes-title" className={s.sectionTitle}>
-          Outcomes
-        </h2>
+        <h2 id="outcomes-title">Outcomes</h2>
         <p className={ui.hint}>
           What the hunts achieved. Time to fix runs from when predatarr first saw a finding to the
           first evaluation that found it fine
@@ -209,7 +198,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
         </p>
       </div>
       {q.isPending && (
-        <Skeletons label="Loading the outcomes…">
+        <Skeletons label="Loading outcomes…">
           <Skeleton height="5rem" />
         </Skeletons>
       )}
@@ -224,18 +213,21 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
         <>
           <OutcomeTiles o={q.data} />
           <ChartCard
+            level={3}
             title="Time to fix"
             description="Median per kind of finding. An item with several problems counts under each."
           >
             <ByKind o={q.data} />
           </ChartCard>
           <ChartCard
+            level={3}
             title="Targets"
             description="Searches spent on findings of each target, worst first. “On open findings” is what was spent without a fix so far."
           >
             <Targets o={q.data} />
           </ChartCard>
           <ChartCard
+            level={3}
             title="Indexers"
             description="Where grabbed releases came from and whether they fixed the item. A search goes to every indexer, so only grabs can be told apart."
           >

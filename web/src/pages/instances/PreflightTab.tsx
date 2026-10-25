@@ -90,7 +90,7 @@ export function PreflightTab({ inst }: { inst: Instance }) {
                       {r.fix && <span>{r.fix}</span>}
                       <span className={ui.hint}>
                         Upgrades {r.upgrade_allowed ? "allowed" : "disabled"} · cutoff score{" "}
-                        {r.cutoff_format_score}
+                        {formatCount(r.cutoff_format_score)}
                         {r.language_formats.length > 0 &&
                           ` · formats: ${r.language_formats.join(", ")}`}
                       </span>

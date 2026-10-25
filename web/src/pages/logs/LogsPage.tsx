@@ -460,7 +460,7 @@ export function LogsPage() {
         }
       />
 
-      <div className={ui.toolbar} role="toolbar" aria-label="Log filters">
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Level</span>
           <Select value={level} onChange={(e) => setParam("level", e.target.value, "info")}>

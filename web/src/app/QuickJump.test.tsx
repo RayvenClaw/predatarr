@@ -37,8 +37,14 @@ describe("quick jump", () => {
     expect(
       jumpsFor("in", named)
         .map((j) => j.label)
-        .slice(0, 4),
-    ).toEqual(["Indexers", "Index sync", "Instances", "Search findings for “in”"]);
+        .slice(0, 5),
+    ).toEqual([
+      "Indexers",
+      "Index sync",
+      "Indexer statistics",
+      "Instances",
+      "Search findings for “in”",
+    ]);
   });
 
   it("opens with Ctrl+K and goes where Enter points, by keyboard alone", async () => {

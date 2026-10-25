@@ -2,7 +2,7 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/rea
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import type { QueueEntry } from "../../api/queries";
-import { Chip, cx, RelTime, type Tone } from "../../components/ui";
+import { Chip, cx, RelTime, ui, type Tone } from "../../components/ui";
 import {
   formatBytes,
   formatDateTime,
@@ -31,7 +31,7 @@ function why(e: QueueEntry) {
 
 function InstanceLink({ e }: { e: QueueEntry }) {
   // A deleted instance has no name.
-  if (!e.instance_name) return <span className={s.muted}>—</span>;
+  if (!e.instance_name) return <span className={ui.muted}>—</span>;
   return (
     <Link to={`/instances/${e.instance_id}`} tabIndex={-1}>
       {e.instance_name}
@@ -52,8 +52,8 @@ function Details({ e }: { e: QueueEntry }) {
           ))}
         </ul>
       )}
-      {e.note && <span className={s.muted}>{label(QUEUE_NOTE_LABEL, e.note)}</span>}
-      <span className={s.muted}>
+      {e.note && <span className={ui.muted}>{label(QUEUE_NOTE_LABEL, e.note)}</span>}
+      <span className={ui.muted}>
         The *arr reports “{e.status}”{e.bytes_left ? ` · ${formatBytes(e.bytes_left)} left` : ""}
         {e.blocked_since ? ` · waiting since ${formatDateTime(e.blocked_since)}` : ""}
       </span>
@@ -72,6 +72,15 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
   const [active, setActive] = useState({ key: "", index: 0 });
   const wantFocus = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  // The sticky header sits in the scroller above the rows. The virtualizer counts it in, as a
+  // scroll margin, so a row it scrolls to (arrow keys) lands wholly in view below the header.
+  const [head, setHead] = useState(0);
+  useLayoutEffect(() => {
+    setHead(headRef.current?.offsetHeight ?? 0);
+  }, [narrow]);
+  // The cards below 640 px have no header row, so the rows count from 1 there.
+  const headRows = narrow ? 0 : 1;
 
   const count = entries.length;
   const found = entries.findIndex((e) => entryKey(e) === active.key);
@@ -101,6 +110,8 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
     overscan: 12,
     rangeExtractor,
     initialRect: { width: 1024, height: 800 },
+    scrollMargin: head,
+    scrollPaddingStart: head,
   });
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -168,11 +179,11 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
       className={cx(s.qScroller, narrow && s.qNarrow)}
       role="grid"
       aria-label="Queue entries"
-      aria-rowcount={count + 1}
+      aria-rowcount={count + headRows}
       onKeyDown={onKeyDown}
     >
       {!narrow && (
-        <div className={s.qHeadRow} role="row" aria-rowindex={1}>
+        <div ref={headRef} className={s.qHeadRow} role="row" aria-rowindex={1}>
           <div role="columnheader" className={s.qCell}>
             Status
           </div>
@@ -200,8 +211,8 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
           const common = {
             "data-index": vi.index,
             ref: virtualizer.measureElement,
-            "aria-rowindex": vi.index + 2,
-            style: { transform: `translateY(${vi.start}px)` },
+            "aria-rowindex": vi.index + 1 + headRows,
+            style: { transform: `translateY(${vi.start - head}px)` },
           };
           const key = entryKey(e);
           const expanded = open.has(key);
@@ -234,13 +245,13 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
                 <div role="gridcell" className={s.qCard}>
                   <div className={s.qCardTop}>
                     {chip}
-                    <span className={s.qWhen}>seen {seen}</span>
+                    <span className={s.qWhen}>Seen {seen}</span>
                   </div>
                   <strong className={s.qCardTitle}>{e.title}</strong>
-                  <span className={s.muted}>
+                  <span className={ui.muted}>
                     <InstanceLink e={e} /> · {why(e)}
                   </span>
-                  <span className={s.muted}>progress: {progress}</span>
+                  <span className={ui.muted}>Last progress: {progress}</span>
                 </div>
               ) : (
                 <>
@@ -253,13 +264,13 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
                   <div role="gridcell" className={cx(s.qCell, s.qClip)}>
                     <InstanceLink e={e} />
                   </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qClip, s.muted)} title={why(e)}>
+                  <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)} title={why(e)}>
                     {why(e)}
                   </div>
-                  <div role="gridcell" className={cx(s.qCell, s.muted)}>
+                  <div role="gridcell" className={cx(s.qCell, ui.muted)}>
                     {seen}
                   </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qClip, s.muted)}>
+                  <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)}>
                     {progress}
                   </div>
                 </>

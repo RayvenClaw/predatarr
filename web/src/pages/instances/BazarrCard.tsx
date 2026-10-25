@@ -29,6 +29,10 @@ export const BAZARR_ERROR: Record<string, string> = {
   bazarr_invalid_response: "Bazarr sent a response predatarr does not understand.",
 };
 
+/** A refused test's text when Bazarr sent no message of its own. */
+const bazarrTestText = (code: string | null | undefined) =>
+  (code && BAZARR_ERROR[code]) ?? "The connection test failed.";
+
 type Bazarr = Instance["bazarr"];
 
 function BazarrForm({
@@ -224,7 +228,7 @@ function BazarrForm({
         {test.data && !test.data.ok && (
           <Alert tone="danger" icon="✕">
             <strong>Connection failed</strong>
-            <span>{test.data.message ?? "The connection test failed."}</span>
+            <span>{test.data.message ?? bazarrTestText(test.data.code)}</span>
           </Alert>
         )}
         <ErrorText error={test.error} />
@@ -272,7 +276,7 @@ export function BazarrCard({ inst }: { inst: Instance }) {
 
   return (
     <Card>
-      <h3 className={ui.cardTitle}>Bazarr</h3>
+      <h2 className={ui.cardTitle}>Bazarr</h2>
       <div className={s.stack}>
         <p className={ui.hint}>
           Fetch a missing subtitle through Bazarr instead of searching for a whole new release.
@@ -288,7 +292,7 @@ export function BazarrCard({ inst }: { inst: Instance }) {
                   <>
                     {" "}
                     <Chip tone="warn" icon="⚠">
-                      plain HTTP allowed
+                      Plain HTTP allowed
                     </Chip>
                   </>
                 )}
@@ -328,14 +332,17 @@ export function BazarrCard({ inst }: { inst: Instance }) {
                 }}
               />
             </div>
-            <div aria-live="polite">
+            <div role="status">
               {test.data?.ok && (
                 <Chip tone="ok" icon="✓">
                   Connected{test.data.version ? ` · Bazarr ${test.data.version}` : ""}
                 </Chip>
               )}
               {test.data && !test.data.ok && (
-                <p className={ui.errorText}>{test.data.message ?? "The connection test failed."}</p>
+                <Alert tone="danger" icon="✕">
+                  <strong>Connection failed</strong>
+                  <span>{test.data.message ?? bazarrTestText(test.data.code)}</span>
+                </Alert>
               )}
             </div>
             <ErrorText error={test.error} />

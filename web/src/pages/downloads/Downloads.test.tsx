@@ -264,8 +264,8 @@ describe("downloads page", () => {
 
     fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
-    expect(dialog.textContent).toContain("won't propose this download again");
-    expect(dialog.textContent).toContain("can't be undone");
+    expect(dialog.textContent).toContain("will not propose this download again");
+    expect(dialog.textContent).toContain("cannot be undone");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(0);
@@ -379,7 +379,7 @@ describe("downloads page", () => {
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(document.activeElement).toBe(heading);
     expect(status.textContent).toBe(
-      "Approved “French.2021.German.1080p”; it runs in a moment, and History shows how it went.",
+      "Approved “French.2021.German.1080p”; it runs in a moment, and Past actions below show how it went.",
     );
 
     fireEvent.click(within(list).getByRole("button", { name: "Dismiss" }));
@@ -1300,7 +1300,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
     });
     renderDownloads();
-    const alert = (await screen.findByText("Could not load the history")).closest(
+    const alert = (await screen.findByText("Could not load past actions")).closest(
       "[role=alert]",
     ) as HTMLElement;
     expect(within(alert).getByText("Request ID: req-h")).toBeTruthy();
@@ -1330,7 +1330,7 @@ describe("downloads page", () => {
     expect((await within(section).findByRole("alert")).textContent).toContain(
       "Request ID: req-more",
     );
-    expect(screen.queryByText("Could not load the history")).toBeNull();
+    expect(screen.queryByText("Could not load past actions")).toBeNull();
     expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
   });
 
@@ -1351,12 +1351,17 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
       "POST /queue/actions/{id}/dismiss": (c) =>
         c.path.endsWith("/6/dismiss")
-          ? { status: 409, body: apiError("conflict", "Only a proposed action can be dismissed.") }
+          ? {
+              status: 409,
+              body: apiError("conflict", "Only a proposed action can be dismissed.", "req-b"),
+            }
           : { status: 200, body: action(5, { state: "dismissed" }) },
     });
     renderDownloads();
     fireEvent.click(await screen.findByLabelText("Select Alpha"));
-    expect(screen.getByText("1 selected")).toBeTruthy();
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(within(bar).getByText("1 selected").tagName).toBe("STRONG");
+    expect(within(bar).getByRole("button", { name: "Clear selection" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Select all 3" }));
     expect(screen.getByText("3 selected")).toBeTruthy();
 
@@ -1365,7 +1370,10 @@ describe("downloads page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(api.find("POST", "/queue/actions/7/dismiss")).toHaveLength(1));
     expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1);
-    expect(await screen.findByText("1 proposal could not be dismissed")).toBeTruthy();
+    const failed = (await screen.findByText("1 proposal could not be dismissed")).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(within(failed).getByText("Request ID: req-b")).toBeTruthy();
     expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
   });
 
@@ -1405,6 +1413,32 @@ describe("downloads page", () => {
       "1 waiting for import",
     );
     expect(within(summary).getByText(/Refreshing every minute|Live/)).toBeTruthy();
+  });
+
+  it("numbers the phone cards from 1, as they have no header row", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 639px)",
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [entry(1), entry(2)] },
+    });
+    renderDownloads();
+    const grid = await screen.findByRole("grid", { name: "Queue entries" });
+    await waitFor(() => expect(within(grid).getAllByRole("row")).toHaveLength(2));
+    expect(grid.getAttribute("aria-rowcount")).toBe("2");
+    const rows = within(grid).getAllByRole("row");
+    expect(rows.map((r) => r.getAttribute("aria-rowindex"))).toEqual(["1", "2"]);
+    expect(rows[0]?.textContent).toContain("Seen ");
+    expect(rows[0]?.textContent).toContain("Last progress: ");
   });
 });
 

@@ -537,7 +537,7 @@ function InstanceSync({
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>
           <Link to={`/instances/${inst.id}`}>{inst.name}</Link>{" "}
-          <Chip tone="outline">{inst.kind}</Chip>
+          <Chip tone="outline">{inst.kind === "radarr" ? "Radarr" : "Sonarr"}</Chip>
         </h2>
         {settings.isPending && <Loading />}
         {settings.isError && (

@@ -15,10 +15,10 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
-import { formatCount, plural } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
 import { LinkDialog } from "./LinkDialog";
-import { HealthChip, HealthProblem } from "./Health";
+import { HealthChip, HealthProblem, usageText } from "./Health";
 import { indexerKeys, useIndexers, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
@@ -52,16 +52,9 @@ function IndexerRow({
             <span className={ui.hint}>{ix.base_url}</span>
             {/* Not a live region: the page polls, and every minute "Retrying in 5 minutes" turns
                 into "in 4 minutes", which would be read out again for each backed-off indexer. */}
-            {ix.last_error && (
-              <span className={ui.fieldError}>
-                <HealthProblem ix={ix} />
-              </span>
-            )}
+            <HealthProblem ix={ix} />
             <span className={ui.hint}>
-              Today: {formatCount(ix.queries_today)}
-              {ix.queries_per_day ? ` of ${formatCount(ix.queries_per_day)}` : ""} queries ·{" "}
-              {formatCount(ix.grabs_today)}
-              {ix.grabs_per_day ? ` of ${formatCount(ix.grabs_per_day)}` : ""} downloads
+              {usageText(ix)}
               {ix.proxy_url_set ? " · through a proxy" : ""}
             </span>
             {ix.last_ok_at && (
@@ -128,12 +121,12 @@ export function IndexersPage() {
             title="No indexers yet"
             action={
               <Button variant="primary" onClick={() => setEditing("new")}>
-                Add indexer
+                <span aria-hidden="true">+</span> Add indexer
               </Button>
             }
           >
-            Add one, link it to an instance, then let the <Link to="/indexers/sync">sync page</Link>{" "}
-            put it there.
+            Add one, link it to an instance, then let the{" "}
+            <Link to="/indexers/sync">Index sync page</Link> put it there.
           </EmptyState>
         </Card>
       )}

@@ -12,7 +12,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
-import { plural } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
 import { indexerKeys, INDEXER_ERROR, wholeError, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
@@ -20,6 +20,9 @@ import s from "./Indexers.module.css";
 const NAME_MAX = 64;
 const URL_MAX = 512;
 const KEY_MAX = 128;
+/** A daily limit's range; empty means none. */
+const LIMIT_MAX = 1_000_000;
+const LIMIT_ERROR = `A whole number from 1 to ${formatCount(LIMIT_MAX)}, or empty for no limit.`;
 
 /** Values to start a new indexer from (the Prowlarr import fills these in). */
 export interface Prefill {
@@ -105,7 +108,7 @@ export function IndexerForm({
   const grabs = limit(draft.grabs);
   const proxy = draft.proxy.trim();
   const badLimit = (n: number | null) =>
-    n !== null && !(Number.isInteger(n) && n >= 1 && n <= 1_000_000);
+    n !== null && !(Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX);
   // A stored key never follows the connection to a different server.
   const moved =
     !!indexer &&
@@ -113,14 +116,13 @@ export function IndexerForm({
       draft.apiPath !== indexer.api_path ||
       draft.protocol !== indexer.protocol);
   const errors = {
-    name:
-      !name || name.length > NAME_MAX ? `Enter a name of up to ${NAME_MAX} characters.` : undefined,
+    name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
     url: !/^https?:\/\/[^\s/?#]+/i.test(url)
       ? "Enter a URL starting with https:// (or http://)."
       : url.length > URL_MAX
         ? `At most ${URL_MAX} characters.`
         : /^http:/i.test(url) && !draft.http
-          ? 'Plain HTTP needs "Allow plain HTTP" below.'
+          ? "Plain HTTP needs “Allow plain HTTP” below."
           : undefined,
     apiPath: !/^\/[A-Za-z0-9/_.-]{0,63}$/.test(draft.apiPath)
       ? "Start with / and use letters, digits and / _ . - only."
@@ -135,10 +137,8 @@ export function IndexerForm({
           : undefined,
     priority: wholeError(draft.priority, 1, 50),
     timeout: wholeError(draft.timeout, 5, 25),
-    queries: badLimit(queries)
-      ? "A whole number from 1 to 1000000, or empty for no limit."
-      : undefined,
-    grabs: badLimit(grabs) ? "A whole number from 1 to 1000000, or empty for no limit." : undefined,
+    queries: badLimit(queries) ? LIMIT_ERROR : undefined,
+    grabs: badLimit(grabs) ? LIMIT_ERROR : undefined,
     interval: wholeError(draft.interval, 0, 60_000),
     concurrent: wholeError(draft.concurrent, 1, 10),
     proxy:

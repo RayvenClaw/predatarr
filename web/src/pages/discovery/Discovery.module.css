@@ -263,19 +263,6 @@
   }
 }
 
-.ruleRow {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-}
-
-.ruleTitle {
-  margin: 0;
-  font-size: var(--fs-lg);
-}
-
 .editor {
   display: grid;
   gap: var(--sp-3);

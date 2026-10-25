@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
 import { Alert, Button, ErrorText, RelTime, Spinner, ui } from "../../components/ui";
-import { formatBytes, formatCount, SYNC_ERROR_LABEL } from "../../lib/format";
+import { formatBytes, formatCount, plural, SYNC_ERROR_LABEL } from "../../lib/format";
 import s from "./Findings.module.css";
 
 type Check = ItemDetail["release_check"];
@@ -15,9 +15,6 @@ const CHECK_ERROR: Record<string, string> = {
   no_target: "This item has no target.",
   internal: "The check failed. See the logs.",
 };
-
-const plural = (n: number, one: string, many: string) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 function Best({ last }: { last: Last }) {
   const best = last.best;
@@ -36,15 +33,15 @@ function Best({ last }: { last: Last }) {
 }
 
 function Result({ last, arr }: { last: Last; arr: string }) {
-  const found = plural(last.total, "release", "releases");
+  const found = plural(last.total, "release");
   switch (last.verdict) {
     case "fixable":
       return (
         <Alert tone="ok" icon="✓">
           <strong>A fix is out there.</strong>
           <span>
-            {arr} found {found}; {plural(last.grabbable, "release", "releases")} that would fix this
-            item {last.grabbable === 1 ? "is" : "are"} acceptable to {arr}. A search can grab one.
+            {arr} found {found}; {plural(last.grabbable, "release")} that would fix this item{" "}
+            {last.grabbable === 1 ? "is" : "are"} acceptable to {arr}. A search can grab one.
           </span>
         </Alert>
       );
@@ -53,9 +50,9 @@ function Result({ last, arr }: { last: Last; arr: string }) {
         <Alert tone="warn" icon="!">
           <strong>{arr} rejects every release that would fix this.</strong>
           <span>
-            {plural(last.better, "release", "releases")} of {last.total.toLocaleString()} would fix
-            it, but {arr} will not grab {last.better === 1 ? "it" : "them"}. A search will not help
-            until that changes.
+            {plural(last.better, "release")} of {formatCount(last.total)} would fix it, but {arr}{" "}
+            will not grab {last.better === 1 ? "it" : "them"}. A search will not help until that
+            changes.
           </span>
           {last.rejections.length > 0 && (
             <ul className={s.tracks}>
@@ -87,9 +84,9 @@ function Result({ last, arr }: { last: Last; arr: string }) {
     case "unverifiable":
       return (
         <Alert tone="info" icon="?">
-          <strong>Can't tell.</strong>
+          <strong>Cannot tell.</strong>
           <span>
-            {arr} found {found}, but their names don't say what languages they carry, so predatarr
+            {arr} found {found}, but their names do not say what languages they carry, so predatarr
             cannot tell whether one fixes this item.
           </span>
         </Alert>

@@ -215,11 +215,11 @@ describe("dashboard", () => {
       within(root)
         .queryAllByRole("status")
         .map((el) => el.textContent);
-    await waitFor(() => expect(said(document.body)).toContain("Loading the instances…"));
+    await waitFor(() => expect(said(document.body)).toContain("Loading instances…"));
     release();
     const card = await screen.findByRole("region", { name: "Movies" });
     await waitFor(() => expect(said(card)).toContain("Loading the counts of Movies…"));
-    expect(said(document.body)).not.toContain("Loading the instances…");
+    expect(said(document.body)).not.toContain("Loading instances…");
   });
 
   it("moves its relative times on while the data stays the same", async () => {

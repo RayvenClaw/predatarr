@@ -32,7 +32,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Download Manager",
+    label: "Download manager",
     items: [
       {
         to: "/downloads",
@@ -47,7 +47,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       {
         to: "/upcoming",
-        label: "Upcoming",
+        label: "Upcoming anime",
         icon: "M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1z",
         end: false,
       },
@@ -78,14 +78,14 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       },
       {
         to: "/indexers/stats",
-        label: "Statistics",
+        label: "Indexer statistics",
         icon: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
         end: false,
       },
     ],
   },
   {
-    label: "Smart Indexing",
+    label: "Smart indexing",
     items: [
       {
         to: "/smart-indexing",

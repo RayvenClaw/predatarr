@@ -34,21 +34,10 @@
   font-weight: 500;
 }
 
+/* A round Button inside the pill, in the pill's colour. */
 .chipRemove {
-  display: inline-grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 0;
   border-radius: 50%;
-  background: transparent;
   color: inherit;
-  cursor: pointer;
-  font-size: 0.7rem;
-}
-
-.chipRemove:hover {
-  background: var(--surface-hover);
 }
 
 .bulk {
@@ -227,7 +216,7 @@
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: var(--sp-1);
 }
 
 .langs {

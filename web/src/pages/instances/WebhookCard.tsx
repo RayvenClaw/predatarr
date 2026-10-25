@@ -13,6 +13,7 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import s from "./Instances.module.css";
 
 const URL_MAX = 512;
@@ -28,13 +29,13 @@ const STATE_TEXT: Record<string, { tone: "ok" | "warn" | "danger" | "neutral"; t
 const BLOCKED_TEXT: Record<string, string> = {
   address_required: "Set the address the *arr reaches predatarr at first.",
   name_taken:
-    'The *arr already has a connection named "Webhook (predatarr)" that predatarr did not make. Rename it there.',
+    "The *arr already has a connection named “Webhook (predatarr)” that predatarr did not make. Rename it there.",
 };
 
 const ACTION_TEXT: Record<string, string> = {
-  create: 'Switching on creates "Webhook (predatarr)" in the *arr.',
+  create: "Switching on creates “Webhook (predatarr)” in the *arr.",
   update: "A sync would repair the entry in the *arr",
-  delete: 'A sync would remove "Webhook (predatarr)" from the *arr.',
+  delete: "A sync would remove “Webhook (predatarr)” from the *arr.",
 };
 
 /**
@@ -112,7 +113,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
 
   return (
     <Card aria-label="Webhook">
-      <h3 className={ui.cardTitle}>Webhook</h3>
+      <h2 className={ui.cardTitle}>Webhook</h2>
       <div className={s.stack}>
         <p className={ui.hint}>
           The {inst.kind === "radarr" ? "Radarr" : "Sonarr"} connection “Webhook (predatarr)” tells
@@ -134,6 +135,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
                   type="url"
                   inputMode="url"
                   autoComplete="off"
+                  spellCheck={false}
                   maxLength={URL_MAX + 1}
                   value={address ?? data.address ?? ""}
                   onChange={(e) => setAddress(e.target.value)}
@@ -184,8 +186,8 @@ export function WebhookCard({ inst }: { inst: Instance }) {
             </dd>
             <dt>Calls received</dt>
             <dd>
-              {data.events_received}
-              {data.events_ignored > 0 && ` (${data.events_ignored} not needed)`}
+              {formatCount(data.events_received)}
+              {data.events_ignored > 0 && ` (${formatCount(data.events_ignored)} not needed)`}
             </dd>
           </dl>
         )}
@@ -209,12 +211,14 @@ export function WebhookCard({ inst }: { inst: Instance }) {
             />
           </div>
         )}
-        <div aria-live="polite">
+        <div role="status">
           {sync.data && !sync.data.ok && (
             <p className={ui.errorText}>{sync.data.error ?? "The *arr refused the webhook."}</p>
           )}
         </div>
-        <ErrorText error={hook.error ?? save.error ?? sync.error} />
+        <ErrorText error={hook.error} />
+        <ErrorText error={save.error} />
+        <ErrorText error={sync.error} />
       </div>
     </Card>
   );

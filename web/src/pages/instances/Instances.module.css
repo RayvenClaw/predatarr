@@ -47,7 +47,7 @@
   gap: var(--sp-5);
 }
 
-.fieldset {
+.group {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -58,7 +58,7 @@
   min-width: 0;
 }
 
-.legend {
+.groupTitle {
   font-weight: 600;
   font-size: var(--fs-lg);
   padding: 0 var(--sp-1);
@@ -223,7 +223,7 @@
 }
 
 .sectionLink:hover {
-  background: var(--surface-2);
+  background: var(--surface-hover);
 }
 
 .section {
@@ -248,27 +248,10 @@
   font-size: var(--fs-xl);
 }
 
-.badge {
-  padding: 0 var(--sp-2);
-  border-radius: 999px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.badgeOn {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.badgeOff {
-  background: var(--surface-2);
-  color: var(--text-muted);
-}
-
 .offNote {
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
-  border-left: 3px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   background: var(--surface-2);
 }
 

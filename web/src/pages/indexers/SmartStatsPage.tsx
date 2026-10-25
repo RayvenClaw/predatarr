@@ -239,7 +239,7 @@ export function SmartStatsPage() {
     <>
       <PageHeader
         crumbs={[{ label: "Smart indexing flow", to: "/smart-indexing" }]}
-        title="Smart indexing statistics"
+        title="Answer statistics"
         description="How predatarr answered Radarr and Sonarr: from the cache or the indexer, and how long each answer took. Hours are UTC."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
@@ -303,6 +303,7 @@ export function SmartStatsPage() {
               >
                 <TimeChart
                   days={a.series}
+                  unit="hour"
                   series={ANSWERS}
                   kind="stack"
                   label={`Answers per hour, ${formatCount(a.totals.answers)} in total`}
@@ -314,6 +315,7 @@ export function SmartStatsPage() {
               >
                 <TimeChart
                   days={a.series}
+                  unit="hour"
                   series={TIMES}
                   kind="line"
                   format={formatMs}

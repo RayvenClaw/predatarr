@@ -207,7 +207,11 @@ function SessionsCard() {
       </div>
       {sessions.isPending && <Loading />}
       {sessions.isError && (
-        <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
+        <ErrorState
+          title="Could not load the sessions"
+          error={sessions.error}
+          onRetry={() => void sessions.refetch()}
+        />
       )}
       {sessions.data && (
         <div className={ui.tableWrap}>
@@ -285,9 +289,8 @@ type KeyKind = {
   create: (name: string) => Promise<Schemas["CreatedApiKey"]>;
   list: (signal: AbortSignal) => Promise<Schemas["ApiKeyInfo"][]>;
   remove: (id: number) => Promise<Result<unknown>>;
-  /** The button that opens the dialog, and the one that submits it. */
-  openLabel: string;
-  submitLabel: string;
+  /** The button that opens the dialog (after a "+"), and the one that submits it. */
+  createLabel: string;
   empty: string;
   revokeNote: string;
 };
@@ -302,8 +305,7 @@ const API_KEYS: KeyKind = {
   create: (name) => unwrap(api.POST("/api/v1/api-keys", { body: { name } })),
   list: (signal) => unwrap(api.GET("/api/v1/api-keys", { signal })),
   remove: (id) => api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id } } }),
-  openLabel: "+ Create key",
-  submitLabel: "Create key",
+  createLabel: "Create API key",
   empty: "No API keys",
   revokeNote: "Requests with this key fail from now on. This cannot be undone.",
 };
@@ -320,8 +322,7 @@ const AI_KEYS: KeyKind = {
   create: (name) => unwrap(api.POST("/api/v1/ai-keys", { body: { name } })),
   list: (signal) => unwrap(api.GET("/api/v1/ai-keys", { signal })),
   remove: (id) => api.DELETE("/api/v1/ai-keys/{id}", { params: { path: { id } } }),
-  openLabel: "+ Create AI key",
-  submitLabel: "Create AI key",
+  createLabel: "Create AI key",
   empty: "No AI keys",
   revokeNote: "The agent loses access from now on. This cannot be undone.",
 };
@@ -424,7 +425,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
               predatarr stores only its hash; a lost key cannot be recovered, only revoked.
             </span>
           </Alert>
-          <Field label={`Key "${created.name}"`}>
+          <Field label={`Key “${created.name}”`}>
             {(p) => (
               <div className={s.keyRow}>
                 <input
@@ -485,7 +486,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
               variant="primary"
               busy={create.isPending}
             >
-              {kind.submitLabel}
+              {kind.createLabel}
             </Button>
           </>
         )}
@@ -511,10 +512,18 @@ function KeysCard({ kind }: { kind: KeyKind }) {
           </h2>
           <p className={ui.hint}>{kind.cardHint}</p>
         </div>
-        <Button onClick={() => setCreating(true)}>{kind.openLabel}</Button>
+        <Button onClick={() => setCreating(true)}>
+          <span aria-hidden="true">+</span> {kind.createLabel}
+        </Button>
       </div>
       {keysQ.isPending && <Loading />}
-      {keysQ.isError && <ErrorState error={keysQ.error} onRetry={() => void keysQ.refetch()} />}
+      {keysQ.isError && (
+        <ErrorState
+          title={`Could not load the ${kind.plural}`}
+          error={keysQ.error}
+          onRetry={() => void keysQ.refetch()}
+        />
+      )}
       {keysQ.data?.length === 0 && <EmptyState title={kind.empty} />}
       {keysQ.data && keysQ.data.length > 0 && (
         <div className={ui.tableWrap}>
@@ -544,7 +553,7 @@ function KeysCard({ kind }: { kind: KeyKind }) {
                           Revoke
                         </Button>
                       }
-                      title={`Revoke "${k.name}"?`}
+                      title={`Revoke “${k.name}”?`}
                       description={kind.revokeNote}
                       confirmLabel="Revoke key"
                       onConfirm={async () => {
@@ -606,7 +615,11 @@ function AuditCard() {
       {audit.isPending && <Loading />}
       {/* A failed Load more shows beside its button, not up here, and keeps what loaded. */}
       {audit.isError && !audit.isFetchNextPageError && (
-        <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />
+        <ErrorState
+          title="Could not load the audit log"
+          error={audit.error}
+          onRetry={() => void audit.refetch()}
+        />
       )}
       {audit.data && rows.length === 0 && <EmptyState title="Nothing recorded yet" />}
       {rows.length > 0 && (
@@ -664,9 +677,11 @@ export function SettingsPage() {
         {isUser ? (
           <PasswordCard username={me.data?.name ?? ""} />
         ) : (
-          <Card>
-            <h2 className={ui.cardTitle}>Password</h2>
-            <p className={ui.muted}>
+          <Card aria-labelledby="pw-title">
+            <h2 id="pw-title" className={ui.cardTitle}>
+              Password
+            </h2>
+            <p className={ui.hint}>
               Signed in through {me.data?.kind === "proxy" ? "the reverse proxy" : "an API key"};
               there is no password to change here.
             </p>

@@ -57,7 +57,7 @@ describe("dashboard discovery card", () => {
     expect(
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),
     ).toBeTruthy();
-    expect(screen.getByText("3/25 Sonarr changes in the last 24 h")).toBeTruthy();
+    expect(screen.getByText("3 / 25 Sonarr changes in the last 24 h")).toBeTruthy();
     // The last and next check, each with its exact time.
     const when = screen.getByText(/^Checked/);
     expect([...when.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual([
@@ -72,6 +72,18 @@ describe("dashboard discovery card", () => {
     const card = await screen.findByRole("region", { name: "Upcoming anime" }, LOAD);
     const movies = screen.getByRole("region", { name: "Movies" });
     expect(card.parentElement?.parentElement).toBe(movies.parentElement?.parentElement);
+  });
+
+  it("names a check that did not end well in words", async () => {
+    server([{ id: 1, position: 0, updated_at: 1, definition: { name: "x", sonarr: {} } }], {
+      status: 200,
+      body: { ...STATUS, last_run: { ...STATUS.last_run, outcome: "truncated" } },
+    });
+    renderApp("/");
+    expect(await screen.findByText("Last check cut short", undefined, LOAD)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Rules and settings" }).getAttribute("href")).toBe(
+      "/discovery",
+    );
   });
 
   it("points to the setup when no rule exists", async () => {

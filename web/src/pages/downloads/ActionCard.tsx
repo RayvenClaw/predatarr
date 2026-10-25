@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, type Instance, type QueueAction } from "../../api/queries";
-import { Button, Chip, Confirm, ErrorText, RelTime, ui, type Tone } from "../../components/ui";
+import { Button, Chip, Confirm, cx, ErrorText, RelTime, ui, type Tone } from "../../components/ui";
 import { liveConnected } from "../../lib/events";
 import {
   formatBytes,
@@ -29,7 +29,7 @@ const STATE_TONE: Record<string, Tone> = {
 
 function fileLine(f: FileEvidence) {
   const parts = [f.quality, f.languages.join(" + ") || "no language label", formatBytes(f.size)];
-  if (f.customFormatScore) parts.push(`score ${f.customFormatScore}`);
+  if (f.customFormatScore) parts.push(`CF score ${f.customFormatScore}`);
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -54,19 +54,19 @@ function Files({ files, pending }: { files: FileEvidence[]; pending?: boolean })
   return (
     <ul className={s.files} aria-label="Files in the download">
       {files.map((f, i) => (
-        <li key={`${f.name}-${i}`} className={`${s.file} ${f.selected ? s.selected : ""}`}>
+        <li key={`${f.name}-${i}`} className={cx(s.file, f.selected && s.selected)}>
           <span>
             <strong>{f.name}</strong>
-            {f.items.length > 0 && <span className={s.muted}> → {f.items.join(", ")}</span>}
+            {f.items.length > 0 && <span className={ui.muted}> → {f.items.join(", ")}</span>}
           </span>
-          <span className={s.muted}>{fileLine(f)}</span>
+          <span className={ui.muted}>{fileLine(f)}</span>
           {f.selected && f.verdict ? (
             <span>
               Better: {f.verdict.improves.map((k) => label(QUEUE_IMPROVE_LABEL, k)).join(", ")}
               {f.verdict.inferred && " (language taken from the release name)"}
             </span>
           ) : (
-            <span className={s.muted}>
+            <span className={ui.muted}>
               {pending ? "Would not be an upgrade" : "Not imported"}:{" "}
               {whyNot(f) || "no reason recorded"}
             </span>
@@ -93,7 +93,7 @@ function approvalText(a: QueueAction, inst: Instance | undefined) {
   }
   const st = inst?.settings;
   if (a.reason === "pending_not_upgrade") {
-    return "The download is stopped and removed from the queue, with its data from the download client, and the release is blocklisted so it isn't grabbed again. Library files are not touched. predatarr checks once more right before it asks.";
+    return "The download is stopped and removed from the queue, with its data from the download client, and the release is blocklisted so it is not grabbed again. Library files are not touched. predatarr checks once more right before it asks.";
   }
   const parts = ["The download is removed from the queue."];
   if (st?.queue_remove_from_client !== false) {
@@ -224,14 +224,14 @@ export function ActionCard({
             <Files files={ev.files} pending={a.reason === "pending_not_upgrade"} />
           )}
           {ev.waitedSecs != null && ev.waitedSecs > 0 && (
-            <span className={s.muted}>
+            <span className={ui.muted}>
               {a.reason === "stalled" ? "No progress for" : "Waiting for"}{" "}
               {formatDuration(ev.waitedSecs)}
             </span>
           )}
         </>
       )}
-      {a.error && <span className={s.muted}>Result: {label(QUEUE_RESULT_LABEL, a.error)}</span>}
+      {a.error && <span className={ui.muted}>Result: {label(QUEUE_RESULT_LABEL, a.error)}</span>}
       {open && (
         <div className={s.buttons}>
           <Confirm
@@ -252,7 +252,7 @@ export function ActionCard({
               </Button>
             }
             title="Dismiss this proposal?"
-            description="The download stays as it is, and predatarr won't propose this download again. This can't be undone."
+            description="The download stays as it is, and predatarr will not propose this download again. This cannot be undone."
             confirmLabel="Dismiss"
             onConfirm={() => decide.mutateAsync("dismiss")}
           />

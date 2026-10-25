@@ -28,7 +28,7 @@ const STAGES: Stage[] = [
     what: "An equal request is answered from the cache, so the indexer is not asked twice.",
     details: [
       "Identical requests arriving together share one call to the indexer.",
-      "When an indexer fails or is rate limited, a stale answer is served instead of an error.",
+      "When an indexer fails or is rate limited, an older copy of the answer is served instead of an error.",
       "Before a hunt, the cached searches for that item are dropped so it sees fresh results.",
     ],
     to: { path: "/indexers/cache", label: "Cache and health" },
@@ -41,7 +41,7 @@ const STAGES: Stage[] = [
       "Failures back an indexer off, so the *arr is not blocked by repeated errors.",
       "The calls and their outcomes feed the statistics.",
     ],
-    to: { path: "/indexers/stats", label: "Statistics" },
+    to: { path: "/indexers/stats", label: "Indexer statistics" },
   },
   {
     title: "4. Enrich with language titles",
@@ -68,9 +68,9 @@ const STAGES: Stage[] = [
   {
     title: "6. Answer",
     built: true,
-    what: "The result goes back to the instance, marked as a cache hit, miss or stale answer.",
+    what: "The result goes back to the instance, marked as a cache hit, miss or older copy.",
     details: [
-      "Grabs are passed on to the indexer's download link.",
+      "Downloads are passed on to the indexer's download link.",
       "Every answer is counted per hour: where it came from and how long predatarr took.",
     ],
     to: { path: "/smart-indexing/stats", label: "Answer statistics" },

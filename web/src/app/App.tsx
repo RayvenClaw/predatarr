@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Link, Route, Routes, useLocation } from "react-router";
 import { ApiError, isTransient, onUnauthorized } from "../api/client";
-import { Button, buttonClass, Card, EmptyState, Loading, useDocumentTitle } from "../components/ui";
+import { Button, buttonClass, Card, EmptyState, Loading, PageHeader } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
 import { LiveEvents } from "../lib/events";
@@ -156,20 +156,22 @@ export class PageBoundary extends Component<
 }
 
 function NotFound() {
-  useDocumentTitle("Page not found");
   return (
-    <Card>
-      <EmptyState
-        title="Page not found"
-        action={
-          <Link className={buttonClass()} to="/">
-            Go to the dashboard
-          </Link>
-        }
-      >
-        This address does not exist.
-      </EmptyState>
-    </Card>
+    <>
+      <PageHeader title="Page not found" />
+      <Card>
+        <EmptyState
+          title="No page has this address"
+          action={
+            <Link className={buttonClass()} to="/">
+              Go to the dashboard
+            </Link>
+          }
+        >
+          It may have moved, or the link is mistyped.
+        </EmptyState>
+      </Card>
+    </>
   );
 }
 

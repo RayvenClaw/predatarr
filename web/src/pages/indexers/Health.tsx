@@ -2,7 +2,8 @@
  * An indexer's health, worded and coloured the same on the indexer list, the cache page and the
  * statistics page.
  */
-import { Chip, RelTime } from "../../components/ui";
+import { Chip, RelTime, ui } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import { INDEXER_ERROR, indexerStatus, retryAt, type Indexer } from "./queries";
 
 export function HealthChip({ ix }: { ix: Pick<Indexer, "enabled" | "state"> }) {
@@ -14,12 +15,21 @@ export function HealthChip({ ix }: { ix: Pick<Indexer, "enabled" | "state"> }) {
   );
 }
 
-/** Why calls to the indexer fail and when it is asked again; nothing while it works. */
-export function HealthProblem({ ix }: { ix: Indexer }) {
+/**
+ * Why calls to the indexer fail and when it is asked again; nothing while it works. `retry` is
+ * off where the backoff is not known (the statistics), so no retry time is guessed.
+ */
+export function HealthProblem({
+  ix,
+  retry: showRetry = true,
+}: {
+  ix: Pick<Indexer, "last_error" | "state" | "backoff_until">;
+  retry?: boolean;
+}) {
   if (!ix.last_error) return null;
-  const retry = retryAt(ix);
+  const retry = showRetry ? retryAt(ix) : null;
   return (
-    <>
+    <span className={ui.fieldError}>
       {INDEXER_ERROR[ix.last_error] ?? ix.last_error}
       {retry ? (
         <>
@@ -27,8 +37,19 @@ export function HealthProblem({ ix }: { ix: Indexer }) {
           Retrying <RelTime at={retry} />.
         </>
       ) : (
-        ix.state === "degraded" && " Retries with the next request."
+        showRetry && ix.state === "degraded" && " Retries with the next request."
       )}
-    </>
+    </span>
+  );
+}
+
+/** "Today: 12 of 100 queries · 3 downloads": what the indexer's daily limits have spent. */
+export function usageText(
+  ix: Pick<Indexer, "queries_today" | "queries_per_day" | "grabs_today" | "grabs_per_day">,
+): string {
+  const of = (limit: number | null | undefined) => (limit ? ` of ${formatCount(limit)}` : "");
+  return (
+    `Today: ${formatCount(ix.queries_today)}${of(ix.queries_per_day)} queries · ` +
+    `${formatCount(ix.grabs_today)}${of(ix.grabs_per_day)} downloads`
   );
 }

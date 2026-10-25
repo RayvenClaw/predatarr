@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
-import { Alert, Button, Confirm, ui } from "../../components/ui";
+import { Alert, Button, Confirm, RequestId, ui } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
 import s from "./Downloads.module.css";
 
@@ -60,8 +60,8 @@ export function BulkBar({
 }) {
   const busy = pending !== null;
   return (
-    <div className={s.bulk} role="region" aria-label="Selection">
-      <span>{formatCount(count)} selected</span>
+    <div className={s.bulk} role="region" aria-label="Bulk actions">
+      <strong>{formatCount(count)} selected</strong>
       <Confirm
         trigger={
           <Button variant="primary" size="sm" busy={pending === "approve"} disabled={busy}>
@@ -80,7 +80,7 @@ export function BulkBar({
           </Button>
         }
         title={`Dismiss ${plural(count, "proposal")}?`}
-        description="The downloads stay as they are, and predatarr won't propose them again. This can't be undone."
+        description="The downloads stay as they are, and predatarr will not propose them again. This cannot be undone."
         confirmLabel="Dismiss"
         onConfirm={() => onDecide("dismiss")}
       />
@@ -90,7 +90,7 @@ export function BulkBar({
         </Button>
       )}
       <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>
-        Clear
+        Clear selection
       </Button>
     </div>
   );
@@ -115,6 +115,7 @@ export function BulkResult({ outcome }: { outcome: Outcome | undefined }) {
             {outcome.what === "approve" ? "approved" : "dismissed"}
           </strong>
           <span>{errorMessage(first.error)}</span>
+          <RequestId error={first.error} />
         </Alert>
       )}
     </>

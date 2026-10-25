@@ -3,17 +3,16 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { useInstances, type Instance } from "../../api/queries";
+import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
   Card,
   Chip,
   EmptyState,
   ErrorState,
-  Field,
   Loading,
   PageHeader,
   RelTime,
-  Select,
   Tile,
   Tiles,
   cx,
@@ -218,7 +217,7 @@ function Engine({ report }: { report: Report }) {
       )}
       {unknown > 0 && (
         <p className={cx(ui.hint, ui.flush)}>
-          Never judged ({plural(unknown, "condition")}, these count as "not sure"):{" "}
+          Never judged ({plural(unknown, "condition")}, these count as “not sure”):{" "}
           {e.unsupported
             .map((u) => `${u.implementation.replace(/Specification$/, "")} ×${u.count}`)
             .join(", ")}
@@ -250,17 +249,9 @@ export function ReleaseFilterPage() {
         title="Release filter"
         description="Releases each instance would reject anyway are removed before they reach it. Only releases predatarr is sure about are removed."
       />
-      <Field label="Period">
-        {(p) => (
-          <Select {...p} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {RANGES.map((d) => (
-              <option key={d} value={d}>
-                Last {d} days
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <RangePicker ranges={RANGES} value={days} onChange={setDays} />
+      </div>
       {instances.isPending && <Loading />}
       {instances.isError && (
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />

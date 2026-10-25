@@ -4,6 +4,7 @@ import {
   HUNT_RECORD_LABEL,
   HUNT_STATE_LABEL,
   label,
+  plural,
   SYNC_ERROR_LABEL,
 } from "../lib/format";
 import { Chip, type Tone } from "./ui";
@@ -35,7 +36,7 @@ export function HuntStateChip({
   const until =
     state === "cooldown" && cooldownUntil ? ` until ${formatDateTime(cooldownUntil)}` : "";
   return (
-    <Chip tone={tone} icon={icon} title={attempts ? `${attempts} attempt(s)` : undefined}>
+    <Chip tone={tone} icon={icon} title={attempts ? plural(attempts, "attempt") : undefined}>
       {label(HUNT_STATE_LABEL, state)}
       {until}
     </Chip>

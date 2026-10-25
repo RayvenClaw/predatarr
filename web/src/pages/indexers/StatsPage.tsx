@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { RangePicker } from "../../components/RangePicker";
+import { RangePicker, Segmented } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
-  Button,
+  buttonClass,
   Card,
   cx,
   EmptyState,
@@ -22,12 +22,11 @@ import { formatCount, formatMs, formatShare, plural } from "../../lib/format";
 import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
-  INDEXER_ERROR,
   useIndexerStats,
   type IndexerStats,
   type StatsDay,
 } from "./queries";
-import { HealthChip } from "./Health";
+import { HealthChip, HealthProblem } from "./Health";
 import {
   DEFAULT_STATS_HOURS,
   limitText,
@@ -41,6 +40,14 @@ import {
   type StatsFilters,
 } from "./stats";
 import s from "./Indexers.module.css";
+
+const RESOLUTIONS = [
+  { value: "daily", label: "Daily" },
+  { value: "hourly", label: "Hourly" },
+] as const;
+
+/** A figure that may be missing: grouped digits, or a dash. */
+const fmtOpt = (n: number | null | undefined) => (n == null ? "—" : formatCount(n));
 
 // Dashed as well as coloured, so the two lines are told apart without colour too.
 const RESPONSE: Series<StatsDay>[] = [
@@ -177,7 +184,7 @@ function Comparison({
                       <td>{formatMs(i.latency.p95_ms)}</td>
                       <td>{formatShare(i.cache_hits, i.cache_hits + i.queries)}</td>
                       <td>{formatCount(i.grabs)}</td>
-                      <td>{resultsPerAnswer(i)?.toLocaleString() ?? "—"}</td>
+                      <td>{fmtOpt(resultsPerAnswer(i))}</td>
                       <td>{limitText(i.limits.searches, "searches").short}</td>
                       <td>{limitText(i.limits.downloads, "downloads").short}</td>
                     </tr>
@@ -212,9 +219,8 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
           <span className={ui.muted}>
             Last answer <RelTime at={i.last_ok_at} />
           </span>
-          {i.last_error && i.state !== "ok" && (
-            <span className={ui.muted}>{INDEXER_ERROR[i.last_error] ?? i.last_error}</span>
-          )}
+          {/* The statistics do not know the backoff, so no retry time is given. */}
+          {i.state !== "ok" && <HealthProblem ix={i} retry={false} />}
         </div>
       </Card>
       <Tiles label="Indexer figures">
@@ -237,12 +243,14 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
           label="Answered from the cache"
           value={formatShare(i.cache_hits, answers)}
           note={`${formatCount(i.cache_hits)} of ${formatCount(answers)} answers${
-            i.stale_served > 0 ? `, ${formatCount(i.stale_served)} stale while it failed` : ""
+            i.stale_served > 0
+              ? `, ${formatCount(i.stale_served)} older copies while it failed`
+              : ""
           }.`}
         />
         <Tile
           label="Results per search"
-          value={perAnswer?.toLocaleString() ?? "—"}
+          value={fmtOpt(perAnswer)}
           note={
             i.answers > 0
               ? `${formatShare(i.empty_answers, i.answers)} of answers were empty.`
@@ -296,6 +304,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         {timed ? (
           <TimeChart
             days={i.days}
+            unit={unit}
             series={RESPONSE}
             kind="line"
             format={formatMs}
@@ -312,6 +321,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         {answers > 0 ? (
           <TimeChart
             days={i.days}
+            unit={unit}
             series={ANSWERS}
             kind="stack"
             label={`Answers per ${unit}, ${formatCount(answers)} in total`}
@@ -327,6 +337,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         >
           <TimeChart
             days={i.days}
+            unit={unit}
             series={FAILED}
             kind="stack"
             label={`Failed searches per ${unit}, ${formatCount(i.searches_failed)} in total`}
@@ -337,7 +348,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>By kind of call</h2>
           {kinds.length === 0 ? (
-            <p className={cx(ui.muted, ui.flush)}>No upstream calls in this period.</p>
+            <EmptyState title="No upstream calls in this period" />
           ) : (
             <div className={ui.tableWrap}>
               <table className={ui.table}>
@@ -375,7 +386,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Why calls failed</h2>
           {i.errors.length === 0 ? (
-            <p className={cx(ui.muted, ui.flush)}>No failed calls in this period.</p>
+            <EmptyState title="No failed calls in this period" />
           ) : (
             <ul className={cx(ui.list, ui.divided)}>
               {i.errors.map((e) => (
@@ -417,17 +428,12 @@ export function StatsPage() {
         description="How each indexer answered predatarr: response times, failures and what the cache saved."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <div className={ui.inline} role="group" aria-label="Resolution">
-          <Button aria-pressed={f.hours === null} onClick={() => set({ hours: null })}>
-            Daily
-          </Button>
-          <Button
-            aria-pressed={f.hours !== null}
-            onClick={() => set({ hours: f.hours ?? DEFAULT_STATS_HOURS })}
-          >
-            Hourly
-          </Button>
-        </div>
+        <Segmented
+          label="Resolution"
+          options={RESOLUTIONS}
+          value={f.hours === null ? "daily" : "hourly"}
+          onChange={(v) => set({ hours: v === "daily" ? null : (f.hours ?? DEFAULT_STATS_HOURS) })}
+        />
         {f.hours === null ? (
           <RangePicker ranges={STATS_RANGES} value={f.days} onChange={(days) => set({ days })} />
         ) : (
@@ -463,7 +469,14 @@ export function StatsPage() {
       {stats.data && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
           {list.length === 0 ? (
-            <EmptyState title="No indexers yet" action={<Link to="/indexers">Add an indexer</Link>}>
+            <EmptyState
+              title="No indexers yet"
+              action={
+                <Link className={buttonClass("primary")} to="/indexers">
+                  <span aria-hidden="true">+</span> Add indexer
+                </Link>
+              }
+            >
               Statistics start with the first search predatarr passes on.
             </EmptyState>
           ) : f.indexer !== null && !chosen ? (

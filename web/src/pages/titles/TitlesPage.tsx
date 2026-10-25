@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
+import { SearchBox } from "../../components/SearchBox";
 import { loadMore, useInstances } from "../../api/queries";
 import {
   Alert,
@@ -22,7 +23,6 @@ import {
   cx,
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
-import { useDebounced } from "../../lib/hooks";
 import { AliasesDialog } from "./AliasesDialog";
 import {
   MATCH_TEXT,
@@ -37,7 +37,7 @@ import {
   type MatchResult,
   type TitleItem,
 } from "./queries";
-import s from "../indexers/Indexers.module.css";
+import s from "./Titles.module.css";
 
 function Sources() {
   const qc = useQueryClient();
@@ -114,7 +114,8 @@ function Sources() {
                   </span>
                   <Button
                     onClick={() => refresh.mutate(src.source)}
-                    disabled={src.running || refresh.isPending}
+                    busy={refresh.isPending && refresh.variables === src.source}
+                    disabled={src.running}
                     aria-label={`Update now: ${SOURCE_NAME[src.source] ?? src.source}`}
                   >
                     Update now
@@ -246,46 +247,13 @@ function readFilter(p: URLSearchParams): ListFilter {
   };
 }
 
-/**
- * The search box. Typed text reaches the URL once it settles, and the box follows the URL when
- * Back or Forward changes it.
- */
-function Search({ value, onChange }: { value: string; onChange: (q: string) => void }) {
-  const [text, setText] = useState(value);
-  const [synced, setSynced] = useState(value);
-  const settled = useDebounced(text.trim(), 300);
-  if (value !== synced) {
-    setSynced(value);
-    if (value !== settled) setText(value);
-  }
-  useEffect(() => {
-    if (settled !== synced) onChange(settled);
-    // Only a settled new value goes to the URL.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled]);
-  return (
-    <Field label="Search">
-      {(p) => (
-        <input
-          {...p}
-          className={ui.input}
-          type="search"
-          placeholder="Search titles…"
-          value={text}
-          maxLength={MAX_SEARCH}
-          data-page-search
-          onChange={(e) => setText(e.target.value)}
-        />
-      )}
-    </Field>
-  );
-}
-
 function Items() {
   const instances = useInstances();
   const [params, setParams] = useSearchParams();
   const filter = readFilter(params);
   const { instance, status, text } = filter;
+  // The box shows the search as typed (and follows Back and Forward); the API gets it trimmed.
+  const typed = (params.get("q") ?? "").replace(/\p{Cc}/gu, "").slice(0, MAX_SEARCH);
   const setParam = (key: "instance" | "status" | "q", v: string) =>
     setParams(
       (p) => {
@@ -317,6 +285,13 @@ function Items() {
     <Card aria-label="Library titles">
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>Library titles</h2>
+        <SearchBox
+          id="titles-search"
+          label="Search titles"
+          placeholder="Search titles…"
+          value={typed}
+          onChange={(q) => setParam("q", q.trim() ? q.slice(0, MAX_SEARCH) : "")}
+        />
         <div className={s.two}>
           <Field label="Instance">
             {(p) => (
@@ -325,7 +300,7 @@ function Items() {
                 value={instance}
                 onChange={(e) => setParam("instance", e.target.value)}
               >
-                <option value="">Every instance</option>
+                <option value="">All instances</option>
                 {instances.data?.map((i) => (
                   <option key={i.id} value={i.id}>
                     {i.name}
@@ -343,7 +318,6 @@ function Items() {
               </Select>
             )}
           </Field>
-          <Search value={text} onChange={(q) => setParam("q", q)} />
         </div>
         <p className={cx(ui.hint, ui.flush)} role="status">
           {searching
@@ -355,7 +329,7 @@ function Items() {
               : ""}
         </p>
         {list.isPending && <Loading />}
-        {/* A failed "Show more" keeps what is loaded and says so at the button. */}
+        {/* A failed "Load more" keeps what is loaded and says so at the button. */}
         {list.isError && !list.isFetchNextPageError && (
           <ErrorState error={list.error} onRetry={() => void list.refetch()} />
         )}
@@ -406,7 +380,7 @@ function Items() {
         {list.hasNextPage && (
           <div className={s.actions}>
             <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
-              Show more ({formatCount(rows.length)} of {formatCount(total)})
+              Load more ({formatCount(rows.length)} of {formatCount(total)})
             </Button>
           </div>
         )}
@@ -433,7 +407,7 @@ function Report() {
         {renames.isError && (
           <ErrorState error={renames.error} onRetry={() => void renames.refetch()} />
         )}
-        {renames.data?.length === 0 && <p className={ui.muted}>Nothing yet.</p>}
+        {renames.data?.length === 0 && <EmptyState title="No renames yet" />}
         {renames.data && renames.data.length > 0 && (
           <ul className={cx(ui.list, ui.divided)} aria-label="Renames">
             {renames.data.map((r, i) => (

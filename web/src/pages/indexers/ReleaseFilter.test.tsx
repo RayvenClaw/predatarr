@@ -71,7 +71,11 @@ describe("Release filter page", () => {
     expect(within(table).getByText("The.Godfather.1972.720p.BluRay.x264-GRP")).toBeTruthy();
     expect(within(table).getByText("Quality not allowed")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Period"), { target: { value: "7" } });
+    // The period is picked like the statistics' range.
+    expect(screen.getByRole("button", { name: "30 days" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     await waitFor(() =>
       expect(
         api.find("GET", "/instances/1/release-filter").some((c) => c.url.search === "?days=7"),

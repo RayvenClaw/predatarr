@@ -25,6 +25,13 @@ function failingSources(sources: Record<string, unknown>): string[] {
     .map(([, name]) => name);
 }
 
+/** A check that did not end `ok` (the server's `partial`, `truncated` and `failed`). */
+const LAST_CHECK_LABEL: Record<string, string> = {
+  partial: "Last check partly failed",
+  truncated: "Last check cut short",
+  failed: "Last check failed",
+};
+
 const TILE_VIEWS: ViewKey[] = ["proposed", "done", "waiting", "rejected"];
 
 const sum = (counts: Record<string, number>, states: string[]) =>
@@ -86,7 +93,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
           </div>
           {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (
             <Chip tone={st.last_run.outcome === "failed" ? "danger" : "warn"}>
-              last check {st.last_run.outcome}
+              {LAST_CHECK_LABEL[st.last_run.outcome] ?? `Last check: ${st.last_run.outcome}`}
             </Chip>
           )}
         </div>
@@ -115,7 +122,8 @@ export function DiscoveryCard({ className }: { className?: string }) {
             </Alert>
           )}
           <span className={ui.hint}>
-            {st.writes_last_24h}/{st.max_adds_per_day} Sonarr changes in the last 24 h
+            {formatCount(st.writes_last_24h)} / {formatCount(st.max_adds_per_day)} Sonarr changes in
+            the last 24 h
           </span>
         </div>
 
@@ -130,7 +138,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
             </Link>
           )}
           <Link className={buttonClass("ghost", "sm")} to="/discovery">
-            Rules & settings →
+            Rules and settings <span aria-hidden="true">→</span>
           </Link>
         </div>
       </Card>

@@ -376,8 +376,8 @@ describe("indexer statistics page", () => {
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=2" });
     expect(await screen.findByText("No searches reached this indexer in this period")).toBeTruthy();
-    expect(screen.getByText("No upstream calls in this period.")).toBeTruthy();
-    expect(screen.getByText("No failed calls in this period.")).toBeTruthy();
+    expect(screen.getByText("No upstream calls in this period")).toBeTruthy();
+    expect(screen.getByText("No failed calls in this period")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Failures per day" })).toBeNull();
     expect(screen.getByText("predatarr could not reach the indexer.")).toBeTruthy();
   });
@@ -397,6 +397,10 @@ describe("indexer statistics page", () => {
     });
     const first = renderPage(<StatsPage />, { path: "/indexers/stats" });
     expect(await screen.findByText("No indexers yet")).toBeTruthy();
+    // The same button as the indexer list's own.
+    expect(screen.getByRole("link", { name: "Add indexer" }).getAttribute("href")).toBe(
+      "/indexers",
+    );
     first.unmount();
 
     api.calls.length = 0;

@@ -99,8 +99,21 @@ describe("activity page", () => {
     expect(call?.url.searchParams.get("state")).toBe("failed");
     fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "" } });
     await waitFor(() => expect(currentLocation()).toBe("/activity?state=failed"));
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    const toolbar = screen.getByRole("toolbar", { name: "Filters" });
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(currentLocation()).toBe("/activity"));
+  });
+
+  it("offers to clear the filters when nothing matches them", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 3, name: "Films" })] },
+      "GET /hunts": { status: 200, body: [] },
+    });
+    renderActivity("/activity?instance=3&state=failed");
+    const empty = (await screen.findByText("No hunts match these filters")).parentElement;
+    fireEvent.click(within(empty as HTMLElement).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(currentLocation()).toBe("/activity"));
+    expect(await screen.findByText("No hunts yet")).toBeTruthy();
   });
 
   it("loads older hunts with before=", async () => {
@@ -137,7 +150,7 @@ describe("activity page", () => {
     expect(within(alert).getByText("Request ID: req-more")).toBeTruthy();
     // Right after the button, not above the list.
     expect(more.parentElement?.nextElementSibling).toBe(alert);
-    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.queryByText("Could not load the hunts")).toBeNull();
     expect(screen.getByRole("list", { name: "Hunts" })).toBeTruthy();
   });
 
@@ -225,7 +238,7 @@ describe("activity page", () => {
     await act(() => vi.advanceTimersByTimeAsync(61_000));
     await waitFor(() => expect(api.find("GET", "/hunts").length).toBeGreaterThan(before));
     await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.queryByText("Could not load the hunts")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("list", { name: "Hunts" })).toBeTruthy();
   });

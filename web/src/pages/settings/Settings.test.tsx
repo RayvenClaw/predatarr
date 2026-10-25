@@ -100,6 +100,23 @@ function server(extra = {}) {
 }
 
 describe("settings page", () => {
+  it("names the password card when there is no password to change", async () => {
+    server({ "GET /auth/me": { status: 200, body: { kind: "proxy", name: "admin" } } });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "Password" });
+    expect(within(card).getByText(/through the reverse proxy/)).toBeTruthy();
+    expect(within(card).queryByLabelText("Current password")).toBeNull();
+  });
+
+  it("titles a failed card by what it could not load", async () => {
+    server({
+      "GET /api-keys": { status: 500, body: apiError("internal", "Something went wrong.") },
+    });
+    renderApp("/settings");
+    const card = await screen.findByRole("region", { name: "API keys" });
+    expect(await within(card).findByText("Could not load the API keys")).toBeTruthy();
+  });
+
   it("validates the new password and posts the change", async () => {
     const api = server({ "POST /auth/password": { status: 204 } });
     renderApp("/settings");
@@ -197,12 +214,12 @@ describe("settings page", () => {
       },
     });
     renderApp("/settings");
-    fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     // It opens on its one field rather than on its close button.
     expect(document.activeElement).toBe(within(dialog).getByLabelText("Name"));
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(screen.getByText("Copy this key now. It is shown only once.")).toBeTruthy();
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
@@ -225,7 +242,7 @@ describe("settings page", () => {
     expect(within(table).getByText("Claude Code")).toBeTruthy();
     // The API keys card stays empty and keeps its own button.
     expect(screen.getByText("No API keys")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "+ Create AI key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create AI key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an AI key" });
     expect(within(dialog).getByText(/Authorization: Bearer/)).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "debugger" } });
@@ -246,7 +263,7 @@ describe("settings page", () => {
     renderApp("/settings");
     const table = await screen.findByRole("table", { name: "AI keys" });
     fireEvent.click(within(table).getByRole("button", { name: "Revoke" }));
-    const dialog = await screen.findByRole("alertdialog", { name: 'Revoke "Claude Code"?' });
+    const dialog = await screen.findByRole("alertdialog", { name: "Revoke “Claude Code”?" });
     expect(within(dialog).getByText(/The agent loses access/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
     await waitFor(() => expect(api.find("DELETE", "/ai-keys/5")).toHaveLength(1));
@@ -262,12 +279,12 @@ describe("settings page", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
-    fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     const key = await screen.findByDisplayValue("pdt_3_secret");
-    // Focus leaves the vanished Create key button for the key itself.
+    // Focus leaves the vanished Create API key button for the key itself.
     expect(document.activeElement).toBe(key);
     pressBackdrop(dialog);
     expect(confirm).not.toHaveBeenCalled();
@@ -293,10 +310,10 @@ describe("settings page", () => {
         .getMutationCache()
         .getAll()
         .some((m) => JSON.stringify(m.state.data ?? null).includes("pdt_3_secret"));
-    fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(held()).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
@@ -317,10 +334,10 @@ describe("settings page", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
-    fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Copy" }));
     expect(await within(dialog).findByText("Copied to the clipboard.")).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith("pdt_3_secret");
@@ -349,13 +366,13 @@ describe("settings page", () => {
     const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
-    fireEvent.click(await screen.findByRole("button", { name: "+ Create key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     await waitFor(() =>
       expect(
-        within(dialog).getByRole("button", { name: "Create key" }).getAttribute("aria-busy"),
+        within(dialog).getByRole("button", { name: "Create API key" }).getAttribute("aria-busy"),
       ).toBe("true"),
     );
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(
@@ -527,7 +544,7 @@ describe("settings page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     const card = screen.getByRole("region", { name: "Audit log" });
     expect(await within(card).findByText("Request ID: req-7")).toBeTruthy();
-    expect(within(card).queryByText("Could not load this")).toBeNull();
+    expect(within(card).queryByText("Could not load the audit log")).toBeNull();
     expect(within(card).getAllByText("target_created")).toHaveLength(50);
     // The error sits after the button, where the eye already is.
     const button = within(card).getByRole("button", { name: "Load more" });
@@ -700,7 +717,7 @@ describe("settings page", () => {
       fireEvent.change(input, { target: { files: [new File(parts, name)] } });
 
     pick([new Uint8Array(4 * 1024 * 1024 + 1)]);
-    expect(await within(card).findByText(/over 4 MiB/)).toBeTruthy();
+    expect(await within(card).findByText(/over 4\.0 MB/)).toBeTruthy();
     pick(["not json"]);
     expect(await within(card).findByText(/not JSON/)).toBeTruthy();
     pick([JSON.stringify({ ...CONFIG, format: "other" })]);

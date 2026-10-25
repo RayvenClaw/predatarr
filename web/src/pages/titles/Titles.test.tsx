@@ -140,7 +140,7 @@ describe("language titles page", () => {
     renderPage(<TitlesPage />);
     const src = await screen.findByRole("list", { name: "Sources" });
     expect(within(src).getByText("48,211 titles")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Show more (1 of 1,234)" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Load more (1 of 1,234)" })).toBeTruthy();
   });
 
   it("explains a failed source in words and keeps the old titles in view", async () => {
@@ -194,6 +194,31 @@ describe("language titles page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Update now: IMDb dataset" }));
     await waitFor(() => expect(api.find("POST", "/titles/refresh")).toHaveLength(1));
     expect(api.find("POST", "/titles/refresh")[0]?.body).toEqual({ source: "imdb" });
+  });
+
+  it("marks only the source being updated as busy", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const api = mockApi(base({ "POST /titles/refresh": { status: 202 } }));
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (new URL(r.url).pathname.endsWith("/titles/refresh")) await held;
+      return api.fetch(r);
+    });
+    renderPage(<TitlesPage />);
+    const imdb = await screen.findByRole("button", { name: "Update now: IMDb dataset" });
+    fireEvent.click(imdb);
+    await waitFor(() => expect(imdb.getAttribute("aria-busy")).toBe("true"));
+    const src = screen.getByRole("list", { name: "Sources" });
+    const others = within(src)
+      .getAllByRole("button", { name: /^Update now/ })
+      .filter((b) => b !== imdb);
+    expect(others.length).toBeGreaterThan(0);
+    for (const b of others) {
+      expect(b.getAttribute("aria-busy")).toBeNull();
+      expect((b as HTMLButtonElement).disabled).toBe(false);
+    }
+    release();
+    await waitFor(() => expect(imdb.getAttribute("aria-busy")).toBeNull());
   });
 
   it("refreshes the list when a source pass finishes", async () => {
@@ -263,7 +288,7 @@ describe("language titles page", () => {
     await screen.findByRole("list", { name: "Items" });
     const items = screen.getByRole("region", { name: "Library titles" });
     fireEvent.change(within(items).getByLabelText("Show"), { target: { value: "gap" } });
-    fireEvent.change(within(items).getByLabelText("Search"), { target: { value: "pate" } });
+    fireEvent.change(within(items).getByLabelText("Search titles"), { target: { value: "pate" } });
     fireEvent.change(within(items).getByLabelText("Instance"), { target: { value: "1" } });
     await waitFor(() => {
       const last = api.find("GET", "/titles").at(-1)?.url.searchParams;
@@ -288,9 +313,10 @@ describe("language titles page", () => {
     await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap"));
     fireEvent.change(within(items).getByLabelText("Instance"), { target: { value: "1" } });
     await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap&instance=1"));
-    fireEvent.change(within(items).getByLabelText("Search"), { target: { value: "pa" } });
-    fireEvent.change(within(items).getByLabelText("Search"), { target: { value: "pate " } });
-    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap&instance=1&q=pate"));
+    fireEvent.change(within(items).getByLabelText("Search titles"), { target: { value: "pa" } });
+    fireEvent.change(within(items).getByLabelText("Search titles"), { target: { value: "pate " } });
+    // The URL keeps the search as typed, like the other list pages; the API gets it trimmed.
+    await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap&instance=1&q=pate+"));
     await waitFor(() =>
       expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("q")).toBe("pate"),
     );
@@ -298,7 +324,7 @@ describe("language titles page", () => {
     // The search replaced the instance entry, so one Back undoes both.
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(currentLocation()).toBe("/titles?status=gap"));
-    expect(value(within(items).getByLabelText("Search"))).toBe("");
+    expect(value(within(items).getByLabelText("Search titles"))).toBe("");
     expect(value(within(items).getByLabelText("Instance"))).toBe("");
     expect(value(within(items).getByLabelText("Show"))).toBe("gap");
     await waitFor(() => {
@@ -328,7 +354,7 @@ describe("language titles page", () => {
     fireEvent.click(within(region).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(currentLocation()).toBe("/titles"));
     expect(await within(region).findByText("The Godfather (1972)")).toBeTruthy();
-    expect(value(within(region).getByLabelText("Search"))).toBe("");
+    expect(value(within(region).getByLabelText("Search titles"))).toBe("");
     expect(value(within(region).getByLabelText("Show"))).toBe("");
     const last = api.find("GET", "/titles").at(-1)?.url.searchParams;
     expect([...(last?.keys() ?? [])]).toEqual(["limit"]);
@@ -338,7 +364,8 @@ describe("language titles page", () => {
     mockApi(base());
     renderPage(<TitlesPage />);
     const items = await screen.findByRole("region", { name: "Library titles" });
-    const box = within(items).getByRole("searchbox", { name: "Search" });
+    expect(within(items).getByRole("option", { name: "All instances" })).toBeTruthy();
+    const box = within(items).getByRole("searchbox", { name: "Search titles" });
     expect(box.getAttribute("placeholder")).toBe("Search titles…");
   });
 
@@ -352,7 +379,7 @@ describe("language titles page", () => {
     await within(within(items).getByLabelText("Instance")).findByRole("option", { name: "Radarr" });
     expect(value(within(items).getByLabelText("Instance"))).toBe("1");
     expect(value(within(items).getByLabelText("Show"))).toBe("gap");
-    expect(value(within(items).getByLabelText("Search"))).toBe("pate");
+    expect(value(within(items).getByLabelText("Search titles"))).toBe("pate");
     await waitFor(() => expect(api.find("GET", "/titles")).toHaveLength(1));
     const first = api.find("GET", "/titles")[0]?.url.searchParams;
     expect(first?.get("instance_id")).toBe("1");
@@ -391,20 +418,20 @@ describe("language titles page", () => {
     renderPage(<TitlesPage />);
     // Text queries: role queries over a few hundred rows are slow enough to time out.
     for (const shown of [50, 100, 150, 200]) {
-      fireEvent.click(await screen.findByText(`Show more (${shown} of ${total})`));
+      fireEvent.click(await screen.findByText(`Load more (${shown} of ${total})`));
     }
     expect(await screen.findByText(`Movie ${total}`)).toBeTruthy();
     // The pages already loaded stay, the next one is appended.
     const items = screen.getByText("Movie 1").closest("ul");
     expect(items?.getAttribute("aria-label")).toBe("Items");
     expect(items?.children).toHaveLength(total);
-    expect(screen.queryByText(/Show more/)).toBeNull();
+    expect(screen.queryByText(/Load more/)).toBeNull();
     const calls = api.find("GET", "/titles").map((c) => c.url.searchParams);
     expect(calls.map((p) => p.get("offset"))).toEqual([null, "50", "100", "150", "200"]);
     expect(calls.every((p) => p.get("limit") === "50")).toBe(true);
   });
 
-  it("shows a failed Show more at the button and keeps the loaded rows", async () => {
+  it("shows a failed Load more at the button and keeps the loaded rows", async () => {
     let fail = true;
     mockApi(
       base({
@@ -425,7 +452,7 @@ describe("language titles page", () => {
     );
     renderPage(<TitlesPage />);
     const region = await screen.findByRole("region", { name: "Library titles" });
-    const more = await within(region).findByRole("button", { name: "Show more (2 of 3)" });
+    const more = await within(region).findByRole("button", { name: "Load more (2 of 3)" });
     fireEvent.click(more);
     const error = await within(region).findByText("Try again later.");
     // Next to the button, not above the list, and the list stays.
@@ -509,7 +536,7 @@ describe("language titles page", () => {
       }),
     );
     renderPage(<TitlesPage />);
-    fireEvent.click(await screen.findByText("Show more (50 of 60)"));
+    fireEvent.click(await screen.findByText("Load more (50 of 60)"));
     await screen.findByText("N 9 (1972)");
     fireEvent.click(screen.getByRole("button", { name: "Titles of The Godfather" }));
     const dialog = await screen.findByRole("dialog");

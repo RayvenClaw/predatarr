@@ -12,7 +12,7 @@ import {
   Field,
   ui,
 } from "../../components/ui";
-import { formatCount } from "../../lib/format";
+import { formatBytes, formatCount } from "../../lib/format";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
@@ -22,6 +22,8 @@ type Report = Schemas["RestoreReport"];
 
 /** The largest restore the server takes (its RESTORE_MAX_BYTES). */
 const RESTORE_MAX_BYTES = 4 * 1024 * 1024;
+/** The cap as the rest of the app writes sizes ("4.0 MB"). */
+const RESTORE_MAX = formatBytes(RESTORE_MAX_BYTES);
 
 /** Every SQLite database file starts with these bytes. */
 const SQLITE_MAGIC = "SQLite format 3\0";
@@ -100,7 +102,7 @@ function saveFile(blob: Blob, name: string) {
 /** A picked restore file, or why it is not one. Read only once its size is known to be sane. */
 async function readBackup(file: File): Promise<{ doc: Config } | { error: string }> {
   if (file.size > RESTORE_MAX_BYTES) {
-    return { error: "The file is over 4 MiB, more than a configuration backup can be." };
+    return { error: `The file is over ${RESTORE_MAX}, more than a configuration backup can be.` };
   }
   let doc: unknown;
   try {
@@ -253,7 +255,7 @@ function RestoreSection() {
       </div>
       <Field
         label="Configuration backup"
-        hint="A .json file downloaded above, up to 4 MiB. You see what it writes before anything is applied."
+        hint={`A .json file downloaded above, up to ${RESTORE_MAX}. You see what it writes before anything is applied.`}
         error={fileError}
       >
         {(p) => (

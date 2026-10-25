@@ -176,13 +176,13 @@ function Editor({
 
         <section ref={rules} aria-labelledby="overrides-title" className={cx(s.stack, s.tagRules)}>
           <div>
-            <h3 id="overrides-title" className={cx(ui.cardTitle, ui.flush)}>
+            <h2 id="overrides-title" className={cx(ui.cardTitle, ui.flush)}>
               Tag rules
-            </h3>
+            </h2>
             <p className={ui.hint}>Checked top to bottom; the first tag an item carries wins.</p>
           </div>
           {draft.overrides.length === 0 ? (
-            <p className={ui.muted}>No tag rules.</p>
+            <p className={ui.hint}>No tag rules.</p>
           ) : (
             <ol className={s.overrides}>
               {draft.overrides.map((o, i) => (

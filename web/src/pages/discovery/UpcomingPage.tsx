@@ -19,10 +19,12 @@ import {
   ui,
 } from "../../components/ui";
 import { loadMore } from "../../api/queries";
-import { formatCount, plural } from "../../lib/format";
+import { formatCount, label, plural } from "../../lib/format";
 import { CandidateDrawer, Cover } from "./CandidateDrawer";
 import {
   FORMAT_LABEL,
+  RUN_OUTCOME_LABEL,
+  SOURCE_LABEL,
   STATE_LABEL,
   SEASONS_AHEAD_MAX,
   STATE_TONE,
@@ -72,26 +74,27 @@ function StatusBar() {
             </span>
             {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (
               <Chip tone={st.last_run.outcome === "failed" ? "danger" : "warn"}>
-                last run {st.last_run.outcome}
+                Last run {label(RUN_OUTCOME_LABEL, st.last_run.outcome)}
               </Chip>
             )}
             <span className={ui.hint}>
               {st.enabled ? (
                 <>
-                  next <RelTime at={st.next_run_at} />
+                  Next check <RelTime at={st.next_run_at} />
                 </>
               ) : (
-                "automatic checks are off"
+                "Automatic checks are off"
               )}
               {" · "}
-              {st.writes_last_24h}/{st.max_adds_per_day} Sonarr changes today
+              {formatCount(st.writes_last_24h)} of {formatCount(st.max_adds_per_day)} Sonarr changes
+              today
             </span>
           </>
         )}
       </div>
       <div className={s.statusActions}>
         <Link className={ui.hint} to="/discovery">
-          Rules & settings
+          Rules and settings
         </Link>
         <Checkbox
           label="Also search backup sources"
@@ -137,9 +140,9 @@ function Row({
         </button>
         <span className={ui.hint}>
           {formatPartialDate(c.start)} · {FORMAT_LABEL[c.format] ?? c.format}
-          {c.episodes ? ` · ${plural(c.episodes, "ep")}` : ""}
+          {c.episodes ? ` · ${plural(c.episodes, "episode")}` : ""}
           {c.studios.length > 0 && ` · ${c.studios.join(", ")}`}
-          {c.source === "anilist" && ` · ${formatCount(c.popularity)} on lists`}
+          {c.source === "anilist" && ` · ${formatCount(c.popularity)} AniList users`}
         </span>
         <span className={s.rowChips}>
           {d && (
@@ -152,7 +155,7 @@ function Row({
             {c.mapping?.confidence === "inferred" && " (inferred)"}
           </Chip>
           {c.is_sequel && <Chip tone="outline">Sequel</Chip>}
-          {c.source !== "anilist" && <Chip tone="warn">via {c.source}</Chip>}
+          {c.source !== "anilist" && <Chip tone="warn">Via {label(SOURCE_LABEL, c.source)}</Chip>}
         </span>
         {(reason || d?.plan) && (
           <span className={ui.hint}>
@@ -297,7 +300,7 @@ export function UpcomingPage() {
         <SearchBox
           id="upcoming-search"
           label="Search titles"
-          placeholder="Search titles"
+          placeholder="Search titles…"
           value={q}
           onChange={(v) => setParam("q", v.trim() ? v.slice(0, Q_MAX) : "")}
         />
@@ -382,7 +385,7 @@ export function UpcomingPage() {
         <Card>
           {filtered ? (
             <EmptyState
-              title="Nothing here"
+              title="Nothing matches"
               action={
                 <Button onClick={() => setFilters({ q: "", season: "", format: "" })}>
                   Clear filters

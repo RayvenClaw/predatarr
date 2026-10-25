@@ -18,9 +18,17 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount } from "../../lib/format";
-import { SEASONS_AHEAD_MAX, toDraft, type DiscoverySettings, type RuleOut } from "./model";
+import { formatCount, label } from "../../lib/format";
+import {
+  SEASONS_AHEAD_MAX,
+  SOURCE_ERROR_LABEL,
+  SOURCE_LABEL,
+  toDraft,
+  type DiscoverySettings,
+  type RuleOut,
+} from "./model";
 import { RuleEditor } from "./RuleEditor";
+import { wholeText } from "../indexers/queries";
 import {
   useDeleteRule,
   useDiscoverySettings,
@@ -77,7 +85,7 @@ function NumberSetting({
       });
   };
   return (
-    <Field label={label} hint={hint} error={valid ? undefined : `Use ${min} – ${max}.`}>
+    <Field label={label} hint={hint} error={valid ? undefined : wholeText(min, max)}>
       {(p) => (
         <input
           {...p}
@@ -182,15 +190,6 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
   );
 }
 
-const SOURCES: [string, string][] = [
-  ["anilist", "AniList"],
-  ["arm", "ARM (TVDB mapping)"],
-  ["kometa", "Kometa Anime-IDs"],
-  ["fribb", "Fribb anime-lists"],
-  ["kitsu", "Kitsu"],
-  ["jikan", "Jikan"],
-];
-
 function SourcesCard() {
   const status = useDiscoveryStatus();
   if (!status.data) return null;
@@ -212,7 +211,7 @@ function SourcesCard() {
             </tr>
           </thead>
           <tbody>
-            {SOURCES.map(([key, name]) => {
+            {Object.entries(SOURCE_LABEL).map(([key, name]) => {
               const h = health[key] ?? {};
               const failing =
                 !!h.last_error_at && (!h.last_ok_at || h.last_error_at > h.last_ok_at);
@@ -225,7 +224,7 @@ function SourcesCard() {
                   <td>
                     {h.last_error ? (
                       <Chip tone={failing ? "danger" : "neutral"}>
-                        {h.last_error.replace(/_/g, " ")} · <RelTime at={h.last_error_at} />
+                        {label(SOURCE_ERROR_LABEL, h.last_error)} · <RelTime at={h.last_error_at} />
                       </Chip>
                     ) : (
                       "—"
@@ -243,7 +242,7 @@ function SourcesCard() {
           {l.stale && (
             <>
               {" "}
-              <Chip tone="warn">unchanged for 30+ days</Chip>
+              <Chip tone="warn">Unchanged for 30+ days</Chip>
             </>
           )}
         </p>
@@ -265,40 +264,43 @@ function RuleRow({
   const d = toDraft(rule.definition);
   return (
     <li>
-      <Card className={s.ruleRow}>
-        <div className={s.rowMain}>
-          <h2 className={s.ruleTitle}>
-            <button type="button" className={s.rowTitle} onClick={onEdit}>
-              {d.name}
-            </button>
-          </h2>
-          <span className={ui.hint}>
-            #{rule.position} · {d.match.formats.join(", ")}
-            {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
-            {d.match.min_popularity > 0 &&
-              ` · ≥ ${formatCount(d.match.min_popularity)} users`} →{" "}
-            {instanceName} {d.sonarr.root_folder}
-          </span>
-        </div>
-        <div className={s.rowChips}>
-          <Chip tone={d.action === "add" ? "warn" : "info"}>
-            {d.action === "add" ? "Adds automatically" : "Proposes"}
-          </Chip>
-          {!d.enabled && <Chip tone="neutral">Disabled</Chip>}
-          <Button size="sm" onClick={onEdit}>
-            Edit
-          </Button>
-          <Confirm
-            trigger={
-              <Button size="sm" variant="danger">
-                Delete
-              </Button>
-            }
-            title={`Delete "${d.name}"?`}
-            description="Shows it matched stay as they are; nothing in Sonarr changes."
-            confirmLabel="Delete rule"
-            onConfirm={() => del.mutateAsync(rule.id)}
-          />
+      <Card>
+        <div className={ui.row}>
+          <div className={ui.rowMain}>
+            <h2 className={ui.rowTitle}>
+              {/* A link-styled button: the shared row title only styles links. */}
+              <button type="button" className={s.rowTitle} onClick={onEdit}>
+                {d.name}
+              </button>
+            </h2>
+            <span className={ui.hint}>
+              #{rule.position} · {d.match.formats.join(", ")}
+              {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
+              {d.match.min_popularity > 0 &&
+                ` · ≥ ${formatCount(d.match.min_popularity)} AniList users`}{" "}
+              → {instanceName} {d.sonarr.root_folder}
+            </span>
+          </div>
+          <div className={s.rowChips}>
+            <Chip tone={d.action === "add" ? "warn" : "info"}>
+              {d.action === "add" ? "Adds automatically" : "Proposes"}
+            </Chip>
+            {!d.enabled && <Chip tone="neutral">Disabled</Chip>}
+            <Button size="sm" onClick={onEdit} aria-label={`Edit ${d.name}`}>
+              Edit
+            </Button>
+            <Confirm
+              trigger={
+                <Button size="sm" variant="danger" aria-label={`Delete ${d.name}`}>
+                  Delete
+                </Button>
+              }
+              title={`Delete “${d.name}”?`}
+              description="Shows it matched stay as they are; nothing in Sonarr changes."
+              confirmLabel="Delete rule"
+              onConfirm={() => del.mutateAsync(rule.id)}
+            />
+          </div>
         </div>
       </Card>
     </li>
@@ -325,7 +327,7 @@ export function DiscoveryPage() {
             disabled={sonarrs.length === 0}
             onClick={() => setEditing("new")}
           >
-            + New rule
+            <span aria-hidden="true">+</span> New rule
           </Button>
         }
       />

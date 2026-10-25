@@ -6,7 +6,7 @@ import { LanguagePicker } from "../../components/LanguagePicker";
 import {
   Button,
   Checkbox,
-  cx,
+  Chip,
   ErrorText,
   Field,
   Select,
@@ -14,7 +14,7 @@ import {
   ui,
   type FieldControlProps,
 } from "../../components/ui";
-import { formatDuration } from "../../lib/format";
+import { formatDuration, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
 import {
   bestUnit,
@@ -363,11 +363,7 @@ function SectionNav({
         >
           {sec.title}
           {sec.on !== null && " "}
-          {sec.on !== null && (
-            <span className={cx(s.badge, sec.on ? s.badgeOn : s.badgeOff)}>
-              {sec.on ? "On" : "Off"}
-            </span>
-          )}
+          {sec.on !== null && <Chip tone={sec.on ? "ok" : "neutral"}>{sec.on ? "On" : "Off"}</Chip>}
         </button>
       ))}
     </nav>
@@ -473,14 +469,10 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           >
             <header className={s.sectionHead}>
               <div>
-                <h3 id={`settings-${sec.id}-title`} className={s.sectionTitle}>
+                <h2 id={`settings-${sec.id}-title`} className={s.sectionTitle}>
                   {sec.title}
-                  {sec.switch && (
-                    <span className={cx(s.badge, on ? s.badgeOn : s.badgeOff)}>
-                      {on ? "On" : "Off"}
-                    </span>
-                  )}
-                </h3>
+                  {sec.switch && <Chip tone={on ? "ok" : "neutral"}>{on ? "On" : "Off"}</Chip>}
+                </h2>
                 <p className={ui.hint}>{sec.summary}</p>
               </div>
               {sec.switch && (
@@ -508,9 +500,16 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                 stay visible, and can be read, but not changed. */}
             <fieldset className={s.sectionBody} disabled={!on}>
               <legend className="visually-hidden">{sec.title} settings</legend>
-              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g) => (
-                <div key={g.title} className={s.fieldset} role="group" aria-label={g.title}>
-                  <h4 className={s.legend}>{g.title}</h4>
+              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g, gi) => (
+                <div
+                  key={g.title}
+                  className={s.group}
+                  role="group"
+                  aria-labelledby={`settings-${sec.id}-group-${gi}`}
+                >
+                  <h3 id={`settings-${sec.id}-group-${gi}`} className={s.groupTitle}>
+                    {g.title}
+                  </h3>
                   <p className={ui.hint}>{g.description}</p>
                   <div className={s.settingsGrid}>
                     {g.specs.map((sp) => (
@@ -543,9 +542,9 @@ export function SettingsTab({ inst }: { inst: Instance }) {
         <span className={ui.hint} role="status">
           {saved ||
             (invalid
-              ? `Fix ${problems} ${problems === 1 ? "field" : "fields"} before saving`
+              ? `Fix ${plural(problems, "field")} before saving`
               : changed.length
-                ? `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`
+                ? `${plural(changed.length, "unsaved change")}`
                 : "No changes")}
         </span>
         <div className={ui.actions}>

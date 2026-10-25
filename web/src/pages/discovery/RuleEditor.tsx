@@ -15,6 +15,7 @@ import {
   type RuleOut,
 } from "./model";
 import { usePreviewRule, useSaveRule, useSonarrOptions } from "./queries";
+import { wholeText } from "../indexers/queries";
 import s from "./Discovery.module.css";
 
 type Formats = RuleDraft["match"]["formats"];
@@ -43,6 +44,7 @@ const wholeIn = (n: number, min: number, max: number) =>
 const COUNTRIES_MAX = 16;
 const TAGS_MAX = 8;
 const LIST_MAX = 32;
+const POPULARITY_MAX = 10_000_000;
 
 function listError(list: string[]): string | undefined {
   if (list.length > LIST_MAX) return `Use at most ${LIST_MAX} entries.`;
@@ -56,8 +58,8 @@ export function ruleErrors(def: RuleDraft): Record<string, string> {
   const name = def.name.trim();
   if (name === "" || name.length > 64) e.name = "Use 1–64 characters.";
   if (def.match.formats.length === 0) e.formats = "Pick at least one format.";
-  if (!wholeIn(def.match.min_popularity, 0, 10_000_000))
-    e.popularity = "A whole number from 0 to 10000000.";
+  if (!wholeIn(def.match.min_popularity, 0, POPULARITY_MAX))
+    e.popularity = wholeText(0, POPULARITY_MAX);
   if (def.match.countries.length > COUNTRIES_MAX)
     e.countries = `Use at most ${COUNTRIES_MAX} countries.`;
   else if (def.match.countries.some((c) => !/^[A-Z]{2}$/.test(c)))
@@ -67,7 +69,7 @@ export function ruleErrors(def: RuleDraft): Record<string, string> {
   if (!def.sonarr.quality_profile_id) e.profile = "Pick a quality profile.";
   if (def.sonarr.tags.length > TAGS_MAX) e.tags = `Use at most ${TAGS_MAX} tags.`;
   else if (def.sonarr.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
-    e.tags = "Tags use a–z, 0–9 and '-' only.";
+    e.tags = "Tags use a–z, 0–9 and hyphens only.";
   const lists = listError(def.match.tags.exclude_any) ?? listError(def.match.tags.include_any);
   if (lists) e.lists = lists;
   const titles = listError(def.match.title_exclude);
@@ -148,7 +150,7 @@ export function RuleEditor({
   const defErrors = ruleErrors(full);
   const errors = wholeIn(position, 0, 1000)
     ? defErrors
-    : { ...defErrors, order: "A whole number from 0 to 1000." };
+    : { ...defErrors, order: wholeText(0, 1000) };
   const show = (k: string) => (touched ? errors[k] : undefined);
   const set = (patch: Partial<RuleDraft>) => setDef((d) => ({ ...d, ...patch }));
   const setMatch = (patch: Partial<RuleDraft["match"]>) =>
@@ -186,7 +188,7 @@ export function RuleEditor({
       dirty={editable !== opened}
       busy={save.isPending}
       wide
-      title={rule ? `Edit "${rule.definition.name}"` : "New discovery rule"}
+      title={rule ? `Edit “${rule.definition.name}”` : "New discovery rule"}
       description="Which upcoming shows match, and what happens in Sonarr."
       footer={
         <>

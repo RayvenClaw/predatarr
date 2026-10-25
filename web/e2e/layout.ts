@@ -16,7 +16,7 @@ export async function expectDashboardAligned(page: Page) {
     (c: typeof a) => c.getByRole("heading", { name: "Actionable by kind" }),
     (c: typeof a) => c.getByRole("heading", { name: "Hunting" }),
     (c: typeof a) => c.getByRole("meter").last(),
-    (c: typeof a) => c.getByRole("link", { name: "Details →" }),
+    (c: typeof a) => c.getByRole("link", { name: "Details" }),
   ]) {
     expect(Math.abs((await top(pick(a))) - (await top(pick(b))))).toBeLessThan(1);
   }

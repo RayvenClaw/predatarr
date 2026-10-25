@@ -170,7 +170,7 @@ describe("history page", () => {
     expect(within(tiles).getByText("2 imports, 1 removal.")).toBeTruthy();
 
     for (const title of ["Findings", "Searches per day", "Hunt results", "Download queue"]) {
-      expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 2, name: title })).toBeTruthy();
     }
     const charts = screen.getAllByRole("group", { name: /Arrow keys move/ });
     expect(charts).toHaveLength(4);
@@ -202,6 +202,14 @@ describe("history page", () => {
       "true",
     );
     expect(await screen.findByRole("heading", { name: "Searches per hour" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hourly" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    // The keyboard help counts in the charts' own buckets.
+    expect(
+      screen.getAllByRole("group", { name: /Arrow keys move by an hour/ }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("group", { name: /Arrow keys move by a day/ })).toHaveLength(0);
     // The outcomes beside it are told in whole days.
     await waitFor(() =>
       expect(
@@ -485,7 +493,7 @@ describe("history page", () => {
     renderPage(<HistoryPage />, { path: "/history", route: "/history" });
     await waitFor(() =>
       expect(screen.getAllByRole("status").map((el) => el.textContent)).toEqual(
-        expect.arrayContaining(["Loading the history…", "Loading the outcomes…"]),
+        expect.arrayContaining(["Loading history…", "Loading outcomes…"]),
       ),
     );
   });
@@ -534,8 +542,13 @@ describe("outcomes", () => {
     const kinds = await screen.findByRole("table", {
       name: "Median time to fix by kind of finding",
     });
-    expect(within(kinds).getByRole("row", { name: /Audio language 6 1 day/ })).toBeTruthy();
+    expect(within(kinds).getByRole("row", { name: /Audio 6 1 day/ })).toBeTruthy();
     expect(within(kinds).getByRole("row", { name: /Subtitles 3 9 days/ })).toBeTruthy();
+    // The cards sit under the Outcomes h2, so their titles are h3.
+    expect(screen.getByRole("heading", { level: 2, name: "Outcomes" })).toBeTruthy();
+    for (const title of ["Time to fix", "Targets", "Indexers"]) {
+      expect(screen.getByRole("heading", { level: 3, name: title })).toBeTruthy();
+    }
 
     const targets = screen.getByRole("table", { name: "Searches spent per target" });
     const rows = within(targets).getAllByRole("row");

@@ -24,7 +24,7 @@ function Frame({ title, children }: { title: string; children: ReactNode }) {
 
 export function Setup() {
   return (
-    <Frame title="Set up">
+    <Frame title="Create the admin user">
       <h1 className={s.title}>Create the admin user</h1>
       <p className={ui.muted}>
         No user exists yet. Create one on the server, then reload this page:
@@ -41,7 +41,7 @@ export function Setup() {
 
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
-    <Frame title="Cannot reach the server">
+    <Frame title="Cannot reach predatarr">
       <h1 className={s.title}>Cannot reach predatarr</h1>
       <p role="alert" className={ui.muted}>
         The server could not be reached.

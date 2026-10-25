@@ -3,8 +3,9 @@ import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
 import { Card, Chip, ui } from "../../components/ui";
+import { formatCount, plural } from "../../lib/format";
 
-const LEVEL_TEXT = { off: "off", add_remove: "add and remove", full: "full" } as const;
+const LEVEL_TEXT = { off: "Off", add_remove: "Add and remove", full: "Full" } as const;
 
 /**
  * One line about the instance's indexers, and the way to the indexer pages. Indexer
@@ -32,11 +33,12 @@ export function IndexersCard({ inst }: { inst: Instance }) {
   const synced = links.data?.filter((l) => l.arr_indexer_id != null).length ?? 0;
   return (
     <Card aria-label="Indexers">
-      <h3 className={ui.cardTitle}>Indexers</h3>
+      <h2 className={ui.cardTitle}>Indexers</h2>
       <p className={ui.hint}>
         {links.data ? (
           <>
-            {linked} {linked === 1 ? "indexer" : "indexers"} linked, {synced} in the instance
+            {plural(linked, "indexer")} linked, {formatCount(synced)} in{" "}
+            {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
             {sync.data ? (
               <>
                 {" "}

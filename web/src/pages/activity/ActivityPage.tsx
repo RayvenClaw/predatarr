@@ -156,7 +156,7 @@ export function ActivityPage() {
         title="Activity"
         description="Every search and rescan predatarr sent, newest first."
       />
-      <div className={s.toolbar} role="toolbar" aria-label="Filters">
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Instance</span>
           <Select
@@ -197,12 +197,21 @@ export function ActivityPage() {
           shown, and a failed "Load more" shows by its button: only a first load that failed
           has nothing to show. */}
       {hunts.isError && !hunts.data && (
-        <ErrorState error={hunts.error} onRetry={() => void hunts.refetch()} />
+        <ErrorState
+          title="Could not load the hunts"
+          error={hunts.error}
+          onRetry={() => void hunts.refetch()}
+        />
       )}
       {hunts.data && rows.length === 0 && (
         <Card>
           {filters.instance !== null || filters.state.length > 0 ? (
-            <EmptyState title="No hunts match these filters">
+            <EmptyState
+              title="No hunts match these filters"
+              action={
+                <Button onClick={() => update({ instance: null, state: [] })}>Clear filters</Button>
+              }
+            >
               Clear the filters to see every hunt.
             </EmptyState>
           ) : (

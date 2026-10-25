@@ -1,5 +1,6 @@
 /** Pure helpers for the History page: ranges, axis maths and the headline summary. */
 import type { HistoryDay } from "../../api/queries";
+import { formatShare } from "../../lib/format";
 
 export const RANGES = [7, 30, 90, 365] as const;
 export const DEFAULT_RANGE = 30;
@@ -57,6 +58,9 @@ export interface Summary {
   removals: number;
   failedHunts: number;
 }
+
+/** A rate the server worked out (0.42) as a whole percent ("42%"), like `formatShare`. */
+export const formatRate = (rate: number) => formatShare(rate, 1);
 
 /** Whole days an hourly range reaches into, for the day-based outcomes beside it. */
 export const daysOf = (f: Pick<HistoryFilters, "days" | "hours">) =>

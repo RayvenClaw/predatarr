@@ -1,19 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
+import { keys } from "../../api/queries";
 import { HuntRecordChip, outcomeText } from "../../components/HuntChips";
-import { ErrorText, ui } from "../../components/ui";
+import { ErrorText, Skeleton, Skeletons, ui } from "../../components/ui";
 import { COMMAND_LABEL, formatDateTime, label, plural } from "../../lib/format";
 import s from "./Findings.module.css";
 
 /** Every hunt that covered this item, newest first. */
 export function HuntTimeline({ itemId }: { itemId: number }) {
   const q = useQuery({
-    queryKey: ["hunts", { item: itemId }],
+    queryKey: [...keys.hunts, { item: itemId }],
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/hunts", { params: { query: { item: itemId, limit: 20 } }, signal })),
   });
   if (q.isError) return <ErrorText error={q.error} />;
-  if (!q.data) return <p className={ui.hint}>Loading…</p>;
+  if (!q.data)
+    return (
+      <Skeletons className={s.timeline} label="Loading the hunt timeline…">
+        <Skeleton height="3rem" />
+        <Skeleton height="3rem" />
+      </Skeletons>
+    );
   if (q.data.length === 0) return <p className={ui.muted}>Never hunted.</p>;
   return (
     <ol className={s.timeline} aria-label="Hunt timeline">

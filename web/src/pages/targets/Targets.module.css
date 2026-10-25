@@ -33,6 +33,7 @@
   gap: var(--sp-1);
 }
 
+/* "or" between alternatives, in the editor and in the targets list. */
 .or {
   justify-self: center;
   font-size: var(--fs-xs);
@@ -425,13 +426,6 @@
   align-items: center;
   gap: var(--sp-1);
   font-size: var(--fs-sm);
-}
-
-.acceptOr {
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
 }
 
 .accept {
