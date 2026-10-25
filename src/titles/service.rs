@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 use tokio::sync::Notify;
 
 use super::index::{Ctx, IdKind, MediaKind, TitleIndex, Verdict, Why};
+use super::lang::Langs;
 use super::normalize::Scratch;
 use super::sources::{imdb, wikidata};
 use crate::arr::HttpClient;
@@ -41,6 +42,7 @@ pub struct InstSettings {
     pub rewrite: TitleRewrite,
     pub expand: bool,
     pub max_extra: usize,
+    pub langs: Langs,
 }
 
 /// One immutable snapshot: the index and the switches it was built for.
@@ -143,10 +145,11 @@ impl Titles {
                     rewrite: s.titles_rewrite,
                     expand: s.titles_expand,
                     max_extra: s.titles_max_extra_queries as usize,
+                    langs: Langs::from_settings(&s),
                 },
             );
         }
-        let ids: Vec<i64> = instances.keys().copied().collect();
+        let ids: Vec<(i64, Langs)> = instances.iter().map(|(id, s)| (*id, s.langs)).collect();
         let inputs = db::load_inputs(&self.db, &ids).await?;
         let index = tokio::task::spawn_blocking(move || {
             let mut idx = TitleIndex::build(inputs);

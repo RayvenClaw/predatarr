@@ -2680,6 +2680,21 @@ export interface components {
              */
             titles_imdb: boolean;
             /**
+             * @description Keep German titles. At least one of the three languages must stay on.
+             * @default true
+             */
+            titles_lang_de: boolean;
+            /**
+             * @description Keep English titles.
+             * @default true
+             */
+            titles_lang_en: boolean;
+            /**
+             * @description Keep Japanese titles.
+             * @default true
+             */
+            titles_lang_ja: boolean;
+            /**
              * Format: int32
              * @description Text searches added to an id search (0 – 6).
              * @default 3

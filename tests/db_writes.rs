@@ -137,6 +137,7 @@ async fn title_store_writes_let_other_writers_in() {
                 title: format!("Titel {m} {a}"),
                 role: "official",
                 region: Some("DE".into()),
+                lang: "de",
             })
         })
         .collect();

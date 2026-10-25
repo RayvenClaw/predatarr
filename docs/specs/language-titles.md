@@ -406,7 +406,7 @@ SPEC.md's feature table gets a row pointing here.
 | D3 | Renaming for torrents if P4 shows the import breaks | Usenet only until a fix exists; the setting is per instance and the tester warns |
 | D4 | Extra-query default (3) | Ship 3; revisit after T5 with real per-indexer hit data |
 | D5 | L1 `Arc<Page>` cache in front of SQLite for all hits, not only expanded ones | Decide from the bench; it is independent of this feature |
-| D6 | Languages beyond German | Not in v1. The schema carries `lang`; a second language is a fold table and a boundary-token list |
+| D6 | Languages beyond German | English and Japanese titles are kept too (instance settings `titles_lang_de/en/ja`, default all on). IMDb rows carry their language; *arr alternates, which have none, are judged by script, and Latin ones are dropped once IMDb or Wikidata knows the item (`src/titles/lang.rs`). Folds for other languages are still not built |
 
 ## 16. Milestones
 

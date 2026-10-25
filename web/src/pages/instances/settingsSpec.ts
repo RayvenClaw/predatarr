@@ -533,6 +533,24 @@ export const SETTING_GROUPS: {
         max: 6,
       },
       {
+        key: "titles_lang_de",
+        kind: "bool",
+        label: "German titles",
+        hint: "Which languages to keep titles in. The *arr lists titles without a language, so other languages would pile up; at least one must stay on.",
+      },
+      {
+        key: "titles_lang_en",
+        kind: "bool",
+        label: "English titles",
+        hint: "Titles in English, from IMDb.",
+      },
+      {
+        key: "titles_lang_ja",
+        kind: "bool",
+        label: "Japanese titles",
+        hint: "Titles in Japanese (kana and kanji), from IMDb and the *arr.",
+      },
+      {
         key: "titles_imdb",
         kind: "bool",
         label: "Read German titles from the IMDb dataset",

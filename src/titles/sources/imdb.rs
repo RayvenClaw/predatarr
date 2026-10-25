@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::db::titles::FoundAlias;
 use crate::hex;
+use crate::titles::lang;
 use crate::titles::library::clean_title;
 
 /// The one host the dataset is fetched from.
@@ -21,7 +22,7 @@ pub const MAX_DECOMPRESSED: u64 = 16 * 1024 * 1024 * 1024;
 /// A longer line is skipped.
 pub const MAX_LINE: usize = 4096;
 /// Aliases kept per item, best first.
-const PER_ITEM: usize = 24;
+const PER_ITEM: usize = 48;
 /// Original-language titles kept per item.
 const ORIGINALS_PER_ITEM: usize = 3;
 
@@ -129,11 +130,12 @@ fn read_line(r: &mut impl BufRead, buf: &mut Vec<u8>, total: &mut u64) -> Result
 }
 
 struct Row {
-    rank: (u8, u8),
+    rank: (u8, u8, u8),
     alias: FoundAlias,
 }
 
-/// Read the (decompressed) TSV and keep the German-region titles of `wanted` items.
+/// Read the (decompressed) TSV and keep the German, English and Japanese titles of `wanted`
+/// items. Which of them an instance uses is decided when they are read, not here.
 pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Result<Parsed, ParseError> {
     let mut buf = Vec::with_capacity(512);
     let mut total = 0u64;
@@ -176,8 +178,8 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Resul
             continue;
         }
         let original = f[cols.original] == "1";
-        let german = matches!(region, Some("DE" | "AT" | "CH")) || language == Some("de");
-        if !german && !original {
+        let found_lang = lang::imdb_lang(region, language);
+        if found_lang.is_none() && !original {
             continue;
         }
         let (role, rank) = if original {
@@ -195,12 +197,24 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>) -> Resul
             Some("CH") => 2,
             _ => 3,
         };
-        let region = region.filter(|r| matches!(*r, "DE" | "AT" | "CH")).map(str::to_owned);
+        let lang_rank = match found_lang {
+            Some(lang::GERMAN) => 0,
+            Some(lang::ENGLISH) => 1,
+            Some(_) => 2,
+            None => 3,
+        };
+        let region = region.filter(|r| matches!(*r, "DE" | "AT" | "CH" | "US" | "GB" | "JP")).map(str::to_owned);
         let rows = per_item.entry(id).or_default();
         for media_id in &wanted[&id] {
             rows.push(Row {
-                rank: (rank, region_rank),
-                alias: FoundAlias { media_id: *media_id, title: title.clone(), role, region: region.clone() },
+                rank: (lang_rank, rank, region_rank),
+                alias: FoundAlias {
+                    media_id: *media_id,
+                    title: title.clone(),
+                    role,
+                    region: region.clone(),
+                    lang: found_lang.unwrap_or("und"),
+                },
             });
         }
     }
@@ -291,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_german_titles_of_wanted_items_only() {
+    fn keeps_the_wanted_languages_of_wanted_items_only() {
         let p = run(&[
             "tt0068646\t1\tThe Godfather\tUS\ten\t\\N\t\\N\t0",
             "tt0068646\t2\tDer Pate\tDE\tde\timdbDisplay\t\\N\t0",
@@ -307,11 +321,24 @@ mod tests {
             vec![
                 ("Der Pate".to_owned(), "official", Some("DE".to_owned())),
                 ("Pate, Der".to_owned(), "alternative", Some("AT".to_owned())),
+                ("The Godfather".to_owned(), "alternative", Some("US".to_owned())),
             ]
         );
         assert_eq!(titles(&p, 2).len(), 1, "an item present in two instances gets the row twice");
         assert_eq!(titles(&p, 3), titles(&p, 2));
         assert_eq!(p.lines, 8);
+    }
+
+    #[test]
+    fn english_and_japanese_rows_carry_their_language_and_others_are_dropped() {
+        let p = run(&[
+            "tt0068646\t1\tThe Godfather\tUS\ten\t\\N\t\\N\t0",
+            "tt0068646\t2\tゴッドファーザー\tJP\tja\t\\N\t\\N\t0",
+            "tt0068646\t3\tEl Padrino\tUS\tes\t\\N\t\\N\t0",
+            "tt0068646\t4\tLe Parrain\tFR\tfr\t\\N\t\\N\t0",
+        ]);
+        let langs: Vec<_> = p.found.iter().map(|a| (a.title.as_str(), a.lang)).collect();
+        assert_eq!(langs, vec![("The Godfather", "en"), ("ゴッドファーザー", "ja")]);
     }
 
     #[test]
@@ -332,7 +359,7 @@ mod tests {
             "tt0068646\t1\tDer Pate\tDE\tde\t\\N\t\\N\t0".to_owned(),
             "tt0068646\t2\tder pate\tAT\tde\t\\N\t\\N\t0".into(),
         ];
-        for i in 0..40 {
+        for i in 0..PER_ITEM + 10 {
             lines.push(format!("tt0068646\t{i}\tTitel {i}\tDE\tde\t\\N\t\\N\t0"));
         }
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();

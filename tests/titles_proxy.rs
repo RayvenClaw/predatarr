@@ -78,7 +78,13 @@ async fn enable(s: &Setup, rewrite: TitleRewrite, library: &[LibraryTitle]) {
     tdb::replace_library(&s.app.state.db, s.instance, library, now).await.unwrap();
     let id: i64 =
         sqlx::query_scalar("SELECT id FROM media_title WHERE tmdb_id = 238").fetch_one(&s.app.state.db).await.unwrap();
-    let found = [FoundAlias { media_id: id, title: "Der Pate".into(), role: "official", region: Some("DE".into()) }];
+    let found = [FoundAlias {
+        media_id: id,
+        title: "Der Pate".into(),
+        role: "official",
+        region: Some("DE".into()),
+        lang: "de",
+    }];
     tdb::replace_source_aliases(&s.app.state.db, "imdb", &[id], &found, now).await.unwrap();
     let settings = InstanceSettings { titles_enabled: true, titles_rewrite: rewrite, ..InstanceSettings::default() };
     sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")

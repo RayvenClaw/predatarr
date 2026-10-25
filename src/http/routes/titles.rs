@@ -12,7 +12,9 @@ use super::valid_id;
 use crate::db::titles as db;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::settings::InstanceSettings;
 use crate::titles::index::{Ctx, Verdict, Why};
+use crate::titles::lang::Langs;
 use crate::titles::library::clean_title;
 use crate::titles::normalize::{self, Scratch};
 
@@ -120,7 +122,9 @@ pub struct TitleDetail {
 
 async fn detail(st: &AppState, id: i64) -> Result<TitleDetail, ApiError> {
     let row = db::get_media(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
-    let aliases = db::aliases_of(&st.db, row.id)
+    let inst = crate::db::library::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let langs = Langs::from_settings(&InstanceSettings::from_db(&inst.settings_json));
+    let aliases = db::aliases_of(&st.db, row.id, langs)
         .await?
         .into_iter()
         .map(|a| AliasOut {

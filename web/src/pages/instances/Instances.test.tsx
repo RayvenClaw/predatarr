@@ -836,8 +836,8 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    // 50 fields plus the three features' master switches, which have no field of their own.
-    expect(all).toHaveLength(50);
+    // 50 fields plus the three language switches (the features' master switches have no field of their own).
+    expect(all).toHaveLength(53);
     expect(bestUnit(604_800)).toBe("days");
     expect(bestUnit(5400)).toBe("minutes");
   });

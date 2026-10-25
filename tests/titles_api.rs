@@ -48,8 +48,13 @@ async fn fx(titles_on: bool) -> Fx {
         sqlx::query_scalar::<_, i64>("SELECT id FROM media_title WHERE title = ?").bind(t).fetch_one(db).await.unwrap()
     };
     let (godfather, matrix) = (id("The Godfather").await, id("The Matrix").await);
-    let found =
-        [FoundAlias { media_id: godfather, title: "Der Pate".into(), role: "official", region: Some("DE".into()) }];
+    let found = [FoundAlias {
+        media_id: godfather,
+        title: "Der Pate".into(),
+        role: "official",
+        region: Some("DE".into()),
+        lang: "de",
+    }];
     tdb::replace_source_aliases(db, "imdb", &[godfather], &found, 1).await.unwrap();
     let settings =
         InstanceSettings { titles_enabled: titles_on, titles_rewrite: TitleRewrite::On, ..InstanceSettings::default() };
@@ -164,7 +169,8 @@ async fn removing_a_fetched_alias_blocks_it_and_removing_a_manual_one_deletes_it
     assert_eq!(f.matches("Der.Pate.1972.German.DL.1080p-GRP").await.body["result"], "none");
 
     // the block survives a refresh of the source
-    let found = [FoundAlias { media_id: f.godfather, title: "Der Pate".into(), role: "official", region: None }];
+    let found =
+        [FoundAlias { media_id: f.godfather, title: "Der Pate".into(), role: "official", region: None, lang: "de" }];
     tdb::replace_source_aliases(&f.app.state.db, "imdb", &[f.godfather], &found, 5).await.unwrap();
     f.app.state.titles.rebuild().await.unwrap();
     assert_eq!(f.matches("Der.Pate.1972.German.DL.1080p-GRP").await.body["result"], "none");

@@ -176,6 +176,12 @@ pub struct InstanceSettings {
     pub titles_imdb: bool,
     /// Look up what IMDb lacks on Wikidata (sends public ids of unresolved items).
     pub titles_wikidata: bool,
+    /// Keep German titles. At least one of the three languages must stay on.
+    pub titles_lang_de: bool,
+    /// Keep English titles.
+    pub titles_lang_en: bool,
+    /// Keep Japanese titles.
+    pub titles_lang_ja: bool,
 }
 
 impl Default for InstanceSettings {
@@ -233,6 +239,9 @@ impl Default for InstanceSettings {
             titles_max_extra_queries: 3,
             titles_imdb: true,
             titles_wikidata: false,
+            titles_lang_de: true,
+            titles_lang_en: true,
+            titles_lang_ja: true,
         }
     }
 }
@@ -277,6 +286,9 @@ impl InstanceSettings {
         range(self.bazarr_daily_cap, 1, 1000, "bazarr_daily_cap must be 1 – 1 000.")?;
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
+        if !(self.titles_lang_de || self.titles_lang_en || self.titles_lang_ja) {
+            return Err("At least one title language must stay on.");
+        }
         Ok(())
     }
 
@@ -507,6 +519,7 @@ mod tests {
             json!({ "bazarr_wait": 3601 }),
             json!({ "titles_max_extra_queries": 7 }),
             json!({ "titles_rewrite": "maybe" }),
+            json!({ "titles_lang_de": false, "titles_lang_en": false, "titles_lang_ja": false }),
             json!({ "subtitle_fix": "bazaar" }),
         ] {
             assert!(base.patched(&bad).is_err(), "{bad}");

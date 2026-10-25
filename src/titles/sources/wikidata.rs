@@ -161,7 +161,7 @@ pub fn parse(body: &[u8], batch: &[Candidate]) -> Result<Parsed, BadAnswer> {
             let Some(title) = row.get(cell).and_then(|c| clean_title(&c.value)) else { continue };
             for m in media {
                 if !found.iter().any(|f| f.media_id == *m && f.title.eq_ignore_ascii_case(&title)) {
-                    found.push(FoundAlias { media_id: *m, title: title.clone(), role, region: None });
+                    found.push(FoundAlias { media_id: *m, title: title.clone(), role, region: None, lang: "de" });
                 }
                 if !hit.contains(m) {
                     hit.push(*m);

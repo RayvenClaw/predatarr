@@ -64,7 +64,7 @@ async fn aliases(app: &common::TestApp) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn a_pass_stores_the_german_titles_and_a_second_one_is_not_modified() {
+async fn a_pass_stores_the_wanted_languages_and_a_second_one_is_not_modified() {
     let (app, _, server) = setup(true).await;
     Mock::given(method("GET"))
         .and(path("/title.akas.tsv.gz"))
@@ -90,14 +90,17 @@ async fn a_pass_stores_the_german_titles_and_a_second_one_is_not_modified() {
 
     let t = &app.state.titles;
     let first = predatarr::titles::sources::pass::run(t).await.unwrap();
-    assert_eq!(first, Outcome::Updated { items: 1, aliases: 1 });
-    assert_eq!(aliases(&app).await, vec![("Der Pate".to_owned(), "imdb".to_owned())]);
+    assert_eq!(first, Outcome::Updated { items: 1, aliases: 2 });
+    assert_eq!(
+        aliases(&app).await,
+        vec![("Der Pate".to_owned(), "imdb".to_owned()), ("The Godfather".to_owned(), "imdb".to_owned())]
+    );
     let state = tdb::source_state(&app.state.db, "imdb").await.unwrap();
-    assert_eq!((state.status.as_str(), state.etag.as_deref(), state.rows_kept), ("ok", Some("\"v1\""), 1));
+    assert_eq!((state.status.as_str(), state.etag.as_deref(), state.rows_kept), ("ok", Some("\"v1\""), 2));
 
     let second = predatarr::titles::sources::pass::run(t).await.unwrap();
     assert_eq!(second, Outcome::NotModified);
-    assert_eq!(aliases(&app).await.len(), 1, "unchanged");
+    assert_eq!(aliases(&app).await.len(), 2, "unchanged");
 
     // A title that joined the library is not covered by the unchanged dataset: the pass downloads again.
     let mut more = godfather();
@@ -106,7 +109,7 @@ async fn a_pass_stores_the_german_titles_and_a_second_one_is_not_modified() {
     more.title = "Nicht in der Bibliothek".into();
     tdb::replace_library(&app.state.db, 1, &[godfather(), more], 2).await.unwrap();
     let third = predatarr::titles::sources::pass::run(t).await.unwrap();
-    assert_eq!(third, Outcome::Updated { items: 2, aliases: 2 }, "{third:?}");
+    assert_eq!(third, Outcome::Updated { items: 2, aliases: 3 }, "{third:?}");
 }
 
 #[tokio::test]

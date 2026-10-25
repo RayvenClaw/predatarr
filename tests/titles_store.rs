@@ -33,8 +33,13 @@ async fn a_sync_stores_ids_titles_and_the_arrs_alternate_titles() {
     // A second sync neither duplicates nor loses anything, and keeps what other sources and the user added.
     let media: i64 =
         sqlx::query_scalar("SELECT id FROM media_title WHERE title = 'The Show'").fetch_one(db).await.unwrap();
-    let found =
-        [tdb::FoundAlias { media_id: media, title: "Die Serie".into(), role: "official", region: Some("DE".into()) }];
+    let found = [tdb::FoundAlias {
+        media_id: media,
+        title: "Die Serie".into(),
+        role: "official",
+        region: Some("DE".into()),
+        lang: "de",
+    }];
     tdb::replace_source_aliases(db, "imdb", &[media], &found, 1).await.unwrap();
     app.state.hunt.sync_now(&inst).await.unwrap();
     assert_eq!(count(db, "SELECT COUNT(*) FROM media_title").await, 2);
@@ -70,4 +75,57 @@ async fn titles_that_left_the_library_leave_the_store() {
     let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM media_title").fetch_all(db).await.unwrap();
     assert_eq!(titles, vec!["B2".to_owned()]);
     assert_eq!(count(db, "SELECT COUNT(*) FROM title_alias").await, 1);
+}
+
+#[tokio::test]
+async fn titles_in_languages_nobody_asked_for_are_left_out() {
+    use predatarr::titles::lang::Langs;
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::sonarr(false).await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let lt = predatarr::titles::library::LibraryTitle {
+        kind: predatarr::titles::index::MediaKind::Series,
+        arr_id: 1,
+        tvdb_id: None,
+        tmdb_id: None,
+        imdb_id: None,
+        title: "Dreamship".into(),
+        year: None,
+        original_title: None,
+        original_lang: None,
+        alternates: ["Navire Rêve: Le Carnaval Perché", "Космический океан", "ドリームシップ", "Die Show"]
+            .map(String::from)
+            .into(),
+    };
+    tdb::replace_library(db, id, &[lt], 1).await.unwrap();
+    let media: i64 = sqlx::query_scalar("SELECT id FROM media_title").fetch_one(db).await.unwrap();
+    let found = |title: &str, lang| tdb::FoundAlias {
+        media_id: media,
+        title: title.into(),
+        role: "official",
+        region: None,
+        lang,
+    };
+    let found = [found("(T)Raumschiff Karneval", "de"), found("Dreamship Carnival", "en"), found("ドリーム", "ja")];
+    tdb::replace_source_aliases(db, "imdb", &[media], &found, 1).await.unwrap();
+
+    let titles = |langs| async move {
+        let mut t: Vec<String> =
+            tdb::aliases_of(db, media, langs).await.unwrap().into_iter().map(|a| a.title).collect();
+        t.sort();
+        t
+    };
+    // IMDb knows this item, so the *arr's Latin titles (they could be any language) are redundant.
+    assert_eq!(
+        titles(Langs::ALL).await,
+        ["(T)Raumschiff Karneval", "Dreamship Carnival", "ドリーム", "ドリームシップ"]
+    );
+    let de_en = Langs { de: true, en: true, ja: false };
+    assert_eq!(titles(de_en).await, ["(T)Raumschiff Karneval", "Dreamship Carnival"]);
+
+    let inputs = tdb::load_inputs(db, &[(id, Langs { de: false, en: false, ja: true })]).await.unwrap();
+    let mut got: Vec<_> = inputs[0].aliases.iter().map(|a| a.title.as_str()).collect();
+    got.sort();
+    assert_eq!(got, ["ドリーム", "ドリームシップ"]);
 }

@@ -7,6 +7,7 @@ use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
 use crate::titles::index::{AliasInput, MediaInput, MediaKind};
+use crate::titles::lang::{self, Langs};
 use crate::titles::library::LibraryTitle;
 use crate::titles::normalize;
 
@@ -60,8 +61,8 @@ pub async fn replace_library(
             .await?;
         for alt in &t.alternates {
             sqlx::query(
-                "INSERT INTO title_alias (media_id, title, source, role, fetched_at)
-                 VALUES (?, ?, 'arr', 'alternative', ?) ON CONFLICT DO NOTHING",
+                "INSERT INTO title_alias (media_id, title, source, role, lang, fetched_at)
+                 VALUES (?, ?, 'arr', 'alternative', 'und', ?) ON CONFLICT DO NOTHING",
             )
             .bind(id)
             .bind(alt)
@@ -91,32 +92,46 @@ struct MediaRow {
 
 /// The index input for the given instances: every item with its aliases. A manual block removes
 /// the same title (compared after normalising) from every other source.
-pub async fn load_inputs(db: &SqlitePool, instances: &[i64]) -> Result<Vec<MediaInput>, sqlx::Error> {
+/// An alias is left out when its language is not one the instance asked for
+/// ([`lang::wanted`]).
+pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Langs)]) -> Result<Vec<MediaInput>, sqlx::Error> {
     if instances.is_empty() {
         return Ok(Vec::new());
     }
-    let wanted: HashSet<i64> = instances.iter().copied().collect();
+    let wanted: HashMap<i64, Langs> = instances.iter().copied().collect();
     let media: Vec<MediaRow> = sqlx::query_as(
         "SELECT id, instance_id, kind, tvdb_id, tmdb_id, imdb_id, title, year, original_title FROM media_title",
     )
     .fetch_all(db)
     .await?;
-    let rows =
-        sqlx::query("SELECT media_id, title, source, role, region, blocked FROM title_alias").fetch_all(db).await?;
-    let mut aliases: HashMap<i64, Vec<AliasInput>> = HashMap::new();
+    let rows = sqlx::query("SELECT media_id, title, source, role, region, blocked, lang FROM title_alias")
+        .fetch_all(db)
+        .await?;
+    let mut aliases: HashMap<i64, Vec<(AliasInput, String)>> = HashMap::new();
     for r in rows {
-        aliases.entry(r.get(0)).or_default().push(AliasInput {
-            title: r.get(1),
-            source: r.get(2),
-            role: r.get(3),
-            region: r.get(4),
-            blocked: r.get::<i64, _>(5) != 0,
-        });
+        aliases.entry(r.get(0)).or_default().push((
+            AliasInput {
+                title: r.get(1),
+                source: r.get(2),
+                role: r.get(3),
+                region: r.get(4),
+                blocked: r.get::<i64, _>(5) != 0,
+            },
+            r.get(6),
+        ));
     }
     let mut out = Vec::new();
-    for m in media.into_iter().filter(|m| wanted.contains(&m.instance_id)) {
+    for m in media {
+        let Some(&langs) = wanted.get(&m.instance_id) else { continue };
         let Some(kind) = MediaKind::parse(&m.kind) else { continue };
-        let mut list = aliases.remove(&m.id).unwrap_or_default();
+        let mut kept = aliases.remove(&m.id).unwrap_or_default();
+        lang::retain(langs, &mut kept, |(a, l)| lang::Judged {
+            title: &a.title,
+            source: &a.source,
+            role: &a.role,
+            lang: l,
+        });
+        let mut list: Vec<AliasInput> = kept.into_iter().map(|(a, _)| a).collect();
         let blocks: HashSet<String> =
             list.iter().filter(|a| a.blocked).filter_map(|a| normalize::normalize(&a.title)).collect();
         // A manual block row is a block, never an alias.
@@ -172,6 +187,8 @@ pub struct FoundAlias {
     pub title: String,
     pub role: &'static str,
     pub region: Option<String>,
+    /// `de`, `en`, `ja`, or `und` when the source does not say.
+    pub lang: &'static str,
 }
 
 /// Replace what `source` knows about the given items (and only theirs). `touched` are the items
@@ -204,14 +221,15 @@ pub async fn replace_source_aliases(
         }
         for f in aliases {
             sqlx::query(
-                "INSERT INTO title_alias (media_id, title, source, role, region, fetched_at)
-                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                "INSERT INTO title_alias (media_id, title, source, role, region, lang, fetched_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             )
             .bind(f.media_id)
             .bind(&f.title)
             .bind(source)
             .bind(f.role)
             .bind(&f.region)
+            .bind(f.lang)
             .bind(now)
             .execute(&mut *conn)
             .await?;
@@ -408,6 +426,7 @@ pub struct AliasRow {
     pub role: String,
     pub region: Option<String>,
     pub blocked: bool,
+    pub lang: String,
 }
 
 pub async fn get_media(db: &SqlitePool, id: i64) -> Result<Option<MediaListRow>, sqlx::Error> {
@@ -422,14 +441,22 @@ pub async fn get_media(db: &SqlitePool, id: i64) -> Result<Option<MediaListRow>,
     .await
 }
 
-pub async fn aliases_of(db: &SqlitePool, media_id: i64) -> Result<Vec<AliasRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, title, source, role, region, blocked FROM title_alias WHERE media_id = ?
+/// The aliases of an item that an instance asking for `langs` would use, and its blocks.
+pub async fn aliases_of(db: &SqlitePool, media_id: i64, langs: Langs) -> Result<Vec<AliasRow>, sqlx::Error> {
+    let mut rows: Vec<AliasRow> = sqlx::query_as(
+        "SELECT id, title, source, role, region, blocked, lang FROM title_alias WHERE media_id = ?
          ORDER BY blocked DESC, (source = 'manual') DESC, CASE role WHEN 'official' THEN 0 WHEN 'alternative' THEN 1 ELSE 2 END, id",
     )
     .bind(media_id)
     .fetch_all(db)
-    .await
+    .await?;
+    lang::retain(langs, &mut rows, |a| lang::Judged {
+        title: &a.title,
+        source: &a.source,
+        role: &a.role,
+        lang: &a.lang,
+    });
+    Ok(rows)
 }
 
 /// The most manual aliases and blocks an item may carry.

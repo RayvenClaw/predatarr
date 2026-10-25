@@ -140,7 +140,8 @@ async fn items_that_another_source_resolved_are_not_asked() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    let found = [tdb::FoundAlias { media_id: id, title: "Der Pate".into(), role: "official", region: None }];
+    let found =
+        [tdb::FoundAlias { media_id: id, title: "Der Pate".into(), role: "official", region: None, lang: "de" }];
     tdb::replace_source_aliases(&app.state.db, "imdb", &[id], &found, 1).await.unwrap();
     Mock::given(method("GET"))
         .and(path("/sparql"))
