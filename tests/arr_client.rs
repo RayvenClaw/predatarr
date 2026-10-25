@@ -141,3 +141,31 @@ async fn unreachable_hosts_fail_cleanly() {
 fn extra_ca_must_be_pem() {
     assert!(HttpClient::new(Some(b"not a pem")).is_err());
 }
+
+/// https is verified against the bundled roots plus the extra CA, and nothing else.
+#[tokio::test]
+async fn https_trusts_the_extra_ca_and_refuses_an_unknown_issuer() {
+    predatarr::tls::install_provider();
+    let (cert, key) = predatarr::tls::generate(&["127.0.0.1".into()]).unwrap();
+    let tls =
+        axum_server::tls_rustls::RustlsConfig::from_pem(cert.clone().into_bytes(), key.into_bytes()).await.unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new().route(
+        "/api/v3/system/status",
+        axum::routing::get(|| async { axum::Json(serde_json::json!({"version": "5.14.0"})) }),
+    );
+    tokio::spawn(axum_server::from_tcp_rustls(listener, tls).unwrap().serve(app.into_make_service()));
+    let base = validate_base_url(&format!("https://127.0.0.1:{port}"), false).unwrap();
+
+    let untrusted =
+        ArrClient::new(&HttpClient::new(None).unwrap(), ArrKind::Radarr, base.clone(), SecretString::from(KEY));
+    let err = untrusted.get::<SystemStatus>("/api/v3/system/status", &[]).await.unwrap_err();
+    assert_eq!(err.code(), "instance_unreachable");
+
+    let http = HttpClient::new(Some(cert.as_bytes())).unwrap();
+    let trusted = ArrClient::new(&http, ArrKind::Radarr, base, SecretString::from(KEY));
+    let status: SystemStatus = trusted.get("/api/v3/system/status", &[]).await.unwrap();
+    assert_eq!(status.major(), Some(5));
+}

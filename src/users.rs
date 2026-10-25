@@ -1,6 +1,6 @@
 //! Username/password rules and argon2id hashing (SPEC §8.1).
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
 
 use crate::hex;
@@ -33,16 +33,15 @@ fn argon2() -> Argon2<'static> {
 
 /// Hash a password into a PHC string. CPU-heavy: call from a blocking thread.
 pub fn hash_password(password: &str) -> String {
-    let salt = SaltString::encode_b64(&random_bytes::<16>()).expect("16 bytes is a valid salt");
     argon2()
-        .hash_password(password.as_bytes(), &salt)
-        .expect("argon2 hashing cannot fail with valid params")
+        .hash_password_with_salt(password.as_bytes(), &random_bytes::<16>())
+        .expect("argon2 hashing cannot fail with valid params and a 16-byte salt")
         .to_string()
 }
 
-/// Verify a password against a PHC string. A malformed hash never verifies.
+/// Verify a password against a PHC string (its own parameters). A malformed hash never verifies.
 pub fn verify_password(password: &str, phc: &str) -> bool {
-    PasswordHash::new(phc).map(|hash| argon2().verify_password(password.as_bytes(), &hash).is_ok()).unwrap_or(false)
+    argon2().verify_password(password.as_bytes(), phc).is_ok()
 }
 
 /// A hash of a random password, verified against when a username is unknown so
@@ -80,5 +79,14 @@ mod tests {
         assert!(verify_password("correct horse battery", &hash));
         assert!(!verify_password("wrong horse battery", &hash));
         assert!(!verify_password("x", "not a hash"));
+    }
+
+    /// A hash written by an earlier build still verifies: logins survive crate upgrades.
+    #[test]
+    fn verifies_a_stored_hash() {
+        let stored =
+            "$argon2id$v=19$m=19456,t=2,p=1$oUzUDPva3fUltUBhk22H2w$D1pxJN2SLNJY9cTpLa4NgQGIrYyfVUWeRFRv0SipKNo";
+        assert!(verify_password("correct horse battery", stored));
+        assert!(!verify_password("wrong horse battery", stored));
     }
 }

@@ -41,7 +41,8 @@ type Tab = (typeof TABS)[number];
 
 /** What the latest connection action came to. */
 type Outcome =
-  { kind: "connected" | "refused" | "note"; text: string } | { kind: "error"; error: unknown };
+  | { kind: "connected" | "refused" | "note"; text: string }
+  | { kind: "error"; error: unknown };
 
 function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   const qc = useQueryClient();

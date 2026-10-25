@@ -672,7 +672,7 @@ secrets:
 | Frontend | Target builder, URL filter state, table actions; schema drift | `docker compose run --rm web npm test` |
 | E2E | Real Radarr + Sonarr (pinned images, internal network). A fixture container generates 1-second MKVs with ffmpeg (`-metadata:s:a:0 language=ger`, embedded/external subs). Playwright: login → add instances → findings match the expected table → hunt dispatched. | `docker compose -f compose.test.yaml run --rm e2e` |
 | Image | Starts with `--read-only --cap-drop ALL --security-opt no-new-privileges`, healthcheck passes, runs as uid 65532 | `docker compose -f compose.test.yaml run --rm smoke` |
-| Lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check`; `tsc --noEmit`, `eslint`, `prettier --check` | `docker compose run --rm dev …` / `web …` |
+| Lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check`; `tsc --noEmit`, `oxlint`, `oxfmt --check` | `docker compose run --rm dev …` / `web …` |
 | Bench | §7.7 budgets on a synthetic 200 000-item library | `docker compose run --rm dev cargo bench` |
 
 ## 12. Milestones

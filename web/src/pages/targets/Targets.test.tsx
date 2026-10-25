@@ -376,10 +376,9 @@ describe("target builder", () => {
     expect(within(alternative(2)).getByText("German")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
-    expect((api.find("POST", "/targets")[0]?.body as typeof GERMAN_HOUSEHOLD).accept).toEqual([
-      GERMAN_HOUSEHOLD.accept[1],
-      GERMAN_HOUSEHOLD.accept[0],
-    ]);
+    expect(
+      (api.find("POST", "/targets")[0]?.body as typeof GERMAN_HOUSEHOLD | undefined)?.accept,
+    ).toEqual([GERMAN_HOUSEHOLD.accept[1], GERMAN_HOUSEHOLD.accept[0]]);
   });
 
   it("moves focus on to what followed a removed alternative", async () => {

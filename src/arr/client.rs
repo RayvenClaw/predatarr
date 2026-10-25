@@ -229,23 +229,29 @@ impl HttpClient {
     }
 
     fn build(extra_ca_pem: Option<&[u8]>, proxy_url: Option<&str>) -> Result<Self, String> {
-        let mut builder = reqwest::Client::builder()
-            .use_rustls_tls()
-            .tls_built_in_root_certs(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .dns_resolver(Arc::new(GuardedResolver))
-            .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
-            .pool_idle_timeout(Duration::from_secs(60));
+        // reqwest has no provider of its own here and panics without one.
+        crate::tls::install_provider();
+        // The bundled Mozilla roots plus the extra CA, never the host's store: the trust set is
+        // the same on every host and in the distroless image.
+        let mut roots = Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+        for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+            roots.push(reqwest::Certificate::from_der(der).map_err(|_| "a bundled root certificate is unusable")?);
+        }
         if let Some(pem) = extra_ca_pem {
             let certs = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| "the extra CA file is not PEM")?;
             if certs.is_empty() {
                 return Err("the extra CA file holds no certificates".into());
             }
-            for cert in certs {
-                builder = builder.add_root_certificate(cert);
-            }
+            roots.extend(certs);
         }
+        let mut builder = reqwest::Client::builder()
+            .tls_backend_rustls()
+            .tls_certs_only(roots)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .dns_resolver(Arc::new(GuardedResolver))
+            .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
+            .pool_idle_timeout(Duration::from_secs(60));
         if let Some(url) = proxy_url {
             builder = builder.proxy(reqwest::Proxy::all(url).map_err(|_| "the proxy URL is not usable")?);
         }

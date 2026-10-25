@@ -303,7 +303,9 @@ function Body({ detail }: { detail: CandidateDetail }) {
         <ul className={s.trace}>
           {SOURCE_NAMES.map(([key, name]) => {
             const a = detail.evidence[key] as
-              { tvdb_id: number; season?: number | null } | null | undefined;
+              | { tvdb_id: number; season?: number | null }
+              | null
+              | undefined;
             return (
               <li key={key}>
                 {name}: {a ? `TVDB ${a.tvdb_id}${a.season != null ? ` · S${a.season}` : ""}` : "—"}

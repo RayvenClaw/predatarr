@@ -110,10 +110,10 @@ impl SecretKey {
     /// Encrypt `plaintext` with XChaCha20-Poly1305. `aad` binds the ciphertext
     /// to its use (e.g. `instance:3:api_key`) so it cannot be moved to another row.
     pub fn encrypt(&self, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(self.0.expose_secret()));
         let nonce: [u8; NONCE_LEN] = random_bytes();
-        let ciphertext = cipher
-            .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad })
+        let ciphertext = self
+            .cipher()
+            .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
             .expect("XChaCha20-Poly1305 encryption cannot fail for in-memory input");
         let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
         out.extend_from_slice(&nonce);
@@ -126,11 +126,14 @@ impl SecretKey {
             return Err(DecryptError);
         }
         let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(self.0.expose_secret()));
-        cipher
-            .decrypt(XNonce::from_slice(nonce), Payload { msg: ciphertext, aad })
-            .map(Zeroizing::new)
-            .map_err(|_| DecryptError)
+        let nonce: &XNonce = nonce.try_into().map_err(|_| DecryptError)?;
+        self.cipher().decrypt(nonce, Payload { msg: ciphertext, aad }).map(Zeroizing::new).map_err(|_| DecryptError)
+    }
+
+    /// The cipher keyed by reference, so the key is not copied out of its zeroizing box.
+    fn cipher(&self) -> XChaCha20Poly1305 {
+        let key: &Key = self.0.expose_secret().as_slice().try_into().expect("a SecretKey holds 32 bytes");
+        XChaCha20Poly1305::new(key)
     }
 }
 
@@ -172,6 +175,27 @@ mod tests {
         assert!(key.decrypt(&blob, b"instance:2:api_key").is_err());
         assert!(SecretKey::from_bytes([8; 32]).decrypt(&blob, b"instance:1:api_key").is_err());
         assert!(key.decrypt(&blob[..10], b"").is_err());
+    }
+
+    /// A blob written by an earlier build still opens: stored API keys survive crate upgrades.
+    #[test]
+    fn decrypts_a_stored_blob() {
+        let key = SecretKey::from_bytes([7; 32]);
+        let mut blob = [0u8; 51];
+        crate::hex::decode_to_slice(
+            "c8d5bd579f4d24c8deb4590934ddc892151f87ecc5a6754a460d42a4dfc87ad50d670694d4062f5c84a9b0159cae55827ffa20",
+            &mut blob,
+        )
+        .unwrap();
+        assert_eq!(&**key.decrypt(&blob, b"instance:1:api_key").unwrap(), b"arr-api-key");
+    }
+
+    #[test]
+    fn sha256_known_answer() {
+        assert_eq!(
+            crate::hex::encode(sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

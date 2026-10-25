@@ -276,8 +276,8 @@ function RuleRow({
             #{rule.position} · {d.match.formats.join(", ")}
             {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
             {d.match.min_popularity > 0 &&
-              ` · ≥ ${formatCount(d.match.min_popularity)} users`} → {instanceName}{" "}
-            {d.sonarr.root_folder}
+              ` · ≥ ${formatCount(d.match.min_popularity)} users`} →{" "}
+            {instanceName} {d.sonarr.root_folder}
           </span>
         </div>
         <div className={s.rowChips}>

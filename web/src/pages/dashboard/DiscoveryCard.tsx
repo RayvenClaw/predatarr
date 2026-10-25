@@ -18,7 +18,8 @@ function failingSources(sources: Record<string, unknown>): string[] {
   return Object.entries(NAMES)
     .filter(([key]) => {
       const h = sources[key] as
-        { last_ok_at?: number | null; last_error_at?: number | null } | undefined;
+        | { last_ok_at?: number | null; last_error_at?: number | null }
+        | undefined;
       return !!h?.last_error_at && (!h.last_ok_at || h.last_error_at > h.last_ok_at);
     })
     .map(([, name]) => name);

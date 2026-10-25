@@ -8,21 +8,22 @@ description = "Language-aware hunting for Radarr and Sonarr"
 license = "GPL-3.0-only"
 
 [dependencies]
-argon2 = { version = "0.5", features = ["std"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
-chacha20poly1305 = "0.10"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+chacha20poly1305 = "0.11"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-getrandom = "0.3"
+getrandom = "0.4"
 ipnet = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "socks"] }
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "gzip", "socks", "query"] }
+webpki-root-certs = "1"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 subtle = "2"
 thiserror = "2"

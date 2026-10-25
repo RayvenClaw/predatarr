@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { SearchBox } from "../../components/SearchBox";
 import { Tabs } from "../../components/Tabs";
@@ -175,7 +175,8 @@ export function UpcomingPage() {
   const q = (params.get("q") ?? "").slice(0, Q_MAX);
   // The current season and every one the window can reach, whatever the setting is now: shows
   // found under a larger setting stay listed.
-  const seasons = useMemo(() => quarters(new Date(), SEASONS_AHEAD_MAX + 1), []);
+  // Read the clock once, on mount (a lazy initializer keeps render pure).
+  const [seasons] = useState(() => quarters(new Date(), SEASONS_AHEAD_MAX + 1));
   const quarter = seasons.find((x) => x.key === season);
 
   const states = VIEWS.find((v) => v.key === view)?.states ?? [];
