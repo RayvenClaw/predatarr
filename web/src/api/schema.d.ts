@@ -2361,6 +2361,45 @@ export interface components {
              */
             timeout_s?: number;
         };
+        /** @description One 24-hour limit, estimated from the times the indexer said it was reached (spec §8.3). */
+        IndexerLimitOut: {
+            /**
+             * Format: int64
+             * @description predatarr's own daily cap for these calls, if one is set.
+             */
+            configured?: number | null;
+            /**
+             * Format: int64
+             * @description Calls predatarr made in the 24 hours up to a hit: the median, the fewest and the most.
+             *     `null` without a hit whose 24 hours lie in the data.
+             */
+            estimate?: number | null;
+            /** Format: int64 */
+            high?: number | null;
+            /**
+             * Format: int64
+             * @description Times the indexer said the limit was reached; consecutive limited hours count once.
+             */
+            hits: number;
+            /**
+             * Format: int64
+             * @description Unix time of the start of the hour of the latest hit.
+             */
+            last_hit_at?: number | null;
+            /** Format: int64 */
+            low?: number | null;
+            /**
+             * Format: int64
+             * @description The most calls in any 24 hours: never limited, the limit is at least this.
+             */
+            peak_24h: number;
+        };
+        IndexerLimitsOut: {
+            /** @description Release file downloads. */
+            downloads: components["schemas"]["IndexerLimitOut"];
+            /** @description API calls: caps, RSS and searches. */
+            searches: components["schemas"]["IndexerLimitOut"];
+        };
         IndexerOut: {
             allow_http: boolean;
             /** @description The API key itself is never returned. */
@@ -2461,7 +2500,7 @@ export interface components {
             by_kind: components["schemas"]["KindStatsOut"][];
             /** Format: int64 */
             cache_hits: number;
-            /** @description One entry per day in the range, oldest first, today last. */
+            /** @description One entry per day (or hour) in the range, oldest first, the current one last. */
             days: components["schemas"]["StatsDayOut"][];
             /** Format: int64 */
             empty_answers: number;
@@ -2477,6 +2516,8 @@ export interface components {
             last_ok_at?: number | null;
             /** @description Response times of the successful searches. */
             latency: components["schemas"]["LatencyOut"];
+            /** @description The indexer's 24-hour limits as its answers suggest, over the last `limit_days`. */
+            limits: components["schemas"]["IndexerLimitsOut"];
             name: string;
             protocol: components["schemas"]["Protocol"];
             /**
@@ -3799,12 +3840,12 @@ export interface components {
         StatsDayOut: {
             /**
              * Format: int64
-             * @description Response times of that day's successful searches.
+             * @description Response times of that day's (or hour's) successful searches.
              */
             avg_ms?: number | null;
             /** Format: int64 */
             cache_hits: number;
-            /** @description The UTC day, `YYYY-MM-DD`. */
+            /** @description The UTC day, `YYYY-MM-DD`; `YYYY-MM-DDTHH` for an hour. */
             date: string;
             /**
              * Format: int64
@@ -3824,9 +3865,24 @@ export interface components {
             stale_served: number;
         };
         StatsOut: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Days covered; an hourly range is rounded up to whole days.
+             */
             days: number;
+            /** @description `day` or `hour`: the span of each entry of an indexer's `days`. */
+            granularity: string;
+            /**
+             * Format: int64
+             * @description The hours covered when asked for hours.
+             */
+            hours?: number | null;
             indexers: components["schemas"]["IndexerStatsOut"][];
+            /**
+             * Format: int64
+             * @description Days of hourly rows the limit estimates look at.
+             */
+            limit_days: number;
         };
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
@@ -5266,6 +5322,11 @@ export interface operations {
             query?: {
                 /** @description How many days back, 1–365 (default 30). */
                 days?: number;
+                /**
+                 * @description Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry of
+                 *     `days` is then one hour.
+                 */
+                hours?: number;
             };
             header?: never;
             path?: never;

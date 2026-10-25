@@ -12,13 +12,14 @@ export type CacheStats = Schemas["CacheOut"];
 export type ProxyKeyStatus = Schemas["ProxyKeyStatus"];
 export type IndexerStats = Schemas["IndexerStatsOut"];
 export type StatsDay = Schemas["StatsDayOut"];
+export type IndexerLimit = Schemas["IndexerLimitOut"];
 
 export const indexerKeys = {
   all: ["indexers"] as const,
   sync: (instanceId: number) => ["indexer-sync", instanceId] as const,
   proxyKey: (instanceId: number) => ["proxy-key", instanceId] as const,
   cache: ["indexer-cache"] as const,
-  stats: (days: number) => ["indexer-stats", days] as const,
+  stats: (range: StatsRange) => ["indexer-stats", range] as const,
 };
 
 /**
@@ -84,12 +85,15 @@ export function useCacheStats() {
   });
 }
 
-/** Every indexer's statistics over the last `days` UTC days. */
-export function useIndexerStats(days: number) {
+/** A statistics range: whole UTC days, or hours (each entry then one hour). */
+export type StatsRange = { days: number } | { hours: number };
+
+/** Every indexer's statistics over the last UTC days or hours. */
+export function useIndexerStats(range: StatsRange) {
   return useQuery({
-    queryKey: indexerKeys.stats(days),
+    queryKey: indexerKeys.stats(range),
     queryFn: ({ signal }) =>
-      unwrap(api.GET("/api/v1/indexers/stats", { params: { query: { days } }, signal })),
+      unwrap(api.GET("/api/v1/indexers/stats", { params: { query: range }, signal })),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });

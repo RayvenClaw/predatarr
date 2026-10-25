@@ -153,6 +153,7 @@ const AUTH_MAX: usize = 1024;
 #[derive(Default)]
 struct Pending {
     hits: HashMap<[u8; 32], (i64, i64)>,
+    /// (indexer, unix hour, column): written to the hour's day and, for cache counters, the hour.
     usage: HashMap<(i64, i64, &'static str), i64>,
     calls: HashMap<db::CallKey, db::CallAdd>,
 }
@@ -260,6 +261,7 @@ impl Indexers {
                 let _ = db::file_trim(&me.db, now).await;
                 let _ = db::usage_trim(&me.db, db::day_of(now) - 365).await;
                 let _ = db::calls_trim(&me.db, db::day_of(now) - 365).await;
+                let _ = db::hourly_trim(&me.db, db::hour_of(now) - db::HOURLY_KEEP).await;
             }
         });
     }
@@ -583,8 +585,8 @@ impl Indexers {
 
     /// Add to a usage counter without making the request wait for a write.
     pub(crate) fn count(&self, indexer_id: i64, column: &'static str) {
-        let day = db::day_of(crate::now());
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()).usage.entry((indexer_id, day, column)).or_insert(0) +=
+        let hour = db::hour_of(crate::now());
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()).usage.entry((indexer_id, hour, column)).or_insert(0) +=
             1;
     }
 
@@ -599,7 +601,7 @@ impl Indexers {
         results: Option<usize>,
     ) {
         let ms = stats::millis(elapsed);
-        let key = (indexer_id, db::day_of(crate::now()), kind, outcome, stats::bucket_of(ms));
+        let key = (indexer_id, db::hour_of(crate::now()), kind, outcome, stats::bucket_of(ms));
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let a = p.calls.entry(key).or_default();
         a.calls += 1;

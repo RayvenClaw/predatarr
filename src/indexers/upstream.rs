@@ -22,7 +22,8 @@ pub enum FetchError {
     Unreachable,
     #[error("the indexer did not answer in time")]
     Timeout,
-    /// 429, or a Newznab "limit reached" error; with the seconds the indexer asked us to wait.
+    /// 429, or a Newznab "request limit" (500) or "download limit" (501) error; with the seconds
+    /// the indexer asked us to wait.
     #[error("the indexer is rate limiting predatarr")]
     RateLimited(Option<u64>),
     /// The indexer refused predatarr's credentials.
@@ -55,7 +56,7 @@ impl FetchError {
     pub fn from_api_code(code: u16) -> Self {
         match code {
             100..=199 => Self::Auth,
-            429 | 500 => Self::RateLimited(None),
+            429 | 500 | 501 => Self::RateLimited(None),
             c => Self::Api(c),
         }
     }
@@ -162,6 +163,21 @@ pub const TORRENT_RULES: DownloadRules =
 pub const NZB_RULES: DownloadRules =
     DownloadRules { cap: NZB_CAP, looks_right: is_nzb, content_type: "application/x-nzb" };
 
+/// Larger than any Newznab `<error>` answer; a bigger body is not parsed for one.
+const ERROR_MAX: usize = 4096;
+
+/// The failure a Newznab `<error code=…>` answer names when it comes instead of a release file:
+/// a spent download limit is `501` with HTTP 200.
+fn api_error_in(body: &[u8]) -> Option<FetchError> {
+    if body.len() > ERROR_MAX {
+        return None;
+    }
+    match super::xml::parse_page(body) {
+        Err(super::xml::ParseError::Api { code }) => Some(FetchError::from_api_code(code)),
+        _ => None,
+    }
+}
+
 const PAGE_TYPES: &[&str] = &["text/html", "application/xhtml+xml", "application/json", "text/javascript"];
 
 pub struct Download {
@@ -209,9 +225,27 @@ pub async fn download(
         }
         let body = read_capped(resp, rules.cap).await?;
         if !(rules.looks_right)(&body) {
-            return Err(FetchError::Invalid);
+            return Err(api_error_in(&body).unwrap_or(FetchError::Invalid));
         }
         return Ok(Download { body, content_type: rules.content_type });
     }
     Err(FetchError::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newznab_error_in_place_of_a_file_is_the_failure_it_names() {
+        let limit = br#"<?xml version="1.0"?><error code="501" description="Download limit reached"/>"#;
+        assert_eq!(api_error_in(limit), Some(FetchError::RateLimited(None)));
+        assert_eq!(api_error_in(br#"<error code="100" description="x"/>"#), Some(FetchError::Auth));
+        assert_eq!(api_error_in(br#"<error code="300"/>"#), Some(FetchError::Api(300)));
+        assert_eq!(api_error_in(b"<html>login</html>"), None);
+        assert_eq!(api_error_in(b"not a torrent"), None);
+        let mut big = br#"<error code="501"/>"#.to_vec();
+        big.resize(ERROR_MAX + 1, b' ');
+        assert_eq!(api_error_in(&big), None, "a large body is not searched for an error");
+    }
 }

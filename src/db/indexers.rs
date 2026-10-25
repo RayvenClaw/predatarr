@@ -483,14 +483,16 @@ pub async fn cache_touch_many(db: &SqlitePool, hits: &[([u8; 32], i64, i64)]) ->
     tx.commit().await
 }
 
-/// Add to the informational counters of several (indexer, day, column) at once.
+/// Add to the informational counters of several (indexer, hour, column) at once: the day's row,
+/// and for cache hits and stale answers the hour's.
 pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    for (id, day, column, n) in adds {
+    for (id, hour, column, n) in adds {
         let col = match *column {
             "cache_hits" | "stale_served" | "errors" => *column,
             _ => continue,
         };
+        let day = hour.div_euclid(24);
         sqlx::query("INSERT OR IGNORE INTO indexer_usage (indexer_id, day) VALUES (?, ?)")
             .bind(id)
             .bind(day)
@@ -502,6 +504,17 @@ pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) 
             .bind(day)
             .execute(&mut *tx)
             .await?;
+        if col != "errors" {
+            sqlx::query(&format!(
+                "INSERT INTO indexer_usage_hour (indexer_id, hour, {col}) VALUES (?, ?, ?)
+                 ON CONFLICT (indexer_id, hour) DO UPDATE SET {col} = {col} + excluded.{col}"
+            ))
+            .bind(id)
+            .bind(hour)
+            .bind(n)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     tx.commit().await
 }
@@ -703,6 +716,14 @@ pub fn day_of(now: i64) -> i64 {
     now.div_euclid(86_400)
 }
 
+/// Unix hour of a Unix time; its day is `hour.div_euclid(24)`.
+pub fn hour_of(now: i64) -> i64 {
+    now.div_euclid(3_600)
+}
+
+/// Hourly statistics are kept this many hours (31 days).
+pub const HOURLY_KEEP: i64 = 31 * 24;
+
 /// Seconds until the next UTC midnight.
 pub fn secs_to_midnight(now: i64) -> u64 {
     (86_400 - now.rem_euclid(86_400)) as u64
@@ -870,32 +891,37 @@ pub struct CallAdd {
     pub empty: i64,
 }
 
-/// `(indexer, day, kind, outcome, bucket)`, the key of an `indexer_call` row.
+/// `(indexer, hour, kind, outcome, bucket)`: the key of an `indexer_call_hour` row, and with the
+/// hour's day of an `indexer_call` row.
 pub type CallKey = (i64, i64, &'static str, &'static str, i64);
 
-/// Add counted calls in one transaction (the service batches them like the usage counters).
+/// Add counted calls to the daily and the hourly table in one transaction (the service batches
+/// them like the usage counters).
 pub async fn calls_add_many(db: &SqlitePool, adds: &[(CallKey, CallAdd)]) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    for ((id, day, kind, outcome, bucket), a) in adds {
-        sqlx::query(
-            "INSERT INTO indexer_call (indexer_id, day, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (indexer_id, day, kind, outcome, bucket) DO UPDATE SET calls = calls + excluded.calls,
-               ms_sum = ms_sum + excluded.ms_sum, ms_max = MAX(ms_max, excluded.ms_max),
-               results = results + excluded.results, empty = empty + excluded.empty",
-        )
-        .bind(id)
-        .bind(day)
-        .bind(kind)
-        .bind(outcome)
-        .bind(bucket)
-        .bind(a.calls)
-        .bind(a.ms_sum)
-        .bind(a.ms_max)
-        .bind(a.results)
-        .bind(a.empty)
-        .execute(&mut *tx)
-        .await?;
+    for ((id, hour, kind, outcome, bucket), a) in adds {
+        for (table, period, at) in [("indexer_call", "day", hour.div_euclid(24)), ("indexer_call_hour", "hour", *hour)]
+        {
+            sqlx::query(&format!(
+                "INSERT INTO {table} (indexer_id, {period}, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (indexer_id, {period}, kind, outcome, bucket) DO UPDATE SET calls = calls + excluded.calls,
+                   ms_sum = ms_sum + excluded.ms_sum, ms_max = MAX(ms_max, excluded.ms_max),
+                   results = results + excluded.results, empty = empty + excluded.empty"
+            ))
+            .bind(id)
+            .bind(at)
+            .bind(kind)
+            .bind(outcome)
+            .bind(bucket)
+            .bind(a.calls)
+            .bind(a.ms_sum)
+            .bind(a.ms_max)
+            .bind(a.results)
+            .bind(a.empty)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     tx.commit().await
 }
@@ -903,7 +929,8 @@ pub async fn calls_add_many(db: &SqlitePool, adds: &[(CallKey, CallAdd)]) -> Res
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CallRow {
     pub indexer_id: i64,
-    pub day: i64,
+    /// The UTC day, or the unix hour for hourly rows.
+    pub period: i64,
     pub kind: String,
     pub outcome: String,
     pub bucket: i64,
@@ -917,10 +944,21 @@ pub struct CallRow {
 /// Every indexer's call rows from `from_day` on.
 pub async fn calls_since(db: &SqlitePool, from_day: i64) -> Result<Vec<CallRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT indexer_id, day, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty FROM indexer_call
-         WHERE day >= ? ORDER BY indexer_id, day",
+        "SELECT indexer_id, day AS period, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty
+         FROM indexer_call WHERE day >= ? ORDER BY indexer_id, day",
     )
     .bind(from_day)
+    .fetch_all(db)
+    .await
+}
+
+/// Every indexer's hourly call rows from `from_hour` on.
+pub async fn calls_since_hour(db: &SqlitePool, from_hour: i64) -> Result<Vec<CallRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, hour AS period, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty
+         FROM indexer_call_hour WHERE hour >= ? ORDER BY indexer_id, hour",
+    )
+    .bind(from_hour)
     .fetch_all(db)
     .await
 }
@@ -947,7 +985,26 @@ pub async fn usage_all_since(db: &SqlitePool, from_day: i64) -> Result<Vec<Index
     .await
 }
 
+/// Every indexer's hourly cache counters from `from_hour` on, as usage rows (`day` holds the hour;
+/// queries and grabs per hour are counted from the calls instead).
+pub async fn usage_all_since_hour(db: &SqlitePool, from_hour: i64) -> Result<Vec<IndexerUsageRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT indexer_id, hour AS day, 0 AS queries, cache_hits, stale_served, 0 AS grabs, 0 AS errors
+         FROM indexer_usage_hour WHERE hour >= ? ORDER BY indexer_id, hour",
+    )
+    .bind(from_hour)
+    .fetch_all(db)
+    .await
+}
+
 /// Forget call statistics older than `before_day`.
 pub async fn calls_trim(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM indexer_call WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
+}
+
+/// Forget hourly statistics (calls and cache counters) older than `before_hour`.
+pub async fn hourly_trim(db: &SqlitePool, before_hour: i64) -> Result<u64, sqlx::Error> {
+    let calls = sqlx::query("DELETE FROM indexer_call_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
+    let usage = sqlx::query("DELETE FROM indexer_usage_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
+    Ok(calls.rows_affected() + usage.rows_affected())
 }

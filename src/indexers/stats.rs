@@ -1,5 +1,6 @@
 //! Indexer statistics (docs/specs/indexer-proxy.md §8.3): how an upstream call is recorded, and
-//! the summaries the statistics page shows. Pure; the rows live in `indexer_call`.
+//! the summaries the statistics page shows, including the estimate of each indexer's 24-hour
+//! limits. Pure; the rows live in `indexer_call` and `indexer_call_hour`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -14,6 +15,9 @@ const BUCKETS: usize = BOUNDS_MS.len() + 1;
 
 /// The kinds of call that are searches (a release file download is `grab`).
 pub const QUERY_KINDS: [&str; 3] = ["caps", "rss", "search"];
+
+/// The outcome of a call the indexer refused because a limit was reached (`FetchError::RateLimited`).
+pub const LIMITED: &str = "indexer_rate_limited";
 
 /// Milliseconds of a duration, saturating.
 pub fn millis(d: Duration) -> i64 {
@@ -113,11 +117,13 @@ pub struct KindCalls {
     pub failed: i64,
 }
 
-/// One day of searches (caps, RSS and searches; grabs are counted apart).
+/// One day (or hour) of searches (caps, RSS and searches), and the grabs counted apart.
 #[derive(Debug, Clone, Default)]
-pub struct DayCalls {
+pub struct PeriodCalls {
     pub ok: Hist,
     pub failed: i64,
+    /// Grab calls, whatever their outcome.
+    pub grabs: i64,
 }
 
 /// Everything `indexer_call` knows about one indexer over a range.
@@ -129,7 +135,8 @@ pub struct IndexerCalls {
     pub by_kind: BTreeMap<&'static str, KindCalls>,
     /// Failed calls (searches and grabs) by outcome code.
     pub errors: BTreeMap<String, i64>,
-    pub by_day: BTreeMap<i64, DayCalls>,
+    /// By the rows' period: a day, or an hour for hourly rows.
+    pub by_period: BTreeMap<i64, PeriodCalls>,
     /// Releases in successful RSS and search answers, over `answers` of them, `empty` of which had none.
     pub results: i64,
     pub answers: i64,
@@ -147,12 +154,15 @@ pub fn summarize(rows: &[CallRow]) -> BTreeMap<i64, IndexerCalls> {
         let Some(kind) = known_kind(&r.kind) else { continue };
         let ix = out.entry(r.indexer_id).or_default();
         let is_query = kind != "grab";
+        if !is_query {
+            ix.by_period.entry(r.period).or_default().grabs += r.calls;
+        }
         let k = ix.by_kind.entry(kind).or_default();
         if r.outcome == "ok" {
             k.ok.add(r.bucket, r.calls, r.ms_sum, r.ms_max);
             if is_query {
                 ix.queries.add(r.bucket, r.calls, r.ms_sum, r.ms_max);
-                ix.by_day.entry(r.day).or_default().ok.add(r.bucket, r.calls, r.ms_sum, r.ms_max);
+                ix.by_period.entry(r.period).or_default().ok.add(r.bucket, r.calls, r.ms_sum, r.ms_max);
             }
             if kind == "rss" || kind == "search" {
                 ix.results += r.results;
@@ -164,10 +174,79 @@ pub fn summarize(rows: &[CallRow]) -> BTreeMap<i64, IndexerCalls> {
             *ix.errors.entry(r.outcome.clone()).or_default() += r.calls;
             if is_query {
                 ix.queries_failed += r.calls;
-                ix.by_day.entry(r.day).or_default().failed += r.calls;
+                ix.by_period.entry(r.period).or_default().failed += r.calls;
             }
         }
     }
+    out
+}
+
+/// What the hourly calls say about one of an indexer's 24-hour limits (searches or downloads).
+/// Each time the indexer said a limit was reached, the calls predatarr made in the 24 hours up to
+/// that hour are about what the limit allows. Other users of the same API key, a limit that resets
+/// at midnight rather than rolling, and hourly granularity all blur it, so it is an estimate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LimitEstimate {
+    /// Times the indexer said the limit was reached; a run of consecutive limited hours is once.
+    pub hits: i64,
+    /// The median, fewest and most calls in the 24 hours up to each hit whose 24 hours lie in the data.
+    pub estimate: Option<i64>,
+    pub low: Option<i64>,
+    pub high: Option<i64>,
+    /// The hour of the latest hit.
+    pub last_hit_hour: Option<i64>,
+    /// The most calls in any 24 hours; never limited, the limit is at least this.
+    pub peak_24h: i64,
+}
+
+/// Both 24-hour limits of one indexer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub searches: LimitEstimate,
+    pub downloads: LimitEstimate,
+}
+
+/// Estimate every indexer's limits from hourly rows that start at `from_hour`.
+pub fn limits(rows: &[CallRow], from_hour: i64) -> BTreeMap<i64, Limits> {
+    // indexer → (searches, downloads), each hour → (calls that counted, calls refused at the limit).
+    type Hours = BTreeMap<i64, (i64, i64)>;
+    let mut by: BTreeMap<i64, (Hours, Hours)> = BTreeMap::new();
+    for r in rows {
+        let Some(kind) = known_kind(&r.kind) else { continue };
+        let ix = by.entry(r.indexer_id).or_default();
+        let hours = if kind == "grab" { &mut ix.1 } else { &mut ix.0 };
+        let h = hours.entry(r.period).or_default();
+        if r.outcome == LIMITED {
+            h.1 += r.calls;
+        } else {
+            h.0 += r.calls;
+        }
+    }
+    by.into_iter()
+        .map(|(id, (s, d))| (id, Limits { searches: estimate(&s, from_hour), downloads: estimate(&d, from_hour) }))
+        .collect()
+}
+
+fn estimate(hours: &BTreeMap<i64, (i64, i64)>, from_hour: i64) -> LimitEstimate {
+    let window = |h: i64| hours.range(h - 23..=h).map(|(_, (n, _))| n).sum::<i64>();
+    let limited = |h: i64| hours.get(&h).is_some_and(|(_, l)| *l > 0);
+    let mut out = LimitEstimate::default();
+    let mut at_hits = Vec::new();
+    for (&h, &(_, l)) in hours {
+        out.peak_24h = out.peak_24h.max(window(h));
+        if l == 0 || limited(h - 1) {
+            continue;
+        }
+        out.hits += 1;
+        out.last_hit_hour = Some(h);
+        if h - 23 >= from_hour {
+            at_hits.push(window(h));
+        }
+    }
+    at_hits.sort_unstable();
+    out.estimate = at_hits.get(at_hits.len() / 2).copied();
+    out.low = at_hits.first().copied();
+    out.high = at_hits.last().copied();
     out
 }
 
@@ -178,7 +257,7 @@ mod tests {
     fn row(kind: &str, outcome: &str, ms: i64, calls: i64) -> CallRow {
         CallRow {
             indexer_id: 1,
-            day: 100,
+            period: 100,
             kind: kind.to_owned(),
             outcome: outcome.to_owned(),
             bucket: bucket_of(ms),
@@ -251,8 +330,47 @@ mod tests {
         assert_eq!(ix.errors["timeout"], 1);
         assert_eq!(ix.errors["indexer_error"], 2);
         assert_eq!((ix.results, ix.answers, ix.empty), (18, 6, 1));
-        assert_eq!(ix.by_day[&100].ok.calls, 6, "grabs are not searches");
-        assert_eq!(ix.by_day[&100].failed, 1);
+        assert_eq!(ix.by_period[&100].ok.calls, 6, "grabs are not searches");
+        assert_eq!(ix.by_period[&100].failed, 1);
+        assert_eq!(ix.by_period[&100].grabs, 3);
         assert!(!ix.by_kind.contains_key("bogus"));
+    }
+
+    fn at(hour: i64, kind: &str, outcome: &str, calls: i64) -> CallRow {
+        CallRow { period: hour, ..row(kind, outcome, 100, calls) }
+    }
+
+    #[test]
+    fn a_limit_is_estimated_from_the_calls_in_the_24_hours_before_each_hit() {
+        // Three days of 10 searches an hour, 60 more in hour 50.
+        let mut rows: Vec<CallRow> = (0..72).map(|h| at(h, "search", "ok", 10)).collect();
+        rows.push(at(50, "search", "ok", 60));
+        // A hit whose 24 hours reach before the data counts, but gives no estimate.
+        rows.push(at(10, "search", LIMITED, 1));
+        // Consecutive limited hours are one hit; refused calls are not counted as calls.
+        rows.push(at(40, "rss", LIMITED, 3));
+        rows.push(at(41, "search", LIMITED, 5));
+        rows.push(at(60, "search", LIMITED, 2));
+        // Grabs, never limited.
+        rows.push(at(40, "grab", "ok", 2));
+        rows.push(at(60, "grab", "ok", 2));
+        rows.push(at(70, "grab", "indexer_error", 1));
+        let l = limits(&rows, 0)[&1];
+        let s = l.searches;
+        assert_eq!(s.hits, 3, "{s:?}");
+        assert_eq!(s.last_hit_hour, Some(60));
+        // Hour 40: hours 17..=40, 240 calls. Hour 60: hours 37..=60 with hour 50's extra, 300.
+        assert_eq!((s.low, s.high), (Some(240), Some(300)));
+        assert_eq!(s.estimate, Some(300), "the upper median of two");
+        assert_eq!(s.peak_24h, 300);
+        let d = l.downloads;
+        assert_eq!((d.hits, d.estimate, d.last_hit_hour), (0, None, None));
+        assert_eq!(d.peak_24h, 4, "every grab that reached the indexer counts");
+    }
+
+    #[test]
+    fn without_calls_there_is_no_estimate() {
+        assert!(limits(&[], 0).is_empty());
+        assert_eq!(estimate(&BTreeMap::new(), 0), LimitEstimate::default());
     }
 }

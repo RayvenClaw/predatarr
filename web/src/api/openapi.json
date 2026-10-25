@@ -1434,6 +1434,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "description": "Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry of\n`days` is then one hour.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -7580,6 +7590,81 @@
         },
         "additionalProperties": false
       },
+      "IndexerLimitOut": {
+        "type": "object",
+        "description": "One 24-hour limit, estimated from the times the indexer said it was reached (spec §8.3).",
+        "required": [
+          "hits",
+          "peak_24h"
+        ],
+        "properties": {
+          "configured": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "predatarr's own daily cap for these calls, if one is set."
+          },
+          "estimate": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Calls predatarr made in the 24 hours up to a hit: the median, the fewest and the most.\n`null` without a hit whose 24 hours lie in the data."
+          },
+          "high": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times the indexer said the limit was reached; consecutive limited hours count once."
+          },
+          "last_hit_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time of the start of the hour of the latest hit."
+          },
+          "low": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "peak_24h": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most calls in any 24 hours: never limited, the limit is at least this."
+          }
+        }
+      },
+      "IndexerLimitsOut": {
+        "type": "object",
+        "required": [
+          "searches",
+          "downloads"
+        ],
+        "properties": {
+          "downloads": {
+            "$ref": "#/components/schemas/IndexerLimitOut",
+            "description": "Release file downloads."
+          },
+          "searches": {
+            "$ref": "#/components/schemas/IndexerLimitOut",
+            "description": "API calls: caps, RSS and searches."
+          }
+        }
+      },
       "IndexerOut": {
         "type": "object",
         "required": [
@@ -7812,7 +7897,8 @@
           "empty_answers",
           "by_kind",
           "errors",
-          "days"
+          "days",
+          "limits"
         ],
         "properties": {
           "answers": {
@@ -7834,7 +7920,7 @@
             "items": {
               "$ref": "#/components/schemas/StatsDayOut"
             },
-            "description": "One entry per day in the range, oldest first, today last."
+            "description": "One entry per day (or hour) in the range, oldest first, the current one last."
           },
           "empty_answers": {
             "type": "integer",
@@ -7874,6 +7960,10 @@
           "latency": {
             "$ref": "#/components/schemas/LatencyOut",
             "description": "Response times of the successful searches."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/IndexerLimitsOut",
+            "description": "The indexer's 24-hour limits as its answers suggest, over the last `limit_days`."
           },
           "name": {
             "type": "string"
@@ -11226,7 +11316,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Response times of that day's successful searches."
+            "description": "Response times of that day's (or hour's) successful searches."
           },
           "cache_hits": {
             "type": "integer",
@@ -11234,7 +11324,7 @@
           },
           "date": {
             "type": "string",
-            "description": "The UTC day, `YYYY-MM-DD`."
+            "description": "The UTC day, `YYYY-MM-DD`; `YYYY-MM-DDTHH` for an hour."
           },
           "failed": {
             "type": "integer",
@@ -11267,18 +11357,38 @@
         "type": "object",
         "required": [
           "days",
+          "granularity",
+          "limit_days",
           "indexers"
         ],
         "properties": {
           "days": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Days covered; an hourly range is rounded up to whole days."
+          },
+          "granularity": {
+            "type": "string",
+            "description": "`day` or `hour`: the span of each entry of an indexer's `days`."
+          },
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The hours covered when asked for hours."
           },
           "indexers": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/IndexerStatsOut"
             }
+          },
+          "limit_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days of hourly rows the limit estimates look at."
           }
         }
       },

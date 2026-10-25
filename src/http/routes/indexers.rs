@@ -15,7 +15,7 @@ use super::valid_id;
 use crate::arr::{validate_base_url, validate_proxy_url};
 use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
-use crate::http::routes::history::date_of;
+use crate::http::routes::history::{date_of, hour_of};
 use crate::http::{ApiError, ApiJson, ApiJsonOrDefault, AppState, ErrorBody};
 use crate::indexers::service::MAX_CACHE_BYTES;
 use crate::indexers::stats;
@@ -1107,7 +1107,15 @@ pub async fn indexer_usage(
 pub struct StatsQuery {
     /// How many days back, 1–365 (default 30).
     pub days: Option<i64>,
+    /// Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry of
+    /// `days` is then one hour.
+    pub hours: Option<i64>,
 }
+
+/// The hourly view reaches back a week; hourly rows are kept 31 days, for the limit estimates.
+const STATS_MAX_HOURS: i64 = 168;
+/// The limit estimates look at this many days of hourly rows, whatever the range.
+const LIMIT_DAYS: i64 = 30;
 
 /// Response times of successful calls, in milliseconds; `null` when there were none.
 #[derive(Serialize, ToSchema)]
@@ -1144,7 +1152,7 @@ pub struct ErrorCountOut {
 
 #[derive(Serialize, ToSchema)]
 pub struct StatsDayOut {
-    /// The UTC day, `YYYY-MM-DD`.
+    /// The UTC day, `YYYY-MM-DD`; `YYYY-MM-DDTHH` for an hour.
     pub date: String,
     /// Queries that reached the indexer, and answers served from the cache instead.
     pub queries: i64,
@@ -1153,7 +1161,7 @@ pub struct StatsDayOut {
     pub grabs: i64,
     /// Searches (not grabs) that failed upstream.
     pub failed: i64,
-    /// Response times of that day's successful searches.
+    /// Response times of that day's (or hour's) successful searches.
     pub avg_ms: Option<i64>,
     pub p95_ms: Option<i64>,
 }
@@ -1185,13 +1193,62 @@ pub struct IndexerStatsOut {
     pub by_kind: Vec<KindStatsOut>,
     /// Failed calls by reason, most frequent first.
     pub errors: Vec<ErrorCountOut>,
-    /// One entry per day in the range, oldest first, today last.
+    /// One entry per day (or hour) in the range, oldest first, the current one last.
     pub days: Vec<StatsDayOut>,
+    /// The indexer's 24-hour limits as its answers suggest, over the last `limit_days`.
+    pub limits: IndexerLimitsOut,
+}
+
+/// One 24-hour limit, estimated from the times the indexer said it was reached (spec §8.3).
+#[derive(Serialize, ToSchema)]
+pub struct IndexerLimitOut {
+    /// predatarr's own daily cap for these calls, if one is set.
+    pub configured: Option<i64>,
+    /// Times the indexer said the limit was reached; consecutive limited hours count once.
+    pub hits: i64,
+    /// Calls predatarr made in the 24 hours up to a hit: the median, the fewest and the most.
+    /// `null` without a hit whose 24 hours lie in the data.
+    pub estimate: Option<i64>,
+    pub low: Option<i64>,
+    pub high: Option<i64>,
+    /// Unix time of the start of the hour of the latest hit.
+    pub last_hit_at: Option<i64>,
+    /// The most calls in any 24 hours: never limited, the limit is at least this.
+    pub peak_24h: i64,
+}
+
+impl IndexerLimitOut {
+    fn new(e: stats::LimitEstimate, configured: Option<i64>) -> Self {
+        Self {
+            configured,
+            hits: e.hits,
+            estimate: e.estimate,
+            low: e.low,
+            high: e.high,
+            last_hit_at: e.last_hit_hour.map(|h| h * 3_600),
+            peak_24h: e.peak_24h,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerLimitsOut {
+    /// API calls: caps, RSS and searches.
+    pub searches: IndexerLimitOut,
+    /// Release file downloads.
+    pub downloads: IndexerLimitOut,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct StatsOut {
+    /// Days covered; an hourly range is rounded up to whole days.
     pub days: i64,
+    /// The hours covered when asked for hours.
+    pub hours: Option<i64>,
+    /// `day` or `hour`: the span of each entry of an indexer's `days`.
+    pub granularity: String,
+    /// Days of hourly rows the limit estimates look at.
+    pub limit_days: i64,
     pub indexers: Vec<IndexerStatsOut>,
 }
 
@@ -1204,40 +1261,66 @@ pub async fn indexer_stats(
     _: Principal,
     Query(q): Query<StatsQuery>,
 ) -> Result<Json<StatsOut>, ApiError> {
-    let days = q.days.unwrap_or(30);
-    if !(1..=365).contains(&days) {
-        return Err(ApiError::invalid("days must be 1–365."));
-    }
+    let hours = match (q.days, q.hours) {
+        (Some(_), Some(_)) => return Err(ApiError::invalid("Give days or hours, not both.")),
+        (_, Some(h)) if !(1..=STATS_MAX_HOURS).contains(&h) => {
+            return Err(ApiError::invalid("hours must be 1–168."));
+        }
+        (d, None) if !(1..=365).contains(&d.unwrap_or(30)) => return Err(ApiError::invalid("days must be 1–365.")),
+        (_, h) => h,
+    };
     st.indexers.flush().await;
-    let today = db::day_of(crate::now());
-    let from = today - days + 1;
-    let mut calls = stats::summarize(&db::calls_since(&st.db, from).await?);
+    let now = crate::now();
+    let this_hour = db::hour_of(now);
+    let limit_from = this_hour - LIMIT_DAYS * 24 + 1;
+    let hourly = db::calls_since_hour(&st.db, limit_from).await?;
+    let mut limits = stats::limits(&hourly, limit_from);
+    // The range: its first and last period, the call rows and the usage rows keyed by period.
+    let (first, last, rows, usage_rows) = match hours {
+        Some(h) => {
+            let first = this_hour - h + 1;
+            let rows: Vec<_> = hourly.into_iter().filter(|r| r.period >= first).collect();
+            (first, this_hour, rows, db::usage_all_since_hour(&st.db, first).await?)
+        }
+        None => {
+            let today = db::day_of(now);
+            let first = today - q.days.unwrap_or(30) + 1;
+            (first, today, db::calls_since(&st.db, first).await?, db::usage_all_since(&st.db, first).await?)
+        }
+    };
+    let mut calls = stats::summarize(&rows);
     let mut usage: HashMap<(i64, i64), db::IndexerUsageRow> =
-        db::usage_all_since(&st.db, from).await?.into_iter().map(|u| ((u.indexer_id, u.day), u)).collect();
+        usage_rows.into_iter().map(|u| ((u.indexer_id, u.day), u)).collect();
     let indexers = db::list(&st.db)
         .await?
         .into_iter()
         .map(|r| {
             let c = calls.remove(&r.id).unwrap_or_default();
+            let l = limits.remove(&r.id).unwrap_or_default();
             let mut total = db::IndexerUsageRow::default();
-            let days = (from..=today)
-                .map(|day| {
-                    let u = usage.remove(&(r.id, day)).unwrap_or_default();
+            let days = (first..=last)
+                .map(|n| {
+                    let mut u = usage.remove(&(r.id, n)).unwrap_or_default();
+                    let d = c.by_period.get(&n).cloned().unwrap_or_default();
+                    if hours.is_some() {
+                        // Hourly queries and grabs are the calls that reached the indexer.
+                        u.queries = d.ok.calls + d.failed;
+                        u.grabs = d.grabs;
+                    }
                     total.queries += u.queries;
                     total.cache_hits += u.cache_hits;
                     total.stale_served += u.stale_served;
                     total.grabs += u.grabs;
-                    let d = c.by_day.get(&day).cloned().unwrap_or_default();
-                    let l = d.ok.summary();
+                    let lat = d.ok.summary();
                     StatsDayOut {
-                        date: date_of(day),
+                        date: if hours.is_some() { hour_of(n) } else { date_of(n) },
                         queries: u.queries,
                         cache_hits: u.cache_hits,
                         stale_served: u.stale_served,
                         grabs: u.grabs,
                         failed: d.failed,
-                        avg_ms: l.avg_ms,
-                        p95_ms: l.p95_ms,
+                        avg_ms: lat.avg_ms,
+                        p95_ms: lat.p95_ms,
                     }
                 })
                 .collect();
@@ -1274,10 +1357,20 @@ pub async fn indexer_stats(
                     .collect(),
                 errors,
                 days,
+                limits: IndexerLimitsOut {
+                    searches: IndexerLimitOut::new(l.searches, r.queries_per_day),
+                    downloads: IndexerLimitOut::new(l.downloads, r.grabs_per_day),
+                },
             }
         })
         .collect();
-    Ok(Json(StatsOut { days, indexers }))
+    Ok(Json(StatsOut {
+        days: hours.map_or(q.days.unwrap_or(30), |h| (h + 23) / 24),
+        hours,
+        granularity: if hours.is_some() { "hour" } else { "day" }.to_owned(),
+        limit_days: LIMIT_DAYS,
+        indexers,
+    }))
 }
 
 // ---- cache ---------------------------------------------------------------------------------

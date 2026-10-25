@@ -2,8 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
-import type { IndexerStats, StatsDay } from "./queries";
-import { parseStats, resultsPerAnswer, totals, writeStats } from "./stats";
+import type { IndexerLimit, IndexerStats, StatsDay } from "./queries";
+import { limitText, parseStats, rangeText, resultsPerAnswer, totals, writeStats } from "./stats";
 import { StatsPage } from "./StatsPage";
 
 function days(n: number, over: (i: number) => Partial<StatsDay> = () => ({})): StatsDay[] {
@@ -21,6 +21,21 @@ function days(n: number, over: (i: number) => Partial<StatsDay> = () => ({})): S
 }
 
 const noLatency = { avg_ms: null, p50_ms: null, p95_ms: null, max_ms: null };
+
+function limit(over: Partial<IndexerLimit> = {}): IndexerLimit {
+  return {
+    configured: null,
+    hits: 0,
+    estimate: null,
+    low: null,
+    high: null,
+    last_hit_at: null,
+    peak_24h: 0,
+    ...over,
+  };
+}
+
+const noLimits = { searches: limit(), downloads: limit() };
 
 function stats(over: Partial<IndexerStats> = {}): IndexerStats {
   return {
@@ -72,6 +87,17 @@ function stats(over: Partial<IndexerStats> = {}): IndexerStats {
       p95_ms: 2000,
       failed: i === 6 ? 3 : 0,
     })),
+    limits: {
+      searches: limit({
+        hits: 3,
+        estimate: 2480,
+        low: 2400,
+        high: 2600,
+        last_hit_at: 1_700_000_000,
+        peak_24h: 2600,
+      }),
+      downloads: limit({ peak_24h: 40, configured: 100 }),
+    },
     ...over,
   };
 }
@@ -95,18 +121,75 @@ const quiet = stats({
   by_kind: [],
   errors: [],
   days: days(7),
+  limits: noLimits,
 });
+
+/** The answer of `GET /indexers/stats`. */
+function answer(indexers: IndexerStats[], range: { days?: number; hours?: number } = {}) {
+  const hours = range.hours ?? null;
+  return {
+    status: 200,
+    body: {
+      days: range.days ?? (hours !== null ? Math.ceil(hours / 24) : 30),
+      hours,
+      granularity: hours !== null ? "hour" : "day",
+      limit_days: 30,
+      indexers,
+    },
+  };
+}
 
 describe("statistics helpers", () => {
   it("keeps defaults out of the URL and rejects nonsense", () => {
-    expect(parseStats(new URLSearchParams("days=7&indexer=2"))).toEqual({ days: 7, indexer: 2 });
-    expect(parseStats(new URLSearchParams("days=8&indexer=-1"))).toEqual({
+    expect(parseStats(new URLSearchParams("days=7&indexer=2"))).toEqual({
+      days: 7,
+      hours: null,
+      indexer: 2,
+    });
+    expect(parseStats(new URLSearchParams("days=8&hours=5&indexer=-1"))).toEqual({
       days: 30,
+      hours: null,
       indexer: null,
     });
     expect(
-      writeStats({ days: 30, indexer: null }, new URLSearchParams("x=1&days=7")).toString(),
-    ).toBe("x=1");
+      writeStats({ days: 30, hours: null, indexer: null }, new URLSearchParams("x=1&days=7")),
+    ).toEqual(new URLSearchParams("x=1"));
+  });
+
+  it("keeps an hourly range in the URL in place of the days", () => {
+    const f = parseStats(new URLSearchParams("days=7&hours=72"));
+    expect(f).toEqual({ days: 7, hours: 72, indexer: null });
+    expect(writeStats(f, new URLSearchParams("hours=24&days=90")).toString()).toBe("hours=72");
+    expect(rangeText(f)).toBe("the last 72 hours");
+    expect(rangeText({ ...f, hours: null })).toBe("the last 7 days");
+  });
+
+  it("words an estimated limit by what the indexer answered", () => {
+    const hit = limitText(
+      limit({ hits: 3, estimate: 2480, low: 2400, high: 2600, peak_24h: 2600 }),
+      "searches",
+    );
+    expect(hit.short).toBe("≈ 2,480");
+    expect(hit.note).toBe("Reached 3 times, after 2,400–2,600 searches in the 24 hours before.");
+    expect(
+      limitText(limit({ hits: 1, estimate: 90, low: 90, high: 90, configured: 100 }), "downloads")
+        .note,
+    ).toBe(
+      "Reached 1 time, after 90 downloads in the 24 hours before. predatarr's own cap is 100 a day.",
+    );
+    const early = limitText(limit({ hits: 2 }), "searches");
+    expect([early.short, early.value]).toEqual(["Reached", "Reached"]);
+    const never = limitText(limit({ peak_24h: 1900 }), "searches");
+    expect([never.short, never.value, never.note]).toEqual([
+      "≥ 1,900",
+      "Not reached",
+      "Up to 1,900 searches in 24 hours went through.",
+    ]);
+    expect(limitText(limit(), "downloads")).toEqual({
+      short: "—",
+      value: "—",
+      note: "No downloads yet.",
+    });
   });
 
   it("weights the average by how many searches each indexer answered", () => {
@@ -127,7 +210,7 @@ describe("statistics helpers", () => {
 describe("indexer statistics page", () => {
   it("compares every indexer and opens one", async () => {
     const api = mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [stats(), quiet] } },
+      "GET /indexers/stats": answer([stats(), quiet], { days: 30 }),
     });
     renderPage(<StatsPage />, { path: "/indexers/stats" });
     const table = await screen.findByRole("table", { name: /Every indexer/ });
@@ -139,11 +222,22 @@ describe("indexer statistics page", () => {
       .getAllByRole("cell")
       .map((c) => c.textContent);
     // The state chip carries its glyph, as on the indexer list.
-    expect(nzbs).toEqual(["✓Working", "30", "90%", "640 ms", "2.3 s", "75%", "4", "13.5"]);
+    expect(nzbs).toEqual([
+      "✓Working",
+      "30",
+      "90%",
+      "640 ms",
+      "2.3 s",
+      "75%",
+      "4",
+      "13.5",
+      "≈ 2,480",
+      "≥ 40",
+    ]);
     const tracker = within(second)
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    expect(tracker).toEqual(["!Backing off", "0", "—", "—", "—", "—", "0", "—"]);
+    expect(tracker).toEqual(["!Backing off", "0", "—", "—", "—", "—", "0", "—", "—", "—"]);
     const tiles = screen.getByRole("list", { name: "Indexer totals" });
     expect(within(tiles).getByText("3 failed (10%).")).toBeTruthy();
     expect(api.calls.find((c) => c.path === "/indexers/stats")?.url.searchParams.get("days")).toBe(
@@ -157,7 +251,7 @@ describe("indexer statistics page", () => {
 
   it("shows one indexer's response times, kinds of call and failures", async () => {
     mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 7, indexers: [stats(), quiet] } },
+      "GET /indexers/stats": answer([stats(), quiet], { days: 7 }),
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
     const figures = await screen.findByRole("list", { name: "Indexer figures" });
@@ -177,15 +271,58 @@ describe("indexer statistics page", () => {
     expect(within(reasons).getByText("Timed out")).toBeTruthy();
     expect(within(reasons).getByText("3 calls")).toBeTruthy();
     expect(within(reasons).getByText("Error answer")).toBeTruthy();
+    const limits = screen.getByRole("list", { name: "Estimated limits" });
+    expect(within(limits).getByText("≈ 2,480")).toBeTruthy();
+    expect(within(limits).getByText("Not reached")).toBeTruthy();
+    expect(within(limits).getByText(/predatarr's own cap is 100 a day\./)).toBeTruthy();
+    expect(within(limits).getByText(/Last/).querySelector("time")?.dateTime).toBe(
+      new Date(1_700_000_000_000).toISOString(),
+    );
     // The range changes the request and the URL.
     fireEvent.click(screen.getByRole("button", { name: "90 days" }));
     await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=90&indexer=1"));
   });
 
+  it("switches to hours, and asks for them", async () => {
+    const hourly = days(24).map((d, i) => ({
+      ...d,
+      date: `2026-10-25T${String(i).padStart(2, "0")}`,
+      queries: 2,
+      avg_ms: 300,
+      p95_ms: 900,
+    }));
+    const api = mockApi({
+      "GET /indexers/stats": (call) => {
+        const hours = Number(call.url.searchParams.get("hours"));
+        return hours
+          ? answer([stats({ days: hourly.slice(-hours) })], { hours })
+          : answer([stats()], { days: 7 });
+      },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    await screen.findByRole("group", { name: /response time per day/ });
+    fireEvent.click(screen.getByRole("button", { name: "Hourly" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?hours=24&indexer=1"));
+    expect(await screen.findByRole("group", { name: /response time per hour/ })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Answers per hour" })).toBeTruthy();
+    expect(screen.getByText(/Hours are UTC/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hourly" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    const asked = api.calls.filter((c) => c.path === "/indexers/stats").at(-1);
+    expect(asked?.url.searchParams.get("hours")).toBe("24");
+    expect(asked?.url.searchParams.has("days")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "72 hours" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?hours=72&indexer=1"));
+    // The URL holds hours or days, so back to daily is the default range, as on History.
+    fireEvent.click(screen.getByRole("button", { name: "Daily" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?indexer=1"));
+  });
+
   it("words an indexer's state as the indexer list and the cache page do", async () => {
     const off = stats({ id: 3, name: "Old", enabled: false });
     mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [off] } },
+      "GET /indexers/stats": answer([off], { days: 30 }),
     });
     const page = renderPage(<StatsPage />, { path: "/indexers/stats" });
     const table = await screen.findByRole("table", { name: /Every indexer/ });
@@ -204,7 +341,7 @@ describe("indexer statistics page", () => {
 
   it("tells the response time lines apart without colour", async () => {
     mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 7, indexers: [stats()] } },
+      "GET /indexers/stats": answer([stats()], { days: 7 }),
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
     const chart = await screen.findByRole("group", { name: /response time per day/ });
@@ -222,10 +359,7 @@ describe("indexer statistics page", () => {
 
   it("gives the exact time of the last answer", async () => {
     mockApi({
-      "GET /indexers/stats": {
-        status: 200,
-        body: { days: 30, indexers: [stats({ last_ok_at: 1_700_000_000 })] },
-      },
+      "GET /indexers/stats": answer([stats({ last_ok_at: 1_700_000_000 })]),
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=1" });
     const status = await screen.findByRole("region", { name: "Indexer status" });
@@ -238,7 +372,7 @@ describe("indexer statistics page", () => {
 
   it("says when an indexer has no calls yet", async () => {
     mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [quiet] } },
+      "GET /indexers/stats": answer([quiet], { days: 30 }),
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=2" });
     expect(await screen.findByText("No searches reached this indexer in this period")).toBeTruthy();
@@ -259,14 +393,14 @@ describe("indexer statistics page", () => {
 
   it("handles no indexers, a removed indexer and a failed request", async () => {
     const api = mockApi({
-      "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [] } },
+      "GET /indexers/stats": answer([], { days: 30 }),
     });
     const first = renderPage(<StatsPage />, { path: "/indexers/stats" });
     expect(await screen.findByText("No indexers yet")).toBeTruthy();
     first.unmount();
 
     api.calls.length = 0;
-    mockApi({ "GET /indexers/stats": { status: 200, body: { days: 30, indexers: [stats()] } } });
+    mockApi({ "GET /indexers/stats": answer([stats()], { days: 30 }) });
     const second = renderPage(<StatsPage />, { path: "/indexers/stats?indexer=9" });
     expect(await screen.findByText("This indexer no longer exists")).toBeTruthy();
     second.unmount();

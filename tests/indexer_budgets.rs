@@ -174,6 +174,23 @@ async fn a_retried_grab_is_served_from_the_file_cache_and_counts_once() {
 }
 
 #[tokio::test]
+async fn a_spent_download_limit_is_passed_on_as_one() {
+    let s = setup().await;
+    let dl = download_path(&s.api(&q(1)).await.raw);
+    s.upstream.reset().await;
+    // Newznab indexers answer a spent download limit with HTTP 200 and an error document.
+    Mock::given(method("GET"))
+        .respond_with(xml(r#"<?xml version="1.0"?><error code="501" description="Download limit reached"/>"#.into()))
+        .mount(&s.upstream)
+        .await;
+    let file = s.app.send(get(&dl)).await;
+    assert_eq!(file.status, StatusCode::TOO_MANY_REQUESTS, "{}", file.raw);
+    assert!(file.headers.contains_key("retry-after"));
+    let stats = s.app.send(get("/api/v1/indexers/stats?days=1").cookie(&s.cookie)).await;
+    assert_eq!(stats.body["indexers"][0]["errors"], json!([{ "code": "indexer_rate_limited", "count": 1 }]));
+}
+
+#[tokio::test]
 async fn release_files_are_judged_by_what_they_are() {
     let s = setup().await;
     let r = s.api(&q(1)).await;

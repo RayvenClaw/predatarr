@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
+  Button,
   Card,
   cx,
   EmptyState,
@@ -27,7 +28,18 @@ import {
   type StatsDay,
 } from "./queries";
 import { HealthChip } from "./Health";
-import { parseStats, resultsPerAnswer, STATS_RANGES, totals, writeStats } from "./stats";
+import {
+  DEFAULT_STATS_HOURS,
+  limitText,
+  parseStats,
+  rangeText,
+  resultsPerAnswer,
+  STATS_HOUR_RANGES,
+  STATS_RANGES,
+  totals,
+  writeStats,
+  type StatsFilters,
+} from "./stats";
 import s from "./Indexers.module.css";
 
 // Dashed as well as coloured, so the two lines are told apart without colour too.
@@ -69,7 +81,25 @@ function ChartBox({
   );
 }
 
-function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
+function LimitsHint({ days }: { days: number }) {
+  return (
+    <p className={cx(ui.hint, ui.flush)}>
+      Limits are estimated over the last {plural(days, "day")}: each time an indexer said a limit
+      was reached, from the calls predatarr made to it in the 24 hours before. ≥ means it never
+      refused that many. Other apps using the same API key are not counted.
+    </p>
+  );
+}
+
+function Comparison({
+  list,
+  f,
+  limitDays,
+}: {
+  list: IndexerStats[];
+  f: StatsFilters;
+  limitDays: number;
+}) {
   const t = totals(list);
   const [params] = useSearchParams();
   return (
@@ -105,9 +135,7 @@ function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
           <h2 className={cx(ui.cardTitle, ui.flush)}>By indexer</h2>
           <div className={ui.tableWrap}>
             <table className={ui.table}>
-              <caption className="visually-hidden">
-                Every indexer over the last {plural(days, "day")}
-              </caption>
+              <caption className="visually-hidden">Every indexer over {rangeText(f)}</caption>
               <thead>
                 <tr>
                   <th scope="col">Indexer</th>
@@ -119,6 +147,8 @@ function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
                   <th scope="col">From cache</th>
                   <th scope="col">Downloads</th>
                   <th scope="col">Results per search</th>
+                  <th scope="col">Search limit</th>
+                  <th scope="col">Download limit</th>
                 </tr>
               </thead>
               <tbody>
@@ -130,7 +160,7 @@ function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
                         <Link
                           to={{
                             search: writeStats(
-                              { days, indexer: i.id },
+                              { ...f, indexer: i.id },
                               new URLSearchParams(params),
                             ).toString(),
                           }}
@@ -148,19 +178,23 @@ function Comparison({ list, days }: { list: IndexerStats[]; days: number }) {
                       <td>{formatShare(i.cache_hits, i.cache_hits + i.queries)}</td>
                       <td>{formatCount(i.grabs)}</td>
                       <td>{resultsPerAnswer(i)?.toLocaleString() ?? "—"}</td>
+                      <td>{limitText(i.limits.searches, "searches").short}</td>
+                      <td>{limitText(i.limits.downloads, "downloads").short}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          <LimitsHint days={limitDays} />
         </div>
       </Card>
     </>
   );
 }
 
-function Detail({ i, days }: { i: IndexerStats; days: number }) {
+function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDays: number }) {
+  const unit = f.hours !== null ? "hour" : "day";
   const searches = i.searches_ok + i.searches_failed;
   const answers = i.cache_hits + i.queries;
   const perAnswer = resultsPerAnswer(i);
@@ -218,11 +252,45 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
         <Tile
           label="Release downloads"
           value={formatCount(i.grabs)}
-          note={`Over the last ${plural(days, "day")}.`}
+          note={`Over ${rangeText(f)}.`}
         />
       </Tiles>
+      <Card aria-label="Estimated limits">
+        <div className={s.stack}>
+          <h2 className={cx(ui.cardTitle, ui.flush)}>Limits per 24 hours</h2>
+          <Tiles label="Estimated limits">
+            {(
+              [
+                ["Search limit", i.limits.searches, "searches"],
+                ["Download limit", i.limits.downloads, "downloads"],
+              ] as const
+            ).map(([label, l, what]) => {
+              const t = limitText(l, what);
+              return (
+                <Tile
+                  key={what}
+                  label={label}
+                  value={t.value}
+                  note={
+                    <>
+                      {t.note}
+                      {l.last_hit_at != null && (
+                        <>
+                          {" "}
+                          Last <RelTime at={l.last_hit_at} />.
+                        </>
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+          </Tiles>
+          <LimitsHint days={limitDays} />
+        </div>
+      </Card>
       <ChartBox
-        title="Response time per day"
+        title={`Response time per ${unit}`}
         description="How long the indexer took to answer the searches that worked."
       >
         {timed ? (
@@ -231,14 +299,14 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
             series={RESPONSE}
             kind="line"
             format={formatMs}
-            label={`Average and 95th percentile response time per day, ${formatMs(i.latency.avg_ms)} on average`}
+            label={`Average and 95th percentile response time per ${unit}, ${formatMs(i.latency.avg_ms)} on average`}
           />
         ) : (
           <EmptyState title="No searches reached this indexer in this period" />
         )}
       </ChartBox>
       <ChartBox
-        title="Answers per day"
+        title={`Answers per ${unit}`}
         description="Searches the *arr made through predatarr: sent on to the indexer, or answered from the cache."
       >
         {answers > 0 ? (
@@ -246,7 +314,7 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
             days={i.days}
             series={ANSWERS}
             kind="stack"
-            label={`Answers per day, ${formatCount(answers)} in total`}
+            label={`Answers per ${unit}, ${formatCount(answers)} in total`}
           />
         ) : (
           <EmptyState title="No answers in this period" />
@@ -254,14 +322,14 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
       </ChartBox>
       {failed && (
         <ChartBox
-          title="Failures per day"
+          title={`Failures per ${unit}`}
           description="Upstream searches that failed. Each failure backs the indexer off for a while."
         >
           <TimeChart
             days={i.days}
             series={FAILED}
             kind="stack"
-            label={`Failed searches per day, ${formatCount(i.searches_failed)} in total`}
+            label={`Failed searches per ${unit}, ${formatCount(i.searches_failed)} in total`}
           />
         </ChartBox>
       )}
@@ -323,8 +391,9 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
         </div>
       </Card>
       <p className={cx(ui.hint, ui.flush)}>
-        Days are UTC; the latest is {dayLabel(i.days.at(-1)?.date ?? "", true)}. Percentiles are
-        estimated from response-time ranges.
+        {unit === "hour" ? "Hours" : "Days"} are UTC; the latest is{" "}
+        {dayLabel(i.days.at(-1)?.date ?? "", true)}. Percentiles are estimated from response-time
+        ranges.
       </p>
     </>
   );
@@ -333,7 +402,7 @@ function Detail({ i, days }: { i: IndexerStats; days: number }) {
 export function StatsPage() {
   const [params, setParams] = useSearchParams();
   const f = parseStats(params);
-  const stats = useIndexerStats(f.days);
+  const stats = useIndexerStats(f.hours !== null ? { hours: f.hours } : { days: f.days });
   const set = (next: Partial<typeof f>) =>
     setParams(writeStats({ ...f, ...next }, params), { replace: true });
   const list = stats.data?.indexers ?? [];
@@ -348,7 +417,27 @@ export function StatsPage() {
         description="How each indexer answered predatarr: response times, failures and what the cache saved."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <RangePicker ranges={STATS_RANGES} value={f.days} onChange={(days) => set({ days })} />
+        <div className={ui.inline} role="group" aria-label="Resolution">
+          <Button aria-pressed={f.hours === null} onClick={() => set({ hours: null })}>
+            Daily
+          </Button>
+          <Button
+            aria-pressed={f.hours !== null}
+            onClick={() => set({ hours: f.hours ?? DEFAULT_STATS_HOURS })}
+          >
+            Hourly
+          </Button>
+        </div>
+        {f.hours === null ? (
+          <RangePicker ranges={STATS_RANGES} value={f.days} onChange={(days) => set({ days })} />
+        ) : (
+          <RangePicker
+            ranges={STATS_HOUR_RANGES}
+            value={f.hours}
+            unit="hours"
+            onChange={(hours) => set({ hours })}
+          />
+        )}
         <label className={ui.inline}>
           <span>Indexer</span>
           <Select
@@ -384,9 +473,9 @@ export function StatsPage() {
               </Link>
             </EmptyState>
           ) : chosen ? (
-            <Detail i={chosen} days={f.days} />
+            <Detail i={chosen} f={f} limitDays={stats.data.limit_days} />
           ) : (
-            <Comparison list={list} days={f.days} />
+            <Comparison list={list} f={f} limitDays={stats.data.limit_days} />
           )}
         </div>
       )}

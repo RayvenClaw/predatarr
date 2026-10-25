@@ -334,11 +334,15 @@ instead of burning a command that returns nothing (reported as `indexers_exhaust
 | Event | Reaction |
 |---|---|
 | timeout, 5xx, malformed body, connection error | `failures += 1`; backoff `min(2^failures × 30 s, 1 h)`; `state = degraded` |
-| 429 / `Retry-After` / Newznab 500 "limit reached" | backoff for exactly the advertised time (cap 24 h) |
+| 429 / `Retry-After` / Newznab 500 "request limit reached" / 501 "download limit reached" | backoff for exactly the advertised time (cap 24 h) |
 | auth failure (`100`–`102`, HTTP 401/403) | `state = disabled`, no retries until the user edits or tests the indexer; GUI shows the reason |
 | first success | `failures = 0`, `state = ok` |
 
 During backoff no upstream call is made; requests are served stale or answered `503`+`Retry-After`.
+
+A release download that brings a Newznab `<error>` document instead of the file (a spent download
+limit is `501` with HTTP 200) fails with the error it names; a limit is answered `429`+`Retry-After`
+without backing the indexer's searches off.
 
 ### 8.3 Statistics **[built]**
 
@@ -352,11 +356,26 @@ slowest call. Calls are counted in memory and written with the usage counters (e
 a read). Cache hits, refused calls (backoff, budget) and the GUI's Test are not upstream calls and
 are not timed. Rows older than a year are trimmed with the usage.
 
-`GET /indexers/stats?days=1–365` (default 30) returns, per indexer: the usage totals, successful and
-failed searches, avg/p50/p95/max of successful searches, results per answer and empty answers, the
-same per kind, failures by reason, and one entry per day (queries, cache hits, grabs, failures, avg
-and p95). The GUI's **Statistics** page (`/indexers/stats`) compares every indexer and opens one for
-its charts (response time per day, answers per day, failures per day) and tables.
+The same calls are also counted per unix hour in `indexer_call_hour`, with the cache hits and stale
+answers per hour in `indexer_usage_hour` (migration `0028`; queries and grabs per hour are the calls
+themselves); both are written in the transaction of the daily rows and kept 31 days.
+
+**Estimated limits.** Indexers rarely publish their API and download limits. Each time an indexer
+refuses with `indexer_rate_limited` (429, Newznab 500 or 501), the calls predatarr made to it of that
+sort (caps, RSS and search; or grabs) in the 24 hours up to that hour, the refused ones aside, are
+about what the limit allows. A run of consecutive limited hours is one hit; a hit whose 24 hours
+reach before the hourly data counts but gives no number. Per indexer and sort, over the last 30 days:
+the hits, the median, fewest and most calls before a hit, the latest hit, and the peak of any 24
+hours (never refused, the limit is at least that), beside predatarr's own daily cap. It is an
+estimate: other users of the API key, limits that reset at a fixed time rather than rolling, and
+hourly granularity all blur it.
+
+`GET /indexers/stats?days=1–365` (default 30) or `?hours=1–168` returns, per indexer: the usage
+totals, successful and failed searches, avg/p50/p95/max of successful searches, results per answer
+and empty answers, the same per kind, failures by reason, one entry per day or hour (queries, cache
+hits, grabs, failures, avg and p95), and the estimated limits; `granularity` says which. The GUI's **Statistics** page (`/indexers/stats`) compares every indexer and opens one for
+its charts (response time, answers and failures per day or hour) and tables, with the estimated
+limits in both.
 
 ## 9. Outbound requests
 
@@ -418,7 +437,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /cache` · `POST /cache/purge` | size, entries, hit ratio · purge by `indexer_id` / `kind` / all |
 | `POST /prowlarr/inventory` **[built]** | §11, `{url, api_key, allow_http}` → list only, nothing stored |
 | `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
-| `GET /indexers/stats?days=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day |
+| `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
@@ -445,7 +464,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
   again).
 - **Cache and health:** size against the bound, times served, per-indexer state, empty by indexer
   or kind. (Daily queries/grabs against limits come with the budgets, I3.)
-- **Statistics** **[built]**: §8.3, a range (7 days to a year), a comparison table of every indexer, and per indexer its figures, charts per day, calls by kind and failures by reason.
+- **Statistics** **[built]**: §8.3, a range (24 hours to a year, daily or hourly), a comparison table of every indexer, and per indexer its figures, charts per day, calls by kind and failures by reason.
 - **Prowlarr import** **[built]**: the inventory of §11 with portable/blocked, "already added" and an Add button that opens the indexer form prefilled (name, protocol, URL, API path; never the key).
 - Accessibility names are unique across the two areas (Playwright matches substrings; see the
   existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a

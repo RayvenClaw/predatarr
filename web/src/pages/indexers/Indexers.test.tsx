@@ -2024,7 +2024,7 @@ describe("indexer queries", () => {
       useSyncSettings(1);
       useProxyKeyStatus(1);
       useCacheStats();
-      useIndexerStats(30);
+      useIndexerStats({ days: 30 });
       return null;
     }
     const view = renderPage(<Readers />);

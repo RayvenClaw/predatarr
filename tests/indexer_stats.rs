@@ -120,3 +120,97 @@ async fn the_range_is_validated_and_the_stats_need_a_session() {
     let anon = s.app.send(get("/api/v1/indexers/stats")).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn an_hourly_range_has_one_entry_per_hour_ending_with_this_one() {
+    let s = setup().await;
+    assert_eq!(s.api(&q(1)).await.status, StatusCode::OK);
+    assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "hit");
+    let file = s.app.send(get(&download_path(&s.api(&q(2)).await.raw))).await;
+    assert_eq!(file.status, StatusCode::OK);
+
+    let r = s.app.send(get("/api/v1/indexers/stats?hours=24").cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        (r.body["granularity"].clone(), r.body["hours"].clone(), r.body["days"].clone()),
+        (json!("hour"), json!(24), json!(1))
+    );
+    let ix = &r.body["indexers"][0];
+    let hours = ix["days"].as_array().unwrap();
+    assert_eq!(hours.len(), 24);
+    let now = hours.last().unwrap();
+    assert_eq!(now["date"].as_str().unwrap().len(), "2026-10-25T14".len(), "{now}");
+    assert!(hours.windows(2).all(|w| w[0]["date"].as_str() < w[1]["date"].as_str()));
+    // At least the two searches reached the indexer; the repeated one was answered from the cache.
+    assert!(now["queries"].as_i64().unwrap() >= 2, "{now}");
+    assert_eq!((now["cache_hits"].clone(), now["grabs"].clone()), (json!(1), json!(1)));
+    assert!(now["avg_ms"].as_i64().is_some());
+    assert_eq!(ix["queries"], now["queries"]);
+    assert_eq!(ix["grabs"], json!(1));
+    // The daily view counts the same calls.
+    let d = s.app.send(get("/api/v1/indexers/stats?days=1").cookie(&s.cookie)).await;
+    let today = &d.body["indexers"][0]["days"][0];
+    assert_eq!((today["queries"].clone(), today["grabs"].clone()), (now["queries"].clone(), json!(1)));
+    assert_eq!(d.body["granularity"], json!("day"));
+}
+
+#[tokio::test]
+async fn the_24_hour_limits_are_estimated_from_when_the_indexer_refused() {
+    let s = setup().await;
+    let first = s.api(&q(1)).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(s.api(&q(2)).await.status, StatusCode::OK);
+    let ok_file = s.app.send(get(&download_path(&first.raw))).await;
+    assert_eq!(ok_file.status, StatusCode::OK);
+    let before = s.app.send(get("/api/v1/indexers/stats?hours=1").cookie(&s.cookie)).await;
+    let reached = before.body["indexers"][0]["queries"].as_i64().unwrap();
+    let limits = &before.body["indexers"][0]["limits"];
+    assert_eq!(limits["searches"]["hits"], json!(0));
+    assert_eq!(limits["searches"]["estimate"], Value::Null);
+    assert_eq!(limits["searches"]["peak_24h"], json!(reached), "never limited: at least what it allowed");
+
+    // The search limit runs out (Newznab 500 in a 200), then the download limit (501).
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("tmdbid", "3"))
+        .respond_with(xml(r#"<error code="500" description="Request limit reached"/>"#.into()))
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    assert_ne!(s.api(&q(3)).await.status, StatusCode::OK);
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .respond_with(xml(r#"<error code="501" description="Download limit reached"/>"#.into()))
+        .mount(&s.upstream)
+        .await;
+    let second_link = first.raw.split("<link>").nth(2).unwrap().split("</link>").next().unwrap().to_owned();
+    let refused = s.app.send(get(second_link.split("predatarr.test").nth(1).unwrap())).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.raw);
+
+    let r = s.app.send(get("/api/v1/indexers/stats").cookie(&s.cookie)).await;
+    assert_eq!(r.body["limit_days"], json!(30));
+    let l = &r.body["indexers"][0]["limits"];
+    let searches = &l["searches"];
+    assert_eq!(searches["hits"], json!(1), "{l}");
+    assert_eq!(searches["estimate"], json!(reached), "the refused search does not count");
+    assert_eq!((searches["low"].clone(), searches["high"].clone()), (json!(reached), json!(reached)));
+    let at = searches["last_hit_at"].as_i64().unwrap();
+    assert_eq!(at % 3600, 0);
+    assert!((now() - 3600..=now()).contains(&at), "{at}");
+    assert_eq!(searches["configured"], Value::Null);
+    let downloads = &l["downloads"];
+    assert_eq!((downloads["hits"].clone(), downloads["estimate"].clone()), (json!(1), json!(1)), "{l}");
+}
+
+#[tokio::test]
+async fn an_hourly_range_is_validated() {
+    let s = setup().await;
+    for bad in ["hours=0", "hours=169", "hours=x", "days=7&hours=24"] {
+        let r = s.app.send(get(&format!("/api/v1/indexers/stats?{bad}")).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}

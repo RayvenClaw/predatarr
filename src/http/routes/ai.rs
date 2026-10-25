@@ -69,7 +69,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/indexers", "", "Indexers behind the proxy: state, errors, budgets, capabilities, links."),
     ("/indexers/{id}", "", "One indexer."),
     ("/indexers/{id}/usage", "days=<n>", "Queries and grabs per day."),
-    ("/indexers/stats", "see /api/v1/openapi.json (indexers/stats)", "Latency, error and call statistics per indexer."),
+    (
+        "/indexers/stats",
+        "days=1-365 | hours=1-168",
+        "Latency, error and call statistics per indexer, and its estimated 24-hour limits.",
+    ),
     ("/cache", "", "Search cache statistics."),
     (
         "/items",
