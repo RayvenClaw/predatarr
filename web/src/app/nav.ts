@@ -12,7 +12,7 @@ export interface NavItem {
 
 export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
-    label: "Hunting",
+    label: "Hunting for upgrades",
     items: [
       {
         to: "/",
@@ -29,12 +29,22 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       },
       { to: "/activity", label: "Activity", icon: "M13 2 4 14h7l-1 8 9-12h-7z", end: false },
       { to: "/history", label: "History", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", end: false },
+    ],
+  },
+  {
+    label: "Download Manager",
+    items: [
       {
         to: "/downloads",
         label: "Downloads",
         icon: "M12 3v12m0 0-4-4m4 4 4-4M4 21h16",
         end: false,
       },
+    ],
+  },
+  {
+    label: "Adding anime",
+    items: [
       {
         to: "/upcoming",
         label: "Upcoming",
@@ -67,15 +77,26 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         end: false,
       },
       {
-        to: "/indexers/cache",
-        label: "Cache and health",
-        icon: "M12 3c4.4 0 8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5 7.6 3 12 3zM4 5.5v6C4 12.9 7.6 14 12 14s8-1.1 8-2.5v-6M4 11.5v6C4 18.9 7.6 20 12 20s8-1.1 8-2.5v-6",
-        end: false,
-      },
-      {
         to: "/indexers/stats",
         label: "Statistics",
         icon: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
+        end: false,
+      },
+    ],
+  },
+  {
+    label: "Smart Indexing",
+    items: [
+      {
+        to: "/smart-indexing",
+        label: "Smart indexing flow",
+        icon: "M5 4h5v5H5zM14 15h5v5h-5zM10 6.5h4a2 2 0 0 1 2 2V15M5 15h5v5H5z",
+        end: true,
+      },
+      {
+        to: "/indexers/cache",
+        label: "Cache and health",
+        icon: "M12 3c4.4 0 8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5 7.6 3 12 3zM4 5.5v6C4 12.9 7.6 14 12 14s8-1.1 8-2.5v-6M4 11.5v6C4 18.9 7.6 20 12 20s8-1.1 8-2.5v-6",
         end: false,
       },
       {

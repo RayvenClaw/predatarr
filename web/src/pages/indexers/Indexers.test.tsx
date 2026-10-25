@@ -77,28 +77,21 @@ describe("navigation", () => {
       "GET /stats": { status: 200, body: [] },
     });
     renderApp("/");
-    const hunting = await screen.findByRole("group", { name: "Hunting" });
+    const hunting = await screen.findByRole("group", { name: "Hunting for upgrades" });
+    const adding = screen.getByRole("group", { name: "Adding anime" });
     const indexers = screen.getByRole("group", { name: "Indexers" });
     const system = screen.getByRole("group", { name: "System" });
     const names = (g: HTMLElement) =>
       within(g)
         .getAllByRole("link")
         .map((l) => l.textContent);
-    expect(names(hunting)).toEqual([
-      "Dashboard",
-      "Findings",
-      "Targets",
-      "Activity",
-      "History",
-      "Downloads",
-      "Upcoming",
-      "Discovery",
-    ]);
-    expect(names(indexers)).toEqual([
-      "Indexers",
-      "Index sync",
+    expect(names(hunting)).toEqual(["Dashboard", "Findings", "Targets", "Activity", "History"]);
+    expect(names(screen.getByRole("group", { name: "Download Manager" }))).toEqual(["Downloads"]);
+    expect(names(adding)).toEqual(["Upcoming", "Discovery"]);
+    expect(names(indexers)).toEqual(["Indexers", "Index sync", "Statistics"]);
+    expect(names(screen.getByRole("group", { name: "Smart Indexing" }))).toEqual([
+      "Smart indexing flow",
       "Cache and health",
-      "Statistics",
       "Language titles",
     ]);
     expect(names(system)).toEqual(["Instances", "Logs", "Settings"]);

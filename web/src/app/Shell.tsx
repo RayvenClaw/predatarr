@@ -83,6 +83,9 @@ function Badge({ to, counts }: { to: string; counts: NavCounts }) {
   );
 }
 
+/** A DOM id for a group heading; a space would split `aria-labelledby` into two references. */
+const navGroupId = (label: string) => `nav-${label.replace(/\s+/g, "-")}`;
+
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const counts = useNavCounts();
   const { pathname } = useLocation();
@@ -92,8 +95,8 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Main" className={s.groups}>
       {NAV_GROUPS.map((g) => (
-        <div key={g.label} role="group" aria-labelledby={`nav-${g.label}`}>
-          <p id={`nav-${g.label}`} className={s.navGroup}>
+        <div key={g.label} role="group" aria-labelledby={navGroupId(g.label)}>
+          <p id={navGroupId(g.label)} className={s.navGroup}>
             {g.label}
           </p>
           <ul className={s.nav}>

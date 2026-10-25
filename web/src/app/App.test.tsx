@@ -205,6 +205,24 @@ describe("sign-in over plain http", () => {
 });
 
 describe("shell", () => {
+  it("groups upgrade hunting apart from adding anime in the nav", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+    });
+    renderApp();
+    const nav = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;
+    const hunting = await within(nav).findByRole("group", { name: "Hunting for upgrades" });
+    const adding = within(nav).getByRole("group", { name: "Adding anime" });
+    expect(within(hunting).getByRole("link", { name: "Findings" })).toBeTruthy();
+    expect(within(hunting).queryByRole("link", { name: "Upcoming" })).toBeNull();
+    const downloads = within(nav).getByRole("group", { name: "Download Manager" });
+    expect(within(downloads).getByRole("link", { name: "Downloads" })).toBeTruthy();
+    expect(within(hunting).queryByRole("link", { name: "Downloads" })).toBeNull();
+    expect(within(adding).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    expect(within(adding).getByRole("link", { name: "Discovery" })).toBeTruthy();
+  });
+
   it("badges the nav with what waits for the user, and names the tab after the page", async () => {
     const statuses = (violation: number, missing: number) => ({
       instance_id: 1,
@@ -444,6 +462,8 @@ describe("main navigation", () => {
     ["/indexers/sync", "Index sync"],
     ["/indexers/cache", "Cache and health"],
     ["/indexers/stats", "Statistics"],
+    ["/smart-indexing", "Smart indexing flow"],
+    ["/titles", "Language titles"],
   ])("marks one item current on %s: %s", async (path, label) => {
     shell();
     renderApp(path);
@@ -469,9 +489,9 @@ describe("breadcrumbs", () => {
   it.each([
     ["/indexers/sync", "/indexers", "Indexers", "Index sync"],
     ["/indexers/import", "/indexers", "Indexers", "Prowlarr import"],
-    ["/indexers/cache", "/indexers", "Indexers", "Cache and health"],
+    ["/indexers/cache", "/smart-indexing", "Smart indexing flow", "Cache and health"],
     ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
-    ["/titles", "/indexers", "Indexers", "Language titles"],
+    ["/titles", "/smart-indexing", "Smart indexing flow", "Language titles"],
     ["/discovery", "/upcoming", "Upcoming anime", "Discovery"],
     ["/targets/new", "/targets", "Targets", "New target"],
     // Unknown ids keep the trail, so there is always a way back up.

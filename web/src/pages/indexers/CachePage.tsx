@@ -56,7 +56,7 @@ export function CachePage() {
   return (
     <>
       <PageHeader
-        crumbs={[{ label: "Indexers", to: "/indexers" }]}
+        crumbs={[{ label: "Smart indexing flow", to: "/smart-indexing" }]}
         title="Cache and health"
         description="Answers predatarr keeps so repeated searches do not reach your indexers."
       />
