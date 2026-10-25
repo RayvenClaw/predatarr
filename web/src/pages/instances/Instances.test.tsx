@@ -1864,3 +1864,49 @@ describe("Fix with predatarr", () => {
     });
   });
 });
+
+describe("Fix extra files", () => {
+  it("shows the two fields and fixes them with what it showed", async () => {
+    const current = { import_extra_files: false, extra_file_extensions: "nfo" };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: ["extras_not_imported"], rows: [] },
+      },
+      "GET /instances/{id}/formats": {
+        status: 404,
+        body: apiError("not_found"),
+      },
+      "GET /instances/{id}/extra-files": {
+        status: 200,
+        body: {
+          applies: true,
+          ok: false,
+          current,
+          proposed: { import_extra_files: true, extra_file_extensions: "nfo,srt" },
+          changed_at: null,
+          left: [],
+        },
+      },
+      "POST /instances/{id}/extra-files/fix": {
+        status: 200,
+        body: { applies: true, ok: true, current, proposed: null, changed_at: 1, left: [] },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Fix this in Radarr" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Change Radarr's Media Management?",
+    });
+    expect(within(dialog).getByText(/“nfo” → “nfo,srt”/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/extra-files/fix")).toHaveLength(1));
+    expect(api.find("POST", "/instances/7/extra-files/fix")[0]?.body).toEqual({
+      expected: current,
+    });
+  });
+});

@@ -64,8 +64,10 @@ lets the *arr see the new file (Radarr is asked to rescan the movie) and re-eval
   yourself still goes out.
 - It only works for languages in the item's Bazarr language profile. Otherwise the item shows
   "Bazarr's language profile … has none of the wanted subtitle languages" and counts a failed attempt.
-- Radarr must list the subtitle: turn on **Import Extra Files** in Media Management and list `srt`.
-  Otherwise the item shows that Bazarr downloaded it but the *arr does not list it.
+- Radarr must list the subtitle: **Import Extra Files** on in Media Management, with `srt` listed.
+  Otherwise the item shows that Bazarr downloaded it but the *arr does not list it. The Preflight tab's
+  warning has a **Fix this in Radarr** button that changes exactly those two fields after showing them
+  ([spec](docs/specs/arr-extra-files.md)), and **Undo the fix** puts them back.
 - predatarr only reads item state from Bazarr and asks it for single subtitles. It cannot change
   Bazarr's settings or delete anything there. The API key is stored encrypted, like the *arr's.
   Use `https`, or enable plain HTTP only for a Bazarr on the same host or Docker network.

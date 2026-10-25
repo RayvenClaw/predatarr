@@ -3,6 +3,7 @@ import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
 import { Alert, Card, Chip, EmptyState, ErrorState, Lang, Loading, ui } from "../../components/ui";
 import { BLOCKED_LABEL, formatCount, label, WARNING_LABEL } from "../../lib/format";
+import { ExtraFilesFix } from "./ExtraFilesFix";
 import { FormatsPanel } from "./FormatsPanel";
 import s from "./Instances.module.css";
 
@@ -40,6 +41,7 @@ export function PreflightTab({ inst }: { inst: Instance }) {
         <Alert key={w} tone="warn" icon="⚠">
           <strong>{label(BLOCKED_LABEL, w)}</strong>
           <span>{WARNING_LABEL[w] ?? w}</span>
+          {w === "extras_not_imported" && <ExtraFilesFix inst={inst} />}
         </Alert>
       ))}
       {report.rows.length === 0 ? (

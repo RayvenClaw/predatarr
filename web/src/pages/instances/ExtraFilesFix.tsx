@@ -1,0 +1,83 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, unwrap } from "../../api/client";
+import type { Instance } from "../../api/queries";
+import { Button, Confirm, ErrorText, ui } from "../../components/ui";
+
+/**
+ * "Fix this in Radarr" for the `extras_not_imported` warning (docs/specs/arr-extra-files.md):
+ * one write of the two media-management fields, after showing them before and after.
+ */
+export function ExtraFilesFix({ inst }: { inst: Instance }) {
+  const qc = useQueryClient();
+  const params = { params: { path: { id: inst.id } } };
+  const key = ["extra-files", inst.id];
+  const state = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/instances/{id}/extra-files", { ...params, signal })),
+    enabled: inst.kind === "radarr",
+    retry: false,
+  });
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: key });
+    void qc.invalidateQueries({ queryKey: ["preflight", inst.id] });
+  };
+  const undo = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/instances/{id}/extra-files/undo", params)),
+    onSettled: done,
+  });
+  const d = state.data;
+  if (!d?.applies) return null;
+  const now = d.current;
+  const to = d.proposed;
+  return (
+    <div className={ui.actions}>
+      {to && (
+        <Confirm
+          trigger={<Button variant="primary">Fix this in Radarr</Button>}
+          title="Change Radarr's Media Management?"
+          confirmVariant="primary"
+          confirmLabel="Apply"
+          description={
+            <>
+              <span>
+                Import Extra Files: {now.import_extra_files ? "on" : "off"} →{" "}
+                {to.import_extra_files ? "on" : "off"}
+              </span>
+              <br />
+              <span>
+                Extra File Extensions: “{now.extra_file_extensions}” → “{to.extra_file_extensions}”
+              </span>
+              <br />
+              <span>Nothing else changes.</span>
+            </>
+          }
+          onConfirm={async () => {
+            try {
+              await unwrap(
+                api.POST("/api/v1/instances/{id}/extra-files/fix", {
+                  ...params,
+                  body: { expected: now },
+                }),
+              );
+            } finally {
+              done();
+            }
+          }}
+        />
+      )}
+      {d.changed_at != null && (
+        <Button busy={undo.isPending} onClick={() => undo.mutate()}>
+          Undo the fix
+        </Button>
+      )}
+      {undo.data && undo.data.left.length > 0 && (
+        <span className={ui.hint}>Left as changed since: {undo.data.left.join(", ")}</span>
+      )}
+      <ErrorText
+        error={state.error instanceof ApiError && state.error.status === 404 ? null : state.error}
+      />
+      <ErrorText error={undo.error} />
+    </div>
+  );
+}

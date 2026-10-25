@@ -2276,6 +2276,169 @@
         }
       }
     },
+    "/api/v1/instances/{id}/extra-files": {
+      "get": {
+        "tags": [
+          "extra-files"
+        ],
+        "operationId": "get_extra_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtraFilesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/extra-files/fix": {
+      "post": {
+        "tags": [
+          "extra-files"
+        ],
+        "operationId": "fix_extra_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtraFilesFix"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtraFilesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/extra-files/undo": {
+      "post": {
+        "tags": [
+          "extra-files"
+        ],
+        "operationId": "undo_extra_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtraFilesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/formats": {
       "get": {
         "tags": [
@@ -7459,6 +7622,67 @@
           }
         }
       },
+      "ExtraFilesFix": {
+        "type": "object",
+        "required": [
+          "expected"
+        ],
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/Fields",
+            "description": "The values the dialog showed as current."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExtraFilesOut": {
+        "type": "object",
+        "required": [
+          "applies",
+          "ok",
+          "current",
+          "left"
+        ],
+        "properties": {
+          "applies": {
+            "type": "boolean",
+            "description": "False for Sonarr, whose subtitles predatarr reads from the folder listing."
+          },
+          "changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When predatarr last changed them, while Undo can still put them back."
+          },
+          "current": {
+            "$ref": "#/components/schemas/Fields"
+          },
+          "left": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields Undo left because someone changed them since."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "predatarr sees external subtitles with the current settings."
+          },
+          "proposed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fields",
+                "description": "What the fix would set; absent when nothing needs to change."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Facets": {
         "type": "object",
         "required": [
@@ -7509,6 +7733,22 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Fields": {
+        "type": "object",
+        "description": "The two fields as they are, or as the fix leaves them.",
+        "required": [
+          "import_extra_files",
+          "extra_file_extensions"
+        ],
+        "properties": {
+          "extra_file_extensions": {
+            "type": "string"
+          },
+          "import_extra_files": {
+            "type": "boolean"
           }
         }
       },

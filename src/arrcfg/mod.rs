@@ -13,6 +13,7 @@ use crate::db::library::{self as lib, InstanceRow};
 use crate::hunt::{Deps, Resolved, Resolver};
 use crate::settings::InstanceSettings;
 
+pub mod extra_files;
 pub mod formats;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +73,20 @@ async fn write(client: &ArrClient, method: Method, path: &str, body: &Value) -> 
         (200..=299, bytes) => Ok(bytes),
         (_, bytes) => Err(Error::Rejected(rejection(&bytes))),
     }
+}
+
+/// The cached profiles, formats and media management feed the preflight and the release filter:
+/// read them again after a write, and evaluate, so findings that were blocked by the old settings
+/// become hunt candidates now.
+async fn refresh(deps: &Deps, inst: &InstanceRow, client: &ArrClient) -> Result<(), Error> {
+    let meta = crate::hunt::sync::fetch_meta(client, crate::now()).await?;
+    lib::put_cache(&deps.db, inst.id, &meta).await?;
+    crate::filter::changed();
+    crate::hunt::evaluate::instance(deps, inst.id).await.map_err(|e| {
+        tracing::error!(instance = inst.id, error = %e, "evaluating after an *arr settings change failed");
+        Error::Internal
+    })?;
+    Ok(())
 }
 
 /// What to do with the language formats.
@@ -255,18 +270,128 @@ async fn language_formats_inner(deps: &Deps, inst: &InstanceRow, run: Run<'_>, a
     for (profile_id, field) in &plan.forget {
         db::forget_change(&deps.db, inst.id, &format!("profile:{profile_id}"), field).await?;
     }
-    // The cached profiles and formats feed the preflight and the release filter: read them again,
-    // so findings that were blocked become hunt candidates now.
-    let meta = crate::hunt::sync::fetch_meta(&client, crate::now()).await?;
-    lib::put_cache(&deps.db, inst.id, &meta).await?;
-    crate::filter::changed();
-    crate::hunt::evaluate::instance(deps, inst.id).await.map_err(|e| {
-        tracing::error!(instance = inst.id, error = %e, "evaluating after the format changes failed");
-        Error::Internal
-    })?;
+    refresh(deps, inst, &client).await?;
     let result =
         json!({ "created": first.create.len(), "deleted": plan.delete.len(), "profiles": plan.profiles.len() });
     db::formats_applied(&deps.db, inst.id, &result.to_string(), crate::now()).await?;
     tracing::info!(instance = inst.id, %result, "language formats applied");
     Ok(Report { plan, hash, applied: true })
+}
+
+// ---- extra files -------------------------------------------------------------------------------
+
+/// Radarr's extra-file import, as it is now and as the fix would leave it.
+#[derive(Debug, Clone)]
+pub struct ExtraFiles {
+    /// False for Sonarr: predatarr reads its subtitles from the folder listing.
+    pub applies: bool,
+    pub current: extra_files::Fields,
+    pub proposed: Option<extra_files::Fields>,
+    /// When predatarr last changed them, while it can still put them back.
+    pub changed_at: Option<i64>,
+}
+
+async fn media(client: &ArrClient) -> Result<Value, Error> {
+    Ok(client.get("/api/v3/config/mediamanagement", &[]).await?)
+}
+
+async fn extra_state(deps: &Deps, inst: &InstanceRow, mm: &Value) -> Result<ExtraFiles, Error> {
+    let current = extra_files::Fields::of(mm);
+    let changes = db::changes(&deps.db, inst.id, extra_files::FEATURE).await?;
+    Ok(ExtraFiles {
+        applies: inst.kind == "radarr",
+        proposed: extra_files::fixed(&current),
+        current,
+        changed_at: changes.iter().map(|c| c.changed_at).max(),
+    })
+}
+
+/// The extra-file settings, read live from the *arr.
+pub async fn extra_files(deps: &Deps, inst: &InstanceRow) -> Result<ExtraFiles, Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    extra_state(deps, inst, &media(&client).await?).await
+}
+
+/// Write the fix, if the *arr still holds `expected`; `PlanChanged` when someone changed it.
+pub async fn extra_files_fix(
+    deps: &Deps,
+    inst: &InstanceRow,
+    expected: &extra_files::Fields,
+    actor: &str,
+) -> Result<ExtraFiles, Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    let mm = media(&client).await?;
+    let current = extra_files::Fields::of(&mm);
+    if current != *expected {
+        return Err(Error::PlanChanged);
+    }
+    let Some(to) = extra_files::fixed(&current) else { return extra_state(deps, inst, &mm).await };
+    let id = mm.get("id").and_then(Value::as_i64).filter(|&i| i > 0).ok_or(Error::Arr("arr_invalid_response"))?;
+    write(&client, Method::PUT, &format!("/api/v3/config/mediamanagement/{id}"), &extra_files::with(&mm, &to)).await?;
+    let now = crate::now();
+    for (field, before, after) in [
+        ("importExtraFiles", json!(current.import_extra_files), json!(to.import_extra_files)),
+        ("extraFileExtensions", json!(current.extra_file_extensions), json!(to.extra_file_extensions)),
+    ] {
+        if before != after {
+            let (b, a) = (before.to_string(), after.to_string());
+            db::record_change(&deps.db, inst.id, extra_files::OBJECT, field, extra_files::FEATURE, &b, &a, now).await?;
+        }
+    }
+    crate::db::auth::audit(
+        &deps.db,
+        now,
+        actor,
+        "extra_files_fixed",
+        Some(&format!("instance:{}", inst.id)),
+        json!({ "before": current, "after": to }),
+    )
+    .await?;
+    refresh(deps, inst, &client).await?;
+    extra_state(deps, inst, &media(&client).await?).await
+}
+
+/// Put back each field predatarr changed that still holds what it set; the names of those left.
+pub async fn extra_files_undo(
+    deps: &Deps,
+    inst: &InstanceRow,
+    actor: &str,
+) -> Result<(ExtraFiles, Vec<String>), Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    let mm = media(&client).await?;
+    let changes = db::changes(&deps.db, inst.id, extra_files::FEATURE).await?;
+    let mut body = mm.clone();
+    let mut put_back = Vec::new();
+    let mut left = Vec::new();
+    for c in &changes {
+        let after: Value = serde_json::from_str(&c.after_json).unwrap_or(Value::Null);
+        let before: Value = serde_json::from_str(&c.before_json).unwrap_or(Value::Null);
+        let known = matches!(c.field.as_str(), "importExtraFiles" | "extraFileExtensions");
+        if known && mm.get(&c.field) == Some(&after) && before.is_boolean() == after.is_boolean() {
+            body[c.field.as_str()] = before;
+            put_back.push(c.field.clone());
+        } else {
+            left.push(c.field.clone());
+        }
+    }
+    if !put_back.is_empty() {
+        let id = mm.get("id").and_then(Value::as_i64).filter(|&i| i > 0).ok_or(Error::Arr("arr_invalid_response"))?;
+        write(&client, Method::PUT, &format!("/api/v3/config/mediamanagement/{id}"), &body).await?;
+    }
+    for c in &changes {
+        db::forget_change(&deps.db, inst.id, extra_files::OBJECT, &c.field).await?;
+    }
+    crate::db::auth::audit(
+        &deps.db,
+        crate::now(),
+        actor,
+        "extra_files_undone",
+        Some(&format!("instance:{}", inst.id)),
+        json!({ "put_back": put_back, "left": left }),
+    )
+    .await?;
+    if !put_back.is_empty() {
+        refresh(deps, inst, &client).await?;
+    }
+    Ok((extra_state(deps, inst, &media(&client).await?).await?, left))
 }

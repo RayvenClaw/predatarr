@@ -729,6 +729,7 @@ mod tests {
         assert!(forbidden(Method::POST, "/api/v3/customformat", Some(json!({ "name": "German DL" }))));
         assert!(!forbidden(Method::DELETE, "/api/v3/customformat/4", None));
         assert!(forbidden(Method::DELETE, "/api/v3/qualityprofile/4", None));
+        assert!(!forbidden(Method::PUT, "/api/v3/config/mediamanagement/1", Some(json!({ "id": 1 }))));
     }
 
     #[test]

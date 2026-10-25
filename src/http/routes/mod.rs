@@ -3,6 +3,7 @@ pub mod auth;
 pub mod backup;
 pub mod bazarr;
 pub mod discover;
+pub mod extra_files;
 pub mod filter;
 pub mod formats;
 pub mod history;
