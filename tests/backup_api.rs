@@ -259,7 +259,8 @@ async fn seed_indexer(c: &Ctx, instance: i64) -> i64 {
             Method::POST,
             "/api/v1/indexers",
             json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "api_key": IX_KEY,
-                    "proxy_url": PROXY, "queries_per_day": 100, "grabs_per_day": 20, "min_interval_ms": 500, "max_concurrent": 3, "priority": 7 }),
+                    "proxy_url": PROXY, "queries_per_day": 100, "grabs_per_day": 20, "min_interval_ms": 500, "max_concurrent": 3, "priority": 7,
+                    "rss_prefetch_minutes": 30 }),
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
@@ -300,6 +301,7 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
         (b["name"].clone(), b["queries_per_day"].clone(), b["max_concurrent"].clone()),
         (json!("NZBs"), json!(100), json!(3))
     );
+    assert_eq!(b["rss_prefetch_minutes"], json!(30));
     assert_eq!(b["links"][0]["instance"], json!("Radarr"));
     assert_eq!(b["links"][0]["categories"], json!([2000, 2040]));
     assert_eq!(b["links"][0]["tags"], json!(["fast"]));
@@ -326,6 +328,7 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
         (back.body["priority"].clone(), back.body["queries_per_day"].clone(), back.body["grabs_per_day"].clone()),
         (json!(7), json!(100), json!(20))
     );
+    assert_eq!(back.body["rss_prefetch_minutes"], json!(30), "the prefetch was off before the restore");
     assert_eq!(back.body["api_key_set"], json!(true), "the key was never touched");
     assert_eq!(back.body["proxy_url_set"], json!(true), "nor the proxy");
     let link = &back.body["links"][0];

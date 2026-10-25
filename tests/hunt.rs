@@ -1768,6 +1768,7 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         grabs_per_day: None,
         min_interval_ms: 0,
         max_concurrent: 2,
+        rss_prefetch_minutes: None,
     };
     let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
     let link = idx::LinkSettings {
@@ -1835,6 +1836,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
         grabs_per_day: None,
         min_interval_ms: 0,
         max_concurrent: 2,
+        rss_prefetch_minutes: None,
     };
     let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
     let link = idx::LinkSettings {
@@ -1895,6 +1897,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
             grabs_per_day: None,
             min_interval_ms: 0,
             max_concurrent: 2,
+            rss_prefetch_minutes: None,
         };
         let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
         idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();

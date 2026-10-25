@@ -86,6 +86,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "hours=1-720, instance=<id>, indexer=<id>",
         "predatarr's answers to the *arr per hour: cache hits, indexer answers, stale, errors, answer times.",
     ),
+    (
+        "/indexers/requests",
+        "indexer, instance, kind, source, origin, before, limit=1-500",
+        "The request log: each query, grab and RSS prefetch, newest first, with its answer's origin and time.",
+    ),
     ("/cache", "", "Search cache statistics."),
     (
         "/items",
@@ -144,6 +149,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers"), get(indexers::list_indexers))
         .route(&format!("{BASE}/indexers/stats"), get(indexers::indexer_stats))
         .route(&format!("{BASE}/indexers/answers"), get(indexers::indexer_answers))
+        .route(&format!("{BASE}/indexers/requests"), get(indexers::indexer_requests))
         .route(&format!("{BASE}/indexers/{{id}}"), get(indexers::get_indexer))
         .route(&format!("{BASE}/indexers/{{id}}/usage"), get(indexers::indexer_usage))
         .route(&format!("{BASE}/cache"), get(indexers::cache_stats))

@@ -459,6 +459,7 @@ describe("main navigation", () => {
     ["/indexers", "Indexers"],
     // No item of its own: it belongs to the indexer list it is reached from.
     ["/indexers/import", "Indexers"],
+    ["/indexers/requests", "Indexers"],
     ["/indexers/sync", "Index sync"],
     ["/indexers/cache", "Cache and health"],
     ["/indexers/stats", "Indexer statistics"],
@@ -491,6 +492,7 @@ describe("breadcrumbs", () => {
   it.each([
     ["/indexers/sync", "/indexers", "Indexers", "Index sync"],
     ["/indexers/import", "/indexers", "Indexers", "Prowlarr import"],
+    ["/indexers/requests", "/indexers", "Indexers", "Request log"],
     ["/indexers/cache", "/smart-indexing", "Smart indexing flow", "Cache and health"],
     ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
     ["/titles", "/smart-indexing", "Smart indexing flow", "Language titles"],

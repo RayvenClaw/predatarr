@@ -57,6 +57,14 @@ function IndexerRow({
               {usageText(ix)}
               {ix.proxy_url_set ? " · through a proxy" : ""}
             </span>
+            {ix.rss_prefetch_minutes != null && (
+              <span className={ui.hint}>
+                RSS fetched every {ix.rss_prefetch_minutes} min ·{" "}
+                {ix.rss_feeds
+                  ? `${plural(ix.rss_feeds, "feed")} polled`
+                  : "no instance polls it yet"}
+              </span>
+            )}
             {ix.last_ok_at && (
               <span className={ui.hint}>
                 Last answered <RelTime at={ix.last_ok_at} />
@@ -101,6 +109,9 @@ export function IndexersPage() {
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
           <>
+            <Link className={buttonClass()} to="/indexers/requests">
+              Request log
+            </Link>
             <Link className={buttonClass()} to="/indexers/import">
               Import from Prowlarr
             </Link>

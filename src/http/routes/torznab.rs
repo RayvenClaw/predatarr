@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use subtle::ConstantTimeEq;
 
-use crate::db::indexers::{self as db, IndexerRow, LinkRow};
+use crate::db::indexers::{self as db, IndexerRow, LinkRow, RequestAdd};
 use crate::filter::service::Feed;
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
@@ -191,8 +191,9 @@ async fn api(
         Err(e) => return param_error(e),
     };
     let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
-    // Smart indexing statistics (spec §8.4): what predatarr answered, timed from arrival to reply.
-    // Refused credentials and parameters are not counted: anyone can send those.
+    // Smart indexing statistics (spec §8.4) and the request log (§8.5): what predatarr answered,
+    // timed from arrival to reply. Refused credentials and parameters are not counted: anyone can
+    // send those.
     let kind = query.kind();
     let answered = |origin: Option<Origin>, releases: usize, filtered: usize, extras: usize| Answered {
         instance_id,
@@ -204,18 +205,23 @@ async fn api(
         filtered,
         extras,
     };
+    let finish = |a: &Answered, query: &Query, error: Option<&ProxyError>| {
+        st.indexers.record_answer(a);
+        st.indexers.log_request(logged(a, query, error));
+    };
 
     if query.mode == Mode::Caps {
-        let (resp, origin) = match st.indexers.caps(&ix).await {
+        let (resp, origin, error) = match st.indexers.caps(&ix).await {
             Ok((caps, origin)) => {
-                (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin))
+                (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin), None)
             }
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not give its caps; the last known are served");
-                (reply(StatusCode::OK, xml::caps_xml(&fallback_caps(&ix, &allowed), &allowed), &[stand_in()]), None)
+                let resp = reply(StatusCode::OK, xml::caps_xml(&fallback_caps(&ix, &allowed), &allowed), &[stand_in()]);
+                (resp, None, Some(e))
             }
         };
-        st.indexers.record_answer(&answered(origin, 0, 0, 0));
+        finish(&answered(origin, 0, 0, 0), &query, error.as_ref());
         return resp;
     }
     let torrent = ix.protocol == "torrent";
@@ -244,10 +250,11 @@ async fn api(
     if walk && query.offset > 0 {
         return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
     }
+    st.indexers.note_feed(&ix, &query);
     let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(&ix, &query, extras).await {
         Ok(p) => p,
         Err(e) => {
-            st.indexers.record_answer(&answered(None, 0, 0, 0));
+            finish(&answered(None, 0, 0, 0), &query, Some(&e));
             return unavailable(&e, &ix, torrent);
         }
     };
@@ -278,7 +285,7 @@ async fn api(
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
         return param_error(ParamError::Invalid);
     };
-    page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, indexer_id, &r.link) {
+    page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, indexer_id, &r.link, &r.title) {
         Some(token) => {
             r.link = format!("{base}/dl/{token}");
             true
@@ -286,8 +293,28 @@ async fn api(
         None => false,
     });
     let resp = reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)]);
-    st.indexers.record_answer(&answered(Some(origin), page.releases.len(), filtered, ran));
+    finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
     resp
+}
+
+/// The request log's row for an answer.
+fn logged(a: &Answered, query: &Query, error: Option<&ProxyError>) -> RequestAdd {
+    let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+    RequestAdd {
+        at: crate::now(),
+        instance_id: Some(a.instance_id),
+        indexer_id: a.indexer_id,
+        kind: a.kind.as_str(),
+        source: "arr",
+        query: Some(query.canonical()),
+        title: None,
+        origin: a.origin.map_or("error", Origin::as_str),
+        error: a.origin.is_none().then(|| error.map_or("internal_error", ProxyError::code)),
+        ms: stats::millis(a.elapsed),
+        releases: n(a.releases),
+        filtered: n(a.filtered),
+        extras: n(a.extras),
+    }
 }
 
 /// Fetch the pages after the first while they are full, as the *arr itself would (spec §13 P2: up
@@ -330,11 +357,30 @@ async fn download(
     // Any failure past the token is also "no such item": the *arr takes a 404 for a release that is
     // gone and tries the next one, where any other error marks the indexer failed (spec §5.5).
     let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
-    let Some(url) = st.indexers.open_link(instance_id, indexer_id, &token) else {
+    let Some((url, title)) = st.indexers.open_link(instance_id, indexer_id, &token) else {
         st.throttle.record_failure(&user, ip, now);
         return gone();
     };
     let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
+    // The request log (spec §8.5): every grab of a genuine link, with the release it named.
+    let started = std::time::Instant::now();
+    let log = |origin: &'static str, error: Option<&'static str>| {
+        st.indexers.log_request(RequestAdd {
+            at: crate::now(),
+            instance_id: Some(instance_id),
+            indexer_id,
+            kind: "grab",
+            source: "arr",
+            query: None,
+            title: title.clone(),
+            origin,
+            error,
+            ms: stats::millis(started.elapsed()),
+            releases: 0,
+            filtered: 0,
+            extras: 0,
+        });
+    };
     let (rules, ext) = if ix.protocol == "torrent" { (&TORRENT_RULES, "torrent") } else { (&NZB_RULES, "nzb") };
     let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
     let file_key = {
@@ -358,23 +404,32 @@ async fn download(
     };
     // A retried grab is served from the last few minutes' copy and costs no second grab.
     if let Ok(Some((content_type, body))) = db::file_get(&st.db, &file_key, now).await {
+        log("hit", None);
         return served(body, &content_type);
     }
     match db::take_grab(&st.db, ix.id, db::day_of(now), ix.grabs_per_day).await {
         Ok(true) => {}
         Ok(false) => {
             tracing::info!(indexer = ix.id, "the day's grab limit is spent; a release download was refused");
+            log("error", Some("grab_limit_reached"));
             return gone();
         }
-        Err(_) => return gone(),
+        Err(_) => {
+            log("error", Some("internal_error"));
+            return gone();
+        }
     }
-    let Some(client) = st.indexers.client_for(&ix) else { return gone() };
-    let started = std::time::Instant::now();
+    let Some(client) = st.indexers.client_for(&ix) else {
+        log("error", Some("internal_error"));
+        return gone();
+    };
+    let upstream_started = std::time::Instant::now();
     let fetched = upstream::download(&client, &url, ix.allow_http, timeout, rules).await;
     let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
-    st.indexers.record_call(ix.id, "grab", outcome, started.elapsed(), None);
+    st.indexers.record_call(ix.id, "grab", outcome, upstream_started.elapsed(), None);
     match fetched {
         Ok(file) => {
+            log("miss", None);
             if file.body.len() <= FILE_CACHE_MAX {
                 let _ =
                     db::file_put(&st.db, &file_key, ix.id, file.content_type, &file.body, now + FILE_CACHE_SECS).await;
@@ -383,6 +438,7 @@ async fn download(
         }
         Err(e) => {
             tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "a release download failed");
+            log("error", Some(e.code()));
             gone()
         }
     }

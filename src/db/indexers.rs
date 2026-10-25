@@ -27,6 +27,8 @@ pub struct IndexerRow {
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
     pub proxy_url_enc: Option<Vec<u8>>,
+    /// Minutes between predatarr's own RSS fetches (spec §7.6); `None` = off.
+    pub rss_prefetch_minutes: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -45,7 +47,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
-    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, created_at, updated_at";
+    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
@@ -77,6 +79,7 @@ pub struct NewIndexer<'a> {
     pub grabs_per_day: Option<i64>,
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
+    pub rss_prefetch_minutes: Option<i64>,
 }
 
 /// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
@@ -89,8 +92,9 @@ pub async fn insert(
     let mut tx = super::begin_write(db).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
-            timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, created_at, updated_at)
-         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, rss_prefetch_minutes,
+            created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -104,6 +108,7 @@ pub async fn insert(
     .bind(n.grabs_per_day)
     .bind(n.min_interval_ms)
     .bind(n.max_concurrent)
+    .bind(n.rss_prefetch_minutes)
     .bind(now)
     .bind(now)
     .fetch_one(&mut *tx)
@@ -154,7 +159,7 @@ pub async fn update_in(
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
             priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
-            max_concurrent = ?, updated_at = ? WHERE id = ?",
+            max_concurrent = ?, rss_prefetch_minutes = ?, updated_at = ? WHERE id = ?",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -168,6 +173,7 @@ pub async fn update_in(
     .bind(n.grabs_per_day)
     .bind(n.min_interval_ms)
     .bind(n.max_concurrent)
+    .bind(n.rss_prefetch_minutes)
     .bind(now)
     .bind(id)
     .execute(&mut *tx)
@@ -1104,4 +1110,196 @@ pub async fn answers_since(
 /// Forget answer statistics older than `before_hour`.
 pub async fn answers_trim(db: &SqlitePool, before_hour: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM proxy_answer WHERE hour < ?").bind(before_hour).execute(db).await?.rows_affected())
+}
+
+// ---- RSS prefetch (spec §7.6) ----------------------------------------------------------------
+
+/// Note that the *arr polled these feeds: `(indexer, cache key, canonical query, when)`. A feed of an
+/// indexer deleted since is dropped by the foreign key check rather than failing the batch.
+pub async fn feeds_note_many(db: &SqlitePool, feeds: &[(i64, [u8; 32], String, i64)]) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    for (indexer, key, query, at) in feeds {
+        sqlx::query(
+            "INSERT INTO rss_feed (indexer_id, key, query, polled_at) SELECT ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?)
+             ON CONFLICT (indexer_id, key) DO UPDATE SET query = excluded.query,
+               polled_at = MAX(polled_at, excluded.polled_at)",
+        )
+        .bind(indexer)
+        .bind(&key[..])
+        .bind(query)
+        .bind(at)
+        .bind(indexer)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FeedRow {
+    pub key: Vec<u8>,
+    pub query: String,
+    pub polled_at: i64,
+    /// When the cached answer for the feed was fetched, if one is cached.
+    pub fetched_at: Option<i64>,
+}
+
+/// The feeds of `indexer_id` an *arr polled since `since`, most recently polled first.
+pub async fn feeds_active(
+    db: &SqlitePool,
+    indexer_id: i64,
+    since: i64,
+    limit: i64,
+) -> Result<Vec<FeedRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT f.key, f.query, f.polled_at, c.created_at AS fetched_at FROM rss_feed f
+         LEFT JOIN cache_entry c ON c.key = f.key
+         WHERE f.indexer_id = ? AND f.polled_at >= ? ORDER BY f.polled_at DESC LIMIT ?",
+    )
+    .bind(indexer_id)
+    .bind(since)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// How many feeds of each indexer an *arr polled since `since`.
+pub async fn feeds_count(db: &SqlitePool, indexer_id: i64, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM rss_feed WHERE indexer_id = ? AND polled_at >= ?")
+        .bind(indexer_id)
+        .bind(since)
+        .fetch_one(db)
+        .await
+}
+
+/// Forget feeds nobody polled since `before`.
+pub async fn feeds_trim(db: &SqlitePool, before: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM rss_feed WHERE polled_at < ?").bind(before).execute(db).await?.rows_affected())
+}
+
+// ---- request log (spec §8.5) ------------------------------------------------------------------
+
+/// One logged request, as `requests_add_many` writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestAdd {
+    pub at: i64,
+    pub instance_id: Option<i64>,
+    pub indexer_id: i64,
+    pub kind: &'static str,
+    pub source: &'static str,
+    pub query: Option<String>,
+    pub title: Option<String>,
+    pub origin: &'static str,
+    pub error: Option<&'static str>,
+    pub ms: i64,
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+/// Write logged requests in one transaction. A request for an instance or indexer deleted since is
+/// dropped rather than failing the batch.
+pub async fn requests_add_many(db: &SqlitePool, rows: &[RequestAdd]) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    for r in rows {
+        sqlx::query(
+            "INSERT INTO indexer_request (at, instance_id, indexer_id, kind, source, query, title, origin, error, ms,
+               releases, filtered, extras)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?)
+               AND (? IS NULL OR EXISTS (SELECT 1 FROM instance WHERE id = ?))",
+        )
+        .bind(r.at)
+        .bind(r.instance_id)
+        .bind(r.indexer_id)
+        .bind(r.kind)
+        .bind(r.source)
+        .bind(&r.query)
+        .bind(&r.title)
+        .bind(r.origin)
+        .bind(r.error)
+        .bind(r.ms)
+        .bind(r.releases)
+        .bind(r.filtered)
+        .bind(r.extras)
+        .bind(r.indexer_id)
+        .bind(r.instance_id)
+        .bind(r.instance_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct RequestRow {
+    pub id: i64,
+    pub at: i64,
+    pub instance_id: Option<i64>,
+    pub instance_name: Option<String>,
+    pub indexer_id: i64,
+    pub indexer_name: String,
+    pub kind: String,
+    pub source: String,
+    pub query: Option<String>,
+    pub title: Option<String>,
+    pub origin: String,
+    pub error: Option<String>,
+    pub ms: i64,
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+/// Which logged requests to list; every field narrows.
+#[derive(Debug, Clone, Default)]
+pub struct RequestFilter<'a> {
+    pub indexer: Option<i64>,
+    pub instance: Option<i64>,
+    pub kind: Option<&'a str>,
+    pub source: Option<&'a str>,
+    pub origin: Option<&'a str>,
+    /// Only rows with a smaller id (the page before).
+    pub before: Option<i64>,
+}
+
+/// Logged requests, newest first.
+pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id, x.name AS indexer_name, r.kind,
+           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras
+         FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
+         WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
+           AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
+         ORDER BY r.id DESC LIMIT ?",
+    )
+    .bind(f.indexer)
+    .bind(f.indexer)
+    .bind(f.instance)
+    .bind(f.instance)
+    .bind(f.kind)
+    .bind(f.kind)
+    .bind(f.source)
+    .bind(f.source)
+    .bind(f.origin)
+    .bind(f.origin)
+    .bind(f.before)
+    .bind(f.before)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// Keep the request log to its newest `keep` rows and to rows from `since` on.
+pub async fn requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {
+    let old = sqlx::query("DELETE FROM indexer_request WHERE at < ?").bind(since).execute(db).await?.rows_affected();
+    let over = sqlx::query(
+        "DELETE FROM indexer_request WHERE id <= (SELECT id FROM indexer_request ORDER BY id DESC LIMIT 1 OFFSET ?)",
+    )
+    .bind(keep)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(old + over)
 }

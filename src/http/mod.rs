@@ -230,6 +230,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::indexer_stats))
         .routes(routes!(routes::indexers::indexer_answers))
+        .routes(routes!(routes::indexers::indexer_requests))
         .routes(routes!(routes::indexers::list_links))
         .routes(routes!(routes::indexers::put_link, routes::indexers::delete_link))
         .routes(routes!(

@@ -257,6 +257,17 @@ impl Query {
         s
     }
 
+    /// The query a stored canonical request (spec §7.1) stands for, if it parses back to the same
+    /// one. Used for RSS feeds, whose canonical form holds no free text.
+    pub fn from_canonical(canonical: &str) -> Option<Self> {
+        let pairs: Vec<(String, String)> = canonical
+            .split('&')
+            .map(|p| p.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
+            .collect::<Option<_>>()?;
+        let q = Self::parse(&pairs).ok()?;
+        (q.canonical() == canonical).then_some(q)
+    }
+
     /// The cache key: one indexer, one canonical request. The instance and the proxy key are not
     /// part of it, so instances share entries.
     pub fn cache_key(&self, indexer_id: i64) -> [u8; 32] {
@@ -328,6 +339,26 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_canonical_rss_request_parses_back_to_the_same_cache_key() {
+        let pairs = |s: &str| -> Vec<(String, String)> {
+            s.split('&').map(|p| p.split_once('=').unwrap()).map(|(k, v)| (k.into(), v.into())).collect()
+        };
+        for raw in [
+            "t=movie&cat=2040,2000&extended=1&offset=0&limit=100",
+            "t=tvsearch&cat=5000,5040,5070&extended=1&offset=0&limit=50",
+            "t=search",
+        ] {
+            let q = Query::parse(&pairs(raw)).unwrap();
+            let back = Query::from_canonical(&q.canonical()).unwrap();
+            assert_eq!(back.cache_key(7), q.cache_key(7), "{raw}");
+            assert_eq!(back.kind(), Kind::Rss);
+        }
+        for bad in ["", "t=movie&cat", "t=bogus", "t=movie&cat=2040,2000", "t=movie&limit=100"] {
+            assert!(Query::from_canonical(bad).is_none(), "{bad}");
+        }
+    }
 
     fn pairs(q: &str) -> Vec<(String, String)> {
         url::form_urlencoded::parse(q.as_bytes()).into_owned().collect()

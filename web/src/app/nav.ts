@@ -67,8 +67,8 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         label: "Indexers",
         icon: "M4 6h16M4 12h10M4 18h16M18 9l3 3-3 3",
         end: true,
-        // The Prowlarr import is reached from the indexer list and adds to it.
-        also: ["/indexers/import"],
+        // The Prowlarr import and the request log are reached from the indexer list.
+        also: ["/indexers/import", "/indexers/requests"],
       },
       {
         to: "/indexers/sync",

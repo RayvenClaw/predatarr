@@ -14,7 +14,7 @@ import {
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
-import { indexerKeys, INDEXER_ERROR, wholeError, type Indexer } from "./queries";
+import { indexerKeys, INDEXER_ERROR, wholeError, wholeIn, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
 const NAME_MAX = 64;
@@ -23,6 +23,9 @@ const KEY_MAX = 128;
 /** A daily limit's range; empty means none. */
 const LIMIT_MAX = 1_000_000;
 const LIMIT_ERROR = `A whole number from 1 to ${formatCount(LIMIT_MAX)}, or empty for no limit.`;
+/** The RSS prefetch interval's range in minutes (PREFETCH_MINUTES in src/indexers/service.rs). */
+const PREFETCH_MIN = 5;
+const PREFETCH_MAX = 120;
 
 /** Values to start a new indexer from (the Prowlarr import fills these in). */
 export interface Prefill {
@@ -46,6 +49,7 @@ interface Draft {
   grabs: string;
   interval: string;
   concurrent: string;
+  prefetch: string;
   proxy: string;
   clearProxy: boolean;
 }
@@ -60,6 +64,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     grabs: ix?.grabs_per_day != null ? String(ix.grabs_per_day) : "",
     interval: String(ix?.min_interval_ms ?? 0),
     concurrent: String(ix?.max_concurrent ?? 2),
+    prefetch: ix?.rss_prefetch_minutes != null ? String(ix.rss_prefetch_minutes) : "",
     proxy: "",
     clearProxy: false,
     key: "",
@@ -106,6 +111,7 @@ export function IndexerForm({
   const limit = (v: string) => (v.trim() === "" ? null : Number(v));
   const queries = limit(draft.queries);
   const grabs = limit(draft.grabs);
+  const prefetch = limit(draft.prefetch);
   const proxy = draft.proxy.trim();
   const badLimit = (n: number | null) =>
     n !== null && !(Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX);
@@ -141,6 +147,10 @@ export function IndexerForm({
     grabs: badLimit(grabs) ? LIMIT_ERROR : undefined,
     interval: wholeError(draft.interval, 0, 60_000),
     concurrent: wholeError(draft.concurrent, 1, 10),
+    prefetch:
+      prefetch !== null && !wholeIn(draft.prefetch, PREFETCH_MIN, PREFETCH_MAX)
+        ? `A whole number from ${PREFETCH_MIN} to ${PREFETCH_MAX}, or empty for off.`
+        : undefined,
     proxy:
       proxy && !/^(https?|socks5h?):\/\/[^\s/?#]+/i.test(proxy)
         ? "Start with http://, https://, socks5:// or socks5h://."
@@ -159,6 +169,7 @@ export function IndexerForm({
     timeout_s: timeout,
     min_interval_ms: interval,
     max_concurrent: concurrent,
+    rss_prefetch_minutes: prefetch,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
     // Omitted keeps the stored proxy; an empty string removes it.
@@ -396,6 +407,29 @@ export function IndexerForm({
               )}
             </Field>
           </div>
+        </fieldset>
+        <fieldset className={ui.fieldset}>
+          <legend>RSS prefetch</legend>
+          <p className={ui.hint}>
+            predatarr fetches the RSS feeds your instances poll on its own timer, so their polls are
+            answered from the cache and the indexer sees one fetch per feed, however many instances
+            poll it. It stops while less than a fifth of the day's queries is left.
+          </p>
+          <Field
+            label="Fetch RSS every (minutes)"
+            hint={`Empty: off. ${PREFETCH_MIN}–${PREFETCH_MAX}; at most as often as the instances poll (their RSS sync interval).`}
+            error={show(errors.prefetch)}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={draft.prefetch}
+                onChange={(e) => set({ prefetch: e.target.value })}
+              />
+            )}
+          </Field>
         </fieldset>
         <Field
           label="Proxy for this indexer"

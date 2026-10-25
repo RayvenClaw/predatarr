@@ -509,6 +509,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The request log (spec §8.5): every query and grab Radarr and Sonarr sent through predatarr and
+         *     every RSS prefetch, newest first, with where the answer came from and how long it took. Keeps
+         *     the newest 100 000 requests of the last 30 days.
+         */
+        get: operations["indexer_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/stats": {
         parameters: {
             query?: never;
@@ -1913,6 +1934,11 @@ export interface components {
             protocol: components["schemas"]["Protocol"];
             /** Format: int64 */
             queries_per_day?: number | null;
+            /**
+             * Format: int64
+             * @description Minutes between RSS prefetches; absent (in older backups too) = off.
+             */
+            rss_prefetch_minutes?: number | null;
             /** Format: int64 */
             timeout_s: number;
         };
@@ -2840,6 +2866,12 @@ export interface components {
             queries_per_day?: number | null;
             /**
              * Format: int64
+             * @description Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
+             *     answered from the cache; omit or `null` for off.
+             */
+            rss_prefetch_minutes?: number | null;
+            /**
+             * Format: int64
              * @description Seconds to wait for the indexer, 5–25.
              */
             timeout_s?: number;
@@ -2938,6 +2970,16 @@ export interface components {
              * @description Upstream queries and grabs spent today (UTC).
              */
             queries_today: number;
+            /**
+             * Format: int64
+             * @description RSS feeds an *arr polled in the last 3 hours: what the prefetch keeps fresh.
+             */
+            rss_feeds: number;
+            /**
+             * Format: int64
+             * @description Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off.
+             */
+            rss_prefetch_minutes?: number | null;
             /** @description `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key). */
             state: string;
             /** Format: int64 */
@@ -4140,6 +4182,69 @@ export interface components {
             media_id?: number | null;
             original: string;
             renamed: string;
+        };
+        /** @description One request predatarr answered on its Torznab endpoint, or one RSS prefetch it made. */
+        RequestOut: {
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            at: number;
+            /**
+             * @description Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,
+             *     `indexer_backing_off`, `grab_limit_reached`, …
+             */
+            error?: string | null;
+            /** Format: int64 */
+            extras: number;
+            /**
+             * Format: int64
+             * @description Releases the release filter removed, and extra title searches made.
+             */
+            filtered: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            indexer_id: number;
+            indexer_name: string;
+            /**
+             * Format: int64
+             * @description The *arr that asked; `null` for a prefetch.
+             */
+            instance_id?: number | null;
+            instance_name?: string | null;
+            /** @description `caps`, `rss`, `search` or `grab`. */
+            kind: string;
+            /**
+             * Format: int64
+             * @description predatarr's time from the request arriving to the answer leaving.
+             */
+            ms: number;
+            /**
+             * @description `hit` (the cache, or for a grab the copy of the last few minutes), `miss` (the indexer),
+             *     `coalesced`, `stale` or `error`.
+             */
+            origin: string;
+            /**
+             * @description The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
+             *     a key; `null` for a grab.
+             */
+            query?: string | null;
+            /** Format: int64 */
+            releases: number;
+            /** @description `arr` or `prefetch`. */
+            source: string;
+            /** @description A grab's release title, as the *arr saw it. */
+            title?: string | null;
+        };
+        RequestsOut: {
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next (older) page; `null` on the last page.
+             */
+            next_before?: number | null;
+            /** @description Newest first. */
+            requests: components["schemas"]["RequestOut"][];
         };
         RestoreReport: {
             /**
@@ -5952,6 +6057,48 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    indexer_requests: {
+        parameters: {
+            query?: {
+                /** @description Only requests for this indexer. */
+                indexer?: number;
+                /** @description Only requests from this instance. */
+                instance?: number;
+                /** @description `caps`, `rss`, `search` or `grab`. */
+                kind?: string;
+                /** @description `arr` (Radarr or Sonarr asked) or `prefetch` (predatarr's own RSS fetch). */
+                source?: string;
+                /** @description `hit`, `miss`, `coalesced`, `stale` or `error`. */
+                origin?: string;
+                /** @description Only requests older than this id: pass the last page's `next_before`. */
+                before?: number;
+                /** @description 1–500, default 100. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestsOut"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

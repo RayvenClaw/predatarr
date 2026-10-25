@@ -1,0 +1,197 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { indexer, instance } from "../../test/fixtures";
+import { mockApi } from "../../test/mockApi";
+import { currentLocation, renderPage } from "../../test/render";
+import {
+  describeQuery,
+  errorText,
+  PAGE,
+  parseRequests,
+  RequestsPage,
+  writeRequests,
+  type LoggedRequest,
+} from "./RequestsPage";
+
+function request(id: number, over: Partial<LoggedRequest> = {}): LoggedRequest {
+  return {
+    id,
+    at: 1_700_000_000,
+    instance_id: 1,
+    instance_name: "Radarr",
+    indexer_id: 1,
+    indexer_name: "NZBs",
+    kind: "search",
+    source: "arr",
+    query: "t=movie&cat=2000,2040&extended=1&imdbid=0133093&tmdbid=603",
+    title: null,
+    origin: "hit",
+    error: null,
+    ms: 3,
+    releases: 12,
+    filtered: 0,
+    extras: 0,
+    ...over,
+  };
+}
+
+const page = (requests: LoggedRequest[], next_before: number | null = null) => ({
+  status: 200,
+  body: { requests, next_before },
+});
+
+const renderRequests = (path = "/indexers/requests") =>
+  renderPage(<RequestsPage />, { path, route: "/indexers/requests" });
+
+describe("request log helpers", () => {
+  it("words the canonical request", () => {
+    expect(describeQuery("t=movie&cat=2000,2040&extended=1&imdbid=0133093&tmdbid=603")).toBe(
+      "Movie search · categories 2000, 2040 · IMDb 0133093 · TMDB 603",
+    );
+    expect(describeQuery("t=tvsearch&q=the office&season=2&ep=3")).toBe(
+      "TV search · “the office” · season 2 · episode 3",
+    );
+    expect(describeQuery("t=caps")).toBe("Capabilities");
+    expect(describeQuery(null)).toBe("");
+  });
+
+  it("names the error codes, the log's own and the indexer's", () => {
+    expect(errorText("grab_limit_reached")).toBe("The day's download limit was spent.");
+    expect(errorText("indexer_unreachable")).toBe("predatarr could not reach the indexer.");
+    expect(errorText("something_new")).toBe("something_new");
+    expect(errorText(null)).toBeNull();
+  });
+
+  it("reads and writes only valid filters", () => {
+    const f = parseRequests(
+      new URLSearchParams("indexer=2&instance=-1&kind=grab&origin=bogus&source=prefetch"),
+    );
+    expect(f).toEqual({ indexer: 2, instance: null, kind: "grab", origin: "", source: "prefetch" });
+    const sp = writeRequests({ ...f, kind: "" }, new URLSearchParams("tab=x&kind=grab"));
+    expect(sp.toString()).toBe("tab=x&indexer=2&source=prefetch");
+  });
+});
+
+describe("request log page", () => {
+  it("lists requests with where the answer came from, who asked and how long it took", async () => {
+    mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /instances": { status: 200, body: [instance()] },
+      "GET /indexers/requests": page([
+        request(4, {
+          kind: "grab",
+          query: null,
+          title: "Some.Movie.2020.1080p.BluRay.x264-GRP",
+          origin: "miss",
+          ms: 1250,
+          releases: 0,
+        }),
+        request(3, {
+          kind: "rss",
+          source: "prefetch",
+          instance_id: null,
+          instance_name: null,
+          query: "t=movie&cat=2000&extended=1",
+          origin: "miss",
+        }),
+        request(2, { origin: "error", error: "indexer_backing_off", releases: 0 }),
+        request(1, { filtered: 5, extras: 2 }),
+      ]),
+    });
+    renderRequests();
+    const list = await screen.findByRole("list", { name: "Requests" });
+    const rows = within(list)
+      .getAllByRole("listitem")
+      .filter((li) => li.parentElement === list) as HTMLElement[];
+    expect(rows).toHaveLength(4);
+    const [grab, prefetch, failed, hit] = rows as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(within(grab).getByText("Download")).toBeTruthy();
+    expect(within(grab).getByText("From the indexer")).toBeTruthy();
+    expect(within(grab).getByText("Some.Movie.2020.1080p.BluRay.x264-GRP")).toBeTruthy();
+    expect(within(grab).getByText("1.3 s")).toBeTruthy();
+    expect(within(grab).queryByText("Releases")).toBeNull();
+    expect(within(grab).getByRole("link", { name: "Radarr" }).getAttribute("href")).toBe(
+      "/instances/1",
+    );
+    expect(within(prefetch).getByText(/RSS prefetch/)).toBeTruthy();
+    expect(within(prefetch).getByText("RSS poll")).toBeTruthy();
+    expect(within(prefetch).queryByRole("link")).toBeNull();
+    expect(within(failed).getByText("Failed")).toBeTruthy();
+    expect(
+      within(failed).getByText("The indexer was backing off after earlier failures."),
+    ).toBeTruthy();
+    expect(within(hit).getByText("From the cache")).toBeTruthy();
+    expect(
+      within(hit).getByText("Movie search · categories 2000, 2040 · IMDb 0133093 · TMDB 603"),
+    ).toBeTruthy();
+    expect(within(hit).getByText("12")).toBeTruthy();
+    expect(within(hit).getByText("5")).toBeTruthy();
+    expect(within(hit).getByText("2")).toBeTruthy();
+  });
+
+  it("keeps the filters in the URL and sends them", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer({ id: 2, name: "Tracker" })] },
+      "GET /instances": { status: 200, body: [instance({ id: 3, name: "Films" })] },
+      "GET /indexers/requests": page([]),
+    });
+    renderRequests("/indexers/requests?indexer=2&kind=grab&origin=nope");
+    await screen.findByText("No requests match these filters");
+    const [call] = api.find("GET", "/indexers/requests");
+    expect(call?.url.searchParams.get("indexer")).toBe("2");
+    expect(call?.url.searchParams.get("kind")).toBe("grab");
+    expect(call?.url.searchParams.has("origin")).toBe(false);
+    await screen.findByRole("option", { name: "Films" });
+    fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "3" } });
+    await waitFor(() =>
+      expect(currentLocation()).toBe("/indexers/requests?indexer=2&kind=grab&instance=3"),
+    );
+    fireEvent.change(screen.getByLabelText("Asked by"), { target: { value: "prefetch" } });
+    await waitFor(() => expect(currentLocation()).toContain("source=prefetch"));
+    await waitFor(() =>
+      expect(
+        api.find("GET", "/indexers/requests").some((c) => c.url.searchParams.get("source")),
+      ).toBe(true),
+    );
+    const toolbar = screen.getByRole("toolbar", { name: "Filters" });
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/requests"));
+  });
+
+  it("says so when nothing was logged yet", async () => {
+    mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "GET /instances": { status: 200, body: [] },
+      "GET /indexers/requests": page([]),
+    });
+    renderRequests();
+    expect(await screen.findByText("No requests yet")).toBeTruthy();
+  });
+
+  it("loads older requests with the page's next_before", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "GET /instances": { status: 200, body: [] },
+      "GET /indexers/requests": (c) =>
+        c.url.searchParams.get("before")
+          ? page([request(1, { query: "t=movie&tmdbid=1" })])
+          : page(
+              Array.from({ length: PAGE }, (_, i) => request(500 - i)),
+              401,
+            ),
+    });
+    renderRequests();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(api.find("GET", "/indexers/requests")).toHaveLength(2));
+    const second = api.find("GET", "/indexers/requests")[1];
+    expect(second?.url.searchParams.get("before")).toBe("401");
+    expect(second?.url.searchParams.get("limit")).toBe(String(PAGE));
+    expect(await screen.findByText("Movie search · TMDB 1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+});

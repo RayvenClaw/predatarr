@@ -17,7 +17,7 @@ use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
 use crate::http::routes::history::{date_of, hour_of};
 use crate::http::{ApiError, ApiJson, ApiJsonOrDefault, AppState, ErrorBody};
-use crate::indexers::service::MAX_CACHE_BYTES;
+use crate::indexers::service::{FEED_ACTIVE_SECS, MAX_CACHE_BYTES, PREFETCH_MINUTES};
 use crate::indexers::stats;
 use crate::indexers::sync::{Action, Level};
 use crate::indexers::syncer::{SyncError, valid_proxy_url};
@@ -152,6 +152,10 @@ pub struct IndexerOut {
     pub max_concurrent: i64,
     /// An outbound proxy is set. Its URL (it may hold credentials) is never returned.
     pub proxy_url_set: bool,
+    /// Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off.
+    pub rss_prefetch_minutes: Option<i64>,
+    /// RSS feeds an *arr polled in the last 3 hours: what the prefetch keeps fresh.
+    pub rss_feeds: i64,
     /// Upstream queries and grabs spent today (UTC).
     pub queries_today: i64,
     pub grabs_today: i64,
@@ -172,7 +176,9 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
     st.indexers.flush().await;
     let links = db::links_for_indexer(&st.db, r.id).await?.into_iter().map(link_out).collect();
     let caps = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()).map(|c| CapsOut::from(&c));
-    let today = db::usage_day(&st.db, r.id, db::day_of(crate::now())).await?;
+    let now = crate::now();
+    let today = db::usage_day(&st.db, r.id, db::day_of(now)).await?;
+    let rss_feeds = db::feeds_count(&st.db, r.id, now - FEED_ACTIVE_SECS).await?;
     Ok(IndexerOut {
         id: r.id,
         name: r.name,
@@ -189,6 +195,8 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         min_interval_ms: r.min_interval_ms,
         max_concurrent: r.max_concurrent,
         proxy_url_set: r.proxy_url_enc.is_some(),
+        rss_prefetch_minutes: r.rss_prefetch_minutes,
+        rss_feeds,
         queries_today: today.queries,
         grabs_today: today.grabs,
         state: r.state,
@@ -253,6 +261,9 @@ pub struct IndexerIn {
     /// Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the
     /// stored one; an empty string removes it.
     pub proxy_url: Option<String>,
+    /// Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
+    /// answered from the cache; omit or `null` for off.
+    pub rss_prefetch_minutes: Option<i64>,
 }
 
 fn default_concurrent() -> i64 {
@@ -293,6 +304,9 @@ fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
     }
     if !(1..=10).contains(&req.max_concurrent) {
         return Err(ApiError::invalid("The concurrency limit is 1–10."));
+    }
+    if req.rss_prefetch_minutes.is_some_and(|m| !PREFETCH_MINUTES.contains(&m)) {
+        return Err(ApiError::invalid("The RSS prefetch interval is 5–120 minutes, or empty for off."));
     }
     let proxy = match req.proxy_url.as_deref().map(str::trim) {
         None => None,
@@ -377,6 +391,7 @@ pub async fn create_indexer(
         grabs_per_day: req.grabs_per_day,
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
+        rss_prefetch_minutes: req.rss_prefetch_minutes,
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
     if let Some(Some(url)) = &c.proxy {
@@ -425,6 +440,7 @@ pub async fn update_indexer(
         grabs_per_day: req.grabs_per_day,
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
+        rss_prefetch_minutes: req.rss_prefetch_minutes,
     };
     let proxy_changed = c.proxy.is_some();
     db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some() || proxy_changed, crate::now()).await?;
@@ -1569,6 +1585,139 @@ pub async fn indexer_answers(
         by_instance: groups(&s.by_instance, &instances),
         by_indexer: groups(&s.by_indexer, &indexers),
     }))
+}
+
+// ---- request log (spec §8.5) -----------------------------------------------------------------
+
+const MAX_REQUESTS_PAGE: i64 = 500;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct RequestsQuery {
+    /// Only requests for this indexer.
+    pub indexer: Option<i64>,
+    /// Only requests from this instance.
+    pub instance: Option<i64>,
+    /// `caps`, `rss`, `search` or `grab`.
+    pub kind: Option<String>,
+    /// `arr` (Radarr or Sonarr asked) or `prefetch` (predatarr's own RSS fetch).
+    pub source: Option<String>,
+    /// `hit`, `miss`, `coalesced`, `stale` or `error`.
+    pub origin: Option<String>,
+    /// Only requests older than this id: pass the last page's `next_before`.
+    pub before: Option<i64>,
+    /// 1–500, default 100.
+    pub limit: Option<i64>,
+}
+
+/// One request predatarr answered on its Torznab endpoint, or one RSS prefetch it made.
+#[derive(Serialize, ToSchema)]
+pub struct RequestOut {
+    pub id: i64,
+    /// Unix seconds.
+    pub at: i64,
+    /// The *arr that asked; `null` for a prefetch.
+    pub instance_id: Option<i64>,
+    pub instance_name: Option<String>,
+    pub indexer_id: i64,
+    pub indexer_name: String,
+    /// `caps`, `rss`, `search` or `grab`.
+    pub kind: String,
+    /// `arr` or `prefetch`.
+    pub source: String,
+    /// The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
+    /// a key; `null` for a grab.
+    pub query: Option<String>,
+    /// A grab's release title, as the *arr saw it.
+    pub title: Option<String>,
+    /// `hit` (the cache, or for a grab the copy of the last few minutes), `miss` (the indexer),
+    /// `coalesced`, `stale` or `error`.
+    pub origin: String,
+    /// Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,
+    /// `indexer_backing_off`, `grab_limit_reached`, …
+    pub error: Option<String>,
+    /// predatarr's time from the request arriving to the answer leaving.
+    pub ms: i64,
+    pub releases: i64,
+    /// Releases the release filter removed, and extra title searches made.
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RequestsOut {
+    /// Newest first.
+    pub requests: Vec<RequestOut>,
+    /// Pass as `before` for the next (older) page; `null` on the last page.
+    pub next_before: Option<i64>,
+}
+
+fn positive(v: Option<i64>, what: &'static str) -> Result<Option<i64>, ApiError> {
+    match v {
+        Some(n) if n < 1 => Err(ApiError::invalid(what)),
+        other => Ok(other),
+    }
+}
+
+fn one_of<'a>(v: &'a Option<String>, allowed: &[&str], what: &'static str) -> Result<Option<&'a str>, ApiError> {
+    match v.as_deref() {
+        Some(x) if !allowed.contains(&x) => Err(ApiError::invalid(what)),
+        other => Ok(other),
+    }
+}
+
+/// The request log (spec §8.5): every query and grab Radarr and Sonarr sent through predatarr and
+/// every RSS prefetch, newest first, with where the answer came from and how long it took. Keeps
+/// the newest 100 000 requests of the last 30 days.
+#[utoipa::path(
+    get, path = "/api/v1/indexers/requests", tag = "indexers", params(RequestsQuery),
+    responses((status = 200, body = RequestsOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn indexer_requests(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<RequestsQuery>,
+) -> Result<Json<RequestsOut>, ApiError> {
+    let limit = q.limit.unwrap_or(100);
+    if !(1..=MAX_REQUESTS_PAGE).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–500."));
+    }
+    let filter = db::RequestFilter {
+        indexer: positive(q.indexer, "indexer must be an id.")?,
+        instance: positive(q.instance, "instance must be an id.")?,
+        kind: one_of(&q.kind, &["caps", "rss", "search", "grab"], "kind must be caps, rss, search or grab.")?,
+        source: one_of(&q.source, &["arr", "prefetch"], "source must be arr or prefetch.")?,
+        origin: one_of(&q.origin, &stats::ORIGINS, "origin must be hit, miss, coalesced, stale or error.")?,
+        before: positive(q.before, "before must be an id.")?,
+    };
+    st.indexers.flush().await;
+    let rows = db::requests_list(&st.db, &filter, limit + 1).await?;
+    let more = rows.len() as i64 > limit;
+    let requests: Vec<RequestOut> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|r| RequestOut {
+            id: r.id,
+            at: r.at,
+            instance_id: r.instance_id,
+            instance_name: r.instance_name,
+            indexer_id: r.indexer_id,
+            indexer_name: r.indexer_name,
+            kind: r.kind,
+            source: r.source,
+            query: r.query,
+            title: r.title,
+            origin: r.origin,
+            error: r.error,
+            ms: r.ms,
+            releases: r.releases,
+            filtered: r.filtered,
+            extras: r.extras,
+        })
+        .collect();
+    let next_before = if more { requests.last().map(|r| r.id) } else { None };
+    Ok(Json(RequestsOut { requests, next_before }))
 }
 
 // ---- cache ---------------------------------------------------------------------------------

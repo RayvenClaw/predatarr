@@ -192,6 +192,20 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    its key (it reports it), and it never switches sync on or off: a sync that is on keeps its level and
    address and gets the saved drift check and purge setting, and one that is off stays off and gets the
    saved address too (`indexer_sync_left_off`).
+9. **RSS prefetch** (per indexer, `rss_prefetch_minutes` 5–120; off by default): predatarr fetches the RSS
+   feeds your instances poll on its own timer, shortly before each cached copy runs out, so every poll is
+   answered from the cache and the indexer sees one fetch per feed and interval, however many instances
+   poll it. Only feeds an instance polled in the last 3 hours are fetched, and none while the indexer is
+   backing off or has less than a fifth of its day's queries left.
+10. **Request log**: Indexers → *Request log* (`GET /api/v1/indexers/requests`) lists every search, RSS poll
+    and download Radarr and Sonarr sent through predatarr, and every prefetch, newest first: which instance
+    asked, the request (never a key), whether the cache, the indexer or an older copy answered, how long it
+    took, the release a download fetched, and why a request failed. It keeps the newest 100 000 requests
+    of the last 30 days.
+
+There is no FlareSolverr support: solving Cloudflare challenges needs a real browser, which does not belong
+in predatarr's small, read-only image, and the Newznab/Torznab APIs predatarr talks to are not behind such
+challenges (the spec's §14 D5).
 
 What the proxy does: queries from the *arr are validated and rebuilt (never forwarded as they are); results
 are cached in SQLite (RSS 5 min, searches 1 h, capabilities 24 h; an older answer is served when the indexer

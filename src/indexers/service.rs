@@ -17,7 +17,7 @@ use super::stats;
 use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
 use crate::arr::{HttpClient, validate_base_url};
-use crate::db::indexers::{self as db, CachePut, IndexerRow};
+use crate::db::indexers::{self as db, CachePut, IndexerRow, RequestAdd};
 use crate::hex;
 use crate::secrets::{SecretKey, SecretString};
 
@@ -107,6 +107,20 @@ pub enum ProxyError {
     Internal,
 }
 
+impl ProxyError {
+    /// Stable code for the request log, the API and the GUI.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Disabled => "indexer_disabled",
+            Self::Backoff { rate_limited: true, .. } => "indexer_rate_limited",
+            Self::Backoff { rate_limited: false, .. } => "indexer_backing_off",
+            Self::Fetch(e) => e.code(),
+            Self::NotSupported => "not_supported",
+            Self::Internal => "internal_error",
+        }
+    }
+}
+
 impl From<sqlx::Error> for ProxyError {
     fn from(e: sqlx::Error) -> Self {
         tracing::error!(error = %e, "indexer proxy storage failed");
@@ -137,6 +151,10 @@ pub struct Indexers {
     auth: Mutex<AuthCache>,
     /// Decoded fresh answers, so a hit costs no database read.
     l1: std::sync::RwLock<L1>,
+    /// When each RSS feed's poll was last queued for `rss_feed` (written at most every few minutes).
+    feed_noted: Mutex<HashMap<[u8; 32], i64>>,
+    /// When the prefetch last tried each feed, so a failing one is not retried every tick.
+    prefetch_tried: Mutex<HashMap<[u8; 32], i64>>,
 }
 
 type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
@@ -157,7 +175,39 @@ struct Pending {
     usage: HashMap<(i64, i64, &'static str), i64>,
     calls: HashMap<db::CallKey, db::CallAdd>,
     answers: HashMap<db::AnswerKey, db::AnswerAdd>,
+    /// The request log (spec §8.5), oldest first.
+    requests: Vec<RequestAdd>,
+    /// Requests dropped because the log could not be written fast enough.
+    requests_dropped: u64,
+    /// RSS feeds the *arr polled: key → (indexer, canonical query, when).
+    feeds: HashMap<[u8; 32], (i64, String, i64)>,
 }
+
+/// Most logged requests waiting for `flush`; more are dropped (and counted) rather than held.
+const REQUESTS_PENDING_MAX: usize = 20_000;
+/// The request log keeps this many rows, and none older than `REQUEST_KEEP_SECS`.
+pub const REQUEST_KEEP_ROWS: i64 = 100_000;
+pub const REQUEST_KEEP_SECS: i64 = 30 * 86_400;
+
+/// A feed counts as polled for this long after the *arr last asked for it: Radarr and Sonarr poll
+/// RSS at most every 2 hours (spec §7.6).
+pub const FEED_ACTIVE_SECS: i64 = 3 * 3600;
+/// Feeds nobody polled for this long are forgotten.
+const FEED_KEEP_SECS: i64 = 7 * 86_400;
+/// A poll is written to `rss_feed` at most this often per feed.
+const FEED_NOTE_SECS: i64 = 300;
+/// Most feeds prefetched per indexer (the most recently polled ones).
+const FEEDS_PER_INDEXER: i64 = 16;
+/// A prefetched RSS answer stays fresh this much longer than the prefetch interval, so the *arr's
+/// poll finds a fresh copy even when a prefetch runs late.
+const PREFETCH_GRACE: i64 = 120;
+/// A feed is fetched again this long before its prefetch interval is over.
+const PREFETCH_LEAD: i64 = 30;
+/// A feed whose prefetch failed is not tried again for this long.
+const PREFETCH_RETRY: i64 = 60;
+const PREFETCH_TICK: Duration = Duration::from_secs(20);
+/// Prefetch intervals the API accepts, in minutes. Radarr and Sonarr poll every 10–120 minutes.
+pub const PREFETCH_MINUTES: std::ops::RangeInclusive<i64> = 5..=120;
 
 /// Hourly answer statistics are kept this long; the page reaches back 30 days.
 const ANSWER_KEEP_HOURS: i64 = 32 * 24;
@@ -192,14 +242,23 @@ struct Job {
     kind: Kind,
 }
 
-/// (fresh, stale-if-error) seconds, spec §7.2.
-fn ttl(kind: Kind, empty: bool) -> (i64, i64) {
+/// (fresh, stale-if-error) seconds, spec §7.2. An indexer whose RSS predatarr prefetches keeps it
+/// fresh until the next prefetch is due (§7.6).
+fn ttl(ix: &IndexerRow, kind: Kind, empty: bool) -> (i64, i64) {
     match (kind, empty) {
         (Kind::Caps, _) => (24 * 3600, 7 * 86_400),
-        (Kind::Rss, _) => (300, 6 * 3600),
+        (Kind::Rss, _) => match prefetch_secs(ix) {
+            Some(secs) => (secs + PREFETCH_GRACE, (6 * 3600).max(2 * secs)),
+            None => (300, 6 * 3600),
+        },
         (Kind::Search, true) => (600, 3600),
         (Kind::Search, false) => (3600, 24 * 3600),
     }
+}
+
+/// The indexer's RSS prefetch interval in seconds, if it is on.
+fn prefetch_secs(ix: &IndexerRow) -> Option<i64> {
+    ix.rss_prefetch_minutes.filter(|m| PREFETCH_MINUTES.contains(m)).map(|m| m * 60)
 }
 
 fn map_parse(e: ParseError) -> FetchError {
@@ -224,6 +283,8 @@ impl Indexers {
             key_touched: Mutex::new(HashMap::new()),
             auth: Mutex::new(HashMap::new()),
             l1: std::sync::RwLock::default(),
+            feed_noted: Mutex::new(HashMap::new()),
+            prefetch_tried: Mutex::new(HashMap::new()),
         })
     }
 
@@ -281,6 +342,19 @@ impl Indexers {
                 let _ = db::calls_trim(&me.db, db::day_of(now) - 365).await;
                 let _ = db::hourly_trim(&me.db, db::hour_of(now) - db::HOURLY_KEEP).await;
                 let _ = db::answers_trim(&me.db, db::hour_of(now) - ANSWER_KEEP_HOURS).await;
+                let _ = db::feeds_trim(&me.db, now - FEED_KEEP_SECS).await;
+                if let Err(e) = db::requests_trim(&me.db, REQUEST_KEEP_ROWS, now - REQUEST_KEEP_SECS).await {
+                    tracing::warn!(error = %e, "trimming the indexer request log failed");
+                }
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(PREFETCH_TICK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                me.prefetch_tick(crate::now()).await;
             }
         });
     }
@@ -499,7 +573,7 @@ impl Indexers {
                     Ok(()) => {
                         let empty = matches!(&stored, Stored::Page(p) if p.releases.is_empty());
                         let shared = Arc::new(stored);
-                        self.l1_put(key, shared.clone(), crate::now() + ttl(job.kind, empty).0, epoch);
+                        self.l1_put(key, shared.clone(), crate::now() + ttl(&job.ix, job.kind, empty).0, epoch);
                         Ok(shared)
                     }
                     Err(e) => {
@@ -524,7 +598,7 @@ impl Indexers {
         }
         let empty = matches!(stored, Stored::Page(p) if p.releases.is_empty());
         let now = crate::now();
-        let (fresh, stale) = ttl(job.kind, empty);
+        let (fresh, stale) = ttl(&job.ix, job.kind, empty);
         let terms = job.query.terms();
         db::cache_put(
             &self.db,
@@ -650,18 +724,155 @@ impl Indexers {
         e.extras = e.extras.saturating_add(n(a.extras));
     }
 
+    /// Log one request (spec §8.5). Written by `flush`; if the log falls far behind, the request is
+    /// dropped rather than held in memory.
+    pub fn log_request(&self, r: RequestAdd) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.requests.len() >= REQUESTS_PENDING_MAX {
+            p.requests_dropped += 1;
+        } else {
+            p.requests.push(r);
+        }
+    }
+
+    /// Note that an *arr polled this RSS feed of `ix` (spec §7.6), so the prefetch knows to keep
+    /// it fresh. Only first pages are prefetched; the *arr pages further only when they are full.
+    pub fn note_feed(&self, ix: &IndexerRow, query: &Query) {
+        if query.kind() != Kind::Rss || query.offset != 0 {
+            return;
+        }
+        let key = query.cache_key(ix.id);
+        let now = crate::now();
+        {
+            let mut noted = self.feed_noted.lock().unwrap_or_else(|e| e.into_inner());
+            if noted.get(&key).is_some_and(|at| now - at < FEED_NOTE_SECS) {
+                return;
+            }
+            if noted.len() >= 4096 {
+                noted.clear();
+            }
+            noted.insert(key, now);
+        }
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.feeds.insert(key, (ix.id, query.canonical(), now));
+    }
+
+    // ---- RSS prefetch (spec §7.6) -----------------------------------------------------------------
+
+    /// Fetch the RSS feeds the *arr poll, for every indexer with prefetch on, whose cached answer
+    /// is due (its interval is nearly over) or missing. Each fetch goes through the single-flight,
+    /// the budgets and the breaker like any request, and only while the indexer has a fifth of its
+    /// day's queries left. Returns how many feeds were fetched.
+    pub async fn prefetch_tick(self: &Arc<Self>, now: i64) -> usize {
+        self.prefetch_tried.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, at| now - *at < PREFETCH_RETRY);
+        let indexers = match db::list(&self.db).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::warn!(error = %e, "listing indexers for the RSS prefetch failed");
+                return 0;
+            }
+        };
+        let mut fetched = 0;
+        for ix in indexers.into_iter().filter(|ix| ix.enabled && ix.state != "disabled") {
+            let Some(interval) = prefetch_secs(&ix) else { continue };
+            let feeds = match db::feeds_active(&self.db, ix.id, now - FEED_ACTIVE_SECS, FEEDS_PER_INDEXER).await {
+                Ok(f) => f,
+                Err(e) => {
+                    tracing::warn!(indexer = ix.id, error = %e, "listing RSS feeds failed");
+                    continue;
+                }
+            };
+            for f in feeds {
+                let Ok(key) = <[u8; 32]>::try_from(f.key.as_slice()) else { continue };
+                if f.fetched_at.is_some_and(|at| at + interval - PREFETCH_LEAD > now) {
+                    continue;
+                }
+                let Some(query) = Query::from_canonical(&f.query).filter(|q| q.kind() == Kind::Rss) else { continue };
+                if query.cache_key(ix.id) != key {
+                    continue;
+                }
+                if self.prefetch_tried.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key) {
+                    continue;
+                }
+                if !self.has_room_for_extras(&ix).await {
+                    break;
+                }
+                self.prefetch_tried.lock().unwrap_or_else(|e| e.into_inner()).insert(key, now);
+                if self.prefetch(&ix, key, query).await {
+                    self.prefetch_tried.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    fetched += 1;
+                }
+            }
+        }
+        fetched
+    }
+
+    /// Fetch one feed into the cache and log it as predatarr's own request.
+    async fn prefetch(self: &Arc<Self>, ix: &IndexerRow, key: [u8; 32], query: Query) -> bool {
+        let started = Instant::now();
+        let canonical = query.canonical();
+        let job = Job { ix: ix.clone(), query, kind: Kind::Rss };
+        let (result, coalesced) = self.flight(key, &job).await;
+        let (origin, error, releases) = match &result {
+            Ok(stored) => {
+                let n = match &**stored {
+                    Stored::Page(p) => p.releases.len(),
+                    Stored::Caps(_) => 0,
+                };
+                (if coalesced { "coalesced" } else { "miss" }, None, n)
+            }
+            Err(e) => {
+                tracing::debug!(indexer = ix.id, error = e.code(), "an RSS prefetch failed");
+                ("error", Some(e.code()), 0)
+            }
+        };
+        self.log_request(RequestAdd {
+            at: crate::now(),
+            instance_id: None,
+            indexer_id: ix.id,
+            kind: Kind::Rss.as_str(),
+            source: "prefetch",
+            query: Some(canonical),
+            title: None,
+            origin,
+            error,
+            ms: stats::millis(started.elapsed()),
+            releases: i64::try_from(releases).unwrap_or(i64::MAX),
+            filtered: 0,
+            extras: 0,
+        });
+        result.is_ok()
+    }
+
     /// Write the counted hits, usage, calls and answers. Called every couple of seconds, and before
     /// anything reads them back.
     pub async fn flush(&self) {
-        let (hits, usage, calls, answers) = {
+        let (hits, usage, calls, answers, requests, dropped, feeds) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             (
                 std::mem::take(&mut p.hits),
                 std::mem::take(&mut p.usage),
                 std::mem::take(&mut p.calls),
                 std::mem::take(&mut p.answers),
+                std::mem::take(&mut p.requests),
+                std::mem::take(&mut p.requests_dropped),
+                std::mem::take(&mut p.feeds),
             )
         };
+        if dropped > 0 {
+            tracing::warn!(dropped, "the indexer request log fell behind; some requests were not logged");
+        }
+        if !requests.is_empty()
+            && let Err(e) = db::requests_add_many(&self.db, &requests).await
+        {
+            tracing::warn!(error = %e, "writing the indexer request log failed");
+        }
+        if !feeds.is_empty() {
+            let rows: Vec<_> = feeds.into_iter().map(|(k, (i, q, at))| (i, k, q, at)).collect();
+            if let Err(e) = db::feeds_note_many(&self.db, &rows).await {
+                tracing::warn!(error = %e, "recording polled RSS feeds failed");
+            }
+        }
         if !answers.is_empty() {
             let rows: Vec<_> = answers.into_iter().collect();
             if let Err(e) = db::answers_add_many(&self.db, &rows).await {
@@ -802,26 +1013,29 @@ impl Indexers {
     // ---- download links -----------------------------------------------------------------------------
 
     /// A proxy link for one cached release, bound to an instance and an indexer, valid for 24 h.
-    pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str) -> Option<String> {
+    /// It carries the release title (as the *arr saw it) for the request log.
+    pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
         let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
         let payload = serde_json::to_vec(&LinkPayload {
             u: String::from_utf8(url.to_vec()).ok()?,
             e: crate::now() + LINK_TTL_SECS,
+            n: Some(title.chars().take(LINK_TITLE_MAX).collect()),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, &dl_aad(instance_id, indexer_id))))
     }
 
-    /// The upstream URL behind a token, if it is genuine, for this pair, and not expired.
-    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Option<String> {
+    /// The upstream URL behind a token and the release title it names, if it is genuine, for this
+    /// pair, and not expired.
+    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
         if token.len() > 8192 {
             return None;
         }
         let blob = hex::decode(token)?;
         let plain = self.key.decrypt(&blob, &dl_aad(instance_id, indexer_id)).ok()?;
         let p: LinkPayload = serde_json::from_slice(&plain).ok()?;
-        (p.e > crate::now()).then_some(p.u)
+        (p.e > crate::now()).then_some((p.u, p.n))
     }
 
     pub fn http(&self) -> &HttpClient {
@@ -829,10 +1043,16 @@ impl Indexers {
     }
 }
 
+/// Most characters of a release title a download link carries.
+const LINK_TITLE_MAX: usize = 300;
+
 #[derive(Serialize, Deserialize)]
 struct LinkPayload {
     u: String,
     e: i64,
+    /// The release title; absent in links minted before the request log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    n: Option<String>,
 }
 
 fn cache_link_aad(indexer_id: i64) -> Vec<u8> {

@@ -269,6 +269,7 @@ describe("indexers page", () => {
       timeout_s: 20,
       min_interval_ms: 0,
       max_concurrent: 2,
+      rss_prefetch_minutes: null,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1770,6 +1771,56 @@ describe("limits, proxy and tags", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
     expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_url: "" });
+  });
+
+  it("sends the RSS prefetch interval, empty for off, and checks its range", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(
+      <IndexerForm indexer={indexer({ rss_prefetch_minutes: 30 })} open onOpenChange={() => {}} />,
+    );
+    const field = screen.getByLabelText("Fetch RSS every (minutes)") as HTMLInputElement;
+    expect(field.value).toBe("30");
+    for (const bad of ["4", "121", "7.5", "x"]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText("A whole number from 5 to 120, or empty for off."),
+      ).toBeTruthy();
+    }
+    expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ rss_prefetch_minutes: 15 });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
+    // Sent as null, so a stored interval is switched off rather than kept.
+    expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ rss_prefetch_minutes: null });
+  });
+
+  it("says on the list how often an indexer's RSS is prefetched", async () => {
+    mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [
+          indexer({ rss_prefetch_minutes: 15, rss_feeds: 2 }),
+          indexer({ id: 2, name: "Quiet", rss_prefetch_minutes: 60, rss_feeds: 0 }),
+          indexer({ id: 3, name: "Off" }),
+        ],
+      },
+      "GET /instances": { status: 200, body: [] },
+    });
+    renderPage(<IndexersPage />);
+    expect(await screen.findByText("RSS fetched every 15 min · 2 feeds polled")).toBeTruthy();
+    expect(screen.getByText("RSS fetched every 60 min · no instance polls it yet")).toBeTruthy();
+    expect(screen.getAllByText(/RSS fetched every/)).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Request log" }).getAttribute("href")).toBe(
+      "/indexers/requests",
+    );
   });
 
   it("sends link tags and refuses bad ones", async () => {

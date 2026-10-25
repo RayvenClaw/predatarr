@@ -1488,6 +1488,104 @@
         }
       }
     },
+    "/api/v1/indexers/requests": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "The request log (spec §8.5): every query and grab Radarr and Sonarr sent through predatarr and\nevery RSS prefetch, newest first, with where the answer came from and how long it took. Keeps\nthe newest 100 000 requests of the last 30 days.",
+        "operationId": "indexer_requests",
+        "parameters": [
+          {
+            "name": "indexer",
+            "in": "query",
+            "description": "Only requests for this indexer.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only requests from this instance.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`caps`, `rss`, `search` or `grab`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "`arr` (Radarr or Sonarr asked) or `prefetch` (predatarr's own RSS fetch).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "`hit`, `miss`, `coalesced`, `stale` or `error`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only requests older than this id: pass the last page's `next_before`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/indexers/stats": {
       "get": {
         "tags": [
@@ -6442,6 +6540,14 @@
             ],
             "format": "int64"
           },
+          "rss_prefetch_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes between RSS prefetches; absent (in older backups too) = off."
+          },
           "timeout_s": {
             "type": "integer",
             "format": "int64"
@@ -9200,6 +9306,14 @@
             "format": "int64",
             "description": "Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits."
           },
+          "rss_prefetch_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are\nanswered from the cache; omit or `null` for off."
+          },
           "timeout_s": {
             "type": "integer",
             "format": "int64",
@@ -9299,6 +9413,7 @@
           "min_interval_ms",
           "max_concurrent",
           "proxy_url_set",
+          "rss_feeds",
           "queries_today",
           "grabs_today",
           "state",
@@ -9427,6 +9542,19 @@
             "type": "integer",
             "format": "int64",
             "description": "Upstream queries and grabs spent today (UTC)."
+          },
+          "rss_feeds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "RSS feeds an *arr polled in the last 3 hours: what the prefetch keeps fresh."
+          },
+          "rss_prefetch_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off."
           },
           "state": {
             "type": "string",
@@ -12295,6 +12423,129 @@
           },
           "renamed": {
             "type": "string"
+          }
+        }
+      },
+      "RequestOut": {
+        "type": "object",
+        "description": "One request predatarr answered on its Torznab endpoint, or one RSS prefetch it made.",
+        "required": [
+          "id",
+          "at",
+          "indexer_id",
+          "indexer_name",
+          "kind",
+          "source",
+          "origin",
+          "ms",
+          "releases",
+          "filtered",
+          "extras"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,\n`indexer_backing_off`, `grab_limit_reached`, …"
+          },
+          "extras": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "filtered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases the release filter removed, and extra title searches made."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_name": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr that asked; `null` for a prefetch."
+          },
+          "instance_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "`caps`, `rss`, `search` or `grab`."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "predatarr's time from the request arriving to the answer leaving."
+          },
+          "origin": {
+            "type": "string",
+            "description": "`hit` (the cache, or for a grab the copy of the last few minutes), `miss` (the indexer),\n`coalesced`, `stale` or `error`."
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with\na key; `null` for a grab."
+          },
+          "releases": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "type": "string",
+            "description": "`arr` or `prefetch`."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A grab's release title, as the *arr saw it."
+          }
+        }
+      },
+      "RequestsOut": {
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "next_before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` for the next (older) page; `null` on the last page."
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestOut"
+            },
+            "description": "Newest first."
           }
         }
       },

@@ -1,6 +1,7 @@
 # Indexer proxy: index sync, proxying and caching (a slim Prowlarr replacement)
 
-Status: built through I4 (draft 0.4, 2026-10-19; implemented parts are marked **[built]**; what is left is listed in §15). Companion to
+Status: built through I4, plus RSS prefetch (§7.6) and the request log (§8.5) (draft 0.5, 2026-10-25;
+implemented parts are marked **[built]**; what is left is listed in §15). Companion to
 [SPEC.md](../SPEC.md). §12 holds what real Radarr 6.4.4, Sonarr 4.0.20 and Prowlarr 2.6.5 did when probed, and the
 rest of the document was corrected to match. Open decisions are in §14; D1 decides whether this can
 replace Prowlarr for you, and the numbers in §12.9 make it a hard one for torrent trackers.
@@ -32,9 +33,10 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 | Apps: push indexers to *arr, three sync levels | §6 index sync: `off`, `add_remove`, `full` |
 | Category mapping per app | §6.3 defaults per *arr kind, editable per link |
 | Torznab/Newznab proxy endpoint for the *arr | §5 |
-| No query cache (every *arr request goes upstream) | §7 |
+| No query cache (every *arr request goes upstream) | §7, and an RSS prefetch on predatarr's own timer (§7.6) |
+| History: every query and grab, with its time and the app that sent it | §8.5 request log |
 | Indexer stats, health, backoff | §8 |
-| Indexer proxies (HTTP, SOCKS5, FlareSolverr) | HTTP and SOCKS5 per indexer in v1 (§9.3); FlareSolverr later |
+| Indexer proxies (HTTP, SOCKS5, FlareSolverr) | HTTP and SOCKS5 per indexer (§9.3); FlareSolverr not built in (§14 D5) |
 | Manual search UI, push-to-client | Never; the *arr's interactive search and predatarr's release check (SPEC §6.4) stay the entry points |
 
 ## 2. Design decisions
@@ -73,7 +75,8 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 | `cache_entry` | `key` BLOB PK (SHA-256 of the normalised request), `indexer_id`, `kind` (`caps`/`rss`/`search`/`nzb`/`torrent`), `status`, `body` BLOB, `bytes`, `created_at`, `fresh_until`, `stale_until`, `last_hit_at`, `hits`, `terms` (the external ids and normalised text in the key, for purging §7.5) |
 | *(no `release_link` table)* | Download links are stateless: an XChaCha20-Poly1305 token holding the upstream URL and an expiry, with AAD `dl:<instance>:<indexer>`. Nothing to store, nothing to expire, and a token cannot be moved to another pair. The cache keeps each release's URL encrypted the same way (AAD `cachelink:<indexer>`) **[built]** |
 | `indexer_usage` **[built, per indexer and day: no instance column, no latency]** | `(indexer_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`. Hits and errors are counted in memory and written every two seconds, `queries`/`grabs` at once (they enforce the limits) |
-| `indexer_request` *(not built)* | The per-request ring log. The daily counters carry the numbers the GUI shows; a request log would add latency and per-instance detail |
+| `indexer_request` **[built, migration `0034`]** | The request log (§8.5): `at`, `instance_id` (NULL for a prefetch), `indexer_id`, `kind` (`caps`/`rss`/`search`/`grab`), `source` (`arr`/`prefetch`), `query` (canonical, never a key), `title` (a grab's release), `origin`, `error`, `ms`, `releases`, `filtered`, `extras`. A ring: the newest 100 000 rows of the last 30 days |
+| `rss_feed` **[built, migration `0034`]** | The RSS feeds the *arr poll (§7.6): `(indexer_id, key)` PK, `query` (canonical), `polled_at`. With `indexer.rss_prefetch_minutes` (NULL = off) |
 
 Cached bodies hold public release titles only and never contain the upstream key (§5.4). The
 configuration backup (SPEC §7.5) gains indexers and links **without** keys, using the same restore
@@ -280,6 +283,7 @@ queries naturally differ). Pagination (`offset`) is part of the key.
 |---|---|---|---|
 | `caps` | 24 h | 7 d | Changes almost never |
 | `rss` (no `q`, no ids) | 5 min | 6 h | *arr polls every 15 min by default; keep it below that, but coalesce several apps and manual refreshes |
+| `rss`, indexer with RSS prefetch (§7.6) | interval + 2 min | max(6 h, 2 × interval) | predatarr refetches before it goes stale, so every *arr poll is a hit |
 | `search` by id (`imdbid`, `tvdbid`, …) | 1 h | 24 h | Old titles' releases rarely change |
 | `search` by text | 1 h | 24 h | Same |
 | empty result (negative) | 10 min | 1 h | New releases appear; a hunt purge (§7.5) overrides |
@@ -325,6 +329,33 @@ instance. RSS entries are untouched. This is necessary, not an optimisation: an 
 arrive as the same kind of request, with nothing that marks a hunt (§12.5). The purge is one indexed `DELETE`, controlled per instance by
 `purge_before_hunt` (default **on**), and never counts as upstream traffic. The hunt then pays the
 real cost once, and every later repeat inside the TTL is free.
+
+### 7.6 RSS prefetch (decision D6) **[built]**
+
+Per indexer, off by default: `rss_prefetch_minutes` (5–120; Radarr and Sonarr poll RSS every 10–120
+minutes). Then predatarr fetches the RSS feeds the *arr poll on its own timer, so their polls are
+answered from the cache and upstream RSS traffic is one fetch per feed and interval, however many
+instances poll.
+
+- **Which feeds.** A feed is a first-page RSS request (`offset` 0) as the proxy received it after
+  the category restriction, i.e. one cache key. Every poll notes it in `rss_feed` (at most every
+  5 minutes per feed). Only feeds an *arr polled in the last 3 hours are prefetched (the *arr's
+  longest interval is 2 hours), at most 16 per indexer, most recently polled first; feeds nobody
+  polled for 7 days are deleted. Later pages are not prefetched: the *arr asks for them only when
+  the first page is all new. The stored canonical request is parsed back and must give the same
+  cache key, or the feed is skipped.
+- **When.** Every 20 s a loop looks at the enabled indexers with prefetch on that are not disabled.
+  A feed is fetched when its cached answer is missing or was fetched more than the interval minus
+  30 s ago. The fetch goes through the single flight, the per-indexer pacing, the daily budget and
+  the breaker like any miss (§7.3, §8), and stops for the indexer while it is backing off or has
+  less than a fifth of its day's queries left (the same gate as the title expansion), so the
+  prefetch never starves the *arr's own searches. A failed feed is not tried again for a minute;
+  the breaker usually holds it back longer.
+- **Freshness.** RSS answers of such an indexer stay fresh for the interval plus 2 minutes (§7.2),
+  so a poll between two prefetches is a hit even when a prefetch runs late. Turning prefetch on
+  needs no restart: the next fetch stores the longer freshness.
+- **Seen in the request log** as `source = prefetch` with no instance (§8.5), and in the call
+  statistics as `rss` calls.
 
 ## 8. Limits and health
 
@@ -412,6 +443,32 @@ kind, instance and indexer. The GUI's **Answer statistics** page (`/smart-indexi
 Smart Indexing) shows them as figures, answers per hour by origin, answer time per hour, and
 tables by origin, instance and indexer.
 
+### 8.5 Request log **[built]**
+
+§8.3 and §8.4 count per hour; this keeps each request, as Prowlarr's history does. Every answer the
+Torznab endpoint gives an *arr (the same ones §8.4 counts) and every release download through a
+genuine link is a row of `indexer_request`: when, the instance, the indexer, the kind (`caps`,
+`rss`, `search`, `grab`), the canonical request (§7.1: validated fields only, so never a key), a
+grab's release title, the origin (`hit`, `miss`, `coalesced`, `stale`, `error`; a grab served from
+the 10-minute file copy is `hit`), on error a stable code (`indexer_unreachable`,
+`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, `grab_limit_reached`, …),
+predatarr's answer time, and the releases sent, filtered out and extra title searches made. Each
+RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance.
+
+- The release title of a grab travels in the download token (encrypted with it, at most 300
+  characters), so nothing per release is stored; tokens minted before the log open as before and
+  log no title.
+- Refused requests (wrong key, bad parameters, a forged or expired link) are not logged, as in
+  §8.4: anyone reaching the port could fill the table.
+- Rows are queued in memory and written with the other counters every 2 s; at most 20 000 wait, and
+  more are dropped and counted in a warning rather than held. The janitor keeps the newest 100 000
+  rows of the last 30 days; a row for an instance or indexer deleted since is dropped.
+
+`GET /indexers/requests` lists them newest first, filtered by `indexer`, `instance`, `kind`, `source`
+(`arr`, `prefetch`) and `origin`, `limit` 1–500 (default 100), paged with `before` = the previous
+page's `next_before`. The AI API serves the same. The GUI's **Request log** page
+(`/indexers/requests`, reached from the indexer list) shows it with the filters in the URL.
+
 ## 9. Outbound requests
 
 ### 9.1 Client
@@ -474,6 +531,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
 | `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
 | `GET /indexers/answers?hours=&instance=&indexer=` **[built]** | §8.4: predatarr's answers to the *arr per UTC hour, by origin (cache, indexer, stale, error), with answer times |
+| `GET /indexers/requests?indexer=&instance=&kind=&source=&origin=&before=&limit=` **[built]** | §8.5: the request log, newest first, with `next_before` |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
@@ -646,6 +704,8 @@ pointing it at a real indexer to check your own.
 | `src/indexers/*` unit tests | param canonicalisation and allowlist, TTL selection, XML parse and re-emit round-trip (fixtures), entity/DTD bomb rejected, link rewrite hides the upstream key, planner (table-driven: create/update/delete/unmanaged/guard), breaker state machine |
 | `tests/indexer_api.rs` | auth, validation, key write-only and encrypted, URL change needs the key, audit, delete cascades, backup without keys |
 | `tests/indexer_proxy.rs` (wiremock upstream) | caps filtering; miss then hit (upstream called once); two parallel identical requests → one upstream call; stale-if-error; negative caching; RSS stale-while-revalidate; every upstream failure, backoff and quota → empty page, never an error; caps outlive their entry; failed downloads → `404`; daily quota; wrong/other-instance/foreign-credential key all `401` and indistinguishable; session cookie rejected on `/torznab`; no `apikey` in logs, cache rows or errors; HTML body not cached; oversize rejected; download counts one grab and a retry within 10 min counts none; redirect to link-local refused |
+| `tests/indexer_prefetch.rs` **[built]** | §7.6: a polled feed is refetched shortly before its interval ends and the next poll is a hit, fresh for interval + 2 min; nothing while off, once nobody polled for 3 h, for searches or later pages, or with under a fifth of the day's queries left; a failed prefetch is logged, backs the indexer off and is not retried each tick; the interval is checked |
+| `tests/indexer_requests.rs` **[built]** | §8.5: answers and grabs (with the release title; a retry from the file copy is `hit`) logged newest first; refused keys, bad parameters and forged links not logged; filters, paging and bad parameters; errors named (`indexer_error`, `indexer_backing_off`); no key in the log; trimming keeps the newest rows; deleting the indexer removes its rows |
 | `tests/proxy_listener.rs` | one port serves both: TLS handshake and plain request on the same socket; plain http reaches `/torznab/**` and `/api/v1/health` only; a browser's `GET`/`HEAD` of a GUI page gets a `307` to https, but not through a proxy, nor once a proxy that adds no headers brings it back with the redirect's marker cookie (a marker of a redirect to another page or host, or a forged one, still redirects); `/api/v1`, other methods, non-browser clients, proxied pages and cookies get `421`; a peer outside the nets is closed; a silent client is dropped after 5 s; `PREDATARR_TLS=off` and `PREDATARR_PLAIN_HTTP=off` behave; the https side is unchanged (existing `http_security` tests still pass) |
 | `tests/indexer_sync.rs` (mock *arr) | create, update (`full`) and no-op (`add_remove`), delete only managed, unmanaged same-name entry untouched, delete guard, per-entry failure isolation, `off` writes nothing, key rotation re-pushes |
 | `tests/hunt.rs` additions | purge before dispatch; skip while every linked indexer is out of queries, backing off or disabled |
@@ -665,8 +725,8 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | D2 | *(decided 2026-10-19)* The *arr rejects predatarr's self-signed certificate by default (§12.6). | **One port serving https and plain http** (§9.4), plain restricted to `/torznab/**` and private peers. The CA route and the *arr's *Disable for Local Addresses* stay documented as alternatives |
 | D3 | Sync deletes: accept the narrow exception to "never deletes anything in the *arr" (§2)? | Yes, with the three-part managed check, preview and delete guard |
 | D4 | Cache bound and TTL defaults (§7.2/§7.3) | Ship as written, tune with a week of real `indexer_request` data |
-| D5 | FlareSolverr / Cloudflare-protected trackers | Later, and only as a user-supplied URL; not in v1 |
-| D6 | Should predatarr pre-fetch RSS itself on a timer, so the *arr's polls always hit cache? | Later: it makes upstream traffic independent of the number of *arr instances, at the cost of a scheduler |
+| D5 | *(decided 2026-10-25)* FlareSolverr / Cloudflare-protected trackers, inside the predatarr binary? | **No.** FlareSolverr solves Cloudflare's challenges by running them in a real Chrome (undetected-chromedriver); there is no way to do that without a browser engine. In the binary it would mean shipping and sandboxing a Chromium of several hundred MB in the small read-only, cap-dropped image, or re-implementing a JavaScript engine and Cloudflare's ever-changing challenge, which cannot be done reliably. It would also have nothing to do: the Newznab/Torznab APIs predatarr talks to take API keys and are not behind challenge pages; the Cloudflare-protected sites are scraped trackers, i.e. Cardigann (D1, I5). If I5 is ever built, it gets a user-supplied FlareSolverr URL, a separate container |
+| D6 | *(decided and built 2026-10-25)* Should predatarr pre-fetch RSS itself on a timer, so the *arr's polls always hit cache? | Yes, per indexer and off by default (§7.6): it makes upstream RSS traffic independent of the number of *arr instances |
 
 ## 15. Milestones
 
@@ -678,5 +738,6 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | I3 **[built, except the per-request ring log]** | Budgets, usage numbers, `indexers_exhausted`, the short file cache, breaker and health, hunt-aware purge, GUI pages | Bench numbers of §13 met: 10–14 ms p99 for 100 clients, 1 ms to parse and re-emit 100 releases |
 | I4 **[built]** | Prowlarr inventory, outbound proxy, backup/restore (indexers, links and sync settings; no keys, no outbound proxies), README | The e2e stack includes a real Prowlarr whose Radarr entry coexists with predatarr's |
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
+| I6 **[built 2026-10-25]** | RSS prefetch (§7.6, D6), the request log (§8.5) with its GUI page | `tests/indexer_prefetch.rs` and `tests/indexer_requests.rs`: a polled feed is refetched before its interval ends and the *arr's next poll is a hit; nothing is prefetched while off, for searches, later pages, feeds not polled for 3 h, or under a fifth of the day's queries; every answer and grab is logged with origin, error, time and title, filtered and paged, never with a key |
 
 SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.

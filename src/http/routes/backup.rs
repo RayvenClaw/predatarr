@@ -40,6 +40,7 @@ use crate::discover::settings::DiscoverySettings;
 use crate::http::auth::Principal;
 use crate::http::routes::indexers::{Protocol, SyncLevel};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::indexers::service::PREFETCH_MINUTES;
 use crate::indexers::sync::Level;
 use crate::rules::TargetDef;
 use crate::secrets::random_token;
@@ -154,6 +155,9 @@ pub struct BackupIndexer {
     pub grabs_per_day: Option<i64>,
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
+    /// Minutes between RSS prefetches; absent (in older backups too) = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rss_prefetch_minutes: Option<i64>,
     pub links: Vec<BackupLink>,
 }
 
@@ -303,6 +307,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             grabs_per_day: ix.grabs_per_day,
             min_interval_ms: ix.min_interval_ms,
             max_concurrent: ix.max_concurrent,
+            rss_prefetch_minutes: ix.rss_prefetch_minutes,
             links,
         });
     }
@@ -540,6 +545,7 @@ fn plan_indexers(
             || !(0..=60_000).contains(&ix.min_interval_ms)
             || !(1..=10).contains(&ix.max_concurrent)
             || [ix.queries_per_day, ix.grabs_per_day].into_iter().flatten().any(|n| !(1..=1_000_000).contains(&n))
+            || ix.rss_prefetch_minutes.is_some_and(|m| !PREFETCH_MINUTES.contains(&m))
         {
             return bad("An indexer in the backup has a setting out of range.");
         }
@@ -748,6 +754,7 @@ async fn apply(
             grabs_per_day: b.grabs_per_day,
             min_interval_ms: b.min_interval_ms,
             max_concurrent: b.max_concurrent,
+            rss_prefetch_minutes: b.rss_prefetch_minutes,
         };
         idb::update_in(&mut tx, row.id, &new, None, false, now).await?;
         for (instance_id, l) in &ix.links {
