@@ -5,6 +5,8 @@ Paths: /ok/api, /rl429/api, /rl503/api, /err100/api, /redirect/api, /textonly/ap
 /flip*/api (behaviour set at run time with /_mode?p=flipX&m=),
 /german/api (names a release by its German title and ignores ids; language-titles e2e),
 /paged/api (full pages; release-filter paging probe),
+/attrs/api, /attrsmulti/api and /attrsnzb/api (the items set with /_mode?p=attrs&m=<JSON>, as Torznab or Newznab, each with its own guids; release-filter
+attribute probe),
 /dl/<n> (a fake .torrent), /_log (JSON of every request seen), /_reset.
 """
 import hashlib, json, ssl, threading, time
@@ -91,6 +93,33 @@ def paged(h, q, host):
     return h.reply(200, feed(items))
 
 
+def attrs(h, host, ns, prefix):
+    """The items of `/_mode?p=attrs&m=<JSON list>` for every request but caps (release-filter attribute probe).
+
+    Each item: {"guid", "title", "cat", "attrs": [[name, value], ...], "elements": [[tag, text], ...]}. `ns` is
+    torznab or newznab; a Newznab item has an nzb enclosure.
+    """
+    out = []
+    for it in json.loads(MODE.get("attrs", "[]")):
+        enc = "application/x-bittorrent" if ns == "torznab" else "application/x-nzb"
+        a = "".join(f'<{ns}:attr name="{esc(k)}" value="{esc(v)}"/>' for k, v in it.get("attrs", []))
+        e = "".join(f"<{k}>{esc(v)}</{k}>" for k, v in it.get("elements", []))
+        out.append(f"""<item><title>{esc(it["title"])}</title><guid>{prefix}-{esc(it["guid"])}</guid>
+<link>http://{host}/dl/0?apikey=UPSTREAMSECRET</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate>
+<size>1500000000</size><category>{it.get("cat", 2040)}</category>
+<enclosure url="http://{host}/dl/0?apikey=UPSTREAMSECRET" length="1500000000" type="{enc}"/>
+<{ns}:attr name="category" value="{it.get("cat", 2040)}"/><{ns}:attr name="size" value="1500000000"/>
+<{ns}:attr name="seeders" value="12"/><{ns}:attr name="peers" value="14"/>
+<{ns}:attr name="infohash" value="{hashlib.sha1((prefix + it["guid"]).encode()).hexdigest()}"/>{a}{e}</item>""")
+    url = "http://torznab.com/schemas/2015/feed" if ns == "torznab" else "http://www.newznab.com/DTD/2010/feeds/attributes/"
+    return h.reply(200, f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:{ns}="{url}"><channel><title>mock</title>{"".join(out)}</channel></rss>""")
+
+
+def esc(v):
+    return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -131,6 +160,8 @@ class H(BaseHTTPRequestHandler):
         if mode == "paged" and t_is_search(q):
             return paged(self, q, host)
         t = q.get("t", "")
+        if mode in ("attrs", "attrsmulti", "attrsnzb") and t != "caps":
+            return attrs(self, host, "newznab" if mode == "attrsnzb" else "torznab", mode)
         if t == "caps":
             if mode == "textonly":  # caps that offer no id search: the *arr must fall back to q=
                 return self.reply(200, CAPS.replace(',tvdbid,imdbid', '').replace('q,imdbid,tmdbid', 'q').replace(',tvdbid', ''))

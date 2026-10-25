@@ -370,3 +370,5 @@ Copyright (C) 2026 the predatarr authors
 predatarr is free software: you can redistribute it and/or modify it under the terms of the
 [GNU General Public License, version 3](LICENSE) (`GPL-3.0-only`). It comes WITHOUT ANY WARRANTY; see the license
 for details.
+
+Code and tables taken from other projects are listed in [THIRD-PARTY.md](THIRD-PARTY.md).

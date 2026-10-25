@@ -2,6 +2,7 @@
 //! profiles, formats and the library's ids and files, rebuilt after a sync or a settings change,
 //! and the counters it keeps.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -11,11 +12,13 @@ use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
-use super::formats::Formats;
+use super::facts::{EpisodeTitle, Source};
+use super::formats::{Formats, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
+use super::language::{self, Lang, MediaFacts};
 use super::quality;
 use crate::arr::ArrKind;
-use crate::arr::models::{CustomFormat, QualityProfile};
+use crate::arr::models::{ArrIndexer, CustomFormat, QualityProfile};
 use crate::db::library as lib_db;
 use crate::indexers::params::{Kind, Query};
 use crate::indexers::xml::Page;
@@ -34,9 +37,34 @@ const FLUSH_EVERY: Duration = Duration::from_secs(2);
 /// Recent removals kept per instance, in memory only.
 pub const RECENT_KEEP: usize = 200;
 
+struct Movie {
+    profile: Option<i64>,
+    file: Option<FileFacts>,
+    media: MediaFacts,
+}
+
 struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
+    /// Episode titles, for the language words they may hold.
+    titles: HashMap<(u32, u32), String>,
+    media: MediaFacts,
+}
+
+/// The library item a release is judged against, for the facts that need it.
+#[derive(Clone, Copy)]
+struct Item<'a> {
+    media: &'a MediaFacts,
+    titles: Option<&'a HashMap<(u32, u32), String>>,
+}
+
+/// What the proxy knows of the feed it filters.
+pub struct Feed<'a> {
+    /// The *arr reads the feed as Torznab (else Newznab).
+    pub torrent: bool,
+    /// The library item a release title names (the title index's media id), for releases of RSS
+    /// polls and text searches.
+    pub media_of: &'a mut dyn FnMut(&str) -> Option<i64>,
 }
 
 /// What one instance filters with.
@@ -48,10 +76,15 @@ pub struct Inst {
     pub profiles: HashMap<i64, QualityProfile>,
     /// Profiles used by at least one item, in id order: the judges of RSS and unresolved searches.
     pub in_use: Vec<i64>,
-    movies: Vec<(Option<i64>, Option<FileFacts>)>,
+    movies: Vec<Movie>,
     by_tmdb: HashMap<u64, usize>,
     by_imdb: HashMap<u64, usize>,
-    series: HashMap<u64, Series>,
+    series: Vec<Series>,
+    by_tvdb: HashMap<u64, usize>,
+    /// media_title id → movie or series index.
+    by_media: HashMap<i64, usize>,
+    /// The multi-language setting of each indexer's entry in the *arr, by predatarr indexer id.
+    multi: HashMap<i64, Vec<Lang>>,
 }
 
 #[derive(Default)]
@@ -117,17 +150,55 @@ struct ItemRow {
     series_arr_id: Option<i64>,
     season: Option<i64>,
     episode: Option<i64>,
+    /// The movie's or series' title.
+    title: String,
+    episode_title: Option<String>,
+    year: Option<i64>,
     quality_profile_id: Option<i64>,
+    /// The *arr's name of the original language.
+    original_lang_raw: Option<String>,
     file_json: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
 struct MediaRow {
+    id: i64,
     kind: String,
     arr_id: i64,
     tvdb_id: Option<i64>,
     tmdb_id: Option<i64>,
     imdb_id: Option<i64>,
+    title: String,
+    year: Option<i64>,
+}
+
+/// The predatarr indexer an *arr entry points at (`…/torznab/{instance}/{indexer}`), if the entry
+/// is this instance's.
+fn proxied_indexer(base_url: &str, instance_id: i64) -> Option<i64> {
+    let path = base_url.split(['?', '#']).next()?.trim_end_matches('/');
+    let mut seg = path.rsplit('/');
+    let indexer: i64 = seg.next()?.parse().ok()?;
+    let instance: i64 = seg.next()?.parse().ok()?;
+    (seg.next()? == "torznab" && instance == instance_id).then_some(indexer)
+}
+
+/// The multi-language setting of the *arr's entry for each predatarr indexer. An indexer with two
+/// entries that disagree, or a language id predatarr does not know, is left out (unknown).
+fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> HashMap<i64, Vec<Lang>> {
+    let list: Vec<ArrIndexer> = serde_json::from_str(indexers_json).unwrap_or_default();
+    let mut out: HashMap<i64, Option<Vec<Lang>>> = HashMap::new();
+    for e in list {
+        let Some(ix) = proxied_indexer(&e.base_url, instance_id) else { continue };
+        let langs: Option<Vec<Lang>> = e.multi_languages.iter().map(|id| language::by_id(kind, *id)).collect();
+        match out.entry(ix) {
+            Entry::Vacant(v) => {
+                v.insert(langs);
+            }
+            Entry::Occupied(mut o) if *o.get() != langs => *o.get_mut() = None,
+            Entry::Occupied(_) => {}
+        }
+    }
+    out.into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
 }
 
 fn facts(file_json: Option<&str>) -> Option<FileFacts> {
@@ -142,6 +213,7 @@ impl Inst {
         formats: &[CustomFormat],
         items: Vec<ItemRow>,
         media: Vec<MediaRow>,
+        multi: HashMap<i64, Vec<Lang>>,
     ) -> Self {
         let profiles: HashMap<i64, QualityProfile> = profiles.into_iter().map(|p| (p.id, p)).collect();
         let mut in_use: Vec<i64> =
@@ -158,24 +230,57 @@ impl Inst {
             movies: Vec::new(),
             by_tmdb: HashMap::new(),
             by_imdb: HashMap::new(),
-            series: HashMap::new(),
+            series: Vec::new(),
+            by_tvdb: HashMap::new(),
+            by_media: HashMap::new(),
+            multi,
+        };
+        let original = |raw: Option<&str>| {
+            let raw = raw?;
+            if raw.eq_ignore_ascii_case(language::UNKNOWN) {
+                Some(language::UNKNOWN)
+            } else {
+                language::by_name(kind, raw)
+            }
+        };
+        let media_facts = |it: &ItemRow| MediaFacts {
+            title: it.title.clone(),
+            year: it.year.and_then(|y| i32::try_from(y).ok()),
+            original: original(it.original_lang_raw.as_deref()),
         };
         let mut movie_at: HashMap<i64, usize> = HashMap::new();
-        let mut series_items: HashMap<i64, Series> = HashMap::new();
+        let mut series_at: HashMap<i64, usize> = HashMap::new();
         for it in items {
             match (kind, it.kind.as_str()) {
                 (ArrKind::Radarr, "movie") => {
                     movie_at.insert(it.arr_id, inst.movies.len());
-                    inst.movies.push((it.quality_profile_id, facts(it.file_json.as_deref())));
+                    let media = media_facts(&it);
+                    inst.movies.push(Movie {
+                        profile: it.quality_profile_id,
+                        file: facts(it.file_json.as_deref()),
+                        media,
+                    });
                 }
                 (ArrKind::Sonarr, "episode") => {
                     let Some(series) = it.series_arr_id else { continue };
-                    let s = series_items.entry(series).or_insert(Series { profile: None, episodes: HashMap::new() });
+                    let at = *series_at.entry(series).or_insert_with(|| {
+                        inst.series.push(Series {
+                            profile: None,
+                            episodes: HashMap::new(),
+                            titles: HashMap::new(),
+                            media: media_facts(&it),
+                        });
+                        inst.series.len() - 1
+                    });
+                    let s = &mut inst.series[at];
                     s.profile = s.profile.or(it.quality_profile_id);
                     if let (Some(se), Some(ep)) = (it.season, it.episode)
                         && let (Ok(se), Ok(ep)) = (u32::try_from(se), u32::try_from(ep))
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
+                        if let Some(t) = it.episode_title {
+                            s.titles.insert((se, ep), t);
+                        }
                     }
                 }
                 _ => {}
@@ -185,6 +290,7 @@ impl Inst {
             match m.kind.as_str() {
                 "movie" => {
                     let Some(&at) = movie_at.get(&m.arr_id) else { continue };
+                    inst.by_media.insert(m.id, at);
                     if let Some(t) = id(m.tmdb_id) {
                         inst.by_tmdb.insert(t, at);
                     }
@@ -193,8 +299,14 @@ impl Inst {
                     }
                 }
                 "series" => {
-                    if let (Some(t), Some(s)) = (id(m.tvdb_id), series_items.remove(&m.arr_id)) {
-                        inst.series.insert(t, s);
+                    let Some(&at) = series_at.get(&m.arr_id) else { continue };
+                    inst.by_media.insert(m.id, at);
+                    // The *arr's title, as the title index has it.
+                    inst.series[at].media.title = m.title;
+                    inst.series[at].media.year =
+                        m.year.and_then(|y| i32::try_from(y).ok()).or(inst.series[at].media.year);
+                    if let Some(t) = id(m.tvdb_id) {
+                        inst.by_tvdb.insert(t, at);
                     }
                 }
                 _ => {}
@@ -203,32 +315,46 @@ impl Inst {
         inst
     }
 
-    /// The profiles and file that judge the releases of `q` (spec §3.1).
-    fn subject(&self, q: &Query) -> Subject<'_> {
+    /// The library item of a title-index media id.
+    fn item_by_media(&self, media_id: i64) -> Option<Item<'_>> {
+        let &at = self.by_media.get(&media_id)?;
+        Some(match self.kind {
+            ArrKind::Radarr => Item { media: &self.movies[at].media, titles: None },
+            ArrKind::Sonarr => Item { media: &self.series[at].media, titles: Some(&self.series[at].titles) },
+        })
+    }
+
+    /// The profiles and file that judge the releases of `q` (spec §3.1), with the library item
+    /// the search names.
+    fn subject(&self, q: &Query) -> (Subject<'_>, Option<Item<'_>>) {
         let num = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<u64>().ok());
         let all = || self.in_use.iter().filter_map(|p| self.profiles.get(p)).collect::<Vec<_>>();
         let one = |p: Option<i64>| p.and_then(|p| self.profiles.get(&p)).map(|p| vec![p]);
-        let whole = Subject { kind: self.kind, profiles: all(), file: None };
+        let whole = || (Subject { kind: self.kind, profiles: all(), file: None }, None);
         if q.kind() != Kind::Search || q.q.is_some() {
-            return whole;
+            return whole();
         }
         match self.kind {
             ArrKind::Radarr => {
                 let at = num(&q.tmdbid)
                     .and_then(|t| self.by_tmdb.get(&t))
                     .or_else(|| num(&q.imdbid).and_then(|i| self.by_imdb.get(&i)));
-                let Some(&(profile, ref file)) = at.map(|&i| &self.movies[i]) else { return whole };
-                let Some(profiles) = one(profile) else { return whole };
-                Subject { kind: self.kind, profiles, file: file.as_ref().filter(|_| self.upgrades) }
+                let Some(movie) = at.map(|&i| &self.movies[i]) else { return whole() };
+                let Some(profiles) = one(movie.profile) else { return whole() };
+                let file = movie.file.as_ref().filter(|_| self.upgrades);
+                (Subject { kind: self.kind, profiles, file }, Some(Item { media: &movie.media, titles: None }))
             }
             ArrKind::Sonarr => {
-                let Some(series) = num(&q.tvdbid).and_then(|t| self.series.get(&t)) else { return whole };
-                let Some(profiles) = one(series.profile) else { return whole };
+                let Some(series) = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).map(|&i| &self.series[i]) else {
+                    return whole();
+                };
+                let Some(profiles) = one(series.profile) else { return whole() };
                 let episode = num(&q.season)
                     .zip(num(&q.ep))
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
-                Subject { kind: self.kind, profiles, file: file.filter(|_| self.upgrades) }
+                let item = Item { media: &series.media, titles: Some(&series.titles) };
+                (Subject { kind: self.kind, profiles, file: file.filter(|_| self.upgrades) }, Some(item))
             }
         }
     }
@@ -269,21 +395,25 @@ impl Filter {
             }
             let cache = lib_db::get_cache(&self.db, row.id).await?.unwrap_or_default();
             let items: Vec<ItemRow> = sqlx::query_as(
-                "SELECT kind, arr_id, series_arr_id, season, episode, quality_profile_id, file_json
+                "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year, quality_profile_id,
+                        original_lang_raw, file_json
                  FROM item WHERE instance_id = ?",
             )
             .bind(row.id)
             .fetch_all(&self.db)
             .await?;
             let media: Vec<MediaRow> =
-                sqlx::query_as("SELECT kind, arr_id, tvdb_id, tmdb_id, imdb_id FROM media_title WHERE instance_id = ?")
+                sqlx::query_as(
+                    "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title WHERE instance_id = ?",
+                )
                     .bind(row.id)
                     .fetch_all(&self.db)
                     .await?;
             let built = tokio::task::spawn_blocking(move || {
                 let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
                 let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
-                Inst::build(kind, &s, profiles, &formats, items, media)
+                let multi = multi_languages(kind, row.id, &cache.indexers_json);
+                Inst::build(kind, &s, profiles, &formats, items, media, multi)
             })
             .await
             .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -325,17 +455,41 @@ impl Filter {
 
     /// Judge `page` for `instance_id` and, in `on` mode, drop what the instance would reject.
     /// Returns how many releases were removed.
-    pub fn apply(&self, inst: &Inst, instance_id: i64, indexer_id: i64, query: &Query, page: &mut Page) -> usize {
+    pub fn apply(
+        &self,
+        inst: &Inst,
+        instance_id: i64,
+        indexer_id: i64,
+        query: &Query,
+        page: &mut Page,
+        feed: Feed<'_>,
+    ) -> usize {
         if page.releases.is_empty() {
             return 0;
         }
-        let subject = inst.subject(query);
+        let (subject, searched) = inst.subject(query);
+        let multi = inst.multi.get(&indexer_id).map(Vec::as_slice);
         let verdicts: Vec<Verdict> = page
             .releases
             .iter()
             .map(|r| {
                 let parsed = quality::parse(&r.title, inst.kind);
-                judge::judge(&subject, &inst.formats, &r.title, r.size, &parsed)
+                // A search names its item; an RSS release names one by its title, if any.
+                let item = searched.or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
+                let titles = item.and_then(|i| i.titles);
+                let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
+                let facts = inst.formats.facts(&Source {
+                    kind: inst.kind,
+                    title: &r.title,
+                    parsed: &parsed,
+                    attrs: &r.attrs,
+                    torrent: feed.torrent,
+                    media: item.map(|i| i.media),
+                    episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+                    multi,
+                });
+                let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
+                judge::judge(&subject, &inst.formats, &release)
             })
             .collect();
         let mut remove: Vec<bool> = verdicts.iter().map(|v| matches!(v, Verdict::Remove { .. })).collect();
@@ -486,4 +640,31 @@ struct DayRow {
     quality_not_allowed: i64,
     below_min_format_score: i64,
     not_an_upgrade: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_language_settings_by_proxied_indexer() {
+        assert_eq!(proxied_indexer("https://predatarr:9797/torznab/7/3", 7), Some(3));
+        assert_eq!(proxied_indexer("https://predatarr:9797/base/torznab/7/3/", 7), Some(3));
+        assert_eq!(proxied_indexer("https://predatarr:9797/torznab/8/3", 7), None);
+        assert_eq!(proxied_indexer("https://indexer.example/api", 7), None);
+        let json = serde_json::json!([
+            { "base_url": "https://p:9797/torznab/7/1", "multi_languages": [4, 2] },
+            { "base_url": "https://p:9797/torznab/7/2", "multi_languages": [] },
+            // two entries for one indexer that disagree: unknown
+            { "base_url": "https://p:9797/torznab/7/3", "multi_languages": [4] },
+            { "base_url": "https://p:9797/torznab/7/3/", "multi_languages": [1] },
+            // a language id the table lacks: unknown
+            { "base_url": "https://p:9797/torznab/7/4", "multi_languages": [999] },
+        ])
+        .to_string();
+        let m = multi_languages(ArrKind::Sonarr, 7, &json);
+        assert_eq!(m.get(&1).map(Vec::as_slice), Some(&["German", "French"][..]));
+        assert_eq!(m.get(&2).map(Vec::as_slice), Some(&[][..]));
+        assert!(!m.contains_key(&3) && !m.contains_key(&4));
+    }
 }

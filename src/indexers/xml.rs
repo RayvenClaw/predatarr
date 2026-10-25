@@ -43,6 +43,8 @@ const KEPT_ATTRS: &[&str] = &[
     "year",
     "genre",
     "coverurl",
+    // Torznab tags the *arr turn into indexer flags (internal, scene).
+    "tag",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +78,11 @@ pub enum ParseError {
 
 fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+/// Whether the proxy passes a release attribute of this (lowercase) name on to the *arr.
+pub fn kept_attr(name: &str) -> bool {
+    KEPT_ATTRS.contains(&name)
 }
 
 fn attr_map(e: &BytesStart<'_>) -> Vec<(String, String)> {

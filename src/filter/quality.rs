@@ -220,7 +220,7 @@ pub fn parse(title: &str, kind: ArrKind) -> Parsed {
         return Parsed::default();
     }
     let t = tokens(title);
-    Parsed { quality: quality(&t, kind), revised: revised(&t), group: group(title) }
+    Parsed { quality: quality(&t, kind), revised: revised(&t), group: group(title, kind) }
 }
 
 fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
@@ -323,7 +323,12 @@ fn revised(t: &[Token]) -> bool {
     })
 }
 
-fn group(title: &str) -> Option<String> {
+/// Words the *arr's `ReleaseGroupRegex` refuses as a group after a dash (its negative lookbehind):
+/// language tags and an `-ES` of `DTS-ES`.
+const NOT_A_GROUP: &[&str] = &["es", "en", "cat"];
+const NOT_A_GROUP_RADARR: &[&str] = &["eng", "jap", "ger", "fra", "fre", "ita", "hdrip"];
+
+fn group(title: &str, kind: ArrKind) -> Option<String> {
     let mut rest = title.trim_end();
     for s in SUFFIXES {
         if rest.len() >= s.len() && rest[rest.len() - s.len()..].eq_ignore_ascii_case(s) {
@@ -332,6 +337,13 @@ fn group(title: &str) -> Option<String> {
     }
     let (head, grp) = rest.rsplit_once('-')?;
     if !(2..=30).contains(&grp.len()) || !grp.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let lower = grp.to_ascii_lowercase();
+    if NOT_A_GROUP.contains(&lower.as_str())
+        || (kind == ArrKind::Radarr && NOT_A_GROUP_RADARR.contains(&lower.as_str()))
+        || (grp.len() == 2 && grp.bytes().all(|b| b.is_ascii_digit()))
+    {
         return None;
     }
     let before = head.rsplit(is_sep).next()?.to_ascii_lowercase();

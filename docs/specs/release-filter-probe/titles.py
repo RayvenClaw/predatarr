@@ -10,6 +10,9 @@ MOVIES = [
     "Blade_Runner_2049_2017",
     "Spirited.Away.2001",
     "Die.Hard.1988",
+    # In the probe's library (probe.LIBRARY): a language word in the name, and a German original.
+    "The.French.Dispatch.2021",
+    "Das.Boot.1981",
 ]
 
 SHOWS = [
@@ -17,6 +20,93 @@ SHOWS = [
     "The Office US S02E03",
     "Shogun.2024.S01E05",
     "Severance.S02E10",
+    "Frieren.S01E12",
+    # Release types (Sonarr's ReleaseTypeSpecification): a season pack and two multi-episode forms.
+    "Breaking.Bad.S01",
+    "Breaking.Bad.S01E01E02",
+    "Breaking.Bad.S01E01-E03",
+]
+
+# Language words and tags (docs/specs/release-filter.md §6.5): every name gets each of them, so the
+# corpus records what the *arr parse, and which language it falls back to for a name in its library.
+LANG_TAGS = [
+    "GERMAN.1080p.WEB.h264-NOGRP",
+    "German.DL.1080p.WEB.h264-NOGRP",
+    "German.ML.1080p.BluRay.x264-NOGRP",
+    "German.DL.DTS.1080p.BluRay.x264-NOGRP",
+    "German.1080p.WEB-DL.x264-NOGRP",
+    "GER.DUB.1080p.WEB.h264-NOGRP",
+    "1080p.WEB.h264-GER",
+    "DE.1080p.WEB.h264-NOGRP",
+    "FRENCH.1080p.WEB.h264-NOGRP",
+    "TRUEFRENCH.720p.BluRay.x264-NOGRP",
+    "MULTi.VFF.1080p.BluRay.x264-NOGRP",
+    "MULTi.1080p.BluRay.x264-NOGRP",
+    "VOSTFR.1080p.WEB.h264-NOGRP",
+    "SUBFRENCH.1080p.WEB.h264-NOGRP",
+    "VO.1080p.WEB.h264-NOGRP",
+    "1080p.BluRay.x264-FR",
+    "iTALiAN.1080p.WEB-DL.x264-NOGRP",
+    "ITA.ENG.1080p.BluRay.x264-NOGRP",
+    "SPANiSH.1080p.WEB.h264-NOGRP",
+    "CASTELLANO.1080p.WEB.h264-NOGRP",
+    "Latino.1080p.WEB-DL.x264-NOGRP",
+    "1080p.BluRay.DTS-ES.x264-NOGRP",
+    "ES.1080p.WEB.h264-NOGRP",
+    "DUAL.1080p.BluRay.x264-NOGRP",
+    "NORDiC.1080p.WEB.h264-NOGRP",
+    "SWEDiSH.1080p.WEB.h264-NOGRP",
+    "DANiSH.1080p.WEB.h264-NOGRP",
+    "DUTCH.1080p.WEB.h264-NOGRP",
+    "FLEMISH.1080p.WEB.h264-NOGRP",
+    "PL.1080p.WEB.h264-NOGRP",
+    "PLDUB.1080p.WEB.h264-NOGRP",
+    "CZ.1080p.WEB.h264-NOGRP",
+    "SK.SUB.1080p.WEB.h264-NOGRP",
+    "RUS.1080p.BluRay.x264-NOGRP",
+    "HebDub.720p.HDTV.x264-NOGRP",
+    "JAPANESE.1080p.BluRay.x264-NOGRP",
+    "JAP.1080p.BluRay.x264-NOGRP",
+    "KOREAN.1080p.WEB.h264-NOGRP",
+    "KOR.1080p.WEB.h264-NOGRP",
+    "Hindi.1080p.WEB-DL.x264-NOGRP",
+    "Tamil.1080p.WEB-DL.x264-NOGRP",
+    "Chinese.1080p.WEB-DL.x264-NOGRP",
+    "[CHS].1080p.WEB-DL.x264-NOGRP",
+    "ENG.1080p.WEB.h264-NOGRP",
+    "EN.1080p.WEB.h264-NOGRP",
+    "English.1080p.WEB.h264-NOGRP",
+    "ENG.SUBS.1080p.WEB.h264-NOGRP",
+    "ORIGINAL.1080p.WEB.h264-NOGRP",
+    "UKR.1080p.WEB.h264-NOGRP",
+    "HUN.1080p.WEB.h264-NOGRP",
+    "Greek.1080p.WEB.h264-NOGRP",
+    "Turkish.1080p.WEB.h264-NOGRP",
+    "TUR.1080p.WEB.h264-NOGRP",
+    "Thai.1080p.WEB.h264-NOGRP",
+    "LT.1080p.WEB.h264-NOGRP",
+    "LAT.1080p.WEB.h264-NOGRP",
+    "Portuguese.1080p.WEB.h264-NOGRP",
+    "Brazilian.1080p.WEB.h264-NOGRP",
+    "Dublado.1080p.WEB.h264-NOGRP",
+    "Arabic.1080p.WEB.h264-NOGRP",
+    "Persian.1080p.WEB.h264-NOGRP",
+    "Vietnamese.1080p.WEB.h264-NOGRP",
+]
+
+# Edition words (Radarr's EditionSpecification), after the year.
+EDITION_TAGS = [
+    "Directors.Cut.1080p.BluRay.x264-NOGRP",
+    "Extended.1080p.BluRay.x264-NOGRP",
+    "Extended.Edition.1080p.BluRay.x264-NOGRP",
+    "REMASTERED.1080p.BluRay.x264-NOGRP",
+    "IMAX.2160p.WEB-DL.DDP5.1.H.265-NOGRP",
+    "Theatrical.Cut.1080p.BluRay.x264-NOGRP",
+    "Special.Edition.1080p.BluRay.x264-NOGRP",
+    "25th.Anniversary.Edition.1080p.BluRay.x264-NOGRP",
+    "Open.Matte.1080p.WEB-DL.x264-NOGRP",
+    "UNRATED.1080p.BluRay.x264-NOGRP",
+    "Extended.Cut.Remastered.1080p.BluRay.x264-NOGRP",
 ]
 
 TAGS = [
@@ -108,9 +198,13 @@ ANIME = [
 ]
 
 
+def join(name, tag):
+    return f"{name}.{tag}" if "." in name else f"{name} {tag}"
+
+
 def movie_titles():
-    return [f"{m}.{t}" if "." in m else f"{m} {t}" for m in MOVIES for t in TAGS]
+    return [join(m, t) for m in MOVIES for t in TAGS + LANG_TAGS + EDITION_TAGS]
 
 
 def show_titles():
-    return [f"{s}.{t}" if "." in s else f"{s} {t}" for s in SHOWS for t in TAGS] + ANIME
+    return [join(s, t) for s in SHOWS for t in TAGS + LANG_TAGS] + ANIME

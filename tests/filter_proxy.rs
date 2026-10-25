@@ -82,6 +82,7 @@ async fn enable(s: &Setup, mode: FilterMode, upgrades: bool) {
             custom_formats_json: formats().to_string(),
             tags_json: "[]".into(),
             media_mgmt_json: "{}".into(),
+            indexers_json: "[]".into(),
             fetched_at: now,
         },
     )
@@ -325,4 +326,101 @@ async fn an_unknown_item_is_judged_by_every_profile_in_use() {
         ["Unknown.Movie.2020.1080p.WEB-DL.DD5.1.H.264-GRP"],
         "no item: R1 by the profile in use, no upgrade rule"
     );
+}
+
+/// The HD profile asks for a German audio track: the "German" language format scores 200 against a
+/// minimum of 100. The Godfather's original language is English, so a release that names no
+/// language is English for the *arr (release-filter §6.5).
+async fn enable_language(s: &Setup, indexers: serde_json::Value) {
+    enable(s, FilterMode::On, false).await;
+    let mut profiles = profiles();
+    profiles[0]["minFormatScore"] = json!(100);
+    profiles[0]["formatItems"] = json!([{ "format": 2, "score": 200 }]);
+    let formats = json!([{ "id": 2, "name": "German", "specifications": [ { "implementation": "LanguageSpecification",
+        "negate": false, "required": false, "fields": [ { "name": "value", "value": 4 } ] } ] }]);
+    let db = &s.app.state.db;
+    lib_db::put_cache(
+        db,
+        s.instance,
+        &CacheRow {
+            languages_json: "[]".into(),
+            profiles_json: profiles.to_string(),
+            custom_formats_json: formats.to_string(),
+            tags_json: "[]".into(),
+            media_mgmt_json: "{}".into(),
+            indexers_json: indexers.to_string(),
+            fetched_at: predatarr::now(),
+        },
+    )
+    .await
+    .unwrap();
+    // Title lookups name the item of an RSS release.
+    let settings =
+        InstanceSettings { filter_mode: FilterMode::On, titles_enabled: true, ..InstanceSettings::default() };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE item SET original_lang_raw = 'English' WHERE instance_id = ?")
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.titles.rebuild().await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+const LANGUAGE_MIX: [&str; 4] = [
+    "The.Godfather.1972.1080p.BluRay.x264-GRP",
+    "The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP",
+    "The.Godfather.1972.MULTi.1080p.BluRay.x264-GRP",
+    "Unknown.Movie.2020.1080p.BluRay.x264-GRP",
+];
+
+#[tokio::test]
+async fn language_conditions_are_judged_with_the_items_original_language() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let items: Vec<String> = LANGUAGE_MIX.iter().enumerate().map(|(i, t)| rel(&h, &format!("l{i}"), t)).collect();
+    answer(&s.upstream, &[("tmdbid", "238")], &items).await;
+    enable_language(&s, json!([])).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        titles_of(&r),
+        &LANGUAGE_MIX[1..3],
+        "no language word: English, below the minimum; German DL stays; MULTi depends on the indexer's \
+         setting in the *arr (not known), so it stays; another movie is judged as the searched one"
+    );
+    let recent = s.app.state.filter.recent(s.instance);
+    let mut gone: Vec<(&str, &str)> = recent.iter().map(|r| (r.title.as_str(), r.rule.as_str())).collect();
+    gone.sort_unstable();
+    assert_eq!(gone, [(LANGUAGE_MIX[0], "below_min_format_score"), (LANGUAGE_MIX[3], "below_min_format_score")]);
+
+    // RSS: the release names the library item by its title (the title index), so it is judged the
+    // same; a release of an item not in the library stays unsure.
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&items))
+        .with_priority(2)
+        .mount(&s.upstream)
+        .await;
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), &LANGUAGE_MIX[1..]);
+}
+
+#[tokio::test]
+async fn multi_releases_follow_the_indexers_multi_language_setting() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let items: Vec<String> = LANGUAGE_MIX[..3].iter().enumerate().map(|(i, t)| rel(&h, &format!("m{i}"), t)).collect();
+    answer(&s.upstream, &[("tmdbid", "238")], &items).await;
+    // The *arr's entry for this proxied indexer says MULTi means English only.
+    let base = format!("https://predatarr.test/torznab/{}/{}", s.instance, s.indexer);
+    enable_language(&s, json!([{ "base_url": base, "multi_languages": [1] }])).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(titles_of(&r), [LANGUAGE_MIX[1]], "MULTi is English here: below the minimum, like the plain one");
 }

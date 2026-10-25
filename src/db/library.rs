@@ -594,12 +594,15 @@ pub struct CacheRow {
     pub custom_formats_json: String,
     pub tags_json: String,
     pub media_mgmt_json: String,
+    /// `ArrIndexer` list (release filter).
+    pub indexers_json: String,
     pub fetched_at: i64,
 }
 
 pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<CacheRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT languages_json, profiles_json, custom_formats_json, tags_json, media_mgmt_json, fetched_at
+        "SELECT languages_json, profiles_json, custom_formats_json, tags_json, media_mgmt_json, indexers_json,
+                fetched_at
          FROM arr_cache WHERE instance_id = ?",
     )
     .bind(instance_id)
@@ -610,12 +613,12 @@ pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<Cache
 pub async fn put_cache(db: &SqlitePool, instance_id: i64, c: &CacheRow) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO arr_cache (instance_id, languages_json, profiles_json, custom_formats_json, tags_json,
-                                media_mgmt_json, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+                                media_mgmt_json, indexers_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (instance_id) DO UPDATE SET languages_json = excluded.languages_json,
            profiles_json = excluded.profiles_json, custom_formats_json = excluded.custom_formats_json,
            tags_json = excluded.tags_json, media_mgmt_json = excluded.media_mgmt_json,
-           fetched_at = excluded.fetched_at",
+           indexers_json = excluded.indexers_json, fetched_at = excluded.fetched_at",
     )
     .bind(instance_id)
     .bind(&c.languages_json)
@@ -623,6 +626,7 @@ pub async fn put_cache(db: &SqlitePool, instance_id: i64, c: &CacheRow) -> Resul
     .bind(&c.custom_formats_json)
     .bind(&c.tags_json)
     .bind(&c.media_mgmt_json)
+    .bind(&c.indexers_json)
     .bind(c.fetched_at)
     .execute(db)
     .await?;

@@ -9,6 +9,8 @@ use crate::arr::ArrKind;
 use crate::arr::models::{CustomFormat, QualityProfile, Specification};
 use crate::rules::Tri;
 
+use super::facts::{self, Facts, Needs, Source};
+use super::language::{self, Lang, MediaFacts, ORIGINAL, UNKNOWN};
 pub use super::pattern::{MAX_PATTERN, Pattern};
 use super::quality::Parsed;
 
@@ -32,6 +34,23 @@ enum Check {
         min: f64,
         max: f64,
     },
+    /// The release's languages contain `lang` (or, `except`, one other than it). `Original` is
+    /// the item's original language.
+    Language {
+        lang: Lang,
+        except: bool,
+    },
+    /// The indexer flag bits are all set.
+    Flag(u32),
+    /// Sonarr's release type.
+    ReleaseType(i64),
+    /// Radarr's parsed edition matches.
+    Edition(Pattern),
+    /// Radarr's year is in `min..=max`.
+    Year {
+        min: i64,
+        max: i64,
+    },
     /// Not evaluated: always unknown. Holds the implementation name for the report.
     Unsupported(String),
 }
@@ -53,6 +72,7 @@ pub struct Release<'a> {
     pub title: &'a str,
     pub size: u64,
     pub parsed: &'a Parsed,
+    pub facts: &'a Facts,
 }
 
 /// The custom formats of one instance, compiled.
@@ -64,7 +84,21 @@ pub struct Formats {
     /// Names of formats with a pattern that did not compile.
     pub broken: Vec<String>,
     blown: AtomicU64,
-    memo: Mutex<HashMap<(String, u64), Matches>>,
+    memo: Mutex<HashMap<(String, u64, Facts), Matches>>,
+    /// The release facts the conditions read.
+    pub needs: Needs,
+    facts_memo: Mutex<HashMap<FactsKey, Facts>>,
+}
+
+/// Everything the facts of a release depend on.
+#[derive(PartialEq, Eq, Hash)]
+struct FactsKey {
+    title: String,
+    torrent: bool,
+    attrs: Vec<(String, String)>,
+    media: Option<MediaFacts>,
+    episode_titles: Option<Vec<String>>,
+    multi: Option<Vec<Lang>>,
 }
 
 fn field<'a>(s: &'a Specification, name: &str) -> Option<&'a serde_json::Value> {
@@ -80,6 +114,8 @@ impl Formats {
             broken: Vec::new(),
             blown: AtomicU64::new(0),
             memo: Mutex::default(),
+            needs: Needs::default(),
+            facts_memo: Mutex::default(),
         };
         let mut budget = MAX_SPECS;
         for cf in formats {
@@ -92,18 +128,43 @@ impl Formats {
                     budget -= 1;
                     let pattern = || field(s, "value").and_then(|v| v.as_str()).and_then(Pattern::compile);
                     let int = || field(s, "value").and_then(serde_json::Value::as_i64);
+                    let bounds = |lo: &str, hi: &str| {
+                        field(s, lo)
+                            .and_then(serde_json::Value::as_f64)
+                            .zip(field(s, hi).and_then(serde_json::Value::as_f64))
+                    };
+                    let radarr = kind == ArrKind::Radarr;
                     let compiled = match s.implementation.as_str() {
                         "ReleaseTitleSpecification" => pattern().map(Check::Title),
                         "ReleaseGroupSpecification" => pattern().map(Check::Group),
                         "SourceSpecification" => int().map(Check::Source),
                         "ResolutionSpecification" => int().map(Check::Resolution),
-                        "QualityModifierSpecification" if kind == ArrKind::Radarr => int().map(Check::Modifier),
-                        "SizeSpecification" => {
-                            match (field(s, "min").and_then(|v| v.as_f64()), field(s, "max").and_then(|v| v.as_f64())) {
-                                (Some(min), Some(max)) if min >= 0.0 && max >= min => Some(Check::Size { min, max }),
-                                _ => None,
-                            }
+                        "QualityModifierSpecification" if radarr => int().map(Check::Modifier),
+                        "SizeSpecification" => match bounds("min", "max") {
+                            Some((min, max)) if min >= 0.0 && max >= min => Some(Check::Size { min, max }),
+                            _ => None,
+                        },
+                        // A language id this version does not know stays unknown.
+                        "LanguageSpecification" => int().map(|id| match language::by_id(kind, id) {
+                            Some(lang) => Check::Language {
+                                lang,
+                                except: field(s, "exceptLanguage")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false),
+                            },
+                            None => Check::Unsupported(s.implementation.clone()),
+                        }),
+                        "IndexerFlagSpecification" => int().and_then(|v| u32::try_from(v).ok()).map(Check::Flag),
+                        "ReleaseTypeSpecification" if !radarr => {
+                            int().filter(|v| (0..=3).contains(v)).map(Check::ReleaseType)
                         }
+                        "EditionSpecification" if radarr => pattern().map(Check::Edition),
+                        "YearSpecification" if radarr => match bounds("min", "max") {
+                            Some((min, max)) if min.fract() == 0.0 && max.fract() == 0.0 => {
+                                Some(Check::Year { min: min as i64, max: max as i64 })
+                            }
+                            _ => None,
+                        },
                         _ => Some(Check::Unsupported(s.implementation.clone())),
                     };
                     compiled.unwrap_or_else(|| {
@@ -111,6 +172,13 @@ impl Formats {
                         Check::Unsupported(s.implementation.clone())
                     })
                 };
+                match &check {
+                    Check::Language { .. } => out.needs.languages = true,
+                    Check::ReleaseType(_) => out.needs.release_type = true,
+                    Check::Edition(_) => out.needs.edition = true,
+                    Check::Year { .. } => out.needs.year = true,
+                    _ => {}
+                }
                 if let Check::Unsupported(name) = &check {
                     match out.unsupported.iter_mut().find(|(n, _)| n == name) {
                         Some((_, c)) => *c += 1,
@@ -185,20 +253,68 @@ impl Formats {
                     tri(size > lo && size <= hi)
                 }
             }
+            Check::Language { lang, except } => {
+                let f = r.facts;
+                // `Original` compares with the item's original language, unless that is unknown.
+                let compared = match (*lang, f.original) {
+                    (ORIGINAL, Some(o)) if o != UNKNOWN => o,
+                    (ORIGINAL, None) => return Tri::Unknown,
+                    (l, _) => l,
+                };
+                match &f.languages {
+                    None => Tri::Unknown,
+                    Some(langs) if *except => tri(langs.iter().any(|l| *l != compared)),
+                    Some(langs) => tri(langs.contains(&compared)),
+                }
+            }
+            Check::Flag(bits) => r.facts.flags.map_or(Tri::Unknown, |f| tri(f & bits == *bits)),
+            Check::ReleaseType(v) => r.facts.release_type.map_or(Tri::Unknown, |t| tri(t == *v)),
+            Check::Edition(p) => r.facts.edition.as_deref().map_or(Tri::Unknown, |e| self.pattern(p, e)),
+            Check::Year { min, max } => {
+                r.facts.year.map_or(Tri::Unknown, |y| tri((*min..=*max).contains(&i64::from(y))))
+            }
         };
         if s.negate { not(raw) } else { raw }
     }
 
-    /// Every format with its match: `Pass`, `Fail` or `Unknown`. Remembered per title and size:
+    /// Every format with its match: `Pass`, `Fail` or `Unknown`. Remembered per title, size and facts:
     /// RSS polls and cache hits bring the same releases again and again.
     pub fn evaluate(&self, r: &Release<'_>) -> Matches {
-        let key = (r.title.to_owned(), r.size);
+        let key = (r.title.to_owned(), r.size, r.facts.clone());
         if let Some(hit) = self.memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return hit.clone();
         }
         let simple = (self.kind == ArrKind::Radarr).then(|| simple_title(r.title)).flatten();
         let out: Matches = self.formats.iter().map(|f| (f.id, self.format(f, r, simple.as_deref()))).collect();
         let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        if memo.len() >= MEMO_MAX {
+            memo.clear();
+        }
+        memo.insert(key, out.clone());
+        out
+    }
+
+    /// The facts of a release (spec §6.5) that these conditions read, remembered like the matches.
+    pub fn facts(&self, s: &Source<'_>) -> Facts {
+        let relevant = |k: &str| {
+            ["language", "downloadvolumefactor", "uploadvolumefactor", "tag"].iter().any(|n| k.eq_ignore_ascii_case(n))
+        };
+        let episodes = (self.needs.languages && s.kind == ArrKind::Sonarr && s.episode_title.is_some())
+            .then(|| facts::episodes(s.title))
+            .flatten();
+        let key = FactsKey {
+            title: s.title.to_owned(),
+            torrent: s.torrent,
+            attrs: s.attrs.iter().filter(|(k, _)| relevant(k)).cloned().collect(),
+            media: s.media.cloned(),
+            episode_titles: facts::episode_titles(s, episodes.as_ref()),
+            multi: s.multi.map(<[Lang]>::to_vec),
+        };
+        if let Some(hit) = self.facts_memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return hit.clone();
+        }
+        let out = facts::gather(s, self.needs);
+        let mut memo = self.facts_memo.lock().unwrap_or_else(|e| e.into_inner());
         if memo.len() >= MEMO_MAX {
             memo.clear();
         }
@@ -250,19 +366,28 @@ fn not(t: Tri) -> Tri {
 /// `simpleReleaseTitle`. `None` when that cannot be done reliably: no year or more than one, or a
 /// name with `_` (Radarr then keeps parts of the name).
 pub fn simple_title(title: &str) -> Option<String> {
-    let bytes = title.as_bytes();
-    let mut years = (0..bytes.len().saturating_sub(3)).filter(|&i| {
-        let word = &bytes[i..i + 4];
-        let bounded_left = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-        let bounded_right = bytes.get(i + 4).is_none_or(|b| !b.is_ascii_alphanumeric());
-        bounded_left && bounded_right && word.iter().all(u8::is_ascii_digit) && matches!(&word[..2], b"19" | b"20")
-    });
-    let at = years.next()?;
-    if years.next().is_some() || at < 2 || title[..at].contains('_') {
+    // Radarr trims dashes and underscores from both ends first.
+    let title = title.trim_matches(['-', '_']);
+    let [(at, _)] = years(title)[..] else { return None };
+    if at < 2 || title[..at].contains('_') {
         return None;
     }
     let sep = &title[at - 1..at];
     Some(format!("A{sep}Movie{sep}{}", &title[at..]))
+}
+
+/// Every standalone `19xx`/`20xx` in a title, with its byte offset.
+pub fn years(title: &str) -> Vec<(usize, i32)> {
+    let bytes = title.as_bytes();
+    (0..bytes.len().saturating_sub(3))
+        .filter(|&i| {
+            let word = &bytes[i..i + 4];
+            let bounded_left = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let bounded_right = bytes.get(i + 4).is_none_or(|b| !b.is_ascii_alphanumeric());
+            bounded_left && bounded_right && word.iter().all(u8::is_ascii_digit) && matches!(&word[..2], b"19" | b"20")
+        })
+        .filter_map(|i| Some((i, title[i..i + 4].parse().ok()?)))
+        .collect()
 }
 
 /// The score interval of a release under `profile` (spec §6.3): formats not in the profile, or
@@ -290,6 +415,7 @@ pub fn score(profile: &QualityProfile, matches: &[(i64, Tri)]) -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filter::facts::Facts;
     use crate::filter::quality;
 
     fn cf(id: i64, specs: serde_json::Value) -> CustomFormat {
@@ -303,9 +429,13 @@ mod tests {
     }
 
     fn eval(kind: ArrKind, formats: &[CustomFormat], title: &str, size: u64) -> Vec<Tri> {
+        eval_with(kind, formats, title, size, &Facts::default())
+    }
+
+    fn eval_with(kind: ArrKind, formats: &[CustomFormat], title: &str, size: u64, facts: &Facts) -> Vec<Tri> {
         let f = Formats::build(kind, formats);
         let parsed = quality::parse(title, kind);
-        f.evaluate(&Release { title, size, parsed: &parsed }).iter().map(|(_, t)| *t).collect()
+        f.evaluate(&Release { title, size, parsed: &parsed, facts }).iter().map(|(_, t)| *t).collect()
     }
 
     #[test]
@@ -348,7 +478,7 @@ mod tests {
     #[test]
     fn unknown_parts_stay_unknown() {
         let formats = [
-            cf(1, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)])),
+            cf(1, serde_json::json!([spec("FutureSpecification", 4.into(), false, false)])),
             cf(2, serde_json::json!([spec("ResolutionSpecification", 1080.into(), false, false)])),
             // an unknown option next to a passing one still passes; next to failing ones it is unknown
             cf(
@@ -380,7 +510,7 @@ mod tests {
         assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Unknown]);
         let f = Formats::build(ArrKind::Sonarr, &formats);
         assert_eq!(f.broken, vec!["cf3", "cf4", "cf5"]);
-        assert!(f.unsupported.iter().any(|(n, c)| n == "LanguageSpecification" && *c == 1));
+        assert!(f.unsupported.iter().any(|(n, c)| n == "FutureSpecification" && *c == 1));
     }
 
     #[test]
@@ -426,17 +556,64 @@ mod tests {
     }
 
     #[test]
+    fn languages_flags_and_the_rest() {
+        let lang = |id: i64, except: bool, negate: bool| {
+            serde_json::json!({ "implementation": "LanguageSpecification", "required": false, "negate": negate,
+                "fields": [{ "name": "value", "value": id }, { "name": "exceptLanguage", "value": except }] })
+        };
+        let formats = [
+            cf(1, serde_json::json!([lang(4, false, false)])),  // German
+            cf(2, serde_json::json!([lang(1, true, false)])),   // not only English
+            cf(3, serde_json::json!([lang(-2, false, false)])), // Original
+            cf(4, serde_json::json!([lang(4, false, true)])),   // negated German
+            cf(5, serde_json::json!([spec("IndexerFlagSpecification", 1.into(), false, false)])),
+            cf(6, serde_json::json!([spec("EditionSpecification", "^$".into(), false, false)])),
+            cf(
+                7,
+                serde_json::json!([{ "implementation": "YearSpecification", "required": false, "negate": false,
+                "fields": [{ "name": "min", "value": 1990 }, { "name": "max", "value": 2000 }] }]),
+            ),
+            cf(8, serde_json::json!([spec("ReleaseTypeSpecification", 3.into(), false, false)])),
+            cf(9, serde_json::json!([lang(999, false, false)])), // a language this version lacks
+        ];
+        let t = "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP";
+        let sure = Facts {
+            languages: Some(vec!["German", "English"]),
+            original: Some("English"),
+            flags: Some(1 | 4),
+            release_type: None,
+            edition: Some(String::new()),
+            year: Some(1999),
+        };
+        use Tri::{Fail, Pass, Unknown};
+        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &sure);
+        // ReleaseType is Sonarr's: unknown in Radarr; id 999 is unknown too
+        assert_eq!(got, vec![Pass, Pass, Pass, Fail, Pass, Pass, Pass, Unknown, Unknown]);
+        let english = Facts { languages: Some(vec!["English"]), original: Some("Japanese"), ..sure.clone() };
+        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &english);
+        assert_eq!(&got[..4], &[Fail, Fail, Fail, Pass]);
+        // nothing known: every new condition is unknown
+        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &Facts::default());
+        assert_eq!(got, vec![Unknown; 9]);
+        let f = Formats::build(ArrKind::Radarr, &formats);
+        assert!(f.broken.is_empty(), "{:?}", f.broken);
+        let season = Facts { release_type: Some(3), ..Facts::default() };
+        assert_eq!(eval_with(ArrKind::Sonarr, &formats[7..8], "Show.S01.1080p", 0, &season), vec![Pass]);
+    }
+
+    #[test]
     fn a_runaway_pattern_is_disabled() {
         let formats =
             [cf(1, serde_json::json!([spec("ReleaseTitleSpecification", "(\\w+)*\\1b".into(), false, false)]))];
         let f = Formats::build(ArrKind::Sonarr, &formats);
         let title = format!("{}c", "a".repeat(400));
         let parsed = quality::parse(&title, ArrKind::Sonarr);
-        let r = Release { title: &title, size: 0, parsed: &parsed };
+        let facts = Facts::default();
+        let r = Release { title: &title, size: 0, parsed: &parsed, facts: &facts };
         assert_eq!(f.evaluate(&r)[0].1, Tri::Unknown);
         assert_eq!(f.blown(), 1);
         // it is not run again: even a title it would match at once stays unknown
-        let easy = Release { title: "aab", size: 0, parsed: &parsed };
+        let easy = Release { title: "aab", size: 0, parsed: &parsed, facts: &facts };
         assert_eq!(f.evaluate(&easy)[0].1, Tri::Unknown);
         assert_eq!(f.blown(), 1);
     }

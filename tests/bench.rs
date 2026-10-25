@@ -219,7 +219,8 @@ async fn parsing_and_re_emitting_a_page_stays_within_the_budget() {
 fn release_filter_judges_a_page_within_budget() {
     use predatarr::arr::ArrKind;
     use predatarr::arr::models::{CustomFormat, QualityProfile};
-    use predatarr::filter::formats::Formats;
+    use predatarr::filter::facts::Source;
+    use predatarr::filter::formats::{Formats, Release};
     use predatarr::filter::judge::{self, Subject};
     use predatarr::filter::quality;
 
@@ -265,7 +266,19 @@ fn release_filter_judges_a_page_within_budget() {
         let t = Instant::now();
         for title in &titles {
             let parsed = quality::parse(title, ArrKind::Radarr);
-            std::hint::black_box(judge::judge(subject, engine, title, 4_000_000_000, &parsed));
+            // The facts are part of the per-release cost, as in the proxy (no library item here).
+            let facts = engine.facts(&Source {
+                kind: ArrKind::Radarr,
+                title,
+                parsed: &parsed,
+                attrs: &[],
+                torrent: true,
+                media: None,
+                episode_title: None,
+                multi: None,
+            });
+            let release = Release { title, size: 4_000_000_000, parsed: &parsed, facts: &facts };
+            std::hint::black_box(judge::judge(subject, engine, &release));
         }
         t.elapsed()
     };

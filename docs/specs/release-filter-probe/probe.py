@@ -52,6 +52,7 @@ def formats(app, enums):
     title = "ReleaseTitleSpecification"
     group = "ReleaseGroupSpecification"
     res = "ResolutionSpecification"
+    lang = "LanguageSpecification"
     bluray = src.get("bluray")
     web = src.get("webdl") if app == "radarr" else src.get("web")
     webrip = src.get("webrip")
@@ -77,13 +78,38 @@ def formats(app, enums):
         ("WEB but not WEBRip title", [spec("SourceSpecification", web), spec(title, r"\bWEB-?Rip\b", negate=True, required=True)]),
         ("Two title options", [spec(title, r"\bDTS\b", "dts"), spec(title, r"\bTrueHD\b", "truehd")]),
         ("Required title pair", [spec(title, r"\b1080p\b", "1080", required=True), spec(title, r"\bx264\b", "x264", required=True)]),
-        ("Language German", [spec("LanguageSpecification", 4)]),
+        ("Language German", [spec(lang, 4)]),
+        ("Language English", [spec(lang, 1)]),
+        ("Language French", [spec(lang, 2)]),
+        ("Language Japanese", [spec(lang, 8)]),
+        ("Language Unknown", [spec(lang, 0)]),
+        ("Language Original", [spec(lang, -2)]),
+        ("Language except English", [spec(lang, 1, extra=[{"name": "exceptLanguage", "value": True}])]),
+        ("Language except Original", [spec(lang, -2, extra=[{"name": "exceptLanguage", "value": True}])]),
+        ("Language not German", [spec(lang, 4, negate=True)]),
+        ("Language German and English", [spec(lang, 4, "de", required=True), spec(lang, 1, "en", required=True)]),
+        ("Language German or French", [spec(lang, 4, "de"), spec(lang, 2, "fr")]),
+        ("German DL title", [spec(lang, 4), spec(title, r"\bDL\b", required=True)]),
         ("Size 1-10 GB", [{"name": "size", "implementation": "SizeSpecification", "negate": False, "required": False,
                            "fields": [{"name": "min", "value": 1}, {"name": "max", "value": 10}]}]),
     ]
+    for name, value in enums["IndexerFlagSpecification"].items():
+        cfs.append((f"Flag {name}", [spec("IndexerFlagSpecification", value)]))
     if app == "radarr":
         mod = enums["QualityModifierSpecification"]
         cfs.append(("Modifier remux", [spec("QualityModifierSpecification", mod.get("remux"))]))
+        cfs.append(("Language Any", [spec(lang, -1)]))
+        cfs += [
+            ("Edition director", [spec("EditionSpecification", r"\bdirector")]),
+            ("Edition extended", [spec("EditionSpecification", r"extended")]),
+            ("Edition empty", [spec("EditionSpecification", r"^$")]),
+            ("Edition not extended", [spec("EditionSpecification", r"extended", negate=True)]),
+            ("Year 1990-2005", [{"name": "year", "implementation": "YearSpecification", "negate": False, "required": False,
+                                 "fields": [{"name": "min", "value": 1990}, {"name": "max", "value": 2005}]}]),
+        ]
+    else:
+        for name, value in enums["ReleaseTypeSpecification"].items():
+            cfs.append((f"Release type {name}", [spec("ReleaseTypeSpecification", value)]))
     out = []
     for name, specs in cfs:
         s, r = call(app, "POST", "/api/v3/customformat", {"name": name, "includeCustomFormatWhenRenaming": False, "specifications": specs})
@@ -100,6 +126,7 @@ def parse(app, title):
         return {"title": title, "error": s}
     info = r.get("parsedMovieInfo") or r.get("parsedEpisodeInfo") or {}
     q = info.get("quality") or {}
+    media = r.get("movie") or r.get("series")
     return {
         "title": title,
         "quality": q.get("quality"),
@@ -107,18 +134,78 @@ def parse(app, title):
         "group": info.get("releaseGroup"),
         "simple": info.get("simpleReleaseTitle"),
         "release_type": info.get("releaseType"),
+        "edition": info.get("edition"),
+        "year": info.get("year"),
+        # Languages as the title parse found them, and as the *arr decided (with its library's fallbacks).
+        "parsed_languages": [x["name"] for x in info.get("languages") or []],
+        "languages": [x["name"] for x in r.get("languages") or []],
+        # The library item the *arr matched the title to: what the fallbacks and removals used.
+        "media": media and {
+            "title": media.get("title"),
+            "year": media.get("year"),
+            "original_language": (media.get("originalLanguage") or {}).get("name"),
+            "episodes": [e.get("title") for e in r.get("episodes") or []],
+        },
         "formats": sorted(f["id"] for f in r.get("customFormats", [])),
         "score": r.get("customFormatScore"),
     }
+
+
+# Library items with known original languages (TMDB / TVDB ids): the *arr fall back to these when a
+# title names no language, and drop language words that are part of the name (The French Dispatch).
+LIBRARY = {
+    "radarr": [603, 129, 542178, 387],  # The Matrix (en), Spirited Away (ja), The French Dispatch, Das Boot (de)
+    "sonarr": [81189, 424536],  # Breaking Bad (en), Frieren (ja)
+}
+
+
+def library():
+    """Add LIBRARY to both *arr (needs the egress network for metadata). Returns {app: [ids]}."""
+    ids = {}
+    for app, root in (("radarr", "/config/movies"), ("sonarr", "/config/tv")):
+        call(app, "POST", "/api/v3/rootfolder", {"path": root})
+        ids[app] = []
+        for ext in LIBRARY[app]:
+            if app == "radarr":
+                s, look = call(app, "GET", f"/api/v3/movie/lookup?term=tmdb:{ext}")
+                body = look and look[0] | {"qualityProfileId": 1, "rootFolderPath": root, "monitored": True,
+                                           "addOptions": {"searchForMovie": False}}
+                path = "/api/v3/movie"
+            else:
+                s, look = call(app, "GET", f"/api/v3/series/lookup?term=tvdb:{ext}")
+                body = look and look[0] | {"qualityProfileId": 1, "rootFolderPath": root, "monitored": True, "seasonFolder": True,
+                                           "addOptions": {"searchForMissingEpisodes": False, "monitor": "all"}}
+                path = "/api/v3/series"
+            if s != 200 or not look:
+                finding(f"{app}: library", f"lookup of {ext} failed (needs internet for metadata): {str(look)[:200]}")
+                continue
+            s, r = call(app, "POST", path, body)
+            if s >= 300:
+                finding(f"{app}: library", f"adding {ext} refused: {s} {str(r)[:200]}")
+                continue
+            ids[app].append(r["id"])
+    # Sonarr fetches the episodes (and their titles) in the background.
+    for sid in ids["sonarr"]:
+        for _ in range(60):
+            if call("sonarr", "GET", f"/api/v3/episode?seriesId={sid}")[1]:
+                break
+            time.sleep(2)
+    got = {app: [(m["title"], (m.get("originalLanguage") or {}).get("name")) for m in call(app, "GET", path)[1]]
+           for app, path in (("radarr", "/api/v3/movie"), ("sonarr", "/api/v3/series"))}
+    finding("library (original languages)", *(f"{a}: {v}" for a, v in got.items()))
+    return ids
 
 
 def corpus():
     out = {}
     for app in ARRS:
         schema = call(app, "GET", "/api/v3/customformat/schema")[1]
-        enums = {impl: options(schema, impl) for impl in ("SourceSpecification", "ResolutionSpecification")}
+        enums = {impl: options(schema, impl) for impl in ("SourceSpecification", "ResolutionSpecification", "IndexerFlagSpecification")}
         if app == "radarr":
             enums["QualityModifierSpecification"] = options(schema, "QualityModifierSpecification")
+        else:
+            enums["ReleaseTypeSpecification"] = options(schema, "ReleaseTypeSpecification")
+        enums["LanguageSpecification"] = options(schema, "LanguageSpecification")
         finding(f"{app}: custom-format enums (P4)", *(f"{k}: {v}" for k, v in enums.items()))
         cfs = formats(app, enums)
         names = titles.movie_titles() if app == "radarr" else titles.show_titles()
@@ -154,41 +241,115 @@ def offsets(kind):
     return [int(e["query"].get("offset", "0")) for e in mock("/_log") if e["query"].get("t") in kind and e["path"] == "/paged/api"]
 
 
-def torznab(app, name, base):
-    x = next(i for i in call(app, "GET", "/api/v3/indexer/schema")[1] if i["implementation"] == "Torznab")
+def indexer(app, name, impl, base, fields=None):
+    x = next(i for i in call(app, "GET", "/api/v3/indexer/schema")[1] if i["implementation"] == impl)
     x.update(name=name, enableRss=True, enableAutomaticSearch=True, enableInteractiveSearch=True)
     for f in x["fields"]:
         if f["name"] == "baseUrl":
             f["value"] = base
         if f["name"] == "apiKey":
             f["value"] = "PROBEKEY"
-    s, r = call(app, "POST", "/api/v3/indexer", x)
+        if f["name"] in (fields or {}):
+            f["value"] = fields[f["name"]]
+    s, r = call(app, "POST", "/api/v3/indexer?forceSave=true", x)
     assert s < 300, (s, r)
+    return r["id"]
 
 
-def paging():
+def torznab(app, name, base):
+    indexer(app, name, "Torznab", base)
+
+
+def first_episode(sid):
+    eps = call("sonarr", "GET", f"/api/v3/episode?seriesId={sid}")[1] or []
+    return next(e for e in eps if e["seasonNumber"] == 1 and e["episodeNumber"] == 1)
+
+
+# Feed attributes the proxy passes on (src/indexers/xml.rs KEPT_ATTRS) and some it drops, on releases
+# the *arr list in an interactive search (docs/specs/release-filter.md §13 P7, P8).
+ATTR_CASES = [
+    ("plain", "", [], []),
+    ("lang-de", "", [["language", "German"]], []),
+    ("lang-de-en", "", [["language", "German"], ["language", "English"]], []),
+    ("lang-comma", "", [["language", "German,English"]], []),
+    ("lang-iso", "", [["language", "de"]], []),
+    ("lang-lower", "", [["language", "german"]], []),
+    ("lang-ptbr", "", [["language", "Portuguese (Brazil)"]], []),
+    ("lang-unknown", "", [["language", "Klingon"]], []),
+    ("lang-element", "", [], [["language", "French"]]),
+    ("title-fr", "FRENCH.", [], []),
+    ("title-fr-attr-de", "FRENCH.", [["language", "German"]], []),
+    ("title-german-dl", "German.DL.", [], []),
+    ("multi", "MULTi.", [], []),
+    ("multi-fr", "MULTi.FRENCH.", [], []),
+    ("dvf0", "", [["downloadvolumefactor", "0"]], []),
+    ("dvf05", "", [["downloadvolumefactor", "0.5"]], []),
+    ("dvf025", "", [["downloadvolumefactor", "0.25"]], []),
+    ("dvf075", "", [["downloadvolumefactor", "0.75"]], []),
+    ("uvf2", "", [["uploadvolumefactor", "2"]], []),
+    ("tag-internal", "", [["tag", "internal"]], []),
+    ("tag-scene", "", [["tag", "scene"]], []),
+    ("prematch", "", [["prematch", "1"]], []),
+    ("nuked", "", [["nuked", "1"]], []),
+]
+
+
+def attr_probe(lib):
+    """What the *arr make of release attributes: languages, indexer flags, and the multi-language setting."""
     out = {}
-    for app, root in (("radarr", "/config/movies"), ("sonarr", "/config/tv")):
-        call(app, "POST", "/api/v3/rootfolder", {"path": root})
-        torznab(app, "paged", "http://mock:8080/paged")
-    s, look = call("radarr", "GET", "/api/v3/movie/lookup?term=tmdb:603")
-    if s != 200 or not look:
-        finding("paging", "movie lookup failed (needs internet for TMDB metadata): %s" % str(look)[:200])
+    if not lib["radarr"] or not lib["sonarr"]:
+        finding("attributes", "skipped: the library could not be set up")
         return out
-    m = look[0] | {"qualityProfileId": 1, "rootFolderPath": "/config/movies", "monitored": True, "addOptions": {"searchForMovie": False}}
-    mid = call("radarr", "POST", "/api/v3/movie", m)[1]["id"]
-    sr = call("sonarr", "GET", "/api/v3/series/lookup?term=tvdb:81189")[1][0]
-    sr |= {"qualityProfileId": 1, "rootFolderPath": "/config/tv", "monitored": True, "seasonFolder": True,
-           "addOptions": {"searchForMissingEpisodes": False, "monitor": "all"}}
-    sid = call("sonarr", "POST", "/api/v3/series", sr)[1]["id"]
-    time.sleep(5)
-    eps = []
-    for _ in range(30):
-        eps = call("sonarr", "GET", f"/api/v3/episode?seriesId={sid}")[1]
-        if eps:
-            break
-        time.sleep(2)
-    ep = next(e for e in eps if e["seasonNumber"] == 1 and e["episodeNumber"] == 1)
+    names = {}
+    for app, base, cat, query in (
+        ("radarr", "The.Matrix.1999.{}1080p.BluRay.x264-{}", 2040, f"movieId={lib['radarr'][0]}"),
+        ("sonarr", "Breaking.Bad.S01E01.{}1080p.BluRay.x264-{}", 5040,
+         f"episodeId={first_episode(lib['sonarr'][0])['id']}"),
+    ):
+        items = [{"guid": g, "title": base.format(tag, "GRP" + chr(65 + i % 26) * (1 + i // 26)), "cat": cat,
+                  "attrs": a, "elements": e} for i, (g, tag, a, e) in enumerate(ATTR_CASES)]
+        mock("/_mode?p=attrs&m=" + urllib.parse.quote(json.dumps(items)))
+        # Added while the feed has items: the *arr test-search an indexer when it is saved.
+        names[app] = {
+            indexer(app, "attrs", "Torznab", "http://mock:8080/attrs"): "torznab",
+            indexer(app, "attrsnzb", "Newznab", "http://mock:8080/attrsnzb"): "newznab",
+            indexer(app, "attrsmulti", "Torznab", "http://mock:8080/attrsmulti", {"multiLanguages": [4]}): "torznab_multi_german",
+        }
+        s, rel = call(app, "GET", f"/api/v3/release?{query}")
+        mock("/_mode?p=attrs&m=[]")
+        if s != 200 or not isinstance(rel, list):
+            finding(f"{app}: attributes", f"interactive search failed: {s} {str(rel)[:300]}")
+            continue
+        rows = []
+        for r in rel:
+            ns, _, guid = (r.get("guid") or "").partition("-")
+            case = next((c for c in items if c["guid"] == guid), None)
+            if not case or r.get("indexerId") not in names[app]:
+                continue
+            rows.append({
+                "case": guid, "indexer": names[app][r["indexerId"]], "title": r.get("title"),
+                "attrs": case["attrs"], "elements": case["elements"],
+                "languages": [x["name"] for x in r.get("languages") or []],
+                "flags": r.get("indexerFlags"),
+                "formats": sorted(f["id"] for f in r.get("customFormats", [])),
+                "score": r.get("customFormatScore"),
+            })
+        rows.sort(key=lambda x: (x["indexer"], x["case"]))
+        out[app] = rows
+        finding(f"{app}: attributes (P7, P8)",
+                *(f"{x['indexer']:<22} {x['case']:<17} languages={x['languages']} flags={x['flags']}" for x in rows))
+    return out
+
+
+def paging(lib):
+    out = {}
+    for app in ARRS:
+        torznab(app, "paged", "http://mock:8080/paged")
+    if not lib["radarr"] or not lib["sonarr"]:
+        finding("paging", "skipped: the library could not be set up")
+        return out
+    mid = lib["radarr"][0]
+    ep = first_episode(lib["sonarr"][0])
 
     # P2: searches page while full, up to a cap
     for app, cmd in (("radarr", {"name": "MoviesSearch", "movieIds": [mid]}), ("sonarr", {"name": "EpisodeSearch", "episodeIds": [ep["id"]]})):
@@ -217,8 +378,10 @@ def paging():
 
 
 def main():
+    lib = library()
     data = corpus()
-    data["paging"] = paging()
+    data["attributes"] = attr_probe(lib)
+    data["paging"] = paging(lib)
     with open("/out/filter-corpus.json", "w") as f:
         json.dump(data, f, indent=1, sort_keys=True)
         f.write("\n")

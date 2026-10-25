@@ -138,14 +138,15 @@ fn not_an_upgrade(
     }
 }
 
-pub fn judge(subject: &Subject<'_>, formats: &Formats, title: &str, size: u64, parsed: &Parsed) -> Verdict {
+/// Judge one release for `subject`.
+pub fn judge(subject: &Subject<'_>, formats: &Formats, release: &Release<'_>) -> Verdict {
     if subject.profiles.is_empty() {
         return Verdict::Keep { unsure: true };
     }
-    let matches = formats.evaluate(&Release { title, size, parsed });
+    let matches = formats.evaluate(release);
     let mut first: Option<(Rule, i64)> = None;
     for p in &subject.profiles {
-        match one(subject, p, parsed, formats::score(p, &matches)) {
+        match one(subject, p, release.parsed, formats::score(p, &matches)) {
             Ok(rule) => {
                 first.get_or_insert((rule, p.id));
             }
@@ -162,6 +163,7 @@ pub fn judge(subject: &Subject<'_>, formats: &Formats, title: &str, size: u64, p
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filter::facts::Facts;
     use crate::filter::quality;
     use crate::rules::QualityInfo;
     use serde_json::json;
@@ -217,7 +219,8 @@ mod tests {
 
     fn verdict(profiles: &[&QualityProfile], file: Option<&FileFacts>, title: &str) -> Verdict {
         let subject = Subject { kind: ArrKind::Radarr, profiles: profiles.to_vec(), file };
-        judge(&subject, &formats(), title, 0, &quality::parse(title, ArrKind::Radarr))
+        let parsed = quality::parse(title, ArrKind::Radarr);
+        judge(&subject, &formats(), &Release { title, size: 0, parsed: &parsed, facts: &Facts::default() })
     }
 
     fn removed(v: Verdict) -> Option<Rule> {

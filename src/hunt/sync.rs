@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 
 use super::{Deps, Resolved, Resolver};
 use crate::arr::models::{
-    CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile, MediaManagement, Movie,
+    ArrIndexer, CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile, MediaManagement, Movie,
     QualityProfile, Series, SystemStatus, Tag, poster_path, subtitles_for,
 };
 use crate::arr::{ArrClient, ArrError, ArrKind};
@@ -147,12 +147,21 @@ pub(crate) async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow,
     let tags: Vec<Tag> =
         parse_each(client.get("/api/v3/tag", &[]).await?, |t: &Tag| t.id > 0 && t.label.len() <= 256, &mut skipped);
     let media: MediaManagement = client.get("/api/v3/config/mediamanagement", &[]).await?;
+    // Only for the release filter's multi-language rule: a failure leaves it unknown, not the sync.
+    let indexers = match client.get::<Vec<Value>>("/api/v3/indexer", &[]).await {
+        Ok(raw) => ArrIndexer::from_list(&raw),
+        Err(e) => {
+            tracing::debug!(error = %e, "reading the *arr's indexers failed");
+            Vec::new()
+        }
+    };
     Ok(CacheRow {
         languages_json: to_json(&languages),
         profiles_json: to_json(&profiles),
         custom_formats_json: to_json(&formats),
         tags_json: to_json(&tags),
         media_mgmt_json: to_json(&media),
+        indexers_json: to_json(&indexers),
         fetched_at: now,
     })
 }

@@ -122,7 +122,7 @@ would have greyed out. That is the reason for the separate switch.
 |---|---|
 | Size outside the quality definition (`/api/v3/qualitydefinition` × runtime) | Needs runtime per item and the definitions; easy follow-up (F5) |
 | Release profiles / restrictions (required and ignored terms) | Plain term lists, a good next rule (F5) |
-| Profile language (Radarr) and language custom formats | Language parsing from titles is unreliable; a language CF is *unknown* (§6.2), which is safe |
+| Profile language (Radarr's own profile setting) | Language custom formats are judged (§6.5); the profile's language field is a follow-up on the same facts |
 | Unknown movie or series, not monitored, not wanted | Matching every RSS release to an item: a separate, riskier decision (§14 D3) |
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
 
@@ -201,7 +201,12 @@ it *yes*; else an unknown spec makes it *unknown*; else *no*. A format is *yes* 
 | `QualityModifierSpecification` (Radarr) | `REMUX` modifier for Remux, none for the others | the quality is *unknown* |
 | `SizeSpecification` | the release size against `min`/`max` (GB, as the *arr defines them) | the size is 0 |
 | `ReleaseGroupSpecification` | regex on the parsed group (§5.4) | no group, or the regex is unusable |
-| `LanguageSpecification`, `IndexerFlagSpecification`, `EditionSpecification`, `YearSpecification`, `ReleaseTypeSpecification`, anything else | — | always |
+| `LanguageSpecification` | the release's languages (§6.5) contain the value; `exceptLanguage`: contain another; `Original` (-2) is the item's original language | the languages are *unknown*; `Original` without a known item; a language id the table lacks |
+| `IndexerFlagSpecification` | the flag bits of the release (§6.5) | — (always known: from the feed the proxy passes on) |
+| `ReleaseTypeSpecification` (Sonarr) | single episode, multi-episode or season pack from the title (§6.5) | a numbering predatarr does not read for sure |
+| `EditionSpecification` (Radarr) | regex on Radarr's parsed edition, "" when none (§6.5) | the two readings of the title disagree |
+| `YearSpecification` (Radarr) | the year in the title, else the movie's | no year and no known movie, or two years |
+| anything else | — | always |
 
 ### 6.3 Score
 
@@ -218,6 +223,56 @@ and is counted (shown on the report page, §8). A pattern that hits the backtrac
 *unknown* until the engine is rebuilt: in the trial a pathological pattern took 3–5 ms per title to reach
 the limit, too much to pay on every release of every page. Titles are at most 512 bytes (§5.1). The title
 is matched as given, never interpolated into a pattern.
+
+The patterns are .NET regular expressions (`src/filter/pattern.rs`). Syntax with a clear Rust equivalent
+is translated: character-class subtraction `[a-z-[aeiou]]` becomes `[a-z--[aeiou]]`, and what .NET reads
+literally is escaped (`[` and `&&`/`~~`/`--` inside a class, `{,n}`). .NET-only constructs (conditionals,
+balancing groups) are *unknown*. fancy-regex 0.20 accepts lookbehinds of varying length but answers some
+wrongly: a word boundary after the start of one (`(?<=\b(19|20)\d{2}\b.*)proper` misses
+`Movie 1999 proper`). A varying-length lookbehind that holds any assertion but a start anchor is
+therefore refused (*unknown*); fixed-length ones, and `(?<=^|[\s.-])`, run.
+
+### 6.5 Release facts: languages, flags, release type, edition, year
+
+`src/filter/facts.rs` and `src/filter/language.rs`. The filter needs what the *arr will decide, not the
+truth, so these port the *arr's own code (Sonarr 4.0.20, Radarr 6.4.4) and are checked against it by the
+corpus (§11). Each fact is the *arr's value or *unknown*.
+
+**Languages** (`AggregateLanguages`). In this order:
+
+1. The feed's `language` attributes, mapped by the *arr's language names (`IsoLanguages.FindByName`, any
+   case; Radarr has no Flemish there). Torznab: one language per attribute, a comma list is one unknown
+   name; Newznab: a comma list (P7). If there are any, they are the languages and the title is not read.
+2. A MULTi title (`[_. ]multi[_. ]`) with no feed languages: the languages of the *arr indexer entry's
+   multi-language setting, when it has one (P7: `MULTi.FRENCH` on a German-multi indexer is German only).
+   predatarr reads the setting of its proxied entries in the library sync (`arr_cache.indexers_json`: base
+   URL and setting, never a key); an entry not seen, or two that disagree, leave MULTi titles *unknown*.
+3. Otherwise `LanguageParser.ParseLanguages` on the text the *arr parses: Sonarr's release tokens (after
+   the last season/episode number), Radarr's simple title with the release group replaced by `RlsGrp`.
+   predatarr reads every plausible cut (Sonarr: the whole title and the part after the episode number;
+   Radarr: with and without the last dash word replaced when it is not sure of the group) and answers only
+   when all agree. Language words of an episode title (Sonarr) or of the movie's name repeated after the
+   year (Radarr) are dropped by the *arr: when such a name names a language the title also names, the
+   answer is *unknown*; Sonarr needs the episode titles for that, so a title that names a language and
+   whose episodes are not known is *unknown*.
+4. No language, or only `Unknown`: the item's original language (needs the item).
+5. `Original` in the list (German `DL`, `ORIGINAL`): replaced by the original language, or by `Unknown`
+   when that is already in the list.
+
+**The item.** A search names its item (§3.1). An RSS or text-search release names one when it carries the
+*arr's own title of exactly one library item (`TitleIndex::find` → `Own`, the language-titles index); only
+for instances with `titles_enabled`. Original languages are the *arr's (`item.original_lang_raw`).
+
+**Indexer flags** (`TorznabRssParser.GetFlags`): `downloadvolumefactor` 0 freeleech, 0.5 halfleech, 0.25
+freeleech75, 0.75 freeleech25; `uploadvolumefactor` 2 double upload; a `tag` attribute `internal` or
+`scene`. The proxy passes `tag` on for this. A Newznab feed gives no flags (P8). Bits per *arr as P4.
+
+**Release type** (Sonarr): one `SxxEyy` group (`E01E02` a list, `E01-E03`/`E01-03` a range) is single or
+multi-episode, a bare `Sxx` a season pack, an anime `[Group] Name - 12` a single episode; two numberings,
+a date, `Part`, `1x05` and the like are *unknown*.
+
+**Edition and year** (Radarr): `ParseEdition` (`^.+?` + `EditionRegex`) on the full and the simple title,
+sure when both agree ("" when neither has one); the year when the title has exactly one, else the movie's.
 
 ## 7. Modes, counting and the report
 
@@ -284,10 +339,11 @@ A cold page only comes with an indexer call, which takes hundreds of millisecond
 | Where | What |
 |---|---|
 | `src/filter/quality.rs` unit tests | every row and conflict of §5.2; revision; group; long and control-character titles |
-| `tests/filter_corpus.rs` | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 6.4.4 and Sonarr 4.0.20): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed. Zero disagreements is the exit criterion |
+| `tests/filter_corpus.rs` | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 6.4.4 and Sonarr 4.0.20, with a small library of known original languages): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; where it returns languages, an edition, a year or a release type, those must be the *arr's; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed; the same for the attribute probe's releases (feed languages, flags, multi-language setting) that pass through the proxy. Zero disagreements is the exit criterion, and languages must be known for over 75 % of the titles with an item |
+| `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, flags, episode forms, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
 | `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
-| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
+| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
 | `tests/filter_api.rs` | settings validation, report shape, auth |
 | `tests/bench.rs` addition | §10 budgets |
 | web tests | settings section, report page, flow stage |
@@ -313,7 +369,10 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P3 | Does RSS page past page 0, and what ends it? | **Never.** Four `RssSync` runs per *arr, with 0, 0, 250 and 2 500 releases newer than the last sync on a feed of full pages: one request each, offset 0 |
 | P4 | The specification enum values (`GET /api/v3/customformat/schema`) | Radarr `SourceSpecification`: unknown 0, cam 1, telesync 2, telecine 3, workprint 4, dvd 5, tv 6, webdl 7, webrip 8, bluray 9; `QualityModifierSpecification`: none 0, regional 1, screener 2, rawhd 3, brdisk 4, remux 5. Sonarr `SourceSpecification`: unknown 0, television 1, televisionRaw 2, web 3, webRip 4, dvd 5, bluray 6, blurayRaw 7 (Remux). `ResolutionSpecification` (both): the vertical resolution, 360 … 2160 |
 | P5 | What does a release-title regex see? | Radarr: `simpleReleaseTitle` (`\bMatrix\b` matched none of the 77 `The.Matrix.1999…` titles). Sonarr: the full title (`\bOffice\b` matched all 77 `The Office US…` titles) |
-| P6 | Which tags do the two *arr read differently, or differently by name? | `720p.WEB-Rip` (Radarr WEBRip, Sonarr WEBDL); `1080p.x264` with no source (Bluray or HDTV, by name); `WEB-DL` with no resolution (480p or 720p, by name); disk images (Radarr BR-DISK, Sonarr Bluray); `DVD9`, `DVDSCR`, `CAM`, `TS`, `R5` (Sonarr `Unknown` or `SDTV`). All are *unknown* in §5.2. Recorded: 385 Radarr and 313 Sonarr titles in `tests/fixtures/filter-corpus.json` |
+| P6 | Which tags do the two *arr read differently, or differently by name? | `720p.WEB-Rip` (Radarr WEBRip, Sonarr WEBDL); `1080p.x264` with no source (Bluray or HDTV, by name); `WEB-DL` with no resolution (480p or 720p, by name); disk images (Radarr BR-DISK, Sonarr Bluray); `DVD9`, `DVDSCR`, `CAM`, `TS`, `R5` (Sonarr `Unknown` or `SDTV`). All are *unknown* in §5.2. Recorded: 1 050 Radarr and 1 117 Sonarr titles in `tests/fixtures/filter-corpus.json` (language and edition tags added for P9) |
+| P7 | Which languages does the *arr take from the feed and from an indexer's multi-language setting? | Probed 2026-10-25 with an interactive search against a mock feed. Feed `language` attributes win over the title (`FRENCH` title + `German` attribute: German); Torznab takes each attribute as one name (`German,English` is unknown: the fallback), Newznab splits the comma list; names match in any case, ISO codes (`de`) do not; a `<language>` element counts too, but the proxy does not pass elements on. A MULTi title on an indexer whose multi-language setting is German is German, even `MULTi.FRENCH`; without the setting MULTi is ignored |
+| P8 | Which indexer flags does the *arr take from the feed? | Torznab: download factor 0 / 0.5 / 0.25 / 0.75 and upload factor 2 as in §6.5, `tag` `internal` and `scene` (Radarr `G_Internal` 32, `G_Scene` 128; Sonarr 8, 16). Newznab: none, also not from `prematch` or `nuked` |
+| P9 | What languages does the *arr decide for a title, with and without a library item? | With an item: the parsed languages, else the item's original language; `German.DL` adds the original (English → German + English, German original → German + Unknown). The French Dispatch keeps English: Radarr parses the simple title, so the name's "French" never counts. Radarr refuses `ES`, `EN`, `CAT`, `ENG`, `JAP`, `GER`, `FRA`, `FRE`, `ITA` as a release group, Sonarr `ES`, `EN`, `CAT` |
 
 ## 14. Open decisions
 
@@ -333,3 +392,4 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | F3 **[built]** | Report endpoint, release filter page, flow stage *Working*, README (the settings section came with F2) | Web tests pass; the page is in the e2e audit route list |
 | F4 | Optional audit: compare a sample of removals against the *arr's `/parse` in the background and show disagreements | — |
 | F5 | Size limits and release profiles (§4.4) | — |
+| F6 **[built]** | Language, indexer-flag, release-type, edition and year conditions (§6.5); .NET pattern translation and refused lookbehinds (§6.4) | **Met 2026-10-25**: zero disagreements on the re-recorded corpus; languages known for 596 of 600 Radarr and 556 of 556 Sonarr titles with a library item; no condition type of the probe's formats stays *unknown* by type |

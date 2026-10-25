@@ -35,6 +35,45 @@ impl SystemStatus {
     }
 }
 
+/// What the release filter keeps of one of the *arr's Torznab/Newznab entries: where it points and
+/// its multi-language setting. The entry's API key is never read into it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ArrIndexer {
+    pub base_url: String,
+    pub multi_languages: Vec<i64>,
+}
+
+impl ArrIndexer {
+    /// The Torznab/Newznab entries of a `GET /api/v3/indexer` answer; anything malformed is skipped.
+    pub fn from_list(raw: &[serde_json::Value]) -> Vec<Self> {
+        let field = |r: &serde_json::Value, name: &str| -> Option<serde_json::Value> {
+            r.get("fields")?
+                .as_array()?
+                .iter()
+                .find(|f| f.get("name").and_then(|n| n.as_str()) == Some(name))?
+                .get("value")
+                .cloned()
+        };
+        raw.iter()
+            .filter(|r| matches!(r.get("implementation").and_then(|i| i.as_str()), Some("Torznab" | "Newznab")))
+            .filter_map(|r| {
+                let base_url = field(r, "baseUrl")?.as_str()?.to_owned();
+                if base_url.len() > 2048 {
+                    return None;
+                }
+                let multi_languages = match field(r, "multiLanguages") {
+                    Some(serde_json::Value::Array(a)) if a.len() <= 128 => {
+                        a.iter().map(|v| v.as_i64()).collect::<Option<_>>()?
+                    }
+                    None | Some(serde_json::Value::Null) => Vec::new(),
+                    Some(_) => return None,
+                };
+                Some(Self { base_url, multi_languages })
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LanguageRef {
     #[serde(default)]
@@ -1104,5 +1143,26 @@ mod tests {
     fn version_major() {
         let s = SystemStatus { app_name: None, version: "5.14.0.9383".into() };
         assert_eq!(s.major(), Some(5));
+    }
+
+    #[test]
+    fn arr_indexers_keep_only_url_and_multi_languages() {
+        let raw = serde_json::json!([
+            { "implementation": "Torznab", "fields": [
+                { "name": "baseUrl", "value": "https://p/torznab/1/2" }, { "name": "apiKey", "value": "SECRETKEY" },
+                { "name": "multiLanguages", "value": [4, 2] } ] },
+            { "implementation": "Newznab", "fields": [ { "name": "baseUrl", "value": "https://p/torznab/1/3" } ] },
+            { "implementation": "HDBits", "fields": [ { "name": "baseUrl", "value": "https://hdbits" } ] },
+            { "implementation": "Torznab", "fields": [ { "name": "multiLanguages", "value": [1] } ] },
+        ]);
+        let got = ArrIndexer::from_list(raw.as_array().unwrap());
+        assert_eq!(
+            got,
+            vec![
+                ArrIndexer { base_url: "https://p/torznab/1/2".into(), multi_languages: vec![4, 2] },
+                ArrIndexer { base_url: "https://p/torznab/1/3".into(), multi_languages: vec![] },
+            ]
+        );
+        assert!(!serde_json::to_string(&got).unwrap().contains("SECRET"));
     }
 }

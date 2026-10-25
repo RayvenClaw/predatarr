@@ -2,8 +2,10 @@
 //! (docs/specs/release-filter.md). Every check answers yes, no or unknown, and only a sure "no"
 //! removes a release.
 
+pub mod facts;
 pub mod formats;
 pub mod judge;
+pub mod language;
 pub mod pattern;
 pub mod quality;
 

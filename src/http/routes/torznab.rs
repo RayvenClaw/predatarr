@@ -14,6 +14,7 @@ use axum::routing::get;
 use subtle::ConstantTimeEq;
 
 use crate::db::indexers::{self as db, IndexerRow, LinkRow};
+use crate::filter::service::Feed;
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
@@ -24,6 +25,7 @@ use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::settings::FilterMode;
+use crate::titles::index::{Ctx as TitleCtx, Verdict as TitleVerdict};
 use crate::titles::normalize::Scratch;
 use crate::titles::plan;
 
@@ -243,7 +245,17 @@ async fn api(
     }
     let before_filter = page.releases.len();
     if let Some(f) = &filter {
-        st.filter.apply(f, instance_id, indexer_id, &query, &mut page);
+        // The library item a release names, for the facts that need it (release-filter §6.5):
+        // only a release that carries the *arr's own title of exactly one item.
+        let mut sc = Scratch::default();
+        let mut media_of = |title: &str| {
+            local?;
+            match titles.index.find(instance_id, title, TitleCtx { searched: item }, &mut sc) {
+                TitleVerdict::Own { item } => Some(titles.index.item(item).media_id),
+                _ => None,
+            }
+        };
+        st.filter.apply(f, instance_id, indexer_id, &query, &mut page, Feed { torrent, media_of: &mut media_of });
     }
     let filtered = before_filter - page.releases.len();
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
