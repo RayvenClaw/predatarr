@@ -45,17 +45,48 @@ jobs:
     timeout-minutes: 60
     env:
       GITEA_TOKEN: ${{ gitea.token }}
+      # The crate registry (/cargo) and build output (/target) persist between
+      # runs in named volumes on the runner host's Docker daemon, so only
+      # crates that changed are downloaded and compiled again. Cargo's file
+      # locks make concurrent runs on one host safe. Only v* tag pushes run
+      # this workflow, so only maintainers' code ever writes to the cache.
+      # Full debug info and incremental data would make one build 17 GB; line
+      # tables keep file:line in panics at a fraction of the size.
+      RUST_CACHE: >-
+        -v predatarr-ci-cargo-home:/cargo
+        -v predatarr-ci-cargo-target:/target
+        -e CARGO_INCREMENTAL=0
+        -e CARGO_PROFILE_DEV_DEBUG=line-tables-only
     steps:
       - name: Check out
         run: sh -c "$CHECKOUT"
       - name: Build the dev toolchain image
         run: docker build -q -f docker/dev.Dockerfile -t predatarr-dev:ci-${{ gitea.run_id }} .
-      - name: fmt, clippy, deny, tests
+      # Old dependency versions and toolchains pile up in the target volume;
+      # past 10 GB it starts over with one full build.
+      - name: Trim the build cache
+        run: |
+          docker run --rm --network none \
+            --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
+            predatarr-dev:ci-${{ gitea.run_id }} \
+            sh -euc 'mb=$(du -sm /target | cut -f1); echo "build cache: ${mb} MB"
+              if [ "$mb" -gt 10240 ]; then find /target -mindepth 1 -delete; echo "build cache cleared"; fi'
+      # No compile needed: fails in seconds on formatting, licences or advisories.
+      - name: fmt, deny
         run: |
           git archive HEAD | docker run --rm -i \
-            --cap-drop ALL --security-opt no-new-privileges \
+            --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
             predatarr-dev:ci-${{ gitea.run_id }} \
-            sh -euc 'mkdir /tmp/src && tar -x -C /tmp/src && cd /tmp/src && sh docker/check-rust.sh'
+            sh -euc 'mkdir /tmp/src && tar -x -m -C /tmp/src && cd /tmp/src && sh docker/check-rust.sh lint'
+      # `tar -m` stamps every file with the extraction time. With the commit
+      # time from git archive, an older tag built after a newer one would look
+      # up to date to cargo, which would then reuse the newer build.
+      - name: clippy, tests
+        run: |
+          git archive HEAD | docker run --rm -i \
+            --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
+            predatarr-dev:ci-${{ gitea.run_id }} \
+            sh -euc 'mkdir /tmp/src && tar -x -m -C /tmp/src && cd /tmp/src && sh docker/check-rust.sh build'
       - name: Remove the dev image
         if: always()
         run: docker image rm -f predatarr-dev:ci-${{ gitea.run_id }} || true
