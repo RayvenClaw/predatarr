@@ -22,6 +22,7 @@ pub mod testutil;
 pub mod titles;
 pub mod tls;
 pub mod users;
+pub mod webhook;
 
 /// The error of work whose failure is only logged or reported as a 500. `?` converts any error
 /// type, and a `String` or `&str` message, into it.

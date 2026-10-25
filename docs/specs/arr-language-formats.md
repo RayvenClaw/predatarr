@@ -132,7 +132,7 @@ The planner runs under the instance lock; apply is not limited by quiet hours (i
 a moment before: only `formatItems[].score` of managed formats, `cutoffFormatScore`, `upgradeAllowed` and
 `language` may differ, otherwise the write is refused before it is sent (a bug cannot rewrite a profile).
 
-## 6. Data model (migration `0028_arr_formats.sql`, STRICT)
+## 6. Data model (migration `0031_arr_formats.sql`, STRICT)
 
 | Table | Columns |
 |---|---|

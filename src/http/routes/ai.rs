@@ -58,6 +58,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/instances/{id}/bazarr", "", "The Bazarr connection of the instance."),
     ("/instances/{id}/indexers", "", "Indexer links of the instance: sync state and errors."),
     ("/instances/{id}/indexer-sync", "", "Indexer sync settings and the last sync result."),
+    ("/instances/{id}/webhook", "", "The *arr webhook: level, entry state, last call (never the secret)."),
     ("/instances/{id}/proxy-key", "", "Whether the instance has a proxy key, when it was rotated and last used."),
     (
         "/instances/{id}/release-filter",
@@ -127,6 +128,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/bazarr"), get(super::bazarr::get_bazarr))
         .route(&format!("{BASE}/instances/{{id}}/indexers"), get(indexers::list_links))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync"), get(indexers::get_sync_settings))
+        .route(&format!("{BASE}/instances/{{id}}/webhook"), get(super::webhook::get_webhook))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))
@@ -413,6 +415,19 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                 "Hunting is on but the schedule window is closed.".into(),
                 see.clone(),
             ));
+        }
+        if let Some(hook) = crate::db::webhook::get(&st.db, i.id).await?.filter(|h| h.level == "on") {
+            let hook_see = format!("{BASE}/instances/{}/webhook", i.id);
+            if let Some(err) = &hook.last_sync_error {
+                problems.push(problem("error", scope.clone(), format!("The webhook sync failed: {err}"), hook_see));
+            } else if st.webhooks.address(i.id).await?.is_none() {
+                problems.push(problem(
+                    "warn",
+                    scope.clone(),
+                    "The webhook is on but has no address to call.".into(),
+                    hook_see,
+                ));
+            }
         }
         if let Some(hunt) = &i.hunt.outstanding
             && let Some(at) = hunt.dispatched_at

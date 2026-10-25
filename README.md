@@ -70,6 +70,25 @@ lets the *arr see the new file (Radarr is asked to rescan the movie) and re-eval
   Bazarr's settings or delete anything there. The API key is stored encrypted, like the *arr's.
   Use `https`, or enable plain HTTP only for a Bazarr on the same host or Docker network.
 
+## Webhook: hear about imports at once
+
+predatarr reads what changed in Radarr and Sonarr from their history, at every hunt cycle (15 min
+by default), and sees a newly added movie or series only at the next full sync. Switch on the
+webhook (Instance → Overview → Webhook) and predatarr adds one connection, **Webhook (predatarr)**,
+to the *arr's Settings → Connect ([spec](docs/specs/arr-webhook.md)). The *arr then calls predatarr
+when it grabs, imports, renames or deletes something, or adds a movie or series, and predatarr reads
+that change from the *arr's API right away: a finding an import fixed closes within seconds, a new
+movie appears in Findings at once, and queue automation looks at a fresh grab immediately.
+
+- It needs the address the *arr reaches predatarr at (the same one index sync uses, e.g.
+  `http://predatarr:9797`). The *arr tests the connection while saving it, so predatarr must be
+  reachable there; plain http works from private networks, like the indexer proxy.
+- The *arr signs in with HTTP Basic: user `predatarr`, a random per-instance secret predatarr keeps
+  encrypted and never shows (**Rotate secret** makes a new one). The call only wakes predatarr: what
+  changed is always read back from the *arr, never taken from the call.
+- predatarr changes or removes only its own connection (its name, address and user prove it);
+  switching the webhook off removes it. Polling keeps running, so nothing is lost if a call is.
+
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they

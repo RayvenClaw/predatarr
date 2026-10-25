@@ -42,6 +42,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 /// A configuration restore takes back a whole export: thousands of title aliases and hundreds of
 /// indexers with their links don't fit in `MAX_BODY_BYTES`.
 pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// A webhook call: a season pack's import lists every episode and file (arr-webhook.md §4).
+pub const HOOK_MAX_BYTES: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A database snapshot copies and rewrites the whole file before its first byte goes out.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -76,6 +78,8 @@ pub struct AppState {
     pub titles: Arc<crate::titles::Titles>,
     /// The release filter (docs/specs/release-filter.md).
     pub filter: Arc<crate::filter::Filter>,
+    /// The *arr's webhook (docs/specs/arr-webhook.md).
+    pub webhooks: Arc<crate::webhook::Webhooks>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -97,6 +101,7 @@ impl AppState {
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
         let filter = crate::filter::Filter::new(db.clone());
+        let webhooks = crate::webhook::Webhooks::new(db.clone(), key.clone(), http.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -107,6 +112,7 @@ impl AppState {
             indexers,
             titles,
             filter,
+            webhooks,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
@@ -222,6 +228,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
             routes::indexers::run_sync
         ))
         .routes(routes!(routes::indexers::sync_preview))
+        .routes(routes!(routes::webhook::get_webhook, routes::webhook::put_webhook))
+        .routes(routes!(routes::webhook::webhook_preview))
+        .routes(routes!(routes::webhook::sync_webhook))
+        .routes(routes!(routes::webhook::rotate_webhook))
         .routes(routes!(routes::indexers::proxy_key_status))
         .routes(routes!(routes::indexers::rotate_proxy_key))
         .routes(routes!(routes::indexers::cache_stats))
@@ -302,6 +312,8 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     // `/torznab` has its own credentials (a proxy key or a download token), never a session.
     let mut app = public
         .merge(routes::torznab::router())
+        // `/hooks` has its own credentials too (the instance's hook secret).
+        .merge(routes::hooks::router())
         // `/api/v1/ai` has its own credentials too (an AI key), read-only.
         .merge(routes::ai::router(state.clone()))
         .merge(protected)
@@ -375,7 +387,10 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
         let proxy = path.strip_prefix(base).is_some_and(|p| p.starts_with("/torznab/")) && !path.contains("..");
         let health = path.strip_prefix(base) == Some("/api/v1/health");
         let safe = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
-        if !(safe && (proxy || health)) {
+        // The *arr's webhook calls, like its indexer calls, come in clear (arr-webhook.md §4).
+        let hook = *req.method() == axum::http::Method::POST
+            && path.strip_prefix(base).is_some_and(routes::hooks::is_hook_path);
+        if !(hook || (safe && (proxy || health))) {
             // A TLS-terminating proxy forwarding in clear would send the browser's https request
             // straight back here: a redirect loop. The error names the setting that fixes it. A
             // proxy that adds none of the usual headers (nginx's plain `proxy_pass`) still gives
@@ -489,13 +504,17 @@ fn https_location(st: &AppState, req: &Request) -> Option<HeaderValue> {
     (location.len() <= MAX_LOCATION).then(|| HeaderValue::from_str(&location).ok()).flatten()
 }
 
-/// Every request body is capped before routing: at `MAX_BODY_BYTES`, or `RESTORE_MAX_BYTES` for
-/// `POST {base}/api/v1/backup/config`. A longer `Content-Length` is refused unread, a longer
+/// Every request body is capped before routing: at `MAX_BODY_BYTES`, `RESTORE_MAX_BYTES` for
+/// `POST {base}/api/v1/backup/config`, or `HOOK_MAX_BYTES` for a webhook call. A longer `Content-Length` is refused unread, a longer
 /// chunked body stops at the cap, and `Json`/`ApiJson` read no further either.
 async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
-    let restore = req.method() == axum::http::Method::POST
-        && req.uri().path().strip_prefix(st.cfg.base_path.trim_end_matches('/')) == Some("/api/v1/backup/config");
-    let limit = if restore { RESTORE_MAX_BYTES } else { MAX_BODY_BYTES };
+    let rest = req.uri().path().strip_prefix(st.cfg.base_path.trim_end_matches('/'));
+    let post = req.method() == axum::http::Method::POST;
+    let limit = match rest {
+        Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
+        Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
+        _ => MAX_BODY_BYTES,
+    };
     let limited = tower::ServiceBuilder::new()
         .layer(RequestBodyLimitLayer::new(limit))
         .map_request(axum_body)

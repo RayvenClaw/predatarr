@@ -265,7 +265,13 @@ async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principa
 /// State-changing requests must be JSON; unless they carry an API key, which a
 /// browser can't attach cross-site, their `Origin` must be ours.
 pub async fn csrf_guard(State(st): State<AppState>, req: Request, next: Next) -> Result<Response, ApiError> {
-    if matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) {
+    // A webhook call carries its own credential and no cookie authority (arr-webhook.md §4).
+    let hook = req
+        .uri()
+        .path()
+        .strip_prefix(st.cfg.base_path.trim_end_matches('/'))
+        .is_some_and(crate::http::routes::hooks::is_hook_path);
+    if !hook && matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) {
         if !is_json(req.headers()) {
             return Err(ApiError::UNSUPPORTED_MEDIA_TYPE);
         }

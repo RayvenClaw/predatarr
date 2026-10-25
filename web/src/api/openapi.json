@@ -3144,6 +3144,281 @@
         }
       }
     },
+    "/api/v1/instances/{id}/webhook": {
+      "get": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "get_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "put_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/webhook/preview": {
+      "get": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "webhook_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/webhook/rotate": {
+      "post": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "rotate_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSyncOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/webhook/sync": {
+      "post": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "sync_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSyncOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items": {
       "get": {
         "tags": [
@@ -12693,6 +12968,201 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "WebhookEntry": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr's id of the entry."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The *arr's message or an error code from the last sync."
+          },
+          "last_synced_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`off`, `pending` (on, not synced yet), `synced`, `missing` (synced, but the *arr has no\nentry) or `error`."
+          }
+        }
+      },
+      "WebhookIn": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the *arr reaches predatarr at; also index sync's. Left out: unchanged."
+          },
+          "level": {
+            "$ref": "#/components/schemas/WebhookLevel"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebhookLevel": {
+        "type": "string",
+        "enum": [
+          "off",
+          "on"
+        ]
+      },
+      "WebhookOut": {
+        "type": "object",
+        "required": [
+          "level",
+          "secret_set",
+          "entry",
+          "events_received",
+          "events_ignored"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the *arr reaches predatarr at (shared with index sync)."
+          },
+          "entry": {
+            "$ref": "#/components/schemas/WebhookEntry"
+          },
+          "events_ignored": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "events_received": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hook_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the *arr calls: `<address>/hooks/<instance id>`."
+          },
+          "last_event_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_event_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_test_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/WebhookLevel"
+          },
+          "rotated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "secret_set": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WebhookPreview": {
+        "type": "object",
+        "required": [
+          "action",
+          "changes",
+          "unmanaged"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`create`, `update`, `delete` or `none`."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing can be done: `address_required` or `name_taken`."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields an update would change (`password` when the secret changed)."
+          },
+          "unmanaged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the *arr's connections predatarr did not make. It never touches them."
+          }
+        }
+      },
+      "WebhookSyncOut": {
+        "type": "object",
+        "required": [
+          "ok",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`create`, `update`, `delete` or `none`."
+          },
+          "arr_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The *arr's message when it refused the write."
+          },
+          "ok": {
+            "type": "boolean"
           }
         }
       },

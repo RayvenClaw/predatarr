@@ -147,8 +147,8 @@ Two managed entries (a manual copy): the lower id is kept, the other deleted. An
 4. Store `arr_notification_id`, `pushed_hash` (SHA-256 of the canonical desired resource without the secret,
    plus the secret version), `last_synced_at`, `last_sync_error`.
 
-Triggers: switching on or off, an address change, a secret rotation, the instance's URL or key changing, and
-after every full sync (a drift check: one GET, a write only if the plan is not empty). Its own per-instance
+Triggers: switching on or off, an address change, a secret rotation, **Sync now**, and a drift check every
+6 hours (one GET, a write only if the plan is not empty). Its own per-instance
 mutex; not limited by quiet hours (it sends no searches).
 
 ### 6.5 Secret rotation
@@ -166,7 +166,7 @@ passes. If the push fails, nothing changes and the error is returned. The secret
 - Every write is audit-logged (`webhook_created`, `webhook_updated`, `webhook_deleted`, `webhook_rotated`):
   instance, *arr id, fields changed, never the secret.
 
-## 7. Data model (migration `0027_arr_webhook.sql`, STRICT)
+## 7. Data model (migration `0030_arr_webhook.sql`, STRICT)
 
 | Column | |
 |---|---|
@@ -200,7 +200,8 @@ Error codes: `address_required`, `arr_rejected` (the *arr's message, scrubbed), 
   now**, **Rotate secret**, and what a switch would change (the preview, one line).
 - **AI overview problems**: webhook `on` with a `last_sync_error` (error), or `on` without an address (warn).
   `/api/v1/ai/instances/{id}/webhook` mirrors the GET (no secret; the redaction filter covers it anyway).
-- **Backup**: the level is exported for reference and never restored (a restore must not create *arr entries).
+- **Backup**: not part of the configuration backup. A restore must not create *arr entries, and the
+  secret cannot leave predatarr; switching the webhook on again after a restore makes a new one.
 
 ## 10. Tests (all in containers, SPEC §11)
 
@@ -259,4 +260,4 @@ Error codes: `address_required`, `arr_rejected` (the *arr's message, scrubbed), 
 | | Delivers | Exit criterion |
 |---|---|---|
 | W1 | Endpoint, auth, plain-http rule, hints and the nudge pass, entry sync, API, unit and integration tests | `tests/webhook_*.rs` pass; a hand-made webhook in a mock *arr nudges the worker |
-| W2 | GUI card, AI overview, backup entry, README, e2e with real Radarr and Sonarr | `e2e_webhook` passes: an added movie appears in seconds |
+| W2 | GUI card, AI overview, README, e2e with real Radarr and Sonarr | `e2e_webhook` passes: an added movie appears in seconds |

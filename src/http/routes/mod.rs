@@ -5,6 +5,7 @@ pub mod bazarr;
 pub mod discover;
 pub mod filter;
 pub mod history;
+pub mod hooks;
 pub mod hunts;
 pub mod indexers;
 pub mod instances;
@@ -17,6 +18,7 @@ pub mod system;
 pub mod targets;
 pub mod titles;
 pub mod torznab;
+pub mod webhook;
 
 /// Path ids are positive SQLite rowids; anything else can't exist.
 pub(crate) fn valid_id(id: i64) -> Result<i64, crate::http::ApiError> {

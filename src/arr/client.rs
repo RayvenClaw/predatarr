@@ -459,6 +459,21 @@ impl ArrClient {
         }
     }
 
+    /// Remove one notification entry (`DELETE /api/v3/notification/{id}`): only predatarr's webhook.
+    /// Never retried. `Ok(false)` means it was already gone.
+    pub async fn delete_notification(&self, id: i64) -> Result<bool, ArrError> {
+        if id <= 0 {
+            return Err(ArrError::Forbidden("endpoint"));
+        }
+        let url = self.url(&format!("/api/v3/notification/{id}"), &[]);
+        let (status, _) = self.exchange(Method::DELETE, &url, None, Size::Normal, BODY_CAP, true).await?;
+        match status.as_u16() {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            other => Err(ArrError::Status(other)),
+        }
+    }
+
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, ArrError> {
         serde_json::from_slice(bytes).map_err(|e| ArrError::Invalid(self.kind.app_name(), e.to_string()))
     }
@@ -511,7 +526,12 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
     let path = url.path().to_ascii_lowercase();
     match *method {
         Method::GET => return Ok(()),
-        Method::DELETE if path.contains("/api/v3/indexer/") => return guard_indexer_deletion(&path, url),
+        Method::DELETE if path.contains("/api/v3/indexer/") => {
+            return guard_id_deletion(&path, url, "/api/v3/indexer/");
+        }
+        Method::DELETE if path.contains("/api/v3/notification/") => {
+            return guard_id_deletion(&path, url, "/api/v3/notification/");
+        }
         Method::DELETE => return guard_queue_removal(&path, url),
         Method::POST | Method::PUT => {}
         _ => return Err(ArrError::Forbidden("method")),
@@ -529,16 +549,22 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
             return Err(ArrError::Forbidden("command"));
         }
     }
+    // Notifications: only predatarr's webhook (docs/specs/arr-webhook.md §6.6).
+    if path.contains("/api/v3/notification")
+        && body.and_then(|b| b.get("implementation")).and_then(|i| i.as_str()) != Some("Webhook")
+    {
+        return Err(ArrError::Forbidden("body"));
+    }
     if body.is_some_and(asks_to_delete) {
         return Err(ArrError::Forbidden("body"));
     }
     Ok(())
 }
 
-/// `DELETE /api/v3/indexer/{id}`: one indexer entry by id, no query. predatarr only sends it for
-/// entries it created (docs/specs/indexer-proxy.md §6.4).
-fn guard_indexer_deletion(path: &str, url: &Url) -> Result<(), ArrError> {
-    let id = path.rsplit_once("/api/v3/indexer/").map(|(_, id)| id);
+/// `DELETE <prefix>{id}`: one entry by numeric id, no query. predatarr only sends it for entries
+/// it created (indexer-proxy.md §6.4, arr-webhook.md §6.3).
+fn guard_id_deletion(path: &str, url: &Url, prefix: &str) -> Result<(), ArrError> {
+    let id = path.rsplit_once(prefix).map(|(_, id)| id);
     let numeric = id.is_some_and(|id| (1..=18).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()));
     if numeric && url.query().is_none() { Ok(()) } else { Err(ArrError::Forbidden("method")) }
 }
@@ -657,6 +683,14 @@ mod tests {
         assert!(!forbidden(Method::POST, "/api/v3/command", Some(json!({ "name": "MoviesSearch", "movieIds": [1] }))));
         assert!(!forbidden(Method::POST, "/api/v3/series", Some(json!({ "title": "x", "deleteFiles": false }))));
         assert!(!forbidden(Method::PUT, "/api/v3/series/1", Some(json!({ "monitored": true }))));
+        // Notifications: the webhook only, deleted one by id.
+        assert!(!forbidden(Method::POST, "/api/v3/notification", Some(json!({ "implementation": "Webhook" }))));
+        assert!(!forbidden(Method::PUT, "/api/v3/notification/3", Some(json!({ "implementation": "Webhook" }))));
+        assert!(forbidden(Method::POST, "/api/v3/notification", Some(json!({ "implementation": "CustomScript" }))));
+        assert!(forbidden(Method::POST, "/api/v3/notification/test", Some(json!({}))));
+        assert!(!forbidden(Method::DELETE, "/api/v3/notification/3", None));
+        assert!(forbidden(Method::DELETE, "/api/v3/notification/x", None));
+        assert!(forbidden(Method::DELETE, "/api/v3/notification/3?force=true", None));
     }
 
     #[test]

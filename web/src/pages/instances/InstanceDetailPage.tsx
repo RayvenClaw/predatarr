@@ -29,6 +29,7 @@ import { HuntStatusBlock } from "../../components/HuntStatus";
 import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
+import { WebhookCard } from "./WebhookCard";
 import { IndexersCard } from "./IndexersCard";
 import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
@@ -163,6 +164,8 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       </Card>
 
       <BazarrCard inst={inst} />
+
+      <WebhookCard inst={inst} />
 
       <IndexersCard inst={inst} />
 

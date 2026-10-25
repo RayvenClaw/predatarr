@@ -1,7 +1,7 @@
 //! Per-instance workers: sync → evaluate (SPEC §5). M1 runs full syncs on
 //! schedule and on demand; hunting (select/dispatch/track) arrives in M2.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -109,7 +109,48 @@ pub enum Control {
     /// Items were ignored or unignored; look up when the ignores run out. Changes nothing at the
     /// *arr, so the worker keeps waiting for its next tick.
     Ignores,
+    /// The *arr's webhook reported something: act on the pending `Hint` now.
+    Nudge,
 }
+
+/// What webhook calls ask the worker to do (docs/specs/arr-webhook.md §5). Calls merge into one
+/// pending hint per instance; the worker takes it on its next nudge pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hint {
+    /// Read the history now (an import, a grab, a file change).
+    pub track: bool,
+    /// Run the download-queue scan now.
+    pub queue: bool,
+    /// Read the *arr's health list again.
+    pub health: bool,
+    /// Read `system/status` again (the *arr was updated).
+    pub status: bool,
+    /// Movies (Radarr) and series (Sonarr) to read again: added or deleted.
+    pub movies: BTreeSet<i64>,
+    pub series: BTreeSet<i64>,
+}
+
+impl Hint {
+    pub fn merge(&mut self, other: Hint) {
+        self.track |= other.track;
+        self.queue |= other.queue;
+        self.health |= other.health;
+        self.status |= other.status;
+        self.movies.extend(other.movies);
+        self.series.extend(other.series);
+    }
+
+    fn ids(&self) -> usize {
+        self.movies.len() + self.series.len()
+    }
+}
+
+/// Ids a minute that hints may have read again per instance; more ask for a full sync instead.
+const HINT_IDS_PER_MINUTE: usize = 500;
+/// A full sync asked for by hints that overflowed, at most this often.
+const HINT_FULL_SYNC_GAP: i64 = 3600;
+/// Nudge passes per instance are at least this far apart, so a burst of calls is one pass.
+const NUDGE_GAP: Duration = Duration::from_secs(2);
 
 /// Live events for the GUI (served over SSE).
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +202,11 @@ struct Shared {
     planned: std::sync::atomic::AtomicUsize,
     /// History events already refetched (see `cycle::track`).
     refetched: Mutex<HashSet<i64>>,
+    /// The webhook's pending hint.
+    hint: Mutex<Hint>,
+    /// `(minute, ids)`: hinted ids in the current minute.
+    hint_budget: Mutex<(i64, usize)>,
+    hint_full_sync_at: AtomicI64,
 }
 
 struct Worker {
@@ -311,6 +357,73 @@ impl Supervisor {
                 }
             });
         }
+    }
+
+    /// Merge a webhook hint and wake the worker. A burst of hints is one pass; ids beyond
+    /// `HINT_IDS_PER_MINUTE` are dropped for a full sync (at most hourly).
+    pub fn nudge(self: &Arc<Self>, id: i64, mut hint: Hint) {
+        let shared = self.shared_for(id);
+        let now = crate::now();
+        let ids = hint.ids();
+        if ids > 0 {
+            let mut budget = shared.hint_budget.lock().unwrap_or_else(|e| e.into_inner());
+            if budget.0 != now / 60 {
+                *budget = (now / 60, 0);
+            }
+            if budget.1 + ids > HINT_IDS_PER_MINUTE {
+                hint.movies.clear();
+                hint.series.clear();
+                if now - shared.hint_full_sync_at.load(Ordering::Relaxed) >= HINT_FULL_SYNC_GAP {
+                    shared.hint_full_sync_at.store(now, Ordering::Relaxed);
+                    tracing::info!(instance = id, "webhook named too many items; syncing in full instead");
+                    self.request_sync(id);
+                }
+            } else {
+                budget.1 += ids;
+            }
+        }
+        shared.hint.lock().unwrap_or_else(|e| e.into_inner()).merge(hint);
+        // A full channel already holds a wake-up; the hint is merged either way.
+        let _ = self.send(id, Control::Nudge);
+    }
+
+    /// Take the instance's pending hint.
+    fn take_hint(&self, id: i64) -> Hint {
+        std::mem::take(&mut *self.shared_for(id).hint.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Read hinted movies or series again and evaluate them; refresh the version if asked.
+    pub async fn apply_hint(
+        &self,
+        inst: &db::InstanceRow,
+        settings: &InstanceSettings,
+        hint: &Hint,
+    ) -> Result<(), SyncError> {
+        let lock = self.lock_for(inst.id);
+        let _guard = lock.lock().await;
+        let client = sync::client_for(&self.deps, inst)?;
+        let now = crate::now();
+        // Ids of the other kind cannot be this instance's.
+        let movies: HashSet<i64> =
+            if inst.kind == "radarr" { hint.movies.iter().copied().collect() } else { HashSet::new() };
+        let series: HashSet<i64> =
+            if inst.kind == "sonarr" { hint.series.iter().copied().collect() } else { HashSet::new() };
+        if !movies.is_empty() || !series.is_empty() {
+            cycle::refetch(&self.deps, inst, &client, settings, &movies, &series, now).await?;
+            let m: Vec<i64> = movies.into_iter().collect();
+            let s: Vec<i64> = series.into_iter().collect();
+            let changed = hunts::item_ids_of_arr(&self.deps.db, inst.id, &m, &s).await?;
+            evaluate::items(&self.deps, inst.id, &changed)
+                .await
+                .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+            self.emit(Event::ItemsUpdated { instance_id: inst.id });
+        }
+        if hint.status {
+            let status = sync::check_status(&client).await?;
+            db::set_version(&self.deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
+            self.emit(Event::InstanceStatus { instance_id: inst.id });
+        }
+        Ok(())
     }
 
     pub fn run_state(&self, id: i64) -> RunState {
@@ -467,6 +580,8 @@ impl Supervisor {
         let mut ignores_checked = crate::now();
         let mut next_ignore_end: Option<i64> = None;
         let mut recheck_ignores = true;
+        let mut forced_nudge = false;
+        let mut last_nudge: Option<tokio::time::Instant> = None;
         'run: loop {
             let now = crate::now();
             let inst = match db::get_instance(&self.deps.db, id).await {
@@ -496,6 +611,23 @@ impl Supervisor {
             }
 
             let mut busy = false;
+            if forced_nudge {
+                forced_nudge = false;
+                // Let a burst of calls land in one pass.
+                if let Some(at) = last_nudge
+                    && at.elapsed() < NUDGE_GAP
+                {
+                    tokio::time::sleep(NUDGE_GAP - at.elapsed()).await;
+                }
+                last_nudge = Some(tokio::time::Instant::now());
+                let hint = self.take_hint(id);
+                if active {
+                    forced_queue |= hint.queue;
+                    if let Err(e) = self.apply_hint(&inst, &settings, &hint).await {
+                        tracing::warn!(instance = id, error = %e, code = e.code(), "acting on a webhook call failed");
+                    }
+                }
+            }
             if active {
                 let cycle_due = forced_cycle || now >= cycle_due_at;
                 forced_cycle = false;
@@ -579,6 +711,7 @@ impl Supervisor {
                             Some(Control::Queue) => forced_queue = true,
                             Some(Control::Reload) => {}
                             Some(Control::Ignores) => continue,
+                            Some(Control::Nudge) => forced_nudge = true,
                             None => break 'run,
                         }
                         break;

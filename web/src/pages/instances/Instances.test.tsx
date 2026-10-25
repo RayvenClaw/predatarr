@@ -586,6 +586,7 @@ describe("instances pages", () => {
         "/indexers",
         "/preflight",
         "/tags",
+        "/webhook",
       ]),
     );
     view.unmount();
@@ -1691,5 +1692,94 @@ describe("assignments", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByText("Assignments saved. Findings are re-evaluated.")).toBeTruthy();
     expect((screen.getByLabelText("Default target") as HTMLSelectElement).value).toBe("1");
+  });
+});
+
+describe("Webhook card", () => {
+  const off = {
+    level: "off",
+    address: null,
+    hook_url: null,
+    secret_set: false,
+    rotated_at: null,
+    entry: { state: "off", arr_id: null, last_synced_at: null, last_error: null },
+    last_event_at: null,
+    last_event_type: null,
+    last_test_at: null,
+    events_received: 0,
+    events_ignored: 0,
+  };
+  const page = () =>
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+
+  it("needs the address, then switches on with it", async () => {
+    let current: object = off;
+    const on = {
+      ...off,
+      level: "on",
+      address: "http://predatarr:9797",
+      hook_url: "http://predatarr:9797/hooks/7",
+      entry: { ...off.entry, state: "synced", arr_id: 3 },
+    };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/webhook": () => ({ status: 200, body: current }),
+      "GET /instances/{id}/webhook/preview": {
+        status: 200,
+        body: { action: "none", changes: [], unmanaged: [], blocked: "address_required" },
+      },
+      "PUT /instances/{id}/webhook": () => {
+        current = on;
+        return { status: 200, body: on };
+      },
+    });
+    page();
+    const card = await screen.findByRole("region", { name: "Webhook" });
+    const toggle = await within(card).findByRole("checkbox", { name: "Webhook on" });
+    expect((toggle as HTMLInputElement).disabled).toBe(true);
+    expect(
+      await within(card).findByText(/Set the address the \*arr reaches predatarr at first/),
+    ).toBeTruthy();
+    fireEvent.change(within(card).getByLabelText("Address the *arr reaches predatarr at"), {
+      target: { value: "http://predatarr:9797" },
+    });
+    fireEvent.click(within(card).getByRole("checkbox", { name: "Webhook on" }));
+    await waitFor(() => expect(api.find("PUT", "/instances/7/webhook")).toHaveLength(1));
+    expect(api.find("PUT", "/instances/7/webhook")[0]?.body).toEqual({
+      level: "on",
+      address: "http://predatarr:9797",
+    });
+    expect(await within(card).findByText("In the *arr")).toBeTruthy();
+  });
+
+  it("shows the last event and the *arr's refusal", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/webhook": {
+        status: 200,
+        body: {
+          ...off,
+          level: "on",
+          address: "http://predatarr:9797",
+          entry: { ...off.entry, state: "error", last_error: "Unable to send test message" },
+          last_event_at: now - 120,
+          last_event_type: "Download",
+          events_received: 4,
+          events_ignored: 1,
+        },
+      },
+      "GET /instances/{id}/webhook/preview": {
+        status: 200,
+        body: { action: "none", changes: [], unmanaged: [], blocked: null },
+      },
+    });
+    page();
+    const card = await screen.findByRole("region", { name: "Webhook" });
+    expect(await within(card).findByText("Failed")).toBeTruthy();
+    expect(within(card).getByText("Unable to send test message")).toBeTruthy();
+    expect(within(card).getByText(/Download ·/)).toBeTruthy();
+    expect(within(card).getByText("4 (1 not needed)")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Rotate secret" })).toBeTruthy();
   });
 });

@@ -344,3 +344,23 @@ async fn closed_connections_leave_no_trace() {
     }
     assert!(s.app.state.plain_conns.is_empty(), "{} plain connections still registered", s.app.state.plain_conns.len());
 }
+
+#[tokio::test]
+async fn the_arr_webhook_may_call_in_clear_and_nothing_else_under_hooks() {
+    // docs/specs/arr-webhook.md §4: `POST /hooks/<id>` reaches its handler (here: 401, no
+    // credentials) like `/torznab`; any other method or path shape still gets 421.
+    let s = setup().await;
+    let srv = serve(&s.app, private(), true).await;
+    let c = client();
+    let url = |p: &str| format!("http://{}{p}", srv.addr);
+    let r = c.post(url("/hooks/1")).json(&serde_json::json!({ "eventType": "Test" })).send().await.unwrap();
+    assert_eq!(r.status(), 401);
+    assert!(r.text().await.unwrap().contains("unauthorized"));
+    let big = vec![b' '; 2 * 1024 * 1024];
+    let r = c.post(url("/hooks/1")).header("Content-Type", "application/json").body(big).send().await.unwrap();
+    assert_eq!(r.status(), 413, "the body cap holds in clear too");
+    for (method, path) in [("GET", "/hooks/1"), ("POST", "/hooks/x"), ("POST", "/hooks/1/x"), ("PUT", "/hooks/1")] {
+        let r = c.request(method.parse().unwrap(), url(path)).send().await.unwrap();
+        assert_eq!(r.status(), 421, "{method} {path}");
+    }
+}
