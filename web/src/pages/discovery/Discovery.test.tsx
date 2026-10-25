@@ -338,6 +338,19 @@ describe("upcoming page", () => {
     await waitFor(() => expect(screen.queryByText(/Rejected 1 show/)).toBeNull());
   });
 
+  it("checks now, and with the box ticked also searches the backup sources", async () => {
+    const api = server({ "POST /discovery/run": { status: 202 } });
+    renderUpcoming();
+    await screen.findByRole("button", { name: "Alpha Show" }, LOAD);
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/run")).toHaveLength(1));
+    expect(api.find("POST", "/discovery/run")[0]?.url.searchParams.get("backups")).toBe("false");
+    fireEvent.click(screen.getByLabelText("Also search backup sources"));
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/run")).toHaveLength(2));
+    expect(api.find("POST", "/discovery/run")[1]?.url.searchParams.get("backups")).toBe("true");
+  });
+
   it("keeps focus on the list when the selection bar goes with its focused button", async () => {
     server();
     renderUpcoming();

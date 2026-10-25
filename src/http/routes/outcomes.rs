@@ -129,8 +129,11 @@ pub async fn outcomes(
     let (from, to) = (first * DAY_SECS, (last + 1) * DAY_SECS);
 
     let s = odb::summary(&st.db, from, to, q.instance).await?;
-    let searches: i64 =
-        crate::db::history::hunt_days(&st.db, from, to, q.instance).await?.iter().map(|d| d.searches).sum();
+    let searches: i64 = crate::db::history::hunt_days(&st.db, from, to, crate::db::history::DAY_SECS, q.instance)
+        .await?
+        .iter()
+        .map(|d| d.searches)
+        .sum();
     let ttf = odb::time_to_fix(&st.db, from, to, q.instance).await?;
     let indexers = odb::indexers(&st.db, from, to, q.instance).await?;
     let targets = odb::targets(&st.db, from, to, q.instance).await?;

@@ -30,8 +30,25 @@ const dayFmt = new Intl.DateTimeFormat(undefined, {
 });
 const dayLongFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 
-/** "2026-10-19" → "Oct 19". Days are UTC dates, not instants. */
+const hourRe = /^(\d{4}-\d{2}-\d{2})T(\d{2})$/;
+const hourLongFmt = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
+/**
+ * "2026-10-19" → "Oct 19". Days are UTC dates, not instants. An hour, "2026-10-19T14", is
+ * "14:00" (the date at midnight), or in full "Oct 19, 2026, 2:00 PM" (UTC).
+ */
 export function dayLabel(date: string, long = false): string {
+  const h = hourRe.exec(date);
+  if (h) {
+    const d = new Date(`${h[1]}T${h[2]}:00:00Z`);
+    if (Number.isNaN(d.getTime())) return date;
+    if (long) return hourLongFmt.format(d);
+    return h[2] === "00" ? dayFmt.format(d) : `${h[2]}:00`;
+  }
   const d = new Date(`${date}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return date;
   return (long ? dayLongFmt : dayFmt).format(d);

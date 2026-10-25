@@ -421,16 +421,28 @@ pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<Dis
     }))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct RunQuery {
+    /// Also search the backup sources (Kitsu and Jikan), even with AniList up and their
+    /// fallback settings off.
+    #[serde(default)]
+    backups: bool,
+}
+
 #[utoipa::path(
-    post, path = "/api/v1/discovery/run", tag = "discovery", operation_id = "discovery_run_now",
-    responses((status = 202), (status = 409, body = ErrorBody)),
+    post, path = "/api/v1/discovery/run", tag = "discovery", operation_id = "discovery_run_now", params(RunQuery),
+    responses((status = 202), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
 )]
-pub async fn run_now(State(st): State<AppState>, principal: Principal) -> Result<StatusCode, ApiError> {
+pub async fn run_now(
+    State(st): State<AppState>,
+    principal: Principal,
+    Query(q): Query<RunQuery>,
+) -> Result<StatusCode, ApiError> {
     if st.discover.is_running() {
         return Err(ApiError::new(StatusCode::CONFLICT, "run_in_progress", "A discovery run is already in progress."));
     }
-    audit_action(&st, &principal, "discovery_run_requested", None, json!({})).await?;
-    st.discover.trigger(Control::Run);
+    audit_action(&st, &principal, "discovery_run_requested", None, json!({ "backups": q.backups })).await?;
+    st.discover.trigger(Control::Run { backups: q.backups });
     Ok(StatusCode::ACCEPTED)
 }
 

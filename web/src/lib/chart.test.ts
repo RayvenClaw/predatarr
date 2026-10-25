@@ -44,5 +44,9 @@ describe("axis maths", () => {
     expect(dayLabel("2026-10-01")).toMatch(/1/);
     expect(dayLabel("2026-01-01")).toMatch(/1/);
     expect(dayLabel("nonsense")).toBe("nonsense");
+    expect(dayLabel("2026-10-20T14")).toBe("14:00");
+    expect(dayLabel("2026-10-20T00")).toBe(dayLabel("2026-10-20"));
+    expect(dayLabel("2026-10-20T14", true)).toMatch(/14|2:00/);
+    expect(dayLabel("2026-10-20T99")).toBe("2026-10-20T99");
   });
 });

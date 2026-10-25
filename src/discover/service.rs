@@ -38,8 +38,8 @@ const RELATION_TTL: i64 = 30 * DAY;
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
 pub enum Control {
-    /// Fetch, map, decide, act.
-    Run,
+    /// Fetch, map, decide, act. `backups` also searches the fallback sources.
+    Run { backups: bool },
     /// Decide and act on stored candidates (rules or mappings changed).
     Reevaluate,
     /// Act on approved decisions only.
@@ -261,6 +261,13 @@ impl Discovery {
         }
     }
 
+    /// A success known from elsewhere (a stored list's fetch time); never moves a newer one back.
+    fn seed_ok(&self, source: &str, at: i64) {
+        let mut h = lock(&self.health);
+        let entry = h.entry(source);
+        entry.last_ok_at = entry.last_ok_at.max(Some(at));
+    }
+
     fn fail(&self, source: &str, e: &SourceError, report: &mut RunReport) {
         tracing::warn!(source, error = %e, code = e.code(), "discovery source failed");
         let now = crate::now();
@@ -319,7 +326,7 @@ impl Discovery {
         let me = self.clone();
         tokio::spawn(async move {
             let r = match c {
-                Control::Run => me.run_once().await,
+                Control::Run { backups } => me.run_once_with(backups).await,
                 Control::Reevaluate => me.reevaluate().await,
                 Control::Act => me.act().await,
                 Control::Wake => return,
@@ -381,7 +388,7 @@ impl Discovery {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
                 msg = rx.recv() => match msg {
-                    Some(Control::Run) => self.log_outcome(self.run_once().await),
+                    Some(Control::Run { backups }) => self.log_outcome(self.run_once_with(backups).await),
                     Some(Control::Reevaluate) => self.log_outcome(self.reevaluate().await),
                     Some(Control::Act) => self.log_outcome(self.act().await),
                     Some(Control::Wake) => {}
@@ -403,6 +410,12 @@ impl Discovery {
 
     /// Fetch, map, decide, act. Runs never overlap.
     pub async fn run_once(&self) -> Result<RunReport, BoxError> {
+        self.run_once_with(false).await
+    }
+
+    /// A run that, with `backups`, also searches Kitsu and Jikan whatever AniList
+    /// answered and whether or not their fallback settings are on.
+    pub async fn run_once_with(&self, backups: bool) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         self.running.store(true, Ordering::Relaxed);
         self.emit("run_started", None);
@@ -416,7 +429,7 @@ impl Discovery {
                 return Err(e.into());
             }
         };
-        let result = self.run_inner(now).await;
+        let result = self.run_inner(now, backups).await;
         let mut report = match result {
             Ok(r) => r,
             Err(e) => {
@@ -436,7 +449,7 @@ impl Discovery {
         Ok(report)
     }
 
-    async fn run_inner(&self, now: i64) -> Result<RunReport, BoxError> {
+    async fn run_inner(&self, now: i64, backups: bool) -> Result<RunReport, BoxError> {
         let s = self.settings().await?;
         let e = self.endpoints();
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
@@ -444,7 +457,7 @@ impl Discovery {
 
         self.refresh_lists(&s, &e, now, &mut report).await;
         let mut anilist = AniList::new(&self.deps.http, &e, s.anilist_rpm);
-        let candidates = self.fetch(&s, &e, &mut anilist, from, to, now, &mut report).await?;
+        let candidates = self.fetch(&s, &e, &mut anilist, from, to, now, backups, &mut report).await?;
         report.fetched = candidates.len();
         for c in &candidates {
             db::upsert_candidate(&self.deps.db, c, now).await?;
@@ -498,6 +511,10 @@ impl Discovery {
             let row = rows.get(name.as_str());
             let loaded = self.lists.read().unwrap_or_else(|e| e.into_inner()).contains_key(&name);
             if loaded && row.is_some_and(|r| r.fetched_at + i64::from(s.mapping_list_refresh) > now) {
+                // Health lives in memory: after a restart a list read from disk would show "never".
+                if let Some(r) = row {
+                    self.seed_ok(name.as_str(), r.fetched_at);
+                }
                 continue;
             }
             if let Err(err) = self.refresh_list(name, e, row.filter(|_| loaded), now).await {
@@ -581,8 +598,11 @@ impl Discovery {
         from: i64,
         to: i64,
         now: i64,
+        backups: bool,
         report: &mut RunReport,
     ) -> Result<Vec<Candidate>, BoxError> {
+        let mut found = Vec::new();
+        let mut anilist_ok = false;
         match anilist.fetch_window(from, to, s.max_pages).await {
             Ok(f) => {
                 self.ok("anilist");
@@ -594,18 +614,24 @@ impl Discovery {
                 } else if f.truncated {
                     report.outcome = "truncated".into();
                 }
-                return Ok(f.candidates);
+                if !backups {
+                    return Ok(f.candidates);
+                }
+                found = f.candidates;
+                anilist_ok = true;
             }
             Err(err) => self.fail("anilist", &err, report),
         }
-        let since = self.health().anilist_failing_since.unwrap_or(now);
-        if now - since < i64::from(s.source_failover_after) {
-            report.outcome = "failed".into();
-            return Ok(vec![]);
+        if !anilist_ok && !backups {
+            let since = self.health().anilist_failing_since.unwrap_or(now);
+            if now - since < i64::from(s.source_failover_after) {
+                report.outcome = "failed".into();
+                return Ok(vec![]);
+            }
         }
         let attempts: [(bool, Source); 2] = [(s.kitsu_fallback, Source::Kitsu), (s.jikan_fallback, Source::Jikan)];
         for (enabled, source) in attempts {
-            if !enabled {
+            if !enabled && !backups {
                 continue;
             }
             let fetched = match source {
@@ -615,23 +641,41 @@ impl Discovery {
             match fetched {
                 Ok(f) => {
                     self.ok(source.as_str());
-                    report.source = Some(source.as_str().into());
-                    report.skipped = f.skipped;
-                    report.outcome = if f.partial {
+                    let outcome = if f.partial {
                         "partial"
                     } else if f.truncated {
                         "truncated"
                     } else {
                         "ok"
+                    };
+                    if !backups {
+                        report.source = Some(source.as_str().into());
+                        report.skipped = f.skipped;
+                        report.outcome = outcome.into();
+                        return self.resolve_fallback(e, f.items, report).await;
                     }
-                    .into();
-                    return self.resolve_fallback(e, f.items, report).await;
+                    // A forced search adds to AniList's list: the first source to answer
+                    // names the run when AniList did not, and a cut-short backup is told.
+                    if !anilist_ok && report.source.is_none() {
+                        report.source = Some(source.as_str().into());
+                        report.outcome = outcome.into();
+                    } else if outcome != "ok" && report.outcome == "ok" {
+                        report.outcome = outcome.into();
+                    }
+                    report.skipped += f.skipped;
+                    for c in self.resolve_fallback(e, f.items, report).await? {
+                        if !found.iter().any(|x| x.anilist_id == c.anilist_id) {
+                            found.push(c);
+                        }
+                    }
                 }
                 Err(err) => self.fail(source.as_str(), &err, report),
             }
         }
-        report.outcome = "failed".into();
-        Ok(vec![])
+        if found.is_empty() && !anilist_ok {
+            report.outcome = "failed".into();
+        }
+        Ok(found)
     }
 
     /// Give fallback records their AniList id (ARM, then the lists); prefer

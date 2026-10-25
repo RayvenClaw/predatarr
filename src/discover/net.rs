@@ -118,8 +118,22 @@ pub async fn send(
     cap: usize,
     timeout: Duration,
 ) -> Result<Response, SourceError> {
-    let mut req =
-        http.reqwest().request(method, url).header(reqwest::header::ACCEPT, "application/json").timeout(timeout);
+    send_accepting("application/json", http, method, url, json, etag, cap, timeout).await
+}
+
+/// [`send`] for a source that insists on its own media type (Kitsu answers 406 to plain JSON).
+#[allow(clippy::too_many_arguments)]
+pub async fn send_accepting(
+    accept: &'static str,
+    http: &HttpClient,
+    method: Method,
+    url: Url,
+    json: Option<&serde_json::Value>,
+    etag: Option<&str>,
+    cap: usize,
+    timeout: Duration,
+) -> Result<Response, SourceError> {
+    let mut req = http.reqwest().request(method, url).header(reqwest::header::ACCEPT, accept).timeout(timeout);
     if let Some(body) = json {
         req = req.json(body);
     }

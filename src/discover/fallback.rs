@@ -145,10 +145,16 @@ pub fn jikan_item(raw: &Value, from: i64, to: i64) -> Result<Option<Partial>, &'
     Ok(Some(Partial { candidate: c }))
 }
 
-async fn get_page(http: &HttpClient, url: reqwest::Url, pace: bool) -> Result<Value, SourceError> {
-    let resp =
-        net::with_retries(pace, || net::send(http, Method::GET, url.clone(), None, None, PAGE_CAP, REQUEST_TIMEOUT))
-            .await?;
+async fn get_page(
+    http: &HttpClient,
+    url: reqwest::Url,
+    pace: bool,
+    accept: &'static str,
+) -> Result<Value, SourceError> {
+    let resp = net::with_retries(pace, || {
+        net::send_accepting(accept, http, Method::GET, url.clone(), None, None, PAGE_CAP, REQUEST_TIMEOUT)
+    })
+    .await?;
     serde_json::from_slice(&resp.body).map_err(|e| SourceError::Invalid(e.to_string()))
 }
 
@@ -172,7 +178,7 @@ pub async fn kitsu(
                 .append_pair("page[offset]", &(page * 20).to_string())
                 .append_pair("sort", "startDate");
             pacer.wait().await;
-            let v = match get_page(http, url, e.pace).await {
+            let v = match get_page(http, url, e.pace, "application/vnd.api+json").await {
                 Ok(v) => v,
                 Err(err) if !out.items.is_empty() => {
                     tracing::warn!(error = %err, "Kitsu page failed; keeping the pages fetched so far");
@@ -216,7 +222,7 @@ pub async fn jikan(
         let mut url = e.jikan.clone();
         url.query_pairs_mut().append_pair("page", &page.to_string());
         pacer.wait().await;
-        let v = match get_page(http, url, e.pace).await {
+        let v = match get_page(http, url, e.pace, "application/json").await {
             Ok(v) => v,
             Err(err) if !out.items.is_empty() => {
                 tracing::warn!(error = %err, "Jikan page failed; keeping the pages fetched so far");

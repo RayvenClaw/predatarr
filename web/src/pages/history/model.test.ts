@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryDay } from "../../api/queries";
-import { parseHistory, summarize, writeHistory } from "./model";
+import { daysOf, parseHistory, summarize, writeHistory } from "./model";
 
 function day(over: Partial<HistoryDay> = {}): HistoryDay {
   return {
@@ -35,16 +35,19 @@ const counts = (violation: number, missing: number) => ({
 describe("filters", () => {
   it("accepts only the known ranges and positive instance ids", () => {
     expect(parseHistory(new URLSearchParams("days=90&instance=3&view=table"))).toEqual({
+      hours: null,
       days: 90,
       instance: 3,
       view: "table",
     });
     expect(parseHistory(new URLSearchParams("days=45&instance=-1&view=pie"))).toEqual({
+      hours: null,
       days: 30,
       instance: null,
       view: "chart",
     });
     expect(parseHistory(new URLSearchParams("days=abc&instance=1.5"))).toEqual({
+      hours: null,
       days: 30,
       instance: null,
       view: "chart",
@@ -53,10 +56,12 @@ describe("filters", () => {
 
   it("leaves defaults out of the URL and keeps other params", () => {
     const base = new URLSearchParams("x=1&days=7&view=table");
-    expect(writeHistory({ days: 30, instance: null, view: "chart" }, base).toString()).toBe("x=1");
-    expect(writeHistory({ days: 7, instance: 2, view: "table" }, base).toString()).toBe(
-      "x=1&days=7&instance=2&view=table",
-    );
+    expect(
+      writeHistory({ hours: null, days: 30, instance: null, view: "chart" }, base).toString(),
+    ).toBe("x=1");
+    expect(
+      writeHistory({ hours: null, days: 7, instance: 2, view: "table" }, base).toString(),
+    ).toBe("x=1&days=7&instance=2&view=table");
   });
 });
 
@@ -93,5 +98,16 @@ describe("summary", () => {
     expect(s.fixRate).toBeNull();
     expect(s.attentionNow).toBeNull();
     expect(s.attentionThen).toBeNull();
+  });
+});
+
+describe("hourly range", () => {
+  it("round-trips through the URL, ignores unknown hours and counts whole days", () => {
+    const f = parseHistory(new URLSearchParams("hours=72&days=90"));
+    expect(f.hours).toBe(72);
+    expect(writeHistory(f, new URLSearchParams()).toString()).toBe("hours=72");
+    expect(daysOf(f)).toBe(3);
+    expect(parseHistory(new URLSearchParams("hours=5")).hours).toBeNull();
+    expect(daysOf(parseHistory(new URLSearchParams("hours=24")))).toBe(1);
   });
 });

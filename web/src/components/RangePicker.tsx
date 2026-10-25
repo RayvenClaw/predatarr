@@ -1,15 +1,17 @@
 import { cx } from "./ui";
 import s from "./RangePicker.module.css";
 
-/** A segmented choice of how many days back a page looks. */
+/** A segmented choice of how many days (or hours) back a page looks. */
 export function RangePicker({
   ranges,
   value,
   onChange,
+  unit = "days",
 }: {
   ranges: readonly number[];
   value: number;
-  onChange: (days: number) => void;
+  onChange: (n: number) => void;
+  unit?: "days" | "hours";
 }) {
   return (
     <div className={s.range} role="group" aria-label="Range">
@@ -21,7 +23,7 @@ export function RangePicker({
           aria-pressed={r === value}
           onClick={() => onChange(r)}
         >
-          {r === 365 ? "1 year" : `${r} days`}
+          {unit === "days" && r === 365 ? "1 year" : `${r} ${unit}`}
         </button>
       ))}
     </div>

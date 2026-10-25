@@ -5,6 +5,7 @@ import { Tabs } from "../../components/Tabs";
 import {
   Button,
   Card,
+  Checkbox,
   Chip,
   EmptyState,
   ErrorState,
@@ -48,6 +49,9 @@ const FORMATS = Object.keys(FORMAT_LABEL).filter((k) => k !== "OTHER" && k !== "
 function StatusBar() {
   const status = useDiscoveryStatus();
   const run = useRunNow();
+  // Kitsu and Jikan are searched on top of AniList for this check only, whatever the
+  // automatic-fallback settings say.
+  const [backups, setBackups] = useState(false);
   const st = status.data;
   return (
     <Card className={s.statusBar}>
@@ -89,7 +93,13 @@ function StatusBar() {
         <Link className={ui.hint} to="/discovery">
           Rules & settings
         </Link>
-        <Button size="sm" busy={run.isPending || st?.running} onClick={() => run.mutate()}>
+        <Checkbox
+          label="Also search backup sources"
+          hint="Kitsu and Jikan, even though AniList is up."
+          checked={backups}
+          onChange={setBackups}
+        />
+        <Button size="sm" busy={run.isPending || st?.running} onClick={() => run.mutate(backups)}>
           Check now
         </Button>
       </div>

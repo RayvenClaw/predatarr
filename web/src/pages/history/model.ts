@@ -3,9 +3,14 @@ import type { HistoryDay } from "../../api/queries";
 
 export const RANGES = [7, 30, 90, 365] as const;
 export const DEFAULT_RANGE = 30;
+/** The hourly view's ranges; the server keeps hourly counts for a fortnight and offers a week. */
+export const HOUR_RANGES = [24, 72, 168] as const;
+export const DEFAULT_HOURS = 24;
 
 export interface HistoryFilters {
   days: number;
+  /** Set for the hourly view, which then ignores `days`. */
+  hours: number | null;
   instance: number | null;
   /** The charts, or the table of every value in them (their text alternative). */
   view: "chart" | "table";
@@ -14,7 +19,9 @@ export interface HistoryFilters {
 export function parseHistory(sp: URLSearchParams): HistoryFilters {
   const days = Number(sp.get("days"));
   const inst = Number(sp.get("instance"));
+  const hours = Number(sp.get("hours"));
   return {
+    hours: (HOUR_RANGES as readonly number[]).includes(hours) ? hours : null,
     days: (RANGES as readonly number[]).includes(days) ? days : DEFAULT_RANGE,
     instance: Number.isSafeInteger(inst) && inst > 0 ? inst : null,
     view: sp.get("view") === "table" ? "table" : "chart",
@@ -24,9 +31,11 @@ export function parseHistory(sp: URLSearchParams): HistoryFilters {
 export function writeHistory(f: HistoryFilters, base: URLSearchParams): URLSearchParams {
   const sp = new URLSearchParams(base);
   sp.delete("days");
+  sp.delete("hours");
   sp.delete("instance");
   sp.delete("view");
-  if (f.days !== DEFAULT_RANGE) sp.set("days", String(f.days));
+  if (f.hours !== null) sp.set("hours", String(f.hours));
+  else if (f.days !== DEFAULT_RANGE) sp.set("days", String(f.days));
   if (f.instance !== null) sp.set("instance", String(f.instance));
   if (f.view === "table") sp.set("view", "table");
   return sp;
@@ -48,6 +57,10 @@ export interface Summary {
   removals: number;
   failedHunts: number;
 }
+
+/** Whole days an hourly range reaches into, for the day-based outcomes beside it. */
+export const daysOf = (f: Pick<HistoryFilters, "days" | "hours">) =>
+  f.hours === null ? f.days : Math.ceil(f.hours / 24);
 
 export const attention = (d: HistoryDay) =>
   d.findings ? d.findings.violation + d.findings.missing : null;

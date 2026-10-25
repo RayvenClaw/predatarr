@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use predatarr::discover::net::Endpoints;
 use predatarr::http::AppState;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{header, method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// An AniList `Media` record shaped like the live API's (2026-10-18 probe).
@@ -148,6 +148,8 @@ pub async fn sources(state: &AppState) -> (MockServer, SharedSources) {
         .await;
     Mock::given(method("GET"))
         .and(path("/kitsu/api/edge/anime"))
+        // The real Kitsu answers 406 to anything but its JSON:API media type.
+        .and(header("accept", "application/vnd.api+json"))
         .respond_with(Fixed(shared.clone(), |s| json!({ "data": s.kitsu, "links": {} })))
         .mount(&server)
         .await;

@@ -9,6 +9,7 @@ use super::items;
 use crate::rules::kinds;
 
 pub const DAY_SECS: i64 = 86_400;
+pub const HOUR_SECS: i64 = 3_600;
 
 /// The last `days` whole UTC days up to `now`, today included, as (first, last) day numbers. The
 /// history charts draw these days and the outcomes beside them count them, so both agree.
@@ -16,8 +17,17 @@ pub fn last_days(now: i64, days: i64) -> (i64, i64) {
     let last = now.div_euclid(DAY_SECS);
     (last - days + 1, last)
 }
+
+/// The last `hours` whole UTC hours up to `now`, the current one included, as (first, last) hour
+/// numbers.
+pub fn last_hours(now: i64, hours: i64) -> (i64, i64) {
+    let last = now.div_euclid(HOUR_SECS);
+    (last - hours + 1, last)
+}
 /// Snapshots older than this many days are dropped.
 const KEEP_DAYS: i64 = 730;
+/// Hourly snapshots older than this many hours are dropped.
+const KEEP_HOURS: i64 = 14 * 24;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct Counts {
@@ -81,23 +91,49 @@ pub async fn current_counts(db: &SqlitePool, instance_id: i64, now: i64) -> Resu
     Ok(c)
 }
 
-/// Record the instance's counts for today (the last one of a day wins) and
-/// drop snapshots past the retention.
+/// Record the instance's counts for today and this hour (the last one of each wins) and drop
+/// snapshots past the retention.
 pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
     let c = current_counts(db, instance_id, now).await?;
     let day = now / DAY_SECS;
-    sqlx::query(
-        "INSERT INTO stats_snapshot (instance_id, day, taken_at, total, violation, missing, unknown, ok, ignored,
-                                     excluded, audio, subtitle, quality, blocked)
+    write_snapshot(db, DAILY, instance_id, day, now, &c).await?;
+    sqlx::query("DELETE FROM stats_snapshot WHERE day < ?").bind(day - KEEP_DAYS).execute(db).await?;
+    let hour = now / HOUR_SECS;
+    write_snapshot(db, HOURLY, instance_id, hour, now, &c).await?;
+    sqlx::query("DELETE FROM stats_snapshot_hour WHERE hour < ?").bind(hour - KEEP_HOURS).execute(db).await?;
+    Ok(())
+}
+
+/// A snapshot table and its bucket column. Only the two constants below are used, never input.
+#[derive(Clone, Copy)]
+struct Snap {
+    table: &'static str,
+    col: &'static str,
+}
+const DAILY: Snap = Snap { table: "stats_snapshot", col: "day" };
+const HOURLY: Snap = Snap { table: "stats_snapshot_hour", col: "hour" };
+
+async fn write_snapshot(
+    db: &SqlitePool,
+    snap: Snap,
+    instance_id: i64,
+    bucket: i64,
+    now: i64,
+    c: &Counts,
+) -> Result<(), sqlx::Error> {
+    let Snap { table, col } = snap;
+    sqlx::query(&format!(
+        "INSERT INTO {table} (instance_id, {col}, taken_at, total, violation, missing, unknown, ok, ignored,
+                              excluded, audio, subtitle, quality, blocked)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (instance_id, day) DO UPDATE SET
+         ON CONFLICT (instance_id, {col}) DO UPDATE SET
            taken_at = excluded.taken_at, total = excluded.total, violation = excluded.violation,
            missing = excluded.missing, unknown = excluded.unknown, ok = excluded.ok, ignored = excluded.ignored,
            excluded = excluded.excluded, audio = excluded.audio, subtitle = excluded.subtitle,
-           quality = excluded.quality, blocked = excluded.blocked",
-    )
+           quality = excluded.quality, blocked = excluded.blocked"
+    ))
     .bind(instance_id)
-    .bind(day)
+    .bind(bucket)
     .bind(now)
     .bind(c.total)
     .bind(c.violation)
@@ -112,19 +148,18 @@ pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(),
     .bind(c.blocked)
     .execute(db)
     .await?;
-    sqlx::query("DELETE FROM stats_snapshot WHERE day < ?").bind(day - KEEP_DAYS).execute(db).await?;
     Ok(())
 }
 
 #[derive(Debug, sqlx::FromRow)]
 struct SnapRow {
     instance_id: i64,
-    day: i64,
+    bucket: i64,
     #[sqlx(flatten)]
     counts: Counts,
 }
 
-const SNAP_COLS: &str = "s.instance_id, s.day, s.total, s.violation, s.missing, s.unknown, s.ok, s.ignored, \
+const SNAP_COLS: &str = "s.instance_id, s.bucket, s.total, s.violation, s.missing, s.unknown, s.ok, s.ignored, \
                          s.excluded, s.audio, s.subtitle, s.quality, s.blocked";
 
 /// Counts per unix day in `first..=last`, summed over the instances. Each
@@ -137,19 +172,42 @@ pub async fn daily_counts(
     last: i64,
     instance: Option<i64>,
 ) -> Result<BTreeMap<i64, Counts>, sqlx::Error> {
+    bucket_counts(db, DAILY, first, last, instance).await
+}
+
+/// The same per unix hour in `first..=last`.
+pub async fn hourly_counts(
+    db: &SqlitePool,
+    first: i64,
+    last: i64,
+    instance: Option<i64>,
+) -> Result<BTreeMap<i64, Counts>, sqlx::Error> {
+    bucket_counts(db, HOURLY, first, last, instance).await
+}
+
+async fn bucket_counts(
+    db: &SqlitePool,
+    snap: Snap,
+    first: i64,
+    last: i64,
+    instance: Option<i64>,
+) -> Result<BTreeMap<i64, Counts>, sqlx::Error> {
+    let Snap { table, col } = snap;
     let before: Vec<SnapRow> = sqlx::query_as(&format!(
-        "SELECT {SNAP_COLS} FROM stats_snapshot s
-         JOIN (SELECT instance_id, MAX(day) AS d FROM stats_snapshot
-               WHERE day < ?1 AND (?2 IS NULL OR instance_id = ?2) GROUP BY instance_id) m
-           ON m.instance_id = s.instance_id AND m.d = s.day"
+        "SELECT {SNAP_COLS} FROM (SELECT instance_id, {col} AS bucket, total, violation, missing, unknown, ok, ignored,
+                                 excluded, audio, subtitle, quality, blocked FROM {table}) s
+         JOIN (SELECT instance_id, MAX({col}) AS d FROM {table}
+               WHERE {col} < ?1 AND (?2 IS NULL OR instance_id = ?2) GROUP BY instance_id) m
+           ON m.instance_id = s.instance_id AND m.d = s.bucket"
     ))
     .bind(first)
     .bind(instance)
     .fetch_all(db)
     .await?;
     let within: Vec<SnapRow> = sqlx::query_as(&format!(
-        "SELECT {SNAP_COLS} FROM stats_snapshot s
-         WHERE s.day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR s.instance_id = ?3) ORDER BY s.day"
+        "SELECT {SNAP_COLS} FROM (SELECT instance_id, {col} AS bucket, total, violation, missing, unknown, ok, ignored,
+                                 excluded, audio, subtitle, quality, blocked FROM {table}) s
+         WHERE s.bucket BETWEEN ?1 AND ?2 AND (?3 IS NULL OR s.instance_id = ?3) ORDER BY s.bucket"
     ))
     .bind(first)
     .bind(last)
@@ -160,7 +218,7 @@ pub async fn daily_counts(
     let mut latest: BTreeMap<i64, Counts> = before.into_iter().map(|r| (r.instance_id, r.counts)).collect();
     let mut by_day: BTreeMap<i64, Vec<SnapRow>> = BTreeMap::new();
     for r in within {
-        by_day.entry(r.day).or_default().push(r);
+        by_day.entry(r.bucket).or_default().push(r);
     }
     let mut out = BTreeMap::new();
     for day in first..=last {
@@ -190,16 +248,17 @@ pub struct HuntDay {
     pub fixed: i64,
 }
 
-/// Hunts by the day they started. Rescans cost no search units and say nothing
+/// Hunts by the day (or other `bucket_secs` span) they started. Rescans cost no search units and say nothing
 /// about fixes, so they only count as hunts.
 pub async fn hunt_days(
     db: &SqlitePool,
     from: i64,
     to: i64,
+    bucket_secs: i64,
     instance: Option<i64>,
 ) -> Result<Vec<HuntDay>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT created_at / 86400 AS day,
+        "SELECT created_at / ?4 AS day,
                 COUNT(*) AS hunts,
                 COALESCE(SUM(CASE WHEN command NOT LIKE 'Rescan%' AND state != 'dispatch_failed'
                                   THEN search_units ELSE 0 END), 0) AS searches,
@@ -221,6 +280,7 @@ pub async fn hunt_days(
     .bind(from)
     .bind(to)
     .bind(instance)
+    .bind(bucket_secs)
     .fetch_all(db)
     .await
 }
@@ -232,15 +292,16 @@ pub struct QueueDay {
     pub removals: i64,
 }
 
-/// Completed queue actions by the day they finished.
+/// Completed queue actions by the day (or other `bucket_secs` span) they finished.
 pub async fn queue_days(
     db: &SqlitePool,
     from: i64,
     to: i64,
+    bucket_secs: i64,
     instance: Option<i64>,
 ) -> Result<Vec<QueueDay>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT finished_at / 86400 AS day,
+        "SELECT finished_at / ?4 AS day,
                 COALESCE(SUM(action = 'import'), 0) AS imports,
                 COALESCE(SUM(action = 'remove'), 0) AS removals
          FROM queue_action
@@ -250,6 +311,7 @@ pub async fn queue_days(
     .bind(from)
     .bind(to)
     .bind(instance)
+    .bind(bucket_secs)
     .fetch_all(db)
     .await
 }
@@ -257,6 +319,15 @@ pub async fn queue_days(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_hours_are_whole_utc_hours_ending_now() {
+        let now = 1_792_519_200 + 59; // 2026-10-20 18:00:59 UTC
+        let (first, last) = last_hours(now, 24);
+        assert_eq!(last * HOUR_SECS, 1_792_519_200);
+        assert_eq!(last - first, 23);
+        assert_eq!(last_hours(last * HOUR_SECS - 1, 1).1, last - 1);
+    }
 
     #[test]
     fn last_days_are_whole_utc_days_ending_today() {

@@ -178,6 +178,40 @@ describe("history page", () => {
     expect(screen.getAllByRole("list", { name: "Legend" })).toHaveLength(3);
   });
 
+  it("switches to hourly ranges, asks for hours and labels the hours", async () => {
+    const hourly = days(3, (i) => ({
+      date: `2026-10-20T${String(10 + i)}`,
+      findings: counts(5 - i, 0),
+      searches: 2,
+    }));
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance()] },
+      "GET /stats/history": { status: 200, body: { granularity: "hour", days: hourly } },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    });
+    renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+    await screen.findByRole("list", { name: "Summary" });
+    fireEvent.click(screen.getByRole("button", { name: "Hourly" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history?hours=24"));
+    await waitFor(() =>
+      expect(
+        api.find("GET", "/stats/history").some((c) => c.url.searchParams.get("hours") === "24"),
+      ).toBe(true),
+    );
+    expect(screen.getByRole("button", { name: "24 hours" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(await screen.findByRole("heading", { name: "Searches per hour" })).toBeTruthy();
+    // The outcomes beside it are told in whole days.
+    await waitFor(() =>
+      expect(
+        api.find("GET", "/stats/outcomes").some((c) => c.url.searchParams.get("days") === "1"),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Daily" }));
+    await waitFor(() => expect(currentLocation()).toBe("/history"));
+  });
+
   it("asks the API for the range and instance in the URL, and writes changes back", async () => {
     const api = render("/history?days=90&instance=2");
     await screen.findByRole("list", { name: "Summary" });

@@ -2012,14 +2012,14 @@ export interface components {
         Health: {
             status: string;
         };
-        /** @description One UTC day. */
+        /** @description One UTC day, or one UTC hour when asked for hours. */
         HistoryDay: {
             /**
              * Format: int64
              * @description Items covered by hunts that finished.
              */
             checked: number;
-            /** @description `YYYY-MM-DD`, UTC. */
+            /** @description `YYYY-MM-DD`, UTC; `YYYY-MM-DDTHH` for an hour. */
             date: string;
             /**
              * Format: int64
@@ -2034,7 +2034,7 @@ export interface components {
             fixed: number;
             /**
              * Format: int64
-             * @description Hunts that started this day.
+             * @description Hunts that started in this period.
              */
             hunts: number;
             /**
@@ -2059,8 +2059,10 @@ export interface components {
             upgrades: number;
         };
         HistoryOut: {
-            /** @description Oldest first, one entry per day in the range, today last. */
+            /** @description Oldest first, one entry per day (or hour) in the range, the current one last. */
             days: components["schemas"]["HistoryDay"][];
+            /** @description `day` or `hour`: the span of each entry. */
+            granularity: string;
         };
         HuntInfo: {
             /** Format: int64 */
@@ -4705,7 +4707,13 @@ export interface operations {
     };
     discovery_run_now: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Also search the backup sources (Kitsu and Jikan), even with AniList up and their
+                 *     fallback settings off.
+                 */
+                backups?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4717,6 +4725,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             409: {
                 headers: {
@@ -6707,6 +6723,11 @@ export interface operations {
             query?: {
                 /** @description Days to cover, ending today (UTC): 1–365, default 30. */
                 days?: number;
+                /**
+                 * @description Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry
+                 *     of the answer is then one hour.
+                 */
+                hours?: number;
                 /** @description Only this instance; default all. */
                 instance?: number;
             };

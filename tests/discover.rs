@@ -449,6 +449,33 @@ async fn kitsu_fallback_after_failover_and_never_auto_added() {
 }
 
 #[tokio::test]
+async fn forced_backup_search_adds_kitsu_beside_a_working_anilist() {
+    let e = env().await;
+    e.page(vec![media(1060, "On AniList")]);
+    e.rule("propose").await;
+    let start = time::OffsetDateTime::now_utc().date() + time::Duration::days(20);
+    e.sources.lock().unwrap().kitsu = vec![json!({ "id": "49217", "type": "anime", "attributes": {
+        "canonicalTitle": "Only On Kitsu", "titles": { "en": "Only On Kitsu" }, "startDate": start.to_string(),
+        "subtype": "TV", "status": "upcoming", "ageRating": "PG", "nsfw": false, "userCount": 10,
+        "slug": "only-on-kitsu" } })];
+    e.sources.lock().unwrap().arm.insert(("kitsu".into(), 49217), d::arm_entry(181641, Some(432531), Some(2)));
+    e.map(181641, Some(432531), Some(2));
+    e.known(432531, &[1, 2]);
+
+    // A plain run leaves the backups alone while AniList answers.
+    let r = e.run().await;
+    assert_eq!((r.source.as_deref(), r.fetched), (Some("anilist"), 1), "{r:?}");
+    assert!(ddb::get_candidate(&e.app.state.db, 181641).await.unwrap().is_none());
+
+    // A forced one searches Kitsu too, and AniList's record stays the run's source.
+    let r = e.app.state.discover.run_once_with(true).await.unwrap();
+    assert_eq!((r.source.as_deref(), r.fetched, r.outcome.as_str()), (Some("anilist"), 2, "ok"), "{r:?}");
+    let c = ddb::get_candidate(&e.app.state.db, 181641).await.unwrap().unwrap();
+    assert_eq!((c.kitsu_id, c.source), (Some(49217), predatarr::discover::model::Source::Kitsu));
+    assert_eq!(e.decision(181641).await.0, "proposed", "backup candidates need a human");
+}
+
+#[tokio::test]
 async fn id_lists_are_used_when_arm_is_down_and_truncation_is_refused() {
     let e = env().await;
     e.page(vec![media(1050, "Listed")]);
@@ -466,6 +493,9 @@ async fn id_lists_are_used_when_arm_is_down_and_truncation_is_refused() {
     assert_eq!((m.tvdb_id, m.confidence.as_str(), m.via.as_str()), (Some(400050), "confirmed", "kometa"));
     let lists = ddb::id_lists(&e.app.state.db).await.unwrap();
     assert_eq!(lists.iter().map(|l| (l.name.as_str(), l.entries)).collect::<Vec<_>>(), [("fribb", 2), ("kometa", 2)]);
+
+    let health = e.app.state.discover.health();
+    assert!(health.kometa.last_ok_at.is_some() && health.fribb.last_ok_at.is_some(), "{health:?}");
 
     // A much smaller download is refused; the previous list stays in use.
     e.sources.lock().unwrap().fribb = json!([{ "anilist_id": 1 }]);

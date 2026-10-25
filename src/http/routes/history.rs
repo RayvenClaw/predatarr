@@ -10,12 +10,14 @@ use time::macros::format_description;
 use utoipa::{IntoParams, ToSchema};
 
 use super::valid_id;
-use crate::db::history::{self as hdb, Counts, DAY_SECS};
+use crate::db::history::{self as hdb, Counts, DAY_SECS, HOUR_SECS};
 use crate::db::library as lib;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
 
 const MAX_DAYS: i64 = 365;
+/// Hourly snapshots are kept a fortnight; a week is what the page offers.
+const MAX_HOURS: i64 = 168;
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +25,9 @@ const MAX_DAYS: i64 = 365;
 pub struct HistoryQuery {
     /// Days to cover, ending today (UTC): 1–365, default 30.
     pub days: Option<i64>,
+    /// Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry
+    /// of the answer is then one hour.
+    pub hours: Option<i64>,
     /// Only this instance; default all.
     pub instance: Option<i64>,
 }
@@ -62,14 +67,14 @@ impl From<Counts> for FindingCounts {
     }
 }
 
-/// One UTC day.
+/// One UTC day, or one UTC hour when asked for hours.
 #[derive(Serialize, ToSchema)]
 pub struct HistoryDay {
-    /// `YYYY-MM-DD`, UTC.
+    /// `YYYY-MM-DD`, UTC; `YYYY-MM-DDTHH` for an hour.
     pub date: String,
     /// The counts at the end of the day. Absent before predatarr first recorded any.
     pub findings: Option<FindingCounts>,
-    /// Hunts that started this day.
+    /// Hunts that started in this period.
     pub hunts: i64,
     /// Hunts that failed or were aborted.
     pub failed_hunts: i64,
@@ -89,7 +94,9 @@ pub struct HistoryDay {
 
 #[derive(Serialize, ToSchema)]
 pub struct HistoryOut {
-    /// Oldest first, one entry per day in the range, today last.
+    /// `day` or `hour`: the span of each entry.
+    pub granularity: String,
+    /// Oldest first, one entry per day (or hour) in the range, the current one last.
     pub days: Vec<HistoryDay>,
 }
 
@@ -97,6 +104,13 @@ pub(crate) fn date_of(day: i64) -> String {
     OffsetDateTime::from_unix_timestamp(day * DAY_SECS)
         .ok()
         .and_then(|t| t.date().format(format_description!("[year]-[month]-[day]")).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn hour_of(hour: i64) -> String {
+    OffsetDateTime::from_unix_timestamp(hour * HOUR_SECS)
+        .ok()
+        .and_then(|t| t.format(format_description!("[year]-[month]-[day]T[hour]")).ok())
         .unwrap_or_default()
 }
 
@@ -109,31 +123,44 @@ pub async fn history(
     _: Principal,
     Query(q): Query<HistoryQuery>,
 ) -> Result<Json<HistoryOut>, ApiError> {
-    let days = q.days.unwrap_or(30);
-    if !(1..=MAX_DAYS).contains(&days) {
-        return Err(ApiError::invalid("days must be 1–365."));
-    }
+    let hourly = match (q.days, q.hours) {
+        (Some(_), Some(_)) => return Err(ApiError::invalid("Give days or hours, not both.")),
+        (_, Some(h)) if !(1..=MAX_HOURS).contains(&h) => return Err(ApiError::invalid("hours must be 1–168.")),
+        (_, Some(_)) => true,
+        (d, None) if !(1..=MAX_DAYS).contains(&d.unwrap_or(30)) => {
+            return Err(ApiError::invalid("days must be 1–365."));
+        }
+        _ => false,
+    };
     if let Some(id) = q.instance
         && lib::get_instance(&st.db, valid_id(id)?).await?.is_none()
     {
         return Err(ApiError::NOT_FOUND);
     }
-    let (first, last) = hdb::last_days(crate::now(), days);
-    let (from, to) = (first * DAY_SECS, (last + 1) * DAY_SECS);
+    let now = crate::now();
+    let (secs, (first, last)) = match q.hours {
+        Some(h) => (HOUR_SECS, hdb::last_hours(now, h)),
+        None => (DAY_SECS, hdb::last_days(now, q.days.unwrap_or(30))),
+    };
+    let (from, to) = (first * secs, (last + 1) * secs);
 
-    let mut counts = hdb::daily_counts(&st.db, first, last, q.instance).await?;
+    let mut counts = if hourly {
+        hdb::hourly_counts(&st.db, first, last, q.instance).await?
+    } else {
+        hdb::daily_counts(&st.db, first, last, q.instance).await?
+    };
     let hunts: HashMap<i64, _> =
-        hdb::hunt_days(&st.db, from, to, q.instance).await?.into_iter().map(|h| (h.day, h)).collect();
+        hdb::hunt_days(&st.db, from, to, secs, q.instance).await?.into_iter().map(|h| (h.day, h)).collect();
     let queue: HashMap<i64, _> =
-        hdb::queue_days(&st.db, from, to, q.instance).await?.into_iter().map(|d| (d.day, d)).collect();
+        hdb::queue_days(&st.db, from, to, secs, q.instance).await?.into_iter().map(|d| (d.day, d)).collect();
 
     let days = (first..=last)
-        .map(|day| {
-            let h = hunts.get(&day).cloned().unwrap_or_default();
-            let qd = queue.get(&day).cloned().unwrap_or_default();
+        .map(|n| {
+            let h = hunts.get(&n).cloned().unwrap_or_default();
+            let qd = queue.get(&n).cloned().unwrap_or_default();
             HistoryDay {
-                date: date_of(day),
-                findings: counts.remove(&day).map(Into::into),
+                date: if hourly { hour_of(n) } else { date_of(n) },
+                findings: counts.remove(&n).map(Into::into),
                 hunts: h.hunts,
                 failed_hunts: h.failed,
                 searches: h.searches,
@@ -145,5 +172,6 @@ pub async fn history(
             }
         })
         .collect();
-    Ok(Json(HistoryOut { days }))
+    let granularity = if hourly { "hour" } else { "day" }.to_string();
+    Ok(Json(HistoryOut { granularity, days }))
 }

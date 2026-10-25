@@ -983,8 +983,28 @@
           "discovery"
         ],
         "operationId": "discovery_run_now",
+        "parameters": [
+          {
+            "name": "backups",
+            "in": "query",
+            "description": "Also search the backup sources (Kitsu and Jikan), even with AniList up and their\nfallback settings off.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "202": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "content": {
               "application/json": {
@@ -3870,6 +3890,16 @@
             }
           },
           {
+            "name": "hours",
+            "in": "query",
+            "description": "Hours to cover instead of days, ending with the current hour (UTC): 1–168. Each entry\nof the answer is then one hour.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "instance",
             "in": "query",
             "description": "Only this instance; default all.",
@@ -6709,7 +6739,7 @@
       },
       "HistoryDay": {
         "type": "object",
-        "description": "One UTC day.",
+        "description": "One UTC day, or one UTC hour when asked for hours.",
         "required": [
           "date",
           "hunts",
@@ -6729,7 +6759,7 @@
           },
           "date": {
             "type": "string",
-            "description": "`YYYY-MM-DD`, UTC."
+            "description": "`YYYY-MM-DD`, UTC; `YYYY-MM-DDTHH` for an hour."
           },
           "failed_hunts": {
             "type": "integer",
@@ -6755,7 +6785,7 @@
           "hunts": {
             "type": "integer",
             "format": "int64",
-            "description": "Hunts that started this day."
+            "description": "Hunts that started in this period."
           },
           "imports": {
             "type": "integer",
@@ -6782,6 +6812,7 @@
       "HistoryOut": {
         "type": "object",
         "required": [
+          "granularity",
           "days"
         ],
         "properties": {
@@ -6790,7 +6821,11 @@
             "items": {
               "$ref": "#/components/schemas/HistoryDay"
             },
-            "description": "Oldest first, one entry per day in the range, today last."
+            "description": "Oldest first, one entry per day (or hour) in the range, the current one last."
+          },
+          "granularity": {
+            "type": "string",
+            "description": "`day` or `hour`: the span of each entry."
           }
         }
       },

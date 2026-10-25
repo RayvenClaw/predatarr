@@ -56,7 +56,19 @@ async fn needs_a_session_and_validates_its_parameters() {
     let app = app_with_user(&[]).await;
     assert_eq!(app.send(get("/api/v1/stats/history")).await.status, StatusCode::UNAUTHORIZED);
     let cookie = app.login().await;
-    for bad in ["days=0", "days=366", "days=-3", "days=x", "instance=999", "instance=0", "bogus=1"] {
+    for bad in [
+        "days=0",
+        "days=366",
+        "days=-3",
+        "days=x",
+        "hours=0",
+        "hours=169",
+        "hours=x",
+        "days=7&hours=24",
+        "instance=999",
+        "instance=0",
+        "bogus=1",
+    ] {
         let r = app.send(get(&format!("/api/v1/stats/history?{bad}")).cookie(&cookie)).await;
         assert!(r.status == StatusCode::BAD_REQUEST || r.status == StatusCode::NOT_FOUND, "{bad}: {}", r.status);
     }
@@ -171,4 +183,64 @@ async fn snapshot_records_one_row_per_day_and_drops_old_ones() {
         .await
         .unwrap();
     assert_eq!(rows, [(now / DAY_SECS, now + 5)], "the day's last snapshot wins; the 800-day-old one is gone");
+}
+
+#[tokio::test]
+async fn hourly_history_buckets_snapshots_and_hunts_by_the_hour() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let a = instance(&app, "radarr").await;
+    let hour = predatarr::now() / 3600;
+    // An hour ago, one violation; the hunt started in the current hour.
+    sqlx::query(
+        "INSERT INTO stats_snapshot_hour (instance_id, hour, taken_at, total, violation, missing, unknown, ok,
+                                          ignored, excluded, audio, subtitle, quality, blocked)
+         VALUES (?, ?, ?, 4, 1, 0, 0, 3, 0, 0, 1, 0, 0, 0)",
+    )
+    .bind(a)
+    .bind(hour - 1)
+    .bind((hour - 1) * 3600)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    hunt(&app, a, hour * 3600 + 1, "MoviesSearch", "done", 6, "{}").await;
+
+    let r = app.send(get("/api/v1/stats/history?hours=3").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["granularity"], "hour");
+    let hours = r.body["days"].as_array().unwrap();
+    assert_eq!(hours.len(), 3);
+    assert!(hours[0]["findings"].is_null(), "before the first snapshot");
+    // Carried forward into the current hour.
+    assert_eq!(hours[1]["findings"]["violation"], 1);
+    assert_eq!(hours[2]["findings"]["violation"], 1);
+    assert_eq!((hours[1]["searches"].as_i64(), hours[2]["searches"].as_i64()), (Some(0), Some(6)));
+    let label = hours[2]["date"].as_str().unwrap();
+    assert!(label.len() == 13 && label.as_bytes()[10] == b'T', "{label}");
+    assert_eq!(app.send(get("/api/v1/stats/history").cookie(&cookie)).await.body["granularity"], "day");
+}
+
+#[tokio::test]
+async fn snapshot_also_keeps_the_hours_last_row_and_drops_old_hours() {
+    let app = app_with_user(&[]).await;
+    let a = instance(&app, "radarr").await;
+    let now = predatarr::now();
+    sqlx::query(
+        "INSERT INTO stats_snapshot_hour (instance_id, hour, taken_at, total, violation, missing, unknown, ok,
+                                          ignored, excluded, audio, subtitle, quality, blocked)
+         VALUES (?, ?, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)",
+    )
+    .bind(a)
+    .bind(now / 3600 - 400)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    history::snapshot(&app.state.db, a, now).await.unwrap();
+    history::snapshot(&app.state.db, a, now + 5).await.unwrap();
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT hour, taken_at FROM stats_snapshot_hour WHERE instance_id = ?")
+        .bind(a)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, [(now / 3600, now + 5)]);
 }

@@ -22,7 +22,16 @@ import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
 import { plural } from "../../lib/format";
 import { dayLabel } from "../../lib/chart";
-import { parseHistory, RANGES, summarize, writeHistory, type Summary } from "./model";
+import {
+  daysOf,
+  DEFAULT_HOURS,
+  HOUR_RANGES,
+  parseHistory,
+  RANGES,
+  summarize,
+  writeHistory,
+  type Summary,
+} from "./model";
 import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 
@@ -134,17 +143,17 @@ const COLUMNS: { head: string; value: (d: HistoryDay) => number | null }[] = [
   { head: "Removals", value: (d) => d.removals },
 ];
 
-function DataTable({ days }: { days: readonly HistoryDay[] }) {
+function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | "hour" }) {
   return (
     <Card className={s.card}>
       <div className={ui.tableWrap}>
         <table className={ui.table}>
           <caption className="visually-hidden">
-            Every value in the charts, one row per day (UTC)
+            Every value in the charts, one row per {unit} (UTC)
           </caption>
           <thead>
             <tr>
-              <th scope="col">Day</th>
+              <th scope="col">{unit === "hour" ? "Hour" : "Day"}</th>
               {COLUMNS.map((c) => (
                 <th key={c.head} scope="col">
                   {c.head}
@@ -176,12 +185,15 @@ export function HistoryPage() {
   const instances = useInstances();
   const history = useQuery({
     // Not the view: switching between charts and table shows the same answer.
-    queryKey: [...keys.history, { days: f.days, instance: f.instance }],
+    queryKey: [...keys.history, { days: f.days, hours: f.hours, instance: f.instance }],
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/stats/history", {
           params: {
-            query: { days: f.days, ...(f.instance !== null ? { instance: f.instance } : {}) },
+            query: {
+              ...(f.hours !== null ? { hours: f.hours } : { days: f.days }),
+              ...(f.instance !== null ? { instance: f.instance } : {}),
+            },
           },
           signal,
         }),
@@ -221,6 +233,7 @@ export function HistoryPage() {
       });
   }, [unknown, setParams]);
 
+  const unit = history.data?.granularity === "hour" ? "hour" : "day";
   const days = history.data?.days ?? [];
   const sum = summarize(days);
   const dimmed = history.isFetching && history.isPlaceholderData;
@@ -233,10 +246,30 @@ export function HistoryPage() {
     <>
       <PageHeader
         title="History"
-        description="How findings, hunts and downloads changed over time. Days are UTC."
+        description="How findings, hunts and downloads changed over time. Days and hours are UTC."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
+        <div className={ui.inline} role="group" aria-label="Resolution">
+          <Button aria-pressed={f.hours === null} onClick={() => set({ hours: null })}>
+            Daily
+          </Button>
+          <Button
+            aria-pressed={f.hours !== null}
+            onClick={() => set({ hours: f.hours ?? DEFAULT_HOURS })}
+          >
+            Hourly
+          </Button>
+        </div>
+        {f.hours === null ? (
+          <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
+        ) : (
+          <RangePicker
+            ranges={HOUR_RANGES}
+            value={f.hours}
+            unit="hours"
+            onChange={(hours) => set({ hours })}
+          />
+        )}
         <label className={ui.inline}>
           <span>Instance</span>
           <Select
@@ -275,19 +308,19 @@ export function HistoryPage() {
         <div className={cx(s.stack, dimmed && s.dimmed)} aria-busy={dimmed || undefined}>
           <SummaryTiles sum={sum} />
           {table ? (
-            <DataTable days={days} />
+            <DataTable days={days} unit={unit} />
           ) : (
             <>
               <ChartCard
                 title="Findings"
-                description="Items per status at the end of each day. Recorded after every sync and hunt cycle, so the trend starts when predatarr first ran."
+                description={`Items per status at the end of each ${unit}. Recorded after every sync and hunt cycle, so the trend starts when predatarr first ran.`}
               >
                 {hasFindings ? (
                   <TimeChart
                     days={days}
                     series={FINDINGS}
                     kind="line"
-                    label={`Violations, missing and unknown items per day, now ${sum.attentionNow ?? 0} needing attention`}
+                    label={`Violations, missing and unknown items per ${unit}, now ${sum.attentionNow ?? 0} needing attention`}
                   />
                 ) : (
                   <EmptyState title="No counts yet">
@@ -296,15 +329,15 @@ export function HistoryPage() {
                 )}
               </ChartCard>
               <ChartCard
-                title="Searches per day"
-                description="Search units asked of the *arr, by the day the hunt started. The hourly and daily caps apply to this number."
+                title={`Searches per ${unit}`}
+                description={`Search units asked of the *arr, by the ${unit} the hunt started. The hourly and daily caps apply to this number.`}
               >
                 {sum.searches > 0 ? (
                   <TimeChart
                     days={days}
                     series={SEARCHES}
                     kind="stack"
-                    label={`Searches per day, ${sum.searches} in total`}
+                    label={`Searches per ${unit}, ${sum.searches} in total`}
                   />
                 ) : (
                   <EmptyState title="No searches in this period" />
@@ -319,7 +352,7 @@ export function HistoryPage() {
                     days={days}
                     series={RESULTS}
                     kind="overlay"
-                    label={`Items checked and fixed per day, ${sum.fixed} of ${sum.checked} fixed`}
+                    label={`Items checked and fixed per ${unit}, ${sum.fixed} of ${sum.checked} fixed`}
                   />
                 ) : (
                   <EmptyState title="No finished hunts in this period" />
@@ -327,14 +360,14 @@ export function HistoryPage() {
               </ChartCard>
               <ChartCard
                 title="Download queue"
-                description="Imports and removals completed by queue automation, by the day they finished."
+                description={`Imports and removals completed by queue automation, by the ${unit} they finished.`}
               >
                 {anyQueue ? (
                   <TimeChart
                     days={days}
                     series={QUEUE}
                     kind="stack"
-                    label={`Queue imports and removals per day, ${sum.imports + sum.removals} in total`}
+                    label={`Queue imports and removals per ${unit}, ${sum.imports + sum.removals} in total`}
                   />
                 ) : (
                   <EmptyState title="No queue actions in this period">
@@ -348,7 +381,7 @@ export function HistoryPage() {
       )}
       {/* Outside the history block: its own request starts at once, and shows even when the
           history fails. */}
-      <OutcomesSection days={f.days} instance={f.instance} />
+      <OutcomesSection days={daysOf(f)} instance={f.instance} />
     </>
   );
 }
