@@ -1008,3 +1008,97 @@ pub async fn hourly_trim(db: &SqlitePool, before_hour: i64) -> Result<u64, sqlx:
     let usage = sqlx::query("DELETE FROM indexer_usage_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
     Ok(calls.rows_affected() + usage.rows_affected())
 }
+
+// ---- answer statistics -----------------------------------------------------------------------
+
+/// What to add to one `proxy_answer` row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AnswerAdd {
+    pub answers: i64,
+    pub ms_sum: i64,
+    pub ms_max: i64,
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+/// `(hour, instance, indexer, kind, origin, bucket)`, the key of a `proxy_answer` row.
+pub type AnswerKey = (i64, i64, i64, &'static str, &'static str, i64);
+
+/// Add counted answers in one transaction (batched like the call statistics). An answer for an
+/// instance or indexer deleted since is dropped by the foreign keys rather than failing the batch.
+pub async fn answers_add_many(db: &SqlitePool, adds: &[(AnswerKey, AnswerAdd)]) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    for ((hour, instance, indexer, kind, origin, bucket), a) in adds {
+        sqlx::query(
+            "INSERT INTO proxy_answer (hour, instance_id, indexer_id, kind, origin, bucket, answers, ms_sum, ms_max,
+               releases, filtered, extras)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM instance WHERE id = ?) AND EXISTS (SELECT 1 FROM indexer WHERE id = ?)
+             ON CONFLICT (hour, instance_id, indexer_id, kind, origin, bucket) DO UPDATE SET
+               answers = answers + excluded.answers, ms_sum = ms_sum + excluded.ms_sum,
+               ms_max = MAX(ms_max, excluded.ms_max), releases = releases + excluded.releases,
+               filtered = filtered + excluded.filtered, extras = extras + excluded.extras",
+        )
+        .bind(hour)
+        .bind(instance)
+        .bind(indexer)
+        .bind(kind)
+        .bind(origin)
+        .bind(bucket)
+        .bind(a.answers)
+        .bind(a.ms_sum)
+        .bind(a.ms_max)
+        .bind(a.releases)
+        .bind(a.filtered)
+        .bind(a.extras)
+        .bind(instance)
+        .bind(indexer)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AnswerRow {
+    pub hour: i64,
+    pub instance_id: i64,
+    pub indexer_id: i64,
+    pub kind: String,
+    pub origin: String,
+    pub bucket: i64,
+    pub answers: i64,
+    pub ms_sum: i64,
+    pub ms_max: i64,
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+/// Answer rows from `from_hour` on, optionally for one instance and one indexer.
+pub async fn answers_since(
+    db: &SqlitePool,
+    from_hour: i64,
+    instance: Option<i64>,
+    indexer: Option<i64>,
+) -> Result<Vec<AnswerRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT hour, instance_id, indexer_id, kind, origin, bucket, answers, ms_sum, ms_max, releases, filtered,
+           extras FROM proxy_answer
+         WHERE hour >= ? AND (? IS NULL OR instance_id = ?) AND (? IS NULL OR indexer_id = ?)
+         ORDER BY hour",
+    )
+    .bind(from_hour)
+    .bind(instance)
+    .bind(instance)
+    .bind(indexer)
+    .bind(indexer)
+    .fetch_all(db)
+    .await
+}
+
+/// Forget answer statistics older than `before_hour`.
+pub async fn answers_trim(db: &SqlitePool, before_hour: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM proxy_answer WHERE hour < ?").bind(before_hour).execute(db).await?.rows_affected())
+}

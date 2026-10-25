@@ -492,6 +492,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Smart indexing statistics (spec §8.4): every answer predatarr gave the *arr, per UTC hour. */
+        get: operations["indexer_answers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/stats": {
         parameters: {
             query?: never;
@@ -1515,6 +1532,102 @@ export interface components {
             season?: number | null;
             /** Format: int64 */
             tvdb_id: number;
+        };
+        /** @description Answers predatarr gave Radarr and Sonarr, by where they came from. */
+        AnswerCountsOut: {
+            /** Format: int64 */
+            answers: number;
+            /** @description The same for answers from the cache, and for those that waited for the indexer. */
+            cached_latency: components["schemas"]["LatencyOut"];
+            /** Format: int64 */
+            coalesced: number;
+            /**
+             * Format: int64
+             * @description An error (the indexer failed or was backing off, with nothing cached).
+             */
+            errors: number;
+            /** Format: int64 */
+            extras: number;
+            /** Format: int64 */
+            filtered: number;
+            /**
+             * Format: int64
+             * @description From the cache.
+             */
+            hits: number;
+            /** @description predatarr's answer time, from the request arriving to the answer leaving, every answer. */
+            latency: components["schemas"]["LatencyOut"];
+            /**
+             * Format: int64
+             * @description From the indexer, and from a call another request had already started.
+             */
+            misses: number;
+            /**
+             * Format: int64
+             * @description Releases sent back, removed by the release filter, and extra title searches made.
+             */
+            releases: number;
+            /**
+             * Format: int64
+             * @description An older copy, because the indexer failed.
+             */
+            stale: number;
+            upstream_latency: components["schemas"]["LatencyOut"];
+        };
+        /** @description One instance or indexer. */
+        AnswerGroupOut: components["schemas"]["AnswerCountsOut"] & {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        AnswerHourOut: {
+            /**
+             * Format: int64
+             * @description Answer times of every answer that hour, and of the cache's and the indexer's answers.
+             */
+            avg_ms?: number | null;
+            /** Format: int64 */
+            cached_avg_ms?: number | null;
+            /** Format: int64 */
+            coalesced: number;
+            /** @description The UTC hour, `YYYY-MM-DDTHH`. */
+            date: string;
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            hits: number;
+            /** Format: int64 */
+            misses: number;
+            /** Format: int64 */
+            p95_ms?: number | null;
+            /** Format: int64 */
+            stale: number;
+            /** Format: int64 */
+            upstream_avg_ms?: number | null;
+        };
+        AnswerKindOut: components["schemas"]["AnswerCountsOut"] & {
+            /** @description `caps`, `rss` or `search`. */
+            kind: string;
+        };
+        AnswerOriginOut: {
+            /** Format: int64 */
+            answers: number;
+            latency: components["schemas"]["LatencyOut"];
+            /** @description `hit`, `miss`, `coalesced`, `stale` or `error`. */
+            origin: string;
+        };
+        AnswersOut: {
+            by_indexer: components["schemas"]["AnswerGroupOut"][];
+            /** @description Instances and indexers with answers in the range, most answers first. */
+            by_instance: components["schemas"]["AnswerGroupOut"][];
+            by_kind: components["schemas"]["AnswerKindOut"][];
+            /** @description Only origins that occurred, in the order hit, miss, coalesced, stale, error. */
+            by_origin: components["schemas"]["AnswerOriginOut"][];
+            /** Format: int64 */
+            hours: number;
+            /** @description One entry per hour in the range, oldest first, the current hour last. */
+            series: components["schemas"]["AnswerHourOut"][];
+            totals: components["schemas"]["AnswerCountsOut"];
         };
         ApiKeyInfo: {
             /** Format: int64 */
@@ -5308,6 +5421,48 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    indexer_answers: {
+        parameters: {
+            query?: {
+                /** @description Hours to cover, ending with the current hour (UTC): 1–720, default 24. */
+                hours?: number;
+                /** @description Only answers to this instance; default all. */
+                instance?: number;
+                /** @description Only answers for this indexer; default all. */
+                indexer?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswersOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

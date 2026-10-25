@@ -94,6 +94,12 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         end: true,
       },
       {
+        to: "/smart-indexing/stats",
+        label: "Answer statistics",
+        icon: "M4 20h16M4 16l4-5 4 3 4-6 4 4",
+        end: false,
+      },
+      {
         to: "/indexers/cache",
         label: "Cache and health",
         icon: "M12 3c4.4 0 8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5 7.6 3 12 3zM4 5.5v6C4 12.9 7.6 14 12 14s8-1.1 8-2.5v-6M4 11.5v6C4 18.9 7.6 20 12 20s8-1.1 8-2.5v-6",

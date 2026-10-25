@@ -13,6 +13,10 @@ export type ProxyKeyStatus = Schemas["ProxyKeyStatus"];
 export type IndexerStats = Schemas["IndexerStatsOut"];
 export type StatsDay = Schemas["StatsDayOut"];
 export type IndexerLimit = Schemas["IndexerLimitOut"];
+export type Answers = Schemas["AnswersOut"];
+export type AnswerCounts = Schemas["AnswerCountsOut"];
+export type AnswerHour = Schemas["AnswerHourOut"];
+export type AnswerGroup = Schemas["AnswerGroupOut"];
 
 export const indexerKeys = {
   all: ["indexers"] as const,
@@ -20,6 +24,8 @@ export const indexerKeys = {
   proxyKey: (instanceId: number) => ["proxy-key", instanceId] as const,
   cache: ["indexer-cache"] as const,
   stats: (range: StatsRange) => ["indexer-stats", range] as const,
+  answers: (f: { hours: number; instance: number | null; indexer: number | null }) =>
+    ["indexer-answers", f] as const,
 };
 
 /**
@@ -94,6 +100,32 @@ export function useIndexerStats(range: StatsRange) {
     queryKey: indexerKeys.stats(range),
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/indexers/stats", { params: { query: range }, signal })),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+  });
+}
+
+/** predatarr's answers to the *arr per UTC hour (smart indexing statistics). */
+export function useIndexerAnswers(f: {
+  hours: number;
+  instance: number | null;
+  indexer: number | null;
+}) {
+  return useQuery({
+    queryKey: indexerKeys.answers(f),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/indexers/answers", {
+          params: {
+            query: {
+              hours: f.hours,
+              ...(f.instance !== null && { instance: f.instance }),
+              ...(f.indexer !== null && { indexer: f.indexer }),
+            },
+          },
+          signal,
+        }),
+      ),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });

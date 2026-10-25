@@ -1,0 +1,351 @@
+import type { ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useInstances } from "../../api/queries";
+import { RangePicker } from "../../components/RangePicker";
+import { TimeChart, type Series } from "../../components/TimeChart";
+import {
+  Card,
+  cx,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Select,
+  Skeleton,
+  Skeletons,
+  Tile,
+  Tiles,
+  ui,
+} from "../../components/ui";
+import { formatCount, formatMs, formatShare } from "../../lib/format";
+import {
+  ANSWER_RANGES,
+  fromIndexer,
+  ORIGIN_TEXT,
+  parseAnswers,
+  rangeLabel,
+  writeAnswers,
+} from "./answers";
+import {
+  useIndexerAnswers,
+  useIndexers,
+  type AnswerGroup,
+  type AnswerHour,
+  type Answers,
+} from "./queries";
+import s from "./Indexers.module.css";
+
+// Stacked from the baseline in the order an answer is looked for: the cache, then the indexer.
+const ANSWERS: Series<AnswerHour>[] = [
+  { key: "hits", label: "From the cache", tone: "s1", value: (h) => h.hits },
+  { key: "indexer", label: "From the indexer", tone: "s2", value: (h) => fromIndexer(h) },
+  { key: "stale", label: "Older copy", tone: "s3", value: (h) => h.stale },
+  { key: "errors", label: "Errors", tone: "context", value: (h) => h.errors },
+];
+// Dashed and dotted as well as coloured, so the lines are told apart without colour too.
+const TIMES: Series<AnswerHour>[] = [
+  {
+    key: "cached",
+    label: "From the cache",
+    tone: "s1",
+    value: (h) => h.cached_avg_ms ?? null,
+  },
+  {
+    key: "upstream",
+    label: "From the indexer",
+    tone: "s2",
+    dash: "6 6",
+    value: (h) => h.upstream_avg_ms ?? null,
+  },
+  {
+    key: "p95",
+    label: "95th percentile, every answer",
+    tone: "s3",
+    dash: "0 5",
+    value: (h) => h.p95_ms ?? null,
+  },
+];
+
+function ChartBox({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <Card aria-label={title}>
+      <div className={s.stack}>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>{title}</h2>
+        <p className={cx(ui.hint, ui.flush)}>{description}</p>
+        {children}
+      </div>
+    </Card>
+  );
+}
+
+function Figures({ a, hours }: { a: Answers; hours: number }) {
+  const t = a.totals;
+  const indexer = fromIndexer(t);
+  return (
+    <Tiles label="Answer totals">
+      <Tile
+        label="Answers"
+        value={formatCount(t.answers)}
+        note={`About ${formatCount(Math.round(t.answers / hours))} an hour.`}
+      />
+      <Tile
+        label="Answered from the cache"
+        value={formatShare(t.hits, t.answers)}
+        note={`${formatCount(t.hits)} of ${formatCount(t.answers)}${
+          t.coalesced > 0 ? `; ${formatCount(t.coalesced)} more shared an indexer call` : ""
+        }.`}
+      />
+      <Tile
+        label="Answer time"
+        value={formatMs(t.latency.avg_ms)}
+        note={`Median ${formatMs(t.latency.p50_ms)} · 95th percentile ${formatMs(t.latency.p95_ms)}`}
+      />
+      <Tile
+        label="From the cache in"
+        value={formatMs(t.cached_latency.avg_ms)}
+        note={
+          indexer > 0
+            ? `Waiting for the indexer took ${formatMs(t.upstream_latency.avg_ms)} on average.`
+            : "No answer waited for an indexer."
+        }
+      />
+      <Tile
+        label="Errors and older copies"
+        value={formatShare(t.errors + t.stale, t.answers)}
+        note={`${formatCount(t.errors)} errors, ${formatCount(t.stale)} older copies while an indexer failed.`}
+      />
+      <Tile
+        label="Releases sent"
+        value={formatCount(t.releases)}
+        note={`${formatCount(t.filtered)} removed by the release filter, ${formatCount(t.extras)} extra title searches.`}
+      />
+    </Tiles>
+  );
+}
+
+function OriginTable({ a }: { a: Answers }) {
+  return (
+    <Card aria-label="Answers by origin">
+      <div className={s.stack}>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>Where answers came from</h2>
+        <div className={ui.tableWrap}>
+          <table className={ui.table}>
+            <caption className="visually-hidden">Answers by where they came from</caption>
+            <thead>
+              <tr>
+                <th scope="col">Origin</th>
+                <th scope="col">Answers</th>
+                <th scope="col">Share</th>
+                <th scope="col">Average</th>
+                <th scope="col">Median</th>
+                <th scope="col">95th pct.</th>
+                <th scope="col">Slowest</th>
+              </tr>
+            </thead>
+            <tbody>
+              {a.by_origin.map((o) => (
+                <tr key={o.origin}>
+                  <th scope="row">{ORIGIN_TEXT[o.origin] ?? o.origin}</th>
+                  <td>{formatCount(o.answers)}</td>
+                  <td>{formatShare(o.answers, a.totals.answers)}</td>
+                  <td>{formatMs(o.latency.avg_ms)}</td>
+                  <td>{formatMs(o.latency.p50_ms)}</td>
+                  <td>{formatMs(o.latency.p95_ms)}</td>
+                  <td>{formatMs(o.latency.max_ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function GroupTable({
+  title,
+  label,
+  list,
+  pick,
+}: {
+  title: string;
+  label: string;
+  list: readonly AnswerGroup[];
+  pick: (id: number) => string;
+}) {
+  return (
+    <Card aria-label={title}>
+      <div className={s.stack}>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>{title}</h2>
+        <div className={ui.tableWrap}>
+          <table className={ui.table}>
+            <caption className="visually-hidden">{title}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{label}</th>
+                <th scope="col">Answers</th>
+                <th scope="col">From cache</th>
+                <th scope="col">Average</th>
+                <th scope="col">95th pct.</th>
+                <th scope="col">Errors</th>
+                <th scope="col">Releases</th>
+                <th scope="col">Filtered</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((g) => (
+                <tr key={g.id}>
+                  <th scope="row">
+                    <Link to={{ search: pick(g.id) }}>{g.name}</Link>
+                  </th>
+                  <td>{formatCount(g.answers)}</td>
+                  <td>{formatShare(g.hits, g.answers)}</td>
+                  <td>{formatMs(g.latency.avg_ms)}</td>
+                  <td>{formatMs(g.latency.p95_ms)}</td>
+                  <td>{formatCount(g.errors)}</td>
+                  <td>{formatCount(g.releases)}</td>
+                  <td>{formatCount(g.filtered)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+export function SmartStatsPage() {
+  const [params, setParams] = useSearchParams();
+  const f = parseAnswers(params);
+  const answers = useIndexerAnswers(f);
+  const instances = useInstances();
+  const indexers = useIndexers();
+  const set = (next: Partial<typeof f>) =>
+    setParams(writeAnswers({ ...f, ...next }, params), { replace: true });
+  const a = answers.data;
+  const dimmed = answers.isFetching && answers.isPlaceholderData;
+  const pick = (key: "instance" | "indexer") => (id: number) =>
+    writeAnswers({ ...f, [key]: id }, params).toString();
+
+  return (
+    <>
+      <PageHeader
+        crumbs={[{ label: "Smart indexing flow", to: "/smart-indexing" }]}
+        title="Smart indexing statistics"
+        description="How predatarr answered Radarr and Sonarr: from the cache or the indexer, and how long each answer took. Hours are UTC."
+      />
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <RangePicker
+          ranges={ANSWER_RANGES}
+          value={f.hours}
+          unit="hours"
+          onChange={(hours) => set({ hours })}
+        />
+        <label className={ui.inline}>
+          <span>Instance</span>
+          <Select
+            value={f.instance ?? ""}
+            onChange={(e) => set({ instance: e.target.value ? Number(e.target.value) : null })}
+          >
+            <option value="">All instances</option>
+            {instances.data?.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className={ui.inline}>
+          <span>Indexer</span>
+          <Select
+            value={f.indexer ?? ""}
+            onChange={(e) => set({ indexer: e.target.value ? Number(e.target.value) : null })}
+          >
+            <option value="">All indexers</option>
+            {indexers.data?.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+      {answers.isPending && (
+        <Skeletons className={s.stack}>
+          <Skeleton height="5rem" />
+          <Skeleton height="16rem" />
+        </Skeletons>
+      )}
+      {answers.isError && (
+        <ErrorState error={answers.error} onRetry={() => void answers.refetch()} />
+      )}
+      {a && (
+        <div className={cx(s.stack, dimmed && s.dimmed)}>
+          {a.totals.answers === 0 ? (
+            <EmptyState title={`No answers in the last ${rangeLabel(f.hours)}`}>
+              Answers are counted once Radarr or Sonarr search through predatarr.{" "}
+              <Link to="/indexers/sync">Set up index sync</Link>
+            </EmptyState>
+          ) : (
+            <>
+              <Figures a={a} hours={f.hours} />
+              <ChartBox
+                title="Answers per hour"
+                description="Every search, RSS poll and capabilities request the *arr made through predatarr, by where the answer came from."
+              >
+                <TimeChart
+                  days={a.series}
+                  series={ANSWERS}
+                  kind="stack"
+                  label={`Answers per hour, ${formatCount(a.totals.answers)} in total`}
+                />
+              </ChartBox>
+              <ChartBox
+                title="Answer time per hour"
+                description="How long predatarr took, from the request arriving to the answer leaving: on average from the cache and from the indexer, and the 95th percentile of every answer."
+              >
+                <TimeChart
+                  days={a.series}
+                  series={TIMES}
+                  kind="line"
+                  format={formatMs}
+                  label={`Answer time per hour, ${formatMs(a.totals.latency.avg_ms)} on average`}
+                />
+              </ChartBox>
+              <OriginTable a={a} />
+              {f.instance === null && a.by_instance.length > 0 && (
+                <GroupTable
+                  title="By instance"
+                  label="Instance"
+                  list={a.by_instance}
+                  pick={pick("instance")}
+                />
+              )}
+              {f.indexer === null && a.by_indexer.length > 0 && (
+                <GroupTable
+                  title="By indexer"
+                  label="Indexer"
+                  list={a.by_indexer}
+                  pick={pick("indexer")}
+                />
+              )}
+              <p className={cx(ui.hint, ui.flush)}>
+                Percentiles are estimated from answer-time ranges. Refused requests (a wrong key or
+                parameter) are not counted. <Link to="/indexers/stats">Indexer statistics</Link>{" "}
+                show how long each indexer itself took.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

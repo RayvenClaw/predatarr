@@ -156,6 +156,24 @@ struct Pending {
     /// (indexer, unix hour, column): written to the hour's day and, for cache counters, the hour.
     usage: HashMap<(i64, i64, &'static str), i64>,
     calls: HashMap<db::CallKey, db::CallAdd>,
+    answers: HashMap<db::AnswerKey, db::AnswerAdd>,
+}
+
+/// Hourly answer statistics are kept this long; the page reaches back 30 days.
+const ANSWER_KEEP_HOURS: i64 = 32 * 24;
+
+/// One answer predatarr gave the *arr (spec §8.4), for `record_answer`.
+#[derive(Debug, Clone, Copy)]
+pub struct Answered {
+    pub instance_id: i64,
+    pub indexer_id: i64,
+    pub kind: Kind,
+    /// `None` for an error answer.
+    pub origin: Option<Origin>,
+    pub elapsed: Duration,
+    pub releases: usize,
+    pub filtered: usize,
+    pub extras: usize,
 }
 
 /// Spaces an indexer's upstream calls and caps how many run at once.
@@ -262,6 +280,7 @@ impl Indexers {
                 let _ = db::usage_trim(&me.db, db::day_of(now) - 365).await;
                 let _ = db::calls_trim(&me.db, db::day_of(now) - 365).await;
                 let _ = db::hourly_trim(&me.db, db::hour_of(now) - db::HOURLY_KEEP).await;
+                let _ = db::answers_trim(&me.db, db::hour_of(now) - ANSWER_KEEP_HOURS).await;
             }
         });
     }
@@ -613,13 +632,42 @@ impl Indexers {
         }
     }
 
-    /// Write the counted hits, usage and calls. Called every couple of seconds, and before anything
-    /// reads them back.
+    /// Count one answer to the *arr for the smart indexing statistics (spec §8.4): its kind, where
+    /// it came from, how long predatarr took and what it carried. Written by `flush`.
+    pub fn record_answer(&self, a: &Answered) {
+        let ms = stats::millis(a.elapsed);
+        let origin = a.origin.map_or("error", Origin::as_str);
+        let hour = crate::now().div_euclid(3600);
+        let key = (hour, a.instance_id, a.indexer_id, a.kind.as_str(), origin, stats::bucket_of(ms));
+        let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let e = p.answers.entry(key).or_default();
+        e.answers += 1;
+        e.ms_sum = e.ms_sum.saturating_add(ms);
+        e.ms_max = e.ms_max.max(ms);
+        e.releases = e.releases.saturating_add(n(a.releases));
+        e.filtered = e.filtered.saturating_add(n(a.filtered));
+        e.extras = e.extras.saturating_add(n(a.extras));
+    }
+
+    /// Write the counted hits, usage, calls and answers. Called every couple of seconds, and before
+    /// anything reads them back.
     pub async fn flush(&self) {
-        let (hits, usage, calls) = {
+        let (hits, usage, calls, answers) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            (std::mem::take(&mut p.hits), std::mem::take(&mut p.usage), std::mem::take(&mut p.calls))
+            (
+                std::mem::take(&mut p.hits),
+                std::mem::take(&mut p.usage),
+                std::mem::take(&mut p.calls),
+                std::mem::take(&mut p.answers),
+            )
         };
+        if !answers.is_empty() {
+            let rows: Vec<_> = answers.into_iter().collect();
+            if let Err(e) = db::answers_add_many(&self.db, &rows).await {
+                tracing::warn!(error = %e, "recording answer statistics failed");
+            }
+        }
         if !hits.is_empty() {
             let rows: Vec<_> = hits.into_iter().map(|(k, (n, t))| (k, n, t)).collect();
             if let Err(e) = db::cache_touch_many(&self.db, &rows).await {

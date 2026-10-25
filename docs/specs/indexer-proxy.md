@@ -377,6 +377,28 @@ hits, grabs, failures, avg and p95), and the estimated limits; `granularity` say
 its charts (response time, answers and failures per day or hour) and tables, with the estimated
 limits in both.
 
+### 8.4 Smart indexing statistics **[built]**
+
+§8.3 times the indexer; this times predatarr. Every answer the Torznab endpoint gives an *arr is
+counted in `proxy_answer` (migration `0029`): per UTC hour, instance, indexer, kind (`caps`, `rss`,
+`search`) and origin (`hit`, `miss`, `coalesced`, `stale`, `error`), in the same latency buckets,
+with the summed and largest time and the releases sent back, removed by the release filter, and
+extra title searches made. The time runs from the request arriving to the answer being built, so
+it holds the cache lookup, waiting for the indexer, the title expansion, the page walk and the
+filter. Refused requests (wrong key, unknown parameter) are not counted, so anyone reaching the
+port cannot fill the table; nor are answers predatarr gives without asking anything (categories
+the instance was not given, later pages of a walked search). Counted in memory and written with
+the other counters; rows older than 32 days are trimmed, and an answer for an instance or indexer
+deleted since is dropped.
+
+`GET /indexers/answers?hours=1–720` (default 24), optionally `&instance=` and `&indexer=` (unknown:
+`404`), returns the totals (answers by origin, releases, filtered, extras, and avg/p50/p95/max for
+every answer, for the cache's answers and for those that waited for the indexer), one entry per
+hour (counts by origin, avg and p95, cache and indexer averages), and the same totals by origin,
+kind, instance and indexer. The GUI's **Answer statistics** page (`/smart-indexing/stats`, under
+Smart Indexing) shows them as figures, answers per hour by origin, answer time per hour, and
+tables by origin, instance and indexer.
+
 ## 9. Outbound requests
 
 ### 9.1 Client
@@ -438,6 +460,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `POST /prowlarr/inventory` **[built]** | §11, `{url, api_key, allow_http}` → list only, nothing stored |
 | `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
 | `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
+| `GET /indexers/answers?hours=&instance=&indexer=` **[built]** | §8.4: predatarr's answers to the *arr per UTC hour, by origin (cache, indexer, stale, error), with answer times |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,

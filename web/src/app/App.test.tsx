@@ -463,6 +463,7 @@ describe("main navigation", () => {
     ["/indexers/cache", "Cache and health"],
     ["/indexers/stats", "Statistics"],
     ["/smart-indexing", "Smart indexing flow"],
+    ["/smart-indexing/stats", "Answer statistics"],
     ["/indexers/filter", "Release filter"],
     ["/titles", "Language titles"],
   ])("marks one item current on %s: %s", async (path, label) => {
@@ -494,6 +495,12 @@ describe("breadcrumbs", () => {
     ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
     ["/titles", "/smart-indexing", "Smart indexing flow", "Language titles"],
     ["/indexers/filter", "/smart-indexing", "Smart indexing flow", "Release filter"],
+    [
+      "/smart-indexing/stats",
+      "/smart-indexing",
+      "Smart indexing flow",
+      "Smart indexing statistics",
+    ],
     ["/discovery", "/upcoming", "Upcoming anime", "Discovery"],
     ["/targets/new", "/targets", "Targets", "New target"],
     // Unknown ids keep the trail, so there is always a way back up.

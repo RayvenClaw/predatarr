@@ -1418,6 +1418,76 @@
         }
       }
     },
+    "/api/v1/indexers/answers": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Smart indexing statistics (spec §8.4): every answer predatarr gave the *arr, per UTC hour.",
+        "operationId": "indexer_answers",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "description": "Hours to cover, ending with the current hour (UTC): 1–720, default 24.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only answers to this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "indexer",
+            "in": "query",
+            "description": "Only answers for this indexer; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswersOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/indexers/stats": {
       "get": {
         "tags": [
@@ -5114,6 +5184,262 @@
           "tvdb_id": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "AnswerCountsOut": {
+        "type": "object",
+        "description": "Answers predatarr gave Radarr and Sonarr, by where they came from.",
+        "required": [
+          "answers",
+          "hits",
+          "misses",
+          "coalesced",
+          "stale",
+          "errors",
+          "releases",
+          "filtered",
+          "extras",
+          "latency",
+          "cached_latency",
+          "upstream_latency"
+        ],
+        "properties": {
+          "answers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cached_latency": {
+            "$ref": "#/components/schemas/LatencyOut",
+            "description": "The same for answers from the cache, and for those that waited for the indexer."
+          },
+          "coalesced": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64",
+            "description": "An error (the indexer failed or was backing off, with nothing cached)."
+          },
+          "extras": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "filtered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From the cache."
+          },
+          "latency": {
+            "$ref": "#/components/schemas/LatencyOut",
+            "description": "predatarr's answer time, from the request arriving to the answer leaving, every answer."
+          },
+          "misses": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From the indexer, and from a call another request had already started."
+          },
+          "releases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases sent back, removed by the release filter, and extra title searches made."
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64",
+            "description": "An older copy, because the indexer failed."
+          },
+          "upstream_latency": {
+            "$ref": "#/components/schemas/LatencyOut"
+          }
+        }
+      },
+      "AnswerGroupOut": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AnswerCountsOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "One instance or indexer."
+      },
+      "AnswerHourOut": {
+        "type": "object",
+        "required": [
+          "date",
+          "hits",
+          "misses",
+          "coalesced",
+          "stale",
+          "errors"
+        ],
+        "properties": {
+          "avg_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Answer times of every answer that hour, and of the cache's and the indexer's answers."
+          },
+          "cached_avg_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "coalesced": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": "string",
+            "description": "The UTC hour, `YYYY-MM-DDTHH`."
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "misses": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "p95_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstream_avg_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "AnswerKindOut": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AnswerCountsOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "`caps`, `rss` or `search`."
+              }
+            }
+          }
+        ]
+      },
+      "AnswerOriginOut": {
+        "type": "object",
+        "required": [
+          "origin",
+          "answers",
+          "latency"
+        ],
+        "properties": {
+          "answers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/LatencyOut"
+          },
+          "origin": {
+            "type": "string",
+            "description": "`hit`, `miss`, `coalesced`, `stale` or `error`."
+          }
+        }
+      },
+      "AnswersOut": {
+        "type": "object",
+        "required": [
+          "hours",
+          "totals",
+          "series",
+          "by_origin",
+          "by_kind",
+          "by_instance",
+          "by_indexer"
+        ],
+        "properties": {
+          "by_indexer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerGroupOut"
+            }
+          },
+          "by_instance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerGroupOut"
+            },
+            "description": "Instances and indexers with answers in the range, most answers first."
+          },
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerKindOut"
+            }
+          },
+          "by_origin": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerOriginOut"
+            },
+            "description": "Only origins that occurred, in the order hit, miss, coalesced, stale, error."
+          },
+          "hours": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerHourOut"
+            },
+            "description": "One entry per hour in the range, oldest first, the current hour last."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AnswerCountsOut"
           }
         }
       },

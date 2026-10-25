@@ -91,6 +91,7 @@ describe("navigation", () => {
     expect(names(indexers)).toEqual(["Indexers", "Index sync", "Statistics"]);
     expect(names(screen.getByRole("group", { name: "Smart Indexing" }))).toEqual([
       "Smart indexing flow",
+      "Answer statistics",
       "Cache and health",
       "Release filter",
       "Language titles",

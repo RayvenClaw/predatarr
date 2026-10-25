@@ -69,7 +69,11 @@ const STAGES: Stage[] = [
     title: "6. Answer",
     built: true,
     what: "The result goes back to the instance, marked as a cache hit, miss or stale answer.",
-    details: ["Grabs are passed on to the indexer's download link."],
+    details: [
+      "Grabs are passed on to the indexer's download link.",
+      "Every answer is counted per hour: where it came from and how long predatarr took.",
+    ],
+    to: { path: "/smart-indexing/stats", label: "Answer statistics" },
   },
 ];
 

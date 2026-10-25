@@ -18,6 +18,7 @@ use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
+use crate::indexers::service::Answered;
 use crate::indexers::stats;
 use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
@@ -156,6 +157,7 @@ async fn api(
     PeerIp(ip): PeerIp,
     parts: axum::http::request::Parts,
 ) -> Response {
+    let started = std::time::Instant::now();
     let headers = &parts.headers;
     let clear = crate::http::arrived_in_clear(&st, &parts.extensions);
     let raw = raw.unwrap_or_default();
@@ -173,12 +175,29 @@ async fn api(
         Err(e) => return param_error(e),
     };
     let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
+    // Smart indexing statistics (spec §8.4): what predatarr answered, timed from arrival to reply.
+    // Refused credentials and parameters are not counted: anyone can send those.
+    let kind = query.kind();
+    let answered = |origin: Option<Origin>, releases: usize, filtered: usize, extras: usize| Answered {
+        instance_id,
+        indexer_id,
+        kind,
+        origin,
+        elapsed: started.elapsed(),
+        releases,
+        filtered,
+        extras,
+    };
 
     if query.mode == Mode::Caps {
-        return match st.indexers.caps(&ix).await {
-            Ok((caps, origin)) => reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]),
-            Err(e) => proxy_error(e),
+        let (resp, origin) = match st.indexers.caps(&ix).await {
+            Ok((caps, origin)) => {
+                (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin))
+            }
+            Err(e) => (proxy_error(e), None),
         };
+        st.indexers.record_answer(&answered(origin, 0, 0, 0));
+        return resp;
     }
     let torrent = ix.protocol == "torrent";
     if query.restrict_categories(&allowed).is_none() {
@@ -208,7 +227,10 @@ async fn api(
     }
     let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(&ix, &query, extras).await {
         Ok(p) => p,
-        Err(e) => return proxy_error(e),
+        Err(e) => {
+            st.indexers.record_answer(&answered(None, 0, 0, 0));
+            return proxy_error(e);
+        }
     };
     if walk {
         walk_pages(&st, &ix, &query, base_len, &mut page).await;
@@ -219,9 +241,11 @@ async fn api(
         }
         st.titles.rewrite_page(&titles, instance_id, indexer_id, item, &mut page);
     }
+    let before_filter = page.releases.len();
     if let Some(f) = &filter {
         st.filter.apply(f, instance_id, indexer_id, &query, &mut page);
     }
+    let filtered = before_filter - page.releases.len();
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
         return param_error(ParamError::Invalid);
     };
@@ -232,7 +256,9 @@ async fn api(
         }
         None => false,
     });
-    reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
+    let resp = reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)]);
+    st.indexers.record_answer(&answered(Some(origin), page.releases.len(), filtered, ran));
+    resp
 }
 
 /// Fetch the pages after the first while they are full, as the *arr itself would (spec §13 P2: up

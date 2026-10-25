@@ -1373,6 +1373,204 @@ pub async fn indexer_stats(
     }))
 }
 
+// ---- answer statistics -----------------------------------------------------------------------
+
+/// The longest range of hourly answer statistics (they are kept a little longer).
+const MAX_ANSWER_HOURS: i64 = 720;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct AnswersQuery {
+    /// Hours to cover, ending with the current hour (UTC): 1–720, default 24.
+    pub hours: Option<i64>,
+    /// Only answers to this instance; default all.
+    pub instance: Option<i64>,
+    /// Only answers for this indexer; default all.
+    pub indexer: Option<i64>,
+}
+
+/// Answers predatarr gave Radarr and Sonarr, by where they came from.
+#[derive(Serialize, ToSchema)]
+pub struct AnswerCountsOut {
+    pub answers: i64,
+    /// From the cache.
+    pub hits: i64,
+    /// From the indexer, and from a call another request had already started.
+    pub misses: i64,
+    pub coalesced: i64,
+    /// An older copy, because the indexer failed.
+    pub stale: i64,
+    /// An error (the indexer failed or was backing off, with nothing cached).
+    pub errors: i64,
+    /// Releases sent back, removed by the release filter, and extra title searches made.
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+    /// predatarr's answer time, from the request arriving to the answer leaving, every answer.
+    pub latency: LatencyOut,
+    /// The same for answers from the cache, and for those that waited for the indexer.
+    pub cached_latency: LatencyOut,
+    pub upstream_latency: LatencyOut,
+}
+
+impl From<&stats::AnswerAgg> for AnswerCountsOut {
+    fn from(a: &stats::AnswerAgg) -> Self {
+        Self {
+            answers: a.all.calls,
+            hits: a.hits,
+            misses: a.misses,
+            coalesced: a.coalesced,
+            stale: a.stale,
+            errors: a.errors,
+            releases: a.releases,
+            filtered: a.filtered,
+            extras: a.extras,
+            latency: a.all.summary().into(),
+            cached_latency: a.cached.summary().into(),
+            upstream_latency: a.upstream.summary().into(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AnswerHourOut {
+    /// The UTC hour, `YYYY-MM-DDTHH`.
+    pub date: String,
+    pub hits: i64,
+    pub misses: i64,
+    pub coalesced: i64,
+    pub stale: i64,
+    pub errors: i64,
+    /// Answer times of every answer that hour, and of the cache's and the indexer's answers.
+    pub avg_ms: Option<i64>,
+    pub p95_ms: Option<i64>,
+    pub cached_avg_ms: Option<i64>,
+    pub upstream_avg_ms: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AnswerOriginOut {
+    /// `hit`, `miss`, `coalesced`, `stale` or `error`.
+    pub origin: String,
+    pub answers: i64,
+    pub latency: LatencyOut,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AnswerKindOut {
+    /// `caps`, `rss` or `search`.
+    pub kind: String,
+    #[serde(flatten)]
+    pub counts: AnswerCountsOut,
+}
+
+/// One instance or indexer.
+#[derive(Serialize, ToSchema)]
+pub struct AnswerGroupOut {
+    pub id: i64,
+    pub name: String,
+    #[serde(flatten)]
+    pub counts: AnswerCountsOut,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AnswersOut {
+    pub hours: i64,
+    pub totals: AnswerCountsOut,
+    /// One entry per hour in the range, oldest first, the current hour last.
+    pub series: Vec<AnswerHourOut>,
+    /// Only origins that occurred, in the order hit, miss, coalesced, stale, error.
+    pub by_origin: Vec<AnswerOriginOut>,
+    pub by_kind: Vec<AnswerKindOut>,
+    /// Instances and indexers with answers in the range, most answers first.
+    pub by_instance: Vec<AnswerGroupOut>,
+    pub by_indexer: Vec<AnswerGroupOut>,
+}
+
+fn groups(
+    map: &std::collections::BTreeMap<i64, stats::AnswerAgg>,
+    names: &HashMap<i64, String>,
+) -> Vec<AnswerGroupOut> {
+    let mut out: Vec<AnswerGroupOut> = map
+        .iter()
+        .filter_map(|(id, a)| Some(AnswerGroupOut { id: *id, name: names.get(id)?.clone(), counts: a.into() }))
+        .collect();
+    out.sort_by(|a, b| b.counts.answers.cmp(&a.counts.answers).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+/// Smart indexing statistics (spec §8.4): every answer predatarr gave the *arr, per UTC hour.
+#[utoipa::path(
+    get, path = "/api/v1/indexers/answers", tag = "indexers", params(AnswersQuery),
+    responses((status = 200, body = AnswersOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn indexer_answers(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<AnswersQuery>,
+) -> Result<Json<AnswersOut>, ApiError> {
+    let hours = q.hours.unwrap_or(24);
+    if !(1..=MAX_ANSWER_HOURS).contains(&hours) {
+        return Err(ApiError::invalid("hours must be 1–720."));
+    }
+    if let Some(id) = q.instance
+        && crate::db::library::get_instance(&st.db, valid_id(id)?).await?.is_none()
+    {
+        return Err(ApiError::NOT_FOUND);
+    }
+    if let Some(id) = q.indexer
+        && db::get(&st.db, valid_id(id)?).await?.is_none()
+    {
+        return Err(ApiError::NOT_FOUND);
+    }
+    st.indexers.flush().await;
+    let (first, last) = crate::db::history::last_hours(crate::now(), hours);
+    let s = stats::summarize_answers(&db::answers_since(&st.db, first, q.instance, q.indexer).await?);
+    let instances: HashMap<i64, String> =
+        crate::db::library::list_instances(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let indexers: HashMap<i64, String> = db::list(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let empty = stats::AnswerAgg::default();
+    let series = (first..=last)
+        .map(|h| {
+            let a = s.by_hour.get(&h).unwrap_or(&empty);
+            let all = a.all.summary();
+            AnswerHourOut {
+                date: crate::http::routes::history::hour_of(h),
+                hits: a.hits,
+                misses: a.misses,
+                coalesced: a.coalesced,
+                stale: a.stale,
+                errors: a.errors,
+                avg_ms: all.avg_ms,
+                p95_ms: all.p95_ms,
+                cached_avg_ms: a.cached.summary().avg_ms,
+                upstream_avg_ms: a.upstream.summary().avg_ms,
+            }
+        })
+        .collect();
+    let by_origin = stats::ORIGINS
+        .into_iter()
+        .filter_map(|o| {
+            let h = s.by_origin.get(o)?;
+            Some(AnswerOriginOut { origin: o.to_owned(), answers: h.calls, latency: h.summary().into() })
+        })
+        .collect();
+    let by_kind = stats::QUERY_KINDS
+        .into_iter()
+        .filter_map(|k| Some(AnswerKindOut { kind: k.to_owned(), counts: s.by_kind.get(k)?.into() }))
+        .collect();
+    Ok(Json(AnswersOut {
+        hours,
+        totals: (&s.total).into(),
+        series,
+        by_origin,
+        by_kind,
+        by_instance: groups(&s.by_instance, &instances),
+        by_indexer: groups(&s.by_indexer, &indexers),
+    }))
+}
+
 // ---- cache ---------------------------------------------------------------------------------
 
 #[derive(Serialize, ToSchema)]

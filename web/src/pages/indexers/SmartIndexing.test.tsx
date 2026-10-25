@@ -22,5 +22,6 @@ describe("Smart indexing flow", () => {
     expect(href("Cache and health")).toBe("/indexers/cache");
     expect(href("Language titles")).toBe("/titles");
     expect(href("Release filter")).toBe("/indexers/filter");
+    expect(href("Answer statistics")).toBe("/smart-indexing/stats");
   });
 });

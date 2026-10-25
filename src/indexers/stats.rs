@@ -1,12 +1,13 @@
 //! Indexer statistics (docs/specs/indexer-proxy.md §8.3): how an upstream call is recorded, and
 //! the summaries the statistics page shows, including the estimate of each indexer's 24-hour
-//! limits. Pure; the rows live in `indexer_call` and `indexer_call_hour`.
+//! limits, and the same for predatarr's own answers to the *arr (§8.4). Pure; the rows live in
+//! `indexer_call`, `indexer_call_hour` and `proxy_answer`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::upstream::FetchError;
-use crate::db::indexers::CallRow;
+use crate::db::indexers::{AnswerRow, CallRow};
 
 /// Upper bounds (ms, inclusive) of the latency buckets; one more bucket holds everything slower.
 pub const BOUNDS_MS: [i64; 16] =
@@ -250,6 +251,80 @@ fn estimate(hours: &BTreeMap<i64, (i64, i64)>, from_hour: i64) -> LimitEstimate 
     out
 }
 
+/// Where an answer to the *arr came from, in the order the page lists them.
+pub const ORIGINS: [&str; 5] = ["hit", "miss", "coalesced", "stale", "error"];
+
+/// Answers predatarr gave the *arr: how many by origin, and how long they took.
+#[derive(Debug, Clone, Default)]
+pub struct AnswerAgg {
+    /// Every answer, errors included: what the *arr waited.
+    pub all: Hist,
+    /// Answers from the cache, and those that waited for the indexer (`miss` and `coalesced`).
+    pub cached: Hist,
+    pub upstream: Hist,
+    pub hits: i64,
+    pub misses: i64,
+    pub coalesced: i64,
+    pub stale: i64,
+    pub errors: i64,
+    pub releases: i64,
+    pub filtered: i64,
+    pub extras: i64,
+}
+
+impl AnswerAgg {
+    fn add(&mut self, r: &AnswerRow, origin: &str) {
+        let n = r.answers.max(0);
+        self.all.add(r.bucket, n, r.ms_sum, r.ms_max);
+        match origin {
+            "hit" => {
+                self.hits += n;
+                self.cached.add(r.bucket, n, r.ms_sum, r.ms_max);
+            }
+            "miss" | "coalesced" => {
+                if origin == "miss" {
+                    self.misses += n;
+                } else {
+                    self.coalesced += n;
+                }
+                self.upstream.add(r.bucket, n, r.ms_sum, r.ms_max);
+            }
+            "stale" => self.stale += n,
+            _ => self.errors += n,
+        }
+        self.releases += r.releases.max(0);
+        self.filtered += r.filtered.max(0);
+        self.extras += r.extras.max(0);
+    }
+}
+
+/// Everything `proxy_answer` knows over a range.
+#[derive(Debug, Clone, Default)]
+pub struct AnswerSummary {
+    pub total: AnswerAgg,
+    pub by_hour: BTreeMap<i64, AnswerAgg>,
+    pub by_origin: BTreeMap<&'static str, Hist>,
+    pub by_kind: BTreeMap<&'static str, AnswerAgg>,
+    pub by_instance: BTreeMap<i64, AnswerAgg>,
+    pub by_indexer: BTreeMap<i64, AnswerAgg>,
+}
+
+/// Group stored answer rows by hour, origin, kind, instance and indexer.
+pub fn summarize_answers(rows: &[AnswerRow]) -> AnswerSummary {
+    let mut out = AnswerSummary::default();
+    for r in rows {
+        let Some(origin) = ORIGINS.into_iter().find(|o| *o == r.origin) else { continue };
+        let Some(kind) = QUERY_KINDS.into_iter().find(|k| *k == r.kind) else { continue };
+        out.total.add(r, origin);
+        out.by_hour.entry(r.hour).or_default().add(r, origin);
+        out.by_origin.entry(origin).or_default().add(r.bucket, r.answers, r.ms_sum, r.ms_max);
+        out.by_kind.entry(kind).or_default().add(r, origin);
+        out.by_instance.entry(r.instance_id).or_default().add(r, origin);
+        out.by_indexer.entry(r.indexer_id).or_default().add(r, origin);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +447,51 @@ mod tests {
     fn without_calls_there_is_no_estimate() {
         assert!(limits(&[], 0).is_empty());
         assert_eq!(estimate(&BTreeMap::new(), 0), LimitEstimate::default());
+    }
+
+    fn answer(origin: &str, hour: i64, instance_id: i64, ms: i64, answers: i64) -> AnswerRow {
+        AnswerRow {
+            hour,
+            instance_id,
+            indexer_id: 9,
+            kind: "search".to_owned(),
+            origin: origin.to_owned(),
+            bucket: bucket_of(ms),
+            answers,
+            ms_sum: ms * answers,
+            ms_max: ms,
+            releases: 2 * answers,
+            filtered: 1,
+            extras: 0,
+        }
+    }
+
+    #[test]
+    fn answers_split_into_cache_and_indexer_times_by_hour_and_instance() {
+        let mut rows = vec![
+            answer("hit", 10, 1, 5, 8),
+            answer("miss", 10, 1, 900, 1),
+            answer("coalesced", 11, 2, 700, 1),
+            answer("stale", 11, 2, 3000, 1),
+            answer("error", 11, 1, 20, 2),
+            answer("bogus", 11, 1, 1, 1),
+        ];
+        rows[1].extras = 3;
+        rows.push(AnswerRow { kind: "grab".to_owned(), ..answer("hit", 11, 1, 1, 1) });
+        let s = summarize_answers(&rows);
+        let t = &s.total;
+        assert_eq!((t.hits, t.misses, t.coalesced, t.stale, t.errors), (8, 1, 1, 1, 2));
+        assert_eq!(t.all.calls, 13, "every answer the *arr waited for, errors too");
+        assert_eq!((t.cached.calls, t.upstream.calls), (8, 2));
+        assert_eq!(t.cached.summary().avg_ms, Some(5));
+        assert_eq!(t.upstream.summary().avg_ms, Some(800));
+        assert_eq!((t.releases, t.filtered, t.extras), (26, 5, 3));
+        assert_eq!(s.by_hour[&10].all.calls, 9);
+        assert_eq!(s.by_hour[&11].all.calls, 4);
+        assert_eq!(s.by_instance[&2].coalesced, 1);
+        assert_eq!(s.by_instance[&1].errors, 2);
+        assert_eq!(s.by_origin["stale"].summary().max_ms, Some(3000));
+        assert_eq!(s.by_kind["search"].all.calls, 13);
+        assert!(!s.by_kind.contains_key("grab"));
     }
 }
