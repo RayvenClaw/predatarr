@@ -111,6 +111,23 @@ until you press Apply. **Auto** applies the plan after every sync. predatarr cha
 and those few profile fields, sends each profile back whole, and records what a field held before:
 **Remove predatarr's formats** deletes its formats and puts back each field nobody changed since.
 
+## Delay profiles: wait for the wanted language
+
+German releases often turn up hours after the English ones. Without a delay the *arr grabs the English
+one, and predatarr later spends a search and a second download on the German. With **Delay for the
+wanted language** (Instance → Settings; off by default) predatarr keeps one delay profile in the *arr
+([spec](docs/specs/arr-delay-profiles.md)): for the assignment tags whose target wants a language other
+than English it makes the *arr wait `delay_minutes` (default 6 h) before grabbing, and lets a release
+through at once when it already reaches the language's custom-format score (from the language formats
+above, or your own). If nothing in the language comes meanwhile, the best release is grabbed as before.
+
+- The profile is marked with the tag `predatarr-delay` (no item carries it), so predatarr never changes
+  a delay profile of yours, and skips a tag another delay profile already lists.
+- Items without an assignment tag use the *arr's default delay profile, which stays yours unless you
+  switch on **Also change the default delay profile**; switching it off puts its fields back.
+- Like the language formats: **Propose** shows the plan on the Preflight tab and writes nothing until
+  you apply it; **Auto** applies it after every sync; **Remove predatarr's delay** takes it back.
+
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they

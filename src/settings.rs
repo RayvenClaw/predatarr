@@ -222,6 +222,12 @@ pub struct InstanceSettings {
     pub formats_allow_upgrades: bool,
     /// Radarr: set a profile's language to Any where it would reject the wanted language.
     pub formats_profile_language_any: bool,
+    /// Delay profiles (docs/specs/arr-delay-profiles.md). A restore keeps the local mode.
+    pub delay_mode: ArrWriteMode,
+    /// Minutes the *arr waits before grabbing a release in another language (1 – 10 080).
+    pub delay_minutes: u32,
+    /// Also set the user's default delay profile, for items without an assignment tag.
+    pub delay_default_profile: bool,
 }
 
 impl Default for InstanceSettings {
@@ -287,6 +293,9 @@ impl Default for InstanceSettings {
             formats_raise_cutoff: true,
             formats_allow_upgrades: false,
             formats_profile_language_any: true,
+            delay_mode: ArrWriteMode::Off,
+            delay_minutes: 360,
+            delay_default_profile: false,
         }
     }
 }
@@ -332,6 +341,7 @@ impl InstanceSettings {
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
         range(self.formats_score, 1, 100_000, "formats_score must be 1 – 100 000.")?;
+        range(self.delay_minutes, 1, 10_080, "delay_minutes must be 1 – 10 080 (7 days).")?;
         let langs = &self.titles_languages;
         if langs.is_empty() {
             return Err("At least one title language must stay on.");

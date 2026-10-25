@@ -908,7 +908,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
     // 52 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(58);
+    expect(all).toHaveLength(61);
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");
@@ -1908,5 +1908,59 @@ describe("Fix extra files", () => {
     expect(api.find("POST", "/instances/7/extra-files/fix")[0]?.body).toEqual({
       expected: current,
     });
+  });
+});
+
+describe("Wait for the wanted language", () => {
+  it("lists the tags it covers and applies the plan by its hash", async () => {
+    const delay = {
+      mode: "propose",
+      minutes: 360,
+      default_profile: false,
+      plan_hash: "d1",
+      in_sync: false,
+      blocked: null,
+      bypass_score: 500,
+      action: "create",
+      changes: [
+        "Create the tag predatarr-delay",
+        "Create a delay profile: 360 min, skipped from score 500",
+      ],
+      tags: [
+        { label: "german", target: "German household", covered: true, why_not: null },
+        {
+          label: "english",
+          target: "English",
+          covered: false,
+          why_not: "its target wants English",
+        },
+      ],
+      default_uncovered: true,
+      left: [],
+    };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: [], rows: [] },
+      },
+      "GET /instances/{id}/delay": { status: 200, body: delay },
+      "POST /instances/{id}/delay/apply": { status: 200, body: { ...delay, in_sync: true } },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    const panel = await screen.findByRole("region", { name: "Wait for the wanted language" });
+    expect(await within(panel).findByText(/waits 360 minutes/)).toBeTruthy();
+    expect(within(panel).getByText(/not covered, its target wants English/)).toBeTruthy();
+    expect(within(panel).getByText(/Items without an assignment tag/)).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Apply the delay" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Change the *arr's delay profiles?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/delay/apply")).toHaveLength(1));
+    expect(api.find("POST", "/instances/7/delay/apply")[0]?.body).toEqual({ plan_hash: "d1" });
   });
 });

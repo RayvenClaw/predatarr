@@ -2,6 +2,7 @@ pub mod ai;
 pub mod auth;
 pub mod backup;
 pub mod bazarr;
+pub mod delay;
 pub mod discover;
 pub mod extra_files;
 pub mod filter;

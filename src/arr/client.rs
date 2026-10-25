@@ -471,6 +471,12 @@ impl ArrClient {
         self.delete_one("/api/v3/customformat/", id).await
     }
 
+    /// Remove one delay profile (`DELETE /api/v3/delayprofile/{id}`): only predatarr's own.
+    /// Never retried. `Ok(false)` means it was already gone.
+    pub async fn delete_delay_profile(&self, id: i64) -> Result<bool, ArrError> {
+        self.delete_one("/api/v3/delayprofile/", id).await
+    }
+
     async fn delete_one(&self, prefix: &str, id: i64) -> Result<bool, ArrError> {
         if id <= 0 {
             return Err(ArrError::Forbidden("endpoint"));
@@ -545,12 +551,17 @@ fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -
         Method::DELETE if path.contains("/api/v3/customformat/") => {
             return guard_id_deletion(&path, url, "/api/v3/customformat/");
         }
+        Method::DELETE if path.contains("/api/v3/delayprofile/") => {
+            return guard_id_deletion(&path, url, "/api/v3/delayprofile/");
+        }
         Method::DELETE => return guard_queue_removal(&path, url),
         Method::POST | Method::PUT => {}
         _ => return Err(ArrError::Forbidden("method")),
     }
     // A quality profile is written whole, by id (arr-language-formats.md §5.1); "profile" holds "file".
-    let profile_put = *method == Method::PUT && ends_with_id(&path, "/api/v3/qualityprofile/");
+    let profile_put = (*method == Method::PUT
+        && (ends_with_id(&path, "/api/v3/qualityprofile/") || ends_with_id(&path, "/api/v3/delayprofile/")))
+        || (*method == Method::POST && path.ends_with("/api/v3/delayprofile"));
     if path.ends_with("/bulk") || path.contains("/editor") || (path.contains("file") && !profile_put) {
         return Err(ArrError::Forbidden("endpoint"));
     }
@@ -722,7 +733,10 @@ mod tests {
         assert!(!forbidden(Method::PUT, "/api/v3/qualityprofile/3", Some(json!({ "id": 3 }))));
         assert!(forbidden(Method::POST, "/api/v3/qualityprofile", Some(json!({}))));
         assert!(forbidden(Method::PUT, "/api/v3/qualityprofile/3/x", Some(json!({}))));
-        assert!(forbidden(Method::PUT, "/api/v3/delayprofile/3", Some(json!({}))), "not before its feature");
+        assert!(!forbidden(Method::PUT, "/api/v3/delayprofile/3", Some(json!({ "tags": [1] }))));
+        assert!(!forbidden(Method::POST, "/api/v3/delayprofile", Some(json!({ "tags": [1] }))));
+        assert!(!forbidden(Method::DELETE, "/api/v3/delayprofile/3", None));
+        assert!(forbidden(Method::PUT, "/api/v3/delayprofile/reorder/3", Some(json!({}))));
         let mine = json!({ "name": "German Audio (predatarr)" });
         assert!(!forbidden(Method::POST, "/api/v3/customformat", Some(mine.clone())));
         assert!(!forbidden(Method::PUT, "/api/v3/customformat/4", Some(mine)));

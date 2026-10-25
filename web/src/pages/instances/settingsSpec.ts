@@ -103,7 +103,7 @@ export function parseOffset(text: string): number {
 
 /** A feature of an instance. One with a `switch` can be turned off as a whole. */
 export interface SettingSection {
-  id: "sync" | "hunting" | "queue" | "titles" | "filter" | "formats";
+  id: "sync" | "hunting" | "queue" | "titles" | "filter" | "formats" | "delay";
   title: string;
   summary: string;
   /** What turning it off does, shown while it is off. */
@@ -190,6 +190,21 @@ export const SETTING_SECTIONS: SettingSection[] = [
       label: "Manage language formats",
       isOn: (v) => v !== "off",
       // Proposing writes nothing until the plan is applied, so it is the safe way in.
+      on: "propose",
+      off: "off",
+    },
+  },
+  {
+    id: "delay",
+    title: "Delay for the wanted language",
+    summary:
+      "Makes the *arr wait before grabbing an English release for items that want another language; a release that scores that language goes at once.",
+    offNote:
+      "The delay profile is off: predatarr changes nothing in the *arr's delay profiles. The Preflight tab shows what it would do.",
+    switch: {
+      key: "delay_mode",
+      label: "Manage the delay profile",
+      isOn: (v) => v !== "off",
       on: "propose",
       off: "off",
     },
@@ -697,6 +712,39 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Set a Radarr profile's Language to Any",
         hint: "Radarr's default “Original” rejects a German release of an English film outright.",
+      },
+    ],
+  },
+  {
+    section: "delay",
+    title: "Delay for the wanted language",
+    description:
+      "One delay profile, marked with the tag “predatarr-delay”, for the assignment tags whose target wants a language other than English. A release that reaches the language's custom-format score skips the wait.",
+    specs: [
+      {
+        key: "delay_mode",
+        kind: "enum",
+        label: "Changes in the *arr",
+        hint: "Look first: “Propose” shows the plan on the Preflight tab and writes nothing until you apply it.",
+        options: [
+          ["off", "Write nothing"],
+          ["propose", "Propose, apply by hand"],
+          ["auto", "Apply after every sync"],
+        ],
+      },
+      {
+        key: "delay_minutes",
+        kind: "int",
+        label: "Minutes to wait",
+        hint: "1 – 10,080 (7 days). If nothing in the language comes meanwhile, the best release is grabbed.",
+        min: 1,
+        max: 10_080,
+      },
+      {
+        key: "delay_default_profile",
+        kind: "bool",
+        label: "Also change the default delay profile",
+        hint: "For items without an assignment tag. It applies to every such item; switching it off puts it back.",
       },
     ],
   },

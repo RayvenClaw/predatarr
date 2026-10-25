@@ -672,6 +672,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/delay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_delay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/delay/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_delay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/delay/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_delay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/extra-files": {
         parameters: {
             query?: never;
@@ -2089,6 +2137,40 @@ export interface components {
             updated_at?: number | null;
             warnings: string[];
         };
+        DelayApply: {
+            plan_hash: string;
+        };
+        DelayOut: {
+            /** @description `create`, `update` or `none` for predatarr's delay profile. */
+            action: string;
+            /** @description Why nothing is managed: `no_language_score`. */
+            blocked?: string | null;
+            /**
+             * Format: int64
+             * @description The score a release must reach to skip the wait.
+             */
+            bypass_score?: number | null;
+            /** @description What a write changes, readable. */
+            changes: string[];
+            default_profile: boolean;
+            /** @description Untagged items want another language, and the default profile is left to the user. */
+            default_uncovered: boolean;
+            in_sync: boolean;
+            /** @description Changes someone made since; left as they are. */
+            left: string[];
+            /** Format: int32 */
+            minutes: number;
+            mode: components["schemas"]["ArrWriteMode"];
+            plan_hash: string;
+            tags: components["schemas"]["DelayTag"][];
+        };
+        DelayTag: {
+            covered: boolean;
+            label: string;
+            /** @description The target the tag selects. */
+            target: string;
+            why_not?: string | null;
+        };
         /** @enum {string} */
         DiscoveryAction: "approve" | "reject" | "reset" | "map";
         DiscoveryActionResult: {
@@ -3015,6 +3097,22 @@ export interface components {
              * @default 50
              */
             daily_upgrade_cap: number;
+            /**
+             * @description Also set the user's default delay profile, for items without an assignment tag.
+             * @default false
+             */
+            delay_default_profile: boolean;
+            /**
+             * Format: int32
+             * @description Minutes the *arr waits before grabbing a release in another language (1 – 10 080).
+             * @default 360
+             */
+            delay_minutes: number;
+            /**
+             * @description Delay profiles (docs/specs/arr-delay-profiles.md). A restore keeps the local mode.
+             * @default off
+             */
+            delay_mode: components["schemas"]["ArrWriteMode"];
             /**
              * Format: int32
              * @description Seconds before an exhausted item is retried (0 = never).
@@ -6410,6 +6508,129 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_delay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelayOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    apply_delay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelayApply"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelayOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_delay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelayOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

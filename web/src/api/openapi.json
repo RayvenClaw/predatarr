@@ -2276,6 +2276,169 @@
         }
       }
     },
+    "/api/v1/instances/{id}/delay": {
+      "get": {
+        "tags": [
+          "delay"
+        ],
+        "operationId": "get_delay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelayOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/delay/apply": {
+      "post": {
+        "tags": [
+          "delay"
+        ],
+        "operationId": "apply_delay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelayApply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelayOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/delay/remove": {
+      "post": {
+        "tags": [
+          "delay"
+        ],
+        "operationId": "remove_delay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelayOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/extra-files": {
       "get": {
         "tags": [
@@ -7148,6 +7311,121 @@
           }
         }
       },
+      "DelayApply": {
+        "type": "object",
+        "required": [
+          "plan_hash"
+        ],
+        "properties": {
+          "plan_hash": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DelayOut": {
+        "type": "object",
+        "required": [
+          "mode",
+          "minutes",
+          "default_profile",
+          "plan_hash",
+          "in_sync",
+          "action",
+          "changes",
+          "tags",
+          "default_uncovered",
+          "left"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`create`, `update` or `none` for predatarr's delay profile."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing is managed: `no_language_score`."
+          },
+          "bypass_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The score a release must reach to skip the wait."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a write changes, readable."
+          },
+          "default_profile": {
+            "type": "boolean"
+          },
+          "default_uncovered": {
+            "type": "boolean",
+            "description": "Untagged items want another language, and the default profile is left to the user."
+          },
+          "in_sync": {
+            "type": "boolean"
+          },
+          "left": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Changes someone made since; left as they are."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ArrWriteMode"
+          },
+          "plan_hash": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelayTag"
+            }
+          }
+        }
+      },
+      "DelayTag": {
+        "type": "object",
+        "required": [
+          "label",
+          "target",
+          "covered"
+        ],
+        "properties": {
+          "covered": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "The target the tag selects."
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DiscoveryAction": {
         "type": "string",
         "enum": [
@@ -9508,6 +9786,23 @@
             "description": "Upgrades (quality, audio, subtitle) the cycle may search for per 24 hours\n(1 – 10 000). Missing items and manual hunts don't count.",
             "default": 50,
             "minimum": 0
+          },
+          "delay_default_profile": {
+            "type": "boolean",
+            "description": "Also set the user's default delay profile, for items without an assignment tag.",
+            "default": false
+          },
+          "delay_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the *arr waits before grabbing a release in another language (1 – 10 080).",
+            "default": 360,
+            "minimum": 0
+          },
+          "delay_mode": {
+            "$ref": "#/components/schemas/ArrWriteMode",
+            "description": "Delay profiles (docs/specs/arr-delay-profiles.md). A restore keeps the local mode.",
+            "default": "off"
           },
           "exhausted_retry_after": {
             "type": "integer",

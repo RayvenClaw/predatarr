@@ -154,7 +154,7 @@ fn name_of(v: &Value) -> &str {
 }
 
 /// The *arr language ids a format matches positively (non-negated, not "except" Language specs).
-fn format_languages(f: &Value) -> Vec<i64> {
+pub(crate) fn format_languages(f: &Value) -> Vec<i64> {
     let specs = f.get("specifications").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     specs
         .iter()

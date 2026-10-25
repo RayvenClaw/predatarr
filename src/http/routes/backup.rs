@@ -446,7 +446,9 @@ fn plan(
             return Err(ApiError::invalid("An instance is listed twice."));
         }
         // A restore never starts or stops writing into the *arr (arr-settings.md §2).
-        inst.settings.formats_mode = InstanceSettings::from_db(&row.settings_json).formats_mode;
+        let local = InstanceSettings::from_db(&row.settings_json);
+        inst.settings.formats_mode = local.formats_mode;
+        inst.settings.delay_mode = local.delay_mode;
         // A restore never creates a connection, and Bazarr needs one.
         if inst.settings.subtitle_fix == SubtitleFix::Bazarr && !with_bazarr.contains(&row.id) {
             inst.settings.subtitle_fix = SubtitleFix::Report;

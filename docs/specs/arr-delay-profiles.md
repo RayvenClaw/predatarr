@@ -83,8 +83,9 @@ applier refuses to `PUT` a profile without the marker unless it is the default p
 - `GET /instances/{id}/delay` → `{mode, minutes, default_profile, plan_hash, blocked?, profile: {before,
   after}, default: {before, after}?, tags: [{label, target, covered, why_not?}], unmanaged: [ids]}`;
   `POST /instances/{id}/delay/apply {plan_hash}`; `POST /instances/{id}/delay/remove`. Audit-logged.
-- GUI: Settings tab, section *Delay for the wanted language*: mode, minutes, the default-profile switch, the
-  plan (tags covered and why others are not, the bypass score), Apply / Remove.
+- GUI: Settings tab, section *Delay for the wanted language*: mode, minutes, the default-profile switch.
+  The plan (tags covered and why others are not, the bypass score, the changes) with Apply and Remove is on
+  the Preflight tab, below the language formats it depends on.
 
 ## 6. Tests
 

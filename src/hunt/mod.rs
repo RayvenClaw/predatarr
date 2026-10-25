@@ -501,6 +501,18 @@ impl Supervisor {
                 {
                     tracing::warn!(instance = inst.id, code = e.code(), "applying the language formats failed");
                 }
+                // Delay profiles in `auto`, after the formats: their bypass score comes from them.
+                if InstanceSettings::from_db(&inst.settings_json).delay_mode == crate::settings::ArrWriteMode::Auto
+                    && let Err(e) = crate::arrcfg::delay_profiles(
+                        &self.deps,
+                        inst,
+                        crate::arrcfg::Run::Apply { expected: None },
+                        "predatarr",
+                    )
+                    .await
+                {
+                    tracing::warn!(instance = inst.id, code = e.code(), "applying the delay profile failed");
+                }
                 tracing::info!(
                     instance = inst.id,
                     items = report.items,

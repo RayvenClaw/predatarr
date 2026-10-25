@@ -11,8 +11,10 @@ use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::arrcfg as db;
 use crate::db::library::{self as lib, InstanceRow};
 use crate::hunt::{Deps, Resolved, Resolver};
+use crate::lang::Lang;
 use crate::settings::InstanceSettings;
 
+pub mod delay;
 pub mod extra_files;
 pub mod formats;
 
@@ -111,7 +113,7 @@ pub struct Report {
 /// Items per (profile, language): which profiles' items want which languages.
 async fn wanted(deps: &Deps, instance_id: i64) -> Result<Vec<formats::Wanted>, Error> {
     let resolver = Resolver::load(&deps.db, instance_id).await?;
-    let mut counts: HashMap<(i64, crate::lang::Lang), i64> = HashMap::new();
+    let mut counts: HashMap<(i64, Lang), i64> = HashMap::new();
     for (profile_id, tags_json, n) in db::profile_tag_counts(&deps.db, instance_id).await? {
         let tags: Vec<i64> = serde_json::from_str(&tags_json).unwrap_or_default();
         if let Resolved::Target(_, t) = resolver.resolve(&tags) {
@@ -394,4 +396,172 @@ pub async fn extra_files_undo(
         refresh(deps, inst, &client).await?;
     }
     Ok((extra_state(deps, inst, &media(&client).await?).await?, left))
+}
+
+// ---- delay profiles ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct DelayReport {
+    pub plan: delay::Plan,
+    pub hash: String,
+    pub bypass_score: Option<i64>,
+    pub applied: bool,
+}
+
+/// Which assignment tags want a language other than English, whether the default target does, and
+/// those languages.
+async fn delay_rules(deps: &Deps, instance_id: i64) -> Result<(Vec<delay::TagRule>, bool, BTreeSet<Lang>), Error> {
+    let targets: HashMap<i64, (String, crate::rules::TargetDef)> = lib::list_targets(&deps.db)
+        .await?
+        .into_iter()
+        .filter_map(|t| Some((t.id, (t.name, serde_json::from_str(&t.definition_json).ok()?))))
+        .collect();
+    let english = Lang::parse("eng");
+    let mut rules = Vec::new();
+    let mut default_wants = false;
+    let mut langs = BTreeSet::new();
+    for a in lib::assignments(&deps.db, instance_id).await? {
+        let Some((name, def)) = a.target_id.and_then(|t| targets.get(&t)) else { continue };
+        let other: Vec<Lang> = def.preferred_audio_langs(None).into_iter().filter(|l| Some(*l) != english).collect();
+        langs.extend(other.iter().copied());
+        match a.arr_tag_id {
+            Some(tag_id) => rules.push(delay::TagRule { tag_id, target: name.clone(), wants_other: !other.is_empty() }),
+            None => default_wants = !other.is_empty(),
+        }
+    }
+    Ok((rules, default_wants, langs))
+}
+
+/// The lowest positive score any format gives one of `langs` in any profile.
+fn bypass_score(r: &Read, langs: &BTreeSet<Lang>) -> Option<i64> {
+    let ids: BTreeSet<i64> =
+        r.languages.iter().filter(|l| Lang::parse(&l.name).is_some_and(|x| langs.contains(&x))).map(|l| l.id).collect();
+    let matching: BTreeSet<i64> = r
+        .formats
+        .iter()
+        .filter(|f| formats::format_languages(f).iter().any(|l| ids.contains(l)))
+        .filter_map(|f| f.get("id").and_then(Value::as_i64))
+        .collect();
+    r.profiles
+        .iter()
+        .flat_map(|p| p.get("formatItems").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter(|i| i.get("format").and_then(Value::as_i64).is_some_and(|f| matching.contains(&f)))
+        .filter_map(|i| i.get("score").and_then(Value::as_i64))
+        .filter(|&s| s > 0)
+        .min()
+}
+
+/// Preview, apply or remove the delay profile of an instance. The caller holds the worker lock.
+pub async fn delay_profiles(deps: &Deps, inst: &InstanceRow, run: Run<'_>, actor: &str) -> Result<DelayReport, Error> {
+    let settings = InstanceSettings::from_db(&inst.settings_json);
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    let (rules, default_wants_other, langs) = delay_rules(deps, inst.id).await?;
+    let read_all = || async {
+        let r = read(&client).await?;
+        let tags: Vec<Value> = client.get("/api/v3/tag", &[]).await?;
+        let profiles: Vec<Value> = client.get("/api/v3/delayprofile", &[]).await?;
+        Ok::<_, Error>((r, tags, profiles))
+    };
+    let recorded: Vec<delay::Recorded> = db::changes(&deps.db, inst.id, delay::FEATURE)
+        .await?
+        .into_iter()
+        .filter_map(|c| {
+            Some(delay::Recorded {
+                profile_id: c.object.strip_prefix("delayprofile:")?.parse().ok()?,
+                field: c.field,
+                before: serde_json::from_str(&c.before_json).ok()?,
+                after: serde_json::from_str(&c.after_json).ok()?,
+            })
+        })
+        .collect();
+    let options =
+        delay::Options { minutes: i64::from(settings.delay_minutes), default_profile: settings.delay_default_profile };
+    let remove = run == Run::Remove;
+    let plan_of = |r: &Read, tags: &[Value], profiles: &[Value]| {
+        let score = bypass_score(r, &langs);
+        let p = delay::plan(&delay::Inputs {
+            tags,
+            profiles,
+            rules: &rules,
+            default_wants_other,
+            bypass_score: score,
+            options,
+            recorded: &recorded,
+            remove,
+        });
+        (p, score)
+    };
+    let (r, mut tags, mut profiles) = read_all().await?;
+    let (first, score) = plan_of(&r, &tags, &profiles);
+    let hash = first.hash();
+    match run {
+        Run::Preview => return Ok(DelayReport { plan: first, hash, bypass_score: score, applied: false }),
+        Run::Apply { expected: Some(h) } if h != hash => return Err(Error::PlanChanged),
+        _ => {}
+    }
+    if first.is_empty() {
+        return Ok(DelayReport { plan: first, hash, bypass_score: score, applied: true });
+    }
+    let now = crate::now();
+    let target = format!("instance:{}", inst.id);
+    let audit = |action: &'static str, detail: Value| {
+        let target = target.clone();
+        async move { crate::db::auth::audit(&deps.db, now, actor, action, Some(&target), detail).await }
+    };
+    let mut plan = first.clone();
+    if first.create_marker {
+        write(&client, Method::POST, "/api/v3/tag", &json!({ "label": delay::MARKER })).await?;
+        tags = client.get("/api/v3/tag", &[]).await?;
+        profiles = client.get("/api/v3/delayprofile", &[]).await?;
+        plan = plan_of(&r, &tags, &profiles).0;
+    }
+    match (plan.action.as_str(), &plan.want) {
+        ("create", Some(want)) => {
+            let bytes = write(&client, Method::POST, "/api/v3/delayprofile", want).await?;
+            let id = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.get("id")?.as_i64());
+            audit("delay_profile_created", json!({ "arr_id": id, "tags": want["tags"], "minutes": options.minutes }))
+                .await?;
+        }
+        ("update", Some(want)) => {
+            let id = plan.update_id.ok_or(Error::Internal)?;
+            let current =
+                profiles.iter().find(|p| p.get("id").and_then(Value::as_i64) == Some(id)).ok_or(Error::Internal)?;
+            let mut body = current.clone();
+            for (k, v) in want.as_object().into_iter().flatten() {
+                body[k.as_str()] = v.clone();
+            }
+            write(&client, Method::PUT, &format!("/api/v3/delayprofile/{id}"), &body).await?;
+            audit("delay_profile_updated", json!({ "arr_id": id, "changes": plan.changes })).await?;
+        }
+        _ => {}
+    }
+    for id in &plan.delete {
+        client.delete_delay_profile(*id).await?;
+        audit("delay_profile_deleted", json!({ "arr_id": id })).await?;
+    }
+    if let Some(did) = plan.default_id
+        && !plan.default_edits.is_empty()
+    {
+        let base = profiles.iter().find(|p| p.get("id").and_then(Value::as_i64) == Some(did)).ok_or(Error::Internal)?;
+        let mut body = base.clone();
+        for e in &plan.default_edits {
+            body[e.field.as_str()] = e.to.clone();
+        }
+        if !delay::only_default_fields(base, &body) {
+            tracing::error!(instance = inst.id, "a default delay profile write would change more than allowed");
+            return Err(Error::Internal);
+        }
+        write(&client, Method::PUT, &format!("/api/v3/delayprofile/{did}"), &body).await?;
+        let object = format!("delayprofile:{did}");
+        for e in plan.default_edits.iter().filter(|e| !e.restore) {
+            let (b, a) = (e.from.to_string(), e.to.to_string());
+            db::record_change(&deps.db, inst.id, &object, &e.field, delay::FEATURE, &b, &a, now).await?;
+        }
+        audit("delay_default_changed", json!({ "arr_id": did, "fields": plan.default_edits })).await?;
+    }
+    for (pid, field) in &plan.forget {
+        db::forget_change(&deps.db, inst.id, &format!("delayprofile:{pid}"), field).await?;
+    }
+    tracing::info!(instance = inst.id, action = %plan.action, deleted = plan.delete.len(), "delay profile applied");
+    Ok(DelayReport { plan, hash, bypass_score: score, applied: true })
 }
