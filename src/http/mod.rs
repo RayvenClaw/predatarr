@@ -43,6 +43,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 /// indexers with their links don't fit in `MAX_BODY_BYTES`.
 pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// A database snapshot copies and rewrites the whole file before its first byte goes out.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 const STREAM_RECHECK: Duration = Duration::from_secs(60);
 /// The event stream's heartbeat; the client treats 45 s without an event as a dead stream.
 const STREAM_PING: Duration = Duration::from_secs(15);
@@ -514,12 +516,22 @@ where
 }
 
 /// A 30 s limit on producing the response head, except for the SSE stream,
-/// whose response legitimately stays open.
+/// whose response legitimately stays open, and the database snapshot, which gets 2 min.
 async fn timeout_except_streams(req: Request, next: Next) -> Response {
-    if req.uri().path().ends_with("/api/v1/events") {
-        return next.run(req).await;
+    match time_limit(req.uri().path()) {
+        Some(limit) => within(limit, next.run(req)).await,
+        None => next.run(req).await,
     }
-    within(REQUEST_TIMEOUT, next.run(req)).await
+}
+
+fn time_limit(path: &str) -> Option<Duration> {
+    if path.ends_with("/api/v1/events") {
+        None
+    } else if path.ends_with("/api/v1/backup/database") {
+        Some(SNAPSHOT_TIMEOUT)
+    } else {
+        Some(REQUEST_TIMEOUT)
+    }
 }
 
 /// `resp`, or a 504 once `limit` passes (the handler is dropped where it stands). Not 408: that
@@ -600,5 +612,13 @@ mod tests {
         let body: serde_json::Value =
             serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["error"]["code"], "timeout");
+    }
+
+    #[test]
+    fn the_database_snapshot_gets_longer_and_the_event_stream_no_limit() {
+        assert_eq!(time_limit("/pdr/api/v1/backup/database"), Some(SNAPSHOT_TIMEOUT));
+        assert_eq!(time_limit("/api/v1/backup/config"), Some(REQUEST_TIMEOUT));
+        assert_eq!(time_limit("/api/v1/events"), None);
+        assert!(SNAPSHOT_TIMEOUT > REQUEST_TIMEOUT);
     }
 }

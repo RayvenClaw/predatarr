@@ -439,7 +439,7 @@
         "tags": [
           "backup"
         ],
-        "summary": "Download a consistent snapshot of the SQLite database. It excludes sessions and\npredatarr API keys; the *arr API keys in it are encrypted under the secret key file,\nso a restore needs that file too.",
+        "summary": "Download a consistent snapshot of the SQLite database. It excludes sessions,\npredatarr API keys and the indexer cache; the *arr API keys in it are encrypted\nunder the secret key file, so a restore needs that file too.",
         "operationId": "download_database",
         "responses": {
           "200": {

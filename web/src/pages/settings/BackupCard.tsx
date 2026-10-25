@@ -366,9 +366,9 @@ export function BackupCard() {
           <div>
             <h3 className={s.subTitle}>Database snapshot</h3>
             <p className={ui.hint}>
-              Everything predatarr stores except sessions and its own API keys. The *arr API keys in
-              it are encrypted with the secret key file: back that file up as well, a restore needs
-              both.
+              Everything predatarr stores except sessions, its own API keys and the indexer cache.
+              The *arr API keys in it are encrypted with the secret key file: back that file up as
+              well, a restore needs both.
             </p>
           </div>
           {button("database", "Download database snapshot")}

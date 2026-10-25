@@ -232,9 +232,10 @@ In the GUI, **Settings → Backup** has all of it:
   settings, tag assignments, title aliases and discovery settings. It holds no API key, password or
   session, so it is safe to keep in a repository.
 - **Download database snapshot** saves `predatarr-<date>.db`: everything predatarr stores except
-  sessions and its own API keys. The *arr API keys in it stay encrypted under the secret key, so back
-  up the secret key file as well (a restore from the snapshot needs both) and keep the two apart.
-  Each snapshot download is recorded in the audit log.
+  sessions, its own API keys and the indexer cache (it refills on its own). The *arr API keys in it
+  stay encrypted under the secret key, so back up the secret key file as well (a restore from the
+  snapshot needs both) and keep the two apart. Preparing the file may take up to 2 minutes on a
+  large database. Each snapshot download is recorded in the audit log.
 - **Restore a configuration** takes such a `.json` file (up to 4 MiB) and first runs it as a dry
   run: it shows what applying it would change, and what it leaves out, before anything changes.
   *Apply this backup* then applies exactly the previewed file, after a confirmation, and lists what
@@ -249,7 +250,7 @@ For scripted backups, the same three API endpoints (session cookie or `X-Api-Key
 |---|---|
 | `GET /api/v1/backup/config` | JSON with targets, per-instance settings and tag assignments, discovery settings and rules. No API keys, password hashes or sessions, so it is safe to keep in git. |
 | `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. The file may be up to 4 MiB (every other request body is limited to 64 KiB). |
-| `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions and predatarr API keys. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
+| `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions, predatarr API keys and the indexer cache. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
 
 ```sh
 curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:8080/api/v1/backup/database -o predatarr.db

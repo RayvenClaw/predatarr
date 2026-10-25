@@ -7,8 +7,9 @@
 //! password hash or session, so it is safe to keep in a repository. Restore
 //! applies it to instances that already exist (matched by name): predatarr can't
 //! recreate an instance without its API key. The snapshot is the whole SQLite
-//! database minus sessions and predatarr API keys; the *arr API keys in it stay
-//! encrypted under the secret key file, which must be backed up separately.
+//! database minus sessions, predatarr API keys and the indexer cache; the *arr API
+//! keys in it stay encrypted under the secret key file, which must be backed up
+//! separately.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -838,8 +839,9 @@ async fn apply(
 /// One snapshot at a time: each is a full copy of the database on disk.
 static SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Copy the live database into `dest` and strip what must not leave the host:
-/// sessions and predatarr API and AI key hashes. The final `VACUUM` rewrites the file so the
+/// Copy the live database into `dest` and strip what must not leave the host (sessions and
+/// predatarr API and AI key hashes) and what is worthless in a backup: the indexer cache, which
+/// refills on its own and can be most of the file. The final `VACUUM` rewrites the file so the
 /// deleted rows don't linger in free pages.
 async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     let dest_str = dest.to_str().ok_or(ApiError::INTERNAL)?;
@@ -848,14 +850,16 @@ async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     sqlx::query("DELETE FROM session").execute(&mut conn).await?;
     sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM cache_entry").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM file_cache").execute(&mut conn).await?;
     sqlx::query("VACUUM").execute(&mut conn).await?;
     sqlx::Connection::close(conn).await?;
     Ok(())
 }
 
-/// Download a consistent snapshot of the SQLite database. It excludes sessions and
-/// predatarr API keys; the *arr API keys in it are encrypted under the secret key file,
-/// so a restore needs that file too.
+/// Download a consistent snapshot of the SQLite database. It excludes sessions,
+/// predatarr API keys and the indexer cache; the *arr API keys in it are encrypted
+/// under the secret key file, so a restore needs that file too.
 #[utoipa::path(
     get, path = "/api/v1/backup/database", tag = "backup",
     responses((status = 200, content_type = "application/octet-stream", description = "A SQLite database file")),

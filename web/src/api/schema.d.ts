@@ -185,9 +185,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download a consistent snapshot of the SQLite database. It excludes sessions and
-         *     predatarr API keys; the *arr API keys in it are encrypted under the secret key file,
-         *     so a restore needs that file too.
+         * Download a consistent snapshot of the SQLite database. It excludes sessions,
+         *     predatarr API keys and the indexer cache; the *arr API keys in it are encrypted
+         *     under the secret key file, so a restore needs that file too.
          */
         get: operations["download_database"];
         put?: never;

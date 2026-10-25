@@ -193,11 +193,29 @@ async fn a_backup_past_the_general_body_cap_still_restores() {
 async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;
-    c.seed(&server.uri()).await;
+    let inst = c.seed(&server.uri()).await;
     let key = c.send(Method::POST, "/api/v1/api-keys", json!({ "name": "k" })).await;
     assert_eq!(key.status, StatusCode::CREATED, "{}", key.raw);
     let ai = c.send(Method::POST, "/api/v1/ai-keys", json!({ "name": "agent" })).await;
     assert_eq!(ai.status, StatusCode::CREATED, "{}", ai.raw);
+    let ix = seed_indexer(&c, inst).await;
+    let live = &c.app.state.db;
+    sqlx::query(
+        "INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, created_at, fresh_until, stale_until, last_hit_at)
+         VALUES (randomblob(32), ?, 'search', zeroblob(1024), 1024, 1, 1, 1, 1)",
+    )
+    .bind(ix)
+    .execute(live)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO file_cache (key, indexer_id, content_type, body, expires_at)
+         VALUES (randomblob(32), ?, 'application/x-nzb', zeroblob(1024), 1)",
+    )
+    .bind(ix)
+    .execute(live)
+    .await
+    .unwrap();
 
     let resp = c.get("/api/v1/backup/database").await;
     assert_eq!(resp.status, StatusCode::OK);
@@ -207,7 +225,7 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     assert!(resp.bytes.starts_with(b"SQLite format 3\0"), "not a SQLite file");
     assert_eq!(resp.headers["content-length"].to_str().unwrap(), resp.bytes.len().to_string());
 
-    // The copy opens, keeps the configuration, and holds no session, API key or AI key.
+    // The copy opens, keeps the configuration, and holds no session, API key, AI key or cache.
     let copy = c._data.path().join("copy.db");
     std::fs::write(&copy, &resp.bytes).unwrap();
     let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&copy).read_only(true);
@@ -219,6 +237,9 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     assert_eq!(count("session").await, 0);
     assert_eq!(count("api_key").await, 0);
     assert_eq!(count("ai_key").await, 0);
+    assert_eq!(count("cache_entry").await, 0);
+    assert_eq!(count("file_cache").await, 0);
+    assert_eq!(count("indexer").await, 1);
     assert_eq!(count("target").await, 1);
     assert_eq!(count("instance").await, 1);
     assert_eq!(count("user").await, 1);
