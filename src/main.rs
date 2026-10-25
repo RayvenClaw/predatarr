@@ -288,6 +288,7 @@ async fn serve() -> Result<()> {
     state.discover.start();
     state.indexers.start_janitor();
     state.titles.start();
+    state.filter.start();
     state.indexers.start_sync_loop();
     let plain = state.cfg.plain_http.enabled;
     let plain_nets = state.cfg.plain_http.nets.clone();

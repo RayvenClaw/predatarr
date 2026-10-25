@@ -171,6 +171,35 @@ User-Agent of requests to Wikimedia, as their policy asks. Your own titles and b
 Matching is a hash probe per word boundary, so it costs microseconds: a release name is matched in about 1 µs with
 10 000 library items, and a search answered from the cache takes about 60 µs.
 
+## Release filter
+
+Radarr and Sonarr parse and judge every release an indexer returns, and on a library hunted for upgrades most
+of them are rejected: the wrong quality, too low a custom-format score, or no better than the file already
+there. predatarr knows each instance's quality profiles, custom formats and files, so the proxy can drop those
+releases before they reach the instance ([spec](docs/specs/release-filter.md)):
+
+- **Quality not allowed** by the profile, **custom-format score** that cannot reach the profile's minimum, and
+  (switchable) **no upgrade** of the item's file by the *arr's own rules: upgrades allowed, cutoff, quality
+  order, `minUpgradeFormatScore`, propers and repacks.
+- **Only when sure.** Every check answers yes, no or unknown, and only a sure "no" removes a release. The
+  quality parser recognises a small set of patterns, each checked against what the real Radarr and Sonarr
+  parse for 698 recorded titles; anything else is unknown and passes. A custom-format condition predatarr does
+  not evaluate (language, indexer flags, edition) only ever widens the possible score. For RSS and items not in
+  the library a release goes only when every quality profile in use rejects it.
+- **Per instance, after the cache.** The cache keeps the indexer's answer as it came, shared by every
+  instance; each instance gets its own filtered copy, and a profile change applies at the next request. A
+  search answers all its pages at once, so the *arr's paging cannot stop early at a filtered page; an RSS poll
+  keeps its oldest release and is never filtered to nothing (the *arr's indexer test needs a result).
+
+It is **off until you switch it on** per instance (Instances → Settings → Release filter), and then starts by
+only recording what it would remove. The **Release filter** page shows per instance what was judged and
+removed per day and why, the last removals, and the conditions it could not judge. Removing non-upgrades also
+hides them from the *arr's interactive search, which is why that rule has its own switch.
+
+Custom-format patterns are the *arr's .NET regexes, run with `fancy-regex` under a backtracking limit: a
+pattern that does not compile is reported, and one that runs away is switched off until the next sync. A page
+of 100 new releases costs about 5 ms against 46 scored formats, the same releases again well under 1 ms.
+
 ## Quiet hours
 
 Per instance (Settings → Schedule) the hunt can be limited to a window, or kept out of one: hunt

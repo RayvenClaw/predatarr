@@ -16,6 +16,8 @@ export const SETTINGS: Instance["settings"] = {
   titles_lang_de: true,
   titles_lang_en: true,
   titles_lang_ja: true,
+  filter_mode: "off",
+  filter_upgrades: true,
   batch_upgrade: 5,
   cycle_interval: 900,
   daily_search_cap: 200,

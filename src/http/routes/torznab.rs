@@ -17,11 +17,12 @@ use crate::db::indexers::{self as db, IndexerRow, LinkRow};
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
-use crate::indexers::params::{Mode, ParamError, Query};
+use crate::indexers::params::{Kind, Mode, ParamError, Query};
 use crate::indexers::stats;
 use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
+use crate::settings::FilterMode;
 use crate::titles::normalize::Scratch;
 use crate::titles::plan;
 
@@ -29,6 +30,8 @@ const MAX_QUERY: usize = 4096;
 /// Release files are kept this long, up to this size, so a retried grab is not a second grab.
 const FILE_CACHE_SECS: i64 = 600;
 const FILE_CACHE_MAX: usize = 8 * 1024 * 1024;
+/// The *arr stops paging a search after this many results (release-filter spec §13 P2).
+const ARR_MAX_RESULTS: u32 = 1000;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -196,15 +199,28 @@ async fn api(
         }
         _ => Vec::new(),
     };
-    let (mut page, origin, ran) = match st.indexers.search_with_extras(&ix, &query, extras).await {
+    // Release filter (docs/specs/release-filter.md §3.2): in `on` mode a search answers every page
+    // at once, filtered, so the *arr's paging cannot stop early on a short page.
+    let filter = st.filter.instance(instance_id);
+    let walk = filter.as_ref().is_some_and(|f| f.mode == FilterMode::On) && query.kind() == Kind::Search;
+    if walk && query.offset > 0 {
+        return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
+    }
+    let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(&ix, &query, extras).await {
         Ok(p) => p,
         Err(e) => return proxy_error(e),
     };
+    if walk {
+        walk_pages(&st, &ix, &query, base_len, &mut page).await;
+    }
     if local.is_some() {
         if ran > 0 {
             st.titles.note_expansion(instance_id, indexer_id, ran);
         }
         st.titles.rewrite_page(&titles, instance_id, indexer_id, item, &mut page);
+    }
+    if let Some(f) = &filter {
+        st.filter.apply(f, instance_id, indexer_id, &query, &mut page);
     }
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
         return param_error(ParamError::Invalid);
@@ -217,6 +233,28 @@ async fn api(
         None => false,
     });
     reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
+}
+
+/// Fetch the pages after the first while they are full, as the *arr itself would (spec §13 P2: up
+/// to 1 000 results), and add their releases to `page`. Each page goes through the cache and the
+/// budgets like any request; a failing page ends the walk with what came before it.
+async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usize, page: &mut Page) {
+    let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
+    let cap = caps.map(|c| c.max.max(c.default)).filter(|m| *m > 0).unwrap_or(query.limit);
+    let step = query.limit.min(cap).max(1);
+    let mut seen: std::collections::HashSet<String> = page.releases.iter().map(|r| r.guid.clone()).collect();
+    let mut last = base_len;
+    let mut offset = 0u32;
+    while last >= step as usize && offset + step < ARR_MAX_RESULTS {
+        offset += step;
+        let mut next = query.clone();
+        next.offset = offset;
+        next.limit = step;
+        let Ok((more, _)) = st.indexers.search(ix, &next).await else { break };
+        last = more.releases.len();
+        page.releases.extend(more.releases.into_iter().filter(|r| seen.insert(r.guid.clone())));
+    }
+    page.total = page.total.max(page.releases.len() as u64);
 }
 
 fn origin_base(st: &AppState, headers: &HeaderMap, clear: bool, instance_id: i64, indexer_id: i64) -> Option<String> {
@@ -291,7 +329,7 @@ async fn download(
             retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))
         }
         Err(e) => {
-            tracing::warn!(indexer = ix.id, code = e.code(), "a release download failed");
+            tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "a release download failed");
             retry_error(StatusCode::BAD_GATEWAY, "The upstream indexer could not deliver the file", 60)
         }
     }

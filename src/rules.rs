@@ -345,6 +345,9 @@ pub struct FileEvidence {
     pub quality: QualityInfo,
     pub cf_score: i64,
     pub cutoff_not_met: bool,
+    /// The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise).
+    #[serde(default)]
+    pub scored: bool,
     /// When `external_subs` was fetched (Unix seconds); reused for 24 h.
     #[serde(default)]
     pub external_fetched_at: Option<i64>,

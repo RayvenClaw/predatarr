@@ -1,0 +1,294 @@
+//! The rules of docs/specs/release-filter.md §4: is predatarr sure the instance would reject this
+//! release? Pure: everything it needs is passed in.
+
+use crate::arr::ArrKind;
+use crate::arr::models::{ProfileItem, QualityProfile};
+use crate::rules::FileEvidence;
+
+use super::formats::{self, Formats, Release};
+use super::quality::Parsed;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// R1: the profile does not allow the release's quality.
+    QualityNotAllowed,
+    /// R2: the custom-format score cannot reach `minFormatScore`.
+    BelowMinFormatScore,
+    /// R3: the item's file is as good or better.
+    NotAnUpgrade,
+}
+
+impl Rule {
+    pub const ALL: [Rule; 3] = [Rule::QualityNotAllowed, Rule::BelowMinFormatScore, Rule::NotAnUpgrade];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::QualityNotAllowed => "quality_not_allowed",
+            Self::BelowMinFormatScore => "below_min_format_score",
+            Self::NotAnUpgrade => "not_an_upgrade",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Removed: every judging profile rejects it; `rule` and `profile` name the first one's reason.
+    Remove { rule: Rule, profile: i64 },
+    /// Kept. `unsure`: some rule could not be decided for some profile.
+    Keep { unsure: bool },
+}
+
+/// What the upgrade rule needs of an item's file. Only made when the *arr reported its score and
+/// cutoff state, so a missing value never reads as "cutoff met".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFacts {
+    pub quality: String,
+    pub cf_score: i64,
+    pub cutoff_not_met: bool,
+}
+
+impl FileFacts {
+    pub fn of(e: &FileEvidence) -> Option<Self> {
+        e.scored.then(|| Self {
+            quality: e.quality.name.clone(),
+            cf_score: e.cf_score,
+            cutoff_not_met: e.cutoff_not_met,
+        })
+    }
+}
+
+/// Whom a release is judged for (spec §3.1).
+pub struct Subject<'a> {
+    pub kind: ArrKind,
+    /// The profiles that judge; with several, all of them must reject.
+    pub profiles: Vec<&'a QualityProfile>,
+    /// The item's file, when the upgrade rule applies to this request.
+    pub file: Option<&'a FileFacts>,
+}
+
+/// Rank of a quality in a profile, 0 = lowest; qualities of one group share a rank, as in the
+/// *arr. With whether the profile allows it for sure: the top-level item (the group) and the
+/// quality's own entry both say no.
+fn rank(profile: &QualityProfile, name: &str) -> Option<(usize, bool)> {
+    let named = |i: &ProfileItem| i.quality.as_ref().is_some_and(|q| q.name.eq_ignore_ascii_case(name));
+    profile.items.iter().enumerate().find_map(|(pos, item)| {
+        if named(item) {
+            return Some((pos, !item.allowed));
+        }
+        let member = item.items.iter().find(|m| named(m))?;
+        Some((pos, !item.allowed && !member.allowed))
+    })
+}
+
+/// One profile's verdict: the rule that rejects for sure, or whether something stayed undecided.
+fn one(subject: &Subject<'_>, p: &QualityProfile, parsed: &Parsed, score: (i64, i64)) -> Result<Rule, bool> {
+    let mut unsure = false;
+    let quality = parsed.quality.map(|q| q.name(subject.kind));
+    let placed = quality.and_then(|n| rank(p, n));
+    match placed {
+        Some((_, true)) => return Ok(Rule::QualityNotAllowed),
+        Some(_) => {}
+        None => unsure = true,
+    }
+    let (low, high) = score;
+    if high < p.min_format_score {
+        return Ok(Rule::BelowMinFormatScore);
+    }
+    unsure |= low < p.min_format_score;
+    if let Some(file) = subject.file {
+        match not_an_upgrade(p, file, placed.map(|(r, _)| r), parsed.revised, score) {
+            Some(true) => return Ok(Rule::NotAnUpgrade),
+            Some(false) => {}
+            None => unsure = true,
+        }
+    }
+    Err(unsure)
+}
+
+/// R3 (spec §4.3): `Some(true)` only when the *arr's own upgrade rules surely refuse.
+/// `Some(false)` when they surely do not (a better quality, or a sure score rise), `None` when
+/// predatarr cannot tell.
+fn not_an_upgrade(
+    p: &QualityProfile,
+    file: &FileFacts,
+    release_rank: Option<usize>,
+    revised: bool,
+    (low, high): (i64, i64),
+) -> Option<bool> {
+    if !p.upgrade_allowed {
+        return Some(true);
+    }
+    if !file.cutoff_not_met && file.cf_score >= p.cutoff_format_score {
+        return Some(true);
+    }
+    let (Some(release), Some((current, _))) = (release_rank, rank(p, &file.quality)) else { return None };
+    if release != current {
+        return Some(release < current);
+    }
+    if revised {
+        return None;
+    }
+    let needed = file.cf_score.saturating_add(p.min_upgrade_format_score.max(1));
+    if high < needed {
+        Some(true)
+    } else if low >= needed {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub fn judge(subject: &Subject<'_>, formats: &Formats, title: &str, size: u64, parsed: &Parsed) -> Verdict {
+    if subject.profiles.is_empty() {
+        return Verdict::Keep { unsure: true };
+    }
+    let matches = formats.evaluate(&Release { title, size, parsed });
+    let mut first: Option<(Rule, i64)> = None;
+    for p in &subject.profiles {
+        match one(subject, p, parsed, formats::score(p, &matches)) {
+            Ok(rule) => {
+                first.get_or_insert((rule, p.id));
+            }
+            // One profile that may want it is enough to keep it.
+            Err(unsure) => return Verdict::Keep { unsure },
+        }
+    }
+    match first {
+        Some((rule, profile)) => Verdict::Remove { rule, profile },
+        None => Verdict::Keep { unsure: true },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::quality;
+    use crate::rules::QualityInfo;
+    use serde_json::json;
+
+    fn q(id: i64, name: &str, res: i64, allowed: bool) -> serde_json::Value {
+        json!({ "quality": { "id": id, "name": name, "resolution": res }, "allowed": allowed, "items": [] })
+    }
+
+    /// Profile: SDTV, WEB 720p group (WEBDL/WEBRip), Bluray-720p, WEBDL-1080p, Bluray-1080p,
+    /// Remux-1080p; 1080p and up allowed, cutoff Bluray-1080p.
+    fn profile(id: i64) -> QualityProfile {
+        serde_json::from_value(json!({
+            "id": id, "name": "HD", "upgradeAllowed": true, "cutoff": 7,
+            "minFormatScore": 0, "cutoffFormatScore": 100, "minUpgradeFormatScore": 10,
+            "items": [
+                q(1, "SDTV", 480, false),
+                { "id": 1000, "name": "WEB 720p", "allowed": false, "items": [
+                    q(5, "WEBDL-720p", 720, false), q(14, "WEBRip-720p", 720, false) ] },
+                q(6, "Bluray-720p", 720, false),
+                q(3, "WEBDL-1080p", 1080, true),
+                q(7, "Bluray-1080p", 1080, true),
+                q(30, "Remux-1080p", 1080, true),
+            ],
+            "formatItems": [ { "format": 1, "score": 50 }, { "format": 2, "score": -100 } ]
+        }))
+        .unwrap()
+    }
+
+    fn formats() -> Formats {
+        let cfs: Vec<crate::arr::models::CustomFormat> = serde_json::from_value(json!([
+            { "id": 1, "name": "x265", "specifications": [ { "implementation": "ReleaseTitleSpecification",
+              "fields": [ { "name": "value", "value": "\\bx265\\b" } ] } ] },
+            { "id": 2, "name": "LQ", "specifications": [ { "implementation": "ReleaseGroupSpecification",
+              "fields": [ { "name": "value", "value": "^LQ$" } ] } ] },
+        ]))
+        .unwrap();
+        Formats::build(ArrKind::Radarr, &cfs)
+    }
+
+    fn evidence(quality: &str, score: i64, cutoff_not_met: bool) -> FileEvidence {
+        FileEvidence {
+            quality: QualityInfo { name: quality.into(), ..Default::default() },
+            cf_score: score,
+            cutoff_not_met,
+            scored: true,
+            ..Default::default()
+        }
+    }
+
+    fn file(quality: &str, score: i64, cutoff_not_met: bool) -> FileFacts {
+        FileFacts::of(&evidence(quality, score, cutoff_not_met)).unwrap()
+    }
+
+    fn verdict(profiles: &[&QualityProfile], file: Option<&FileFacts>, title: &str) -> Verdict {
+        let subject = Subject { kind: ArrKind::Radarr, profiles: profiles.to_vec(), file };
+        judge(&subject, &formats(), title, 0, &quality::parse(title, ArrKind::Radarr))
+    }
+
+    fn removed(v: Verdict) -> Option<Rule> {
+        match v {
+            Verdict::Remove { rule, .. } => Some(rule),
+            Verdict::Keep { .. } => None,
+        }
+    }
+
+    #[test]
+    fn quality_and_score_rules() {
+        let p = profile(1);
+        let ps = [&p];
+        assert_eq!(removed(verdict(&ps, None, "Movie.2020.720p.BluRay.x264-GRP")), Some(Rule::QualityNotAllowed));
+        // a group member is refused only when the group and the member both say no
+        assert_eq!(removed(verdict(&ps, None, "Movie.2020.720p.WEBRip.x264-GRP")), Some(Rule::QualityNotAllowed));
+        assert_eq!(removed(verdict(&ps, None, "Movie.2020.1080p.BluRay.x264-GRP")), None);
+        assert_eq!(removed(verdict(&ps, None, "Movie.2020.1080p.BluRay.x264-LQ")), Some(Rule::BelowMinFormatScore));
+        // unknown quality: kept, and marked unsure
+        assert_eq!(verdict(&ps, None, "Movie.2020.1080p.x264-GRP"), Verdict::Keep { unsure: true });
+        // a quality the profile does not list: kept
+        assert_eq!(removed(verdict(&ps, None, "Movie.2020.2160p.WEB-DL.x265-GRP")), None);
+    }
+
+    #[test]
+    fn several_profiles_must_all_reject() {
+        let hd = profile(1);
+        let mut any: QualityProfile = profile(2);
+        for item in &mut any.items {
+            item.allowed = true;
+            for m in &mut item.items {
+                m.allowed = true;
+            }
+        }
+        let t = "Movie.2020.720p.BluRay.x264-GRP";
+        assert_eq!(removed(verdict(&[&hd], None, t)), Some(Rule::QualityNotAllowed));
+        assert_eq!(removed(verdict(&[&hd, &any], None, t)), None);
+        assert_eq!(verdict(&[], None, t), Verdict::Keep { unsure: true });
+    }
+
+    #[test]
+    fn upgrade_rule() {
+        let p = profile(1);
+        let ps = [&p];
+        let web = "Movie.2020.1080p.WEB-DL.x264-GRP";
+        let bluray = "Movie.2020.1080p.BluRay.x264-GRP";
+        let bluray_x265 = "Movie.2020.1080p.BluRay.x265-GRP";
+        // cutoff met (quality and score): nothing is an upgrade
+        let met = file("Bluray-1080p", 120, false);
+        assert_eq!(removed(verdict(&ps, Some(&met), "Movie.2020.1080p.Remux.AVC-GRP")), Some(Rule::NotAnUpgrade));
+        // below the cutoff: lower quality refused, better kept
+        let low = file("Bluray-1080p", 0, true);
+        assert_eq!(removed(verdict(&ps, Some(&low), web)), Some(Rule::NotAnUpgrade));
+        assert_eq!(removed(verdict(&ps, Some(&low), "Movie.2020.1080p.Remux.AVC-GRP")), None);
+        // equal quality: needs score + minUpgradeFormatScore
+        assert_eq!(removed(verdict(&ps, Some(&low), bluray)), Some(Rule::NotAnUpgrade));
+        assert_eq!(removed(verdict(&ps, Some(&low), bluray_x265)), None);
+        // ... unless it is a proper
+        assert_eq!(removed(verdict(&ps, Some(&low), "Movie.2020.PROPER.1080p.BluRay.x264-GRP")), None);
+        // quality cutoff met but score below cutoffFormatScore: still upgradable
+        let score_low = file("Bluray-1080p", 40, false);
+        assert_eq!(removed(verdict(&ps, Some(&score_low), bluray_x265)), None);
+        // a file whose score the *arr did not report gives no facts, so R3 cannot apply
+        let unscored = FileEvidence { scored: false, ..evidence("Bluray-1080p", 120, false) };
+        assert_eq!(FileFacts::of(&unscored), None);
+        // upgrades switched off in the profile
+        let mut frozen = profile(1);
+        frozen.upgrade_allowed = false;
+        assert_eq!(
+            removed(verdict(&[&frozen], Some(&low), "Movie.2020.1080p.Remux.AVC-GRP")),
+            Some(Rule::NotAnUpgrade)
+        );
+    }
+}

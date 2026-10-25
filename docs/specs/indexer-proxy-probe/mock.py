@@ -4,6 +4,7 @@ Not part of predatarr. Serves http on :8080 and https (self-signed) on :8443.
 Paths: /ok/api, /rl429/api, /rl503/api, /err100/api, /redirect/api, /textonly/api (behaviour per prefix),
 /flip*/api (behaviour set at run time with /_mode?p=flipX&m=),
 /german/api (names a release by its German title and ignores ids; language-titles e2e),
+/paged/api (full pages; release-filter paging probe),
 /dl/<n> (a fake .torrent), /_log (JSON of every request seen), /_reset.
 """
 import hashlib, json, ssl, threading, time
@@ -69,6 +70,27 @@ def german(h, q, host):
     return h.reply(200, feed([item(host, "junk-rss", "Junk.Movie.RSS.2020.1080p.BluRay.x264-GRP")]))
 
 
+def paged(h, q, host):
+    """Full pages for the release-filter paging probe (docs/specs/release-filter.md P2, P3).
+
+    A search with an id or q has 1 500 results, served `limit` at a time. RSS is a feed of releases,
+    newest first, one minute apart; `/_mode?p=pagednew&m=N` puts N newer releases on top of it.
+    """
+    off, lim = int(q.get("offset", "0") or 0), min(int(q.get("limit", "100") or 100), 100)
+    cat = 5040 if q.get("t") == "tvsearch" else 2040
+    if any(k in q for k in ("q", "imdbid", "tmdbid", "tvdbid")):
+        return h.reply(200, feed([item(host, f"pg-{n}", f"Paged.Movie.{n}.2020.1080p.BluRay.x264-GRP", cat)
+                                  for n in range(off, min(off + lim, 1500))]))
+    top = 10_000 + int(MODE.get("pagednew", "0"))
+    items = []
+    for k in range(off, off + lim):
+        n = top - k
+        date = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(1_790_000_000 + n * 60))
+        items.append(item(host, f"rss-{n}", f"Rss.Movie.{n}.2020.1080p.BluRay.x264-GRP", cat).replace(
+            "Mon, 19 Oct 2026 10:00:00 +0000", date))
+    return h.reply(200, feed(items))
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -106,6 +128,8 @@ class H(BaseHTTPRequestHandler):
             mode = MODE.get(mode, "ok")
         if mode == "german" and t_is_search(q):
             return german(self, q, host)
+        if mode == "paged" and t_is_search(q):
+            return paged(self, q, host)
         t = q.get("t", "")
         if t == "caps":
             if mode == "textonly":  # caps that offer no id search: the *arr must fall back to q=

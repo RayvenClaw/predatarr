@@ -5,6 +5,7 @@ pub mod bazarr;
 pub mod config;
 pub mod db;
 pub mod discover;
+pub mod filter;
 pub mod hex;
 pub mod http;
 pub mod hunt;

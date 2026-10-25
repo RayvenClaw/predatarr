@@ -70,7 +70,7 @@ export function parseOffset(text: string): number {
 
 /** A feature of an instance. One with a `switch` can be turned off as a whole. */
 export interface SettingSection {
-  id: "sync" | "hunting" | "queue" | "titles";
+  id: "sync" | "hunting" | "queue" | "titles" | "filter";
   title: string;
   summary: string;
   /** What turning it off does, shown while it is off. */
@@ -129,6 +129,20 @@ export const SETTING_SECTIONS: SettingSection[] = [
       isOn: (v) => v === true,
       on: true,
       off: false,
+    },
+  },
+  {
+    id: "filter",
+    title: "Release filter",
+    summary: "Drops releases this instance would reject anyway before the proxy answers.",
+    offNote: "The release filter is off: the proxy passes every release on.",
+    switch: {
+      key: "filter_mode",
+      label: "Filter releases",
+      isOn: (v) => v !== "off",
+      // Recording changes nothing the *arr sees, so it is the safe way in.
+      on: "log",
+      off: "off",
     },
   },
 ];
@@ -561,6 +575,31 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Fill gaps from Wikidata",
         hint: "Sends the public IMDb, TVDB and TMDB ids of items nothing else resolved to wikidata.org.",
+      },
+    ],
+  },
+  {
+    section: "filter",
+    title: "Release filter",
+    description:
+      "Judge each release against this instance's quality profile and custom formats, for the indexers predatarr proxies. Only releases predatarr is sure the instance would reject are removed.",
+    specs: [
+      {
+        key: "filter_mode",
+        kind: "enum",
+        label: "Releases the instance would reject",
+        hint: "Look first: “Only record” changes nothing and fills the report on the Release filter page.",
+        options: [
+          ["off", "Pass them on"],
+          ["log", "Only record what would be removed"],
+          ["on", "Remove them"],
+        ],
+      },
+      {
+        key: "filter_upgrades",
+        kind: "bool",
+        label: "Also remove releases that are no upgrade",
+        hint: "Judged against the item's file. Interactive searches in the *arr then no longer list them either.",
       },
     ],
   },

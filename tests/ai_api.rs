@@ -169,6 +169,16 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         assert_eq!(app.send(bearer(path, &key)).await.status, StatusCode::OK, "{path}");
     }
 
+    // The release filter report, with what it cannot judge (engine), as the GUI shows it.
+    let rf = app.send(bearer("/api/v1/ai/instances/1/release-filter?days=7", &key)).await;
+    assert_eq!(rf.status, StatusCode::OK, "{}", rf.raw);
+    assert_eq!(rf.body["instance_id"], 1);
+    assert_eq!(rf.body["days"].as_array().unwrap().len(), 0);
+    assert!(rf.body.get("engine").is_some());
+    let bad = app.send(bearer("/api/v1/ai/instances/1/release-filter?days=0", &key)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.send(bearer("/api/v1/ai/instances/99/release-filter", &key)).await.status, StatusCode::NOT_FOUND);
+
     // The scrubbed text keeps what helps debugging.
     let ix = app.send(bearer("/api/v1/ai/indexers/1", &key)).await;
     assert_eq!(ix.body["api_key_set"], true);

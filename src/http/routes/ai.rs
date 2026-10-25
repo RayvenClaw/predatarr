@@ -59,6 +59,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/instances/{id}/indexers", "", "Indexer links of the instance: sync state and errors."),
     ("/instances/{id}/indexer-sync", "", "Indexer sync settings and the last sync result."),
     ("/instances/{id}/proxy-key", "", "Whether the instance has a proxy key, when it was rotated and last used."),
+    (
+        "/instances/{id}/release-filter",
+        "days=1-90",
+        "Release filter: removed and unsure counts per day, recent removals, conditions it cannot judge, broken formats.",
+    ),
     ("/targets", "", "Language targets (what a good release means)."),
     ("/targets/{id}", "", "One target."),
     ("/indexers", "", "Indexers behind the proxy: state, errors, budgets, capabilities, links."),
@@ -114,6 +119,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/indexers"), get(indexers::list_links))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync"), get(indexers::get_sync_settings))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
+        .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))
         .route(&format!("{BASE}/targets/{{id}}"), get(targets::get_target))
         .route(&format!("{BASE}/indexers"), get(indexers::list_indexers))

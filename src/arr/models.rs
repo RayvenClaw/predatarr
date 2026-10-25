@@ -152,6 +152,7 @@ impl MediaFile {
             },
             cf_score: self.custom_format_score.unwrap_or(0),
             cutoff_not_met: self.quality_cutoff_not_met.unwrap_or(false),
+            scored: self.custom_format_score.is_some() && self.quality_cutoff_not_met.is_some(),
             external_fetched_at: None,
         }
     }
@@ -506,6 +507,9 @@ pub struct Specification {
     pub implementation: String,
     #[serde(default)]
     pub negate: bool,
+    /// Must match for its format to match (within the specifications of one implementation).
+    #[serde(default)]
+    pub required: bool,
     #[serde(default)]
     pub fields: Vec<SpecField>,
 }

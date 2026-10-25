@@ -2842,6 +2842,67 @@
         }
       }
     },
+    "/api/v1/instances/{id}/release-filter": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "filter_report",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days of counters, 1 – 90 (default 30).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/resume": {
       "post": {
         "tags": [
@@ -6724,9 +6785,173 @@
               "null"
             ]
           },
+          "scored": {
+            "type": "boolean",
+            "description": "The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise)."
+          },
           "size": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "FilterDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "judged",
+          "removed",
+          "kept_unknown",
+          "kept_guard",
+          "quality_not_allowed",
+          "below_min_format_score",
+          "not_an_upgrade"
+        ],
+        "properties": {
+          "below_min_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC day number (Unix seconds / 86 400)."
+          },
+          "judged": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kept_guard": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Kept by the RSS guards (never empty, oldest release stays)."
+          },
+          "kept_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Kept because something could not be judged for sure."
+          },
+          "not_an_upgrade": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quality_not_allowed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Removed, or in `log` mode would have been."
+          }
+        }
+      },
+      "FilterEngine": {
+        "type": "object",
+        "description": "What the filter works with for this instance.",
+        "required": [
+          "profiles",
+          "profiles_in_use",
+          "formats",
+          "unsupported",
+          "broken",
+          "runaway_patterns"
+        ],
+        "properties": {
+          "broken": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Formats with a pattern that did not compile."
+          },
+          "formats": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "profiles": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "profiles_in_use": {
+            "type": "integer",
+            "description": "Profiles used by an item: they judge RSS and searches for unknown items.",
+            "minimum": 0
+          },
+          "runaway_patterns": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Patterns switched off after running into the backtracking limit.",
+            "minimum": 0
+          },
+          "unsupported": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Unsupported"
+            },
+            "description": "Specifications always judged \"unknown\", by implementation."
+          }
+        }
+      },
+      "FilterMode": {
+        "type": "string",
+        "description": "What the proxy does with releases an instance would reject anyway\n(docs/specs/release-filter.md §7).",
+        "enum": [
+          "off",
+          "log",
+          "on"
+        ]
+      },
+      "FilterReport": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "today",
+          "mode",
+          "upgrades",
+          "days",
+          "recent"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDay"
+            },
+            "description": "Oldest first."
+          },
+          "engine": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FilterEngine",
+                "description": "`None` while the filter is off or not built yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/FilterMode"
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Removal"
+            },
+            "description": "The last removals (at most 200), newest first; kept in memory only."
+          },
+          "today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The server's current UTC day number; `days` covers the days up to it."
+          },
+          "upgrades": {
+            "type": "boolean"
           }
         }
       },
@@ -7968,6 +8193,16 @@
             "description": "Seconds before an exhausted item is retried (0 = never).",
             "default": 2592000,
             "minimum": 0
+          },
+          "filter_mode": {
+            "$ref": "#/components/schemas/FilterMode",
+            "description": "Release filter (docs/specs/release-filter.md): drop releases the instance would reject anyway.",
+            "default": "off"
+          },
+          "filter_upgrades": {
+            "type": "boolean",
+            "description": "Also drop releases that are surely no upgrade of the item's file (hides them from\ninteractive searches too).",
+            "default": true
           },
           "full_sync_interval": {
             "type": "integer",
@@ -10183,6 +10418,41 @@
           }
         }
       },
+      "Removal": {
+        "type": "object",
+        "description": "One removal, for the report (spec §7). `would`: counted in `log` mode, not removed.",
+        "required": [
+          "at",
+          "indexer_id",
+          "title",
+          "rule",
+          "profile_id",
+          "would"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "would": {
+            "type": "boolean"
+          }
+        }
+      },
       "RenameOut": {
         "type": "object",
         "required": [
@@ -11881,6 +12151,22 @@
           "assume_original",
           "fail"
         ]
+      },
+      "Unsupported": {
+        "type": "object",
+        "required": [
+          "implementation",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "implementation": {
+            "type": "string"
+          }
+        }
       },
       "UsageDay": {
         "type": "object",

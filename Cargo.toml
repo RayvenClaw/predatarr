@@ -37,6 +37,7 @@ url = "2"
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-axum = "0.3"
 quick-xml = "0.42"
+fancy-regex = "0.20"
 zeroize = "1.9"
 
 [dev-dependencies]

@@ -58,6 +58,20 @@ pub enum TitleRewrite {
     On,
 }
 
+/// What the proxy does with releases an instance would reject anyway
+/// (docs/specs/release-filter.md §7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMode {
+    /// Judge nothing.
+    #[default]
+    Off,
+    /// Judge and count what would be removed, remove nothing: look before switching on.
+    Log,
+    /// Remove them.
+    On,
+}
+
 /// How the hunt schedule window applies (SPEC §5.6).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -182,6 +196,11 @@ pub struct InstanceSettings {
     pub titles_lang_en: bool,
     /// Keep Japanese titles.
     pub titles_lang_ja: bool,
+    /// Release filter (docs/specs/release-filter.md): drop releases the instance would reject anyway.
+    pub filter_mode: FilterMode,
+    /// Also drop releases that are surely no upgrade of the item's file (hides them from
+    /// interactive searches too).
+    pub filter_upgrades: bool,
 }
 
 impl Default for InstanceSettings {
@@ -242,6 +261,8 @@ impl Default for InstanceSettings {
             titles_lang_de: true,
             titles_lang_en: true,
             titles_lang_ja: true,
+            filter_mode: FilterMode::Off,
+            filter_upgrades: true,
         }
     }
 }

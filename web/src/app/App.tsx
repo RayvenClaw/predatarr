@@ -65,6 +65,9 @@ const StatsPage = lazy(() =>
 const SmartIndexingPage = lazy(() =>
   import("../pages/indexers/SmartIndexingPage").then((m) => ({ default: m.SmartIndexingPage })),
 );
+const ReleaseFilterPage = lazy(() =>
+  import("../pages/indexers/ReleaseFilterPage").then((m) => ({ default: m.ReleaseFilterPage })),
+);
 const TitlesPage = lazy(() =>
   import("../pages/titles/TitlesPage").then((m) => ({ default: m.TitlesPage })),
 );
@@ -207,6 +210,7 @@ function AuthGate() {
             <Route path="indexers/cache" element={<CachePage />} />
             <Route path="indexers/stats" element={<StatsPage />} />
             <Route path="smart-indexing" element={<SmartIndexingPage />} />
+            <Route path="indexers/filter" element={<ReleaseFilterPage />} />
             <Route path="titles" element={<TitlesPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFound />} />

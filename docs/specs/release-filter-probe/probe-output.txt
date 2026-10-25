@@ -1,0 +1,42 @@
+
+FINDING radarr: custom-format enums (P4)
+    SourceSpecification: {'unknown': 0, 'cam': 1, 'telesync': 2, 'telecine': 3, 'workprint': 4, 'dvd': 5, 'tv': 6, 'webdl': 7, 'webrip': 8, 'bluray': 9}
+    ResolutionSpecification: {'unknown': 0, 'r360p': 360, 'r480p': 480, 'r540p': 540, 'r576p': 576, 'r720p': 720, 'r1080p': 1080, 'r2160p': 2160}
+    QualityModifierSpecification: {'none': 0, 'regional': 1, 'screener': 2, 'rawhd': 3, 'brdisk': 4, 'remux': 5}
+
+FINDING radarr: corpus parsed
+    385 titles
+    qualities: {"BR-DISK": 15, "Bluray-1080p": 60, "Bluray-2160p": 15, "Bluray-480p": 10, "Bluray-576p": 5, "Bluray-720p": 15, "CAM": 15, "DVD": 5, "DVD-R": 10, "DVDSCR": 5, "HDTV-1080p": 10, "HDTV-2160p": 5, "HDTV-720p": 5, "REGIONAL": 5, "Raw-HD": 10, "Remux-1080p": 15, "Remux-2160p": 10, "SDTV": 20, "TELECINE": 5, "TELESYNC": 15, "WEBDL-1080p": 50, "WEBDL-2160p": 15, "WEBDL-480p": 10, "WEBDL-720p": 20, "WEBRip-1080p": 15, "WEBRip-2160p": 5, "WEBRip-480p": 5, "WEBRip-720p": 5, "WORKPRINT": 5}
+
+FINDING sonarr: custom-format enums (P4)
+    SourceSpecification: {'unknown': 0, 'television': 1, 'televisionraw': 2, 'web': 3, 'webrip': 4, 'dvd': 5, 'bluray': 6, 'blurayraw': 7}
+    ResolutionSpecification: {'unknown': 0, 'r360p': 360, 'r480p': 480, 'r540p': 540, 'r576p': 576, 'r720p': 720, 'r1080p': 1080, 'r2160p': 2160}
+
+FINDING sonarr: corpus parsed
+    313 titles
+    qualities: {"Bluray-1080p": 53, "Bluray-1080p Remux": 12, "Bluray-2160p": 16, "Bluray-2160p Remux": 8, "Bluray-480p": 8, "Bluray-576p": 4, "Bluray-720p": 12, "DVD": 8, "HDTV-1080p": 10, "HDTV-2160p": 4, "HDTV-720p": 5, "Raw-HD": 8, "SDTV": 36, "Unknown": 28, "WEBDL-1080p": 41, "WEBDL-2160p": 12, "WEBDL-480p": 8, "WEBDL-720p": 20, "WEBRip-1080p": 12, "WEBRip-2160p": 4, "WEBRip-480p": 4}
+
+FINDING radarr: automatic search against 1 500 results in full pages (P2)
+    command completed
+    10 requests, offsets [0, 100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+FINDING sonarr: automatic search against 1 500 results in full pages (P2)
+    command completed
+    10 requests, offsets [0, 100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+FINDING radarr: interactive search (P2)
+    1000 releases listed, offsets [0, 100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+FINDING radarr: RSS paging (P3)
+    pagednew=0: command completed, 1 requests, offsets [0]
+    pagednew=0: command completed, 1 requests, offsets [0]
+    pagednew=250: command completed, 1 requests, offsets [0]
+    pagednew=2500: command completed, 1 requests, offsets [0]
+
+FINDING sonarr: RSS paging (P3)
+    pagednew=0: command completed, 1 requests, offsets [0]
+    pagednew=0: command completed, 1 requests, offsets [0]
+    pagednew=250: command completed, 1 requests, offsets [0]
+    pagednew=2500: command completed, 1 requests, offsets [0]
+
+wrote /out/filter-corpus.json

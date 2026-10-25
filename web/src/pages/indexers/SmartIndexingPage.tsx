@@ -56,12 +56,14 @@ const STAGES: Stage[] = [
   },
   {
     title: "5. Filter per instance",
-    built: false,
+    built: true,
     what: "Releases the instance would reject anyway are removed before they reach it.",
     details: [
-      "Planned: judge each release against that instance's quality profile and custom formats, so Radarr and Sonarr no longer evaluate every release themselves.",
-      "Each instance gets its own filtered answer; the cached indexer answer stays shared.",
+      "Each release is judged against the instance's quality profile and custom formats, and if you chose so, against the item's file: no upgrade, no release.",
+      "Only releases predatarr is sure about are removed; anything it cannot judge for certain goes on to the instance.",
+      "Each instance gets its own filtered answer; the cached indexer answer stays shared. Off until switched on, and it starts by only recording.",
     ],
+    to: { path: "/indexers/filter", label: "Release filter" },
   },
   {
     title: "6. Answer",

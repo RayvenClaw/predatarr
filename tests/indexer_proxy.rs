@@ -264,6 +264,40 @@ async fn without_an_older_answer_a_failure_backs_the_indexer_off() {
     assert!(ix.body["backoff_until"].is_i64());
 }
 
+/// Route this binary's tracing events into the log ring the AI API and the GUI read.
+fn capture_logs() {
+    use tracing_subscriber::prelude::*;
+    let _ = tracing_subscriber::registry().with(predatarr::logs::BufferLayer).try_init();
+}
+
+#[tokio::test]
+async fn a_failure_log_names_the_status_but_not_the_key() {
+    capture_logs();
+    let s = setup().await;
+    s.upstream.reset().await;
+    // 503 and Newznab 201 appear in no other test here, so the entries found are this test's.
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(503)).mount(&s.upstream).await;
+    assert_eq!(s.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    let s2 = setup().await;
+    s2.upstream.reset().await;
+    Mock::given(method("GET"))
+        .respond_with(xml(r#"<error code="201" description="Incorrect parameter"/>"#.to_owned()))
+        .mount(&s2.upstream)
+        .await;
+    assert_eq!(s2.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let failed =
+        predatarr::logs::LogBuffer::global().query(tracing::Level::WARN, Some("indexer request failed"), None, 1000);
+    for want in ["the indexer answered HTTP 503", "the indexer answered with error 201"] {
+        let e = failed
+            .iter()
+            .find(|e| e.fields.get("error").and_then(|v| v.as_str()) == Some(want))
+            .unwrap_or_else(|| panic!("no log entry with {want:?}: {failed:?}"));
+        assert_eq!(e.fields["code"], json!("indexer_error"));
+        assert!(!serde_json::to_string(e).unwrap().contains(UPSTREAM_KEY));
+    }
+}
+
 #[tokio::test]
 async fn a_rate_limited_indexer_answers_429_with_its_retry_after() {
     let s = setup().await;

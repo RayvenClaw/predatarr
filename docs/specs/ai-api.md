@@ -67,7 +67,7 @@ links whose sync to the *arr failed. Each has a `severity`, a `scope`, a `messag
 endpoint to read next.
 
 The rest mirrors the GUI: instances (with `preflight`, `tags`, `assignments`, `bazarr`, `indexers`,
-`indexer-sync`, `proxy-key`), targets, indexers (with `usage`, `stats`, `cache`), items (with
+`indexer-sync`, `proxy-key`, `release-filter`), targets, indexers (with `usage`, `stats`, `cache`), items (with
 `facets`), stats, history, outcomes, hunts, queue actions and entries, discovery (settings, status,
 rules, candidates), titles (with sources, stats, renames), the audit log, API and AI key lists
 (names and last use only), sessions and system status. Query parameters and response shapes are

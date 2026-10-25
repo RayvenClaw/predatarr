@@ -810,6 +810,7 @@ async fn apply(
     tx.commit().await?;
 
     crate::titles::changed();
+    crate::filter::changed();
     if settings.is_some() {
         st.discover.emit("settings", None);
         st.discover.trigger(crate::discover::Control::Wake);

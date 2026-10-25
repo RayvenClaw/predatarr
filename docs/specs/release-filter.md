@@ -1,0 +1,335 @@
+# Release filter: judge releases per instance before they reach it
+
+Status: draft 0.2, 2026-10-25 (probe F0 done, §13). Stage 5 of the Smart indexing flow (`/indexers/flow`). Companion to
+[indexer-proxy.md](indexer-proxy.md) (the proxy and cache this runs inside) and
+[language-titles.md](language-titles.md) (stage 4, which runs just before it). Probe answers are in §13;
+open decisions in §14.
+
+## 1. Goal
+
+Every release the proxy returns is parsed and judged by the *arr: quality, custom formats, profile,
+upgrade rules. Most of them are rejected. On a library hunted for upgrades, an id search for a movie that
+already has a good file often brings 100 releases of which none can be grabbed, and RSS brings pages of
+releases in qualities no profile allows. predatarr already knows each instance's quality profiles, custom
+formats and library (`arr_cache`, `item`), so it can drop the releases the instance would reject anyway
+and send only the rest.
+
+```
+cache (shared, raw) ──▶ 4 rename (per instance) ──▶ 5 FILTER (per instance) ──▶ links ──▶ *arr
+```
+
+What it must never do: remove a release the *arr would have accepted. A release that slips through costs
+the *arr one evaluation, which is what happens today; a release wrongly removed is a grab that never
+happens. Every rule below is therefore one-sided: a release is removed only when predatarr is **sure** the
+instance would reject it, and anything predatarr cannot judge with certainty is kept.
+
+Not goals: choosing or ranking releases (SPEC §6.3: the *arr decides), predatarr grabbing anything,
+replacing the *arr's decision engine (blocklist, history, delay profiles, free space, seeders and the
+like stay the *arr's), filtering by release language (§4.4).
+
+## 2. Design decisions
+
+| Decision | Why | Rejected |
+|---|---|---|
+| predatarr parses titles and evaluates custom formats **itself**, in memory | The point is to spare the *arr; a judge must cost less than 2 ms for a page of 100 (§10) | Calling the *arr's `GET /api/v3/parse` per release: 100 calls back into the *arr while it waits for our answer, i.e. the work we meant to remove, plus latency. It stays the ground truth for the conformance tests (§11) |
+| One-sided, three-valued judgement: every check answers *yes*, *no* or *unknown*; only a definite *no* removes | A wrong removal loses a grab; a wrong keep costs nothing new | Best-effort parsing that guesses: a guessed quality that differs from the *arr's removes good releases |
+| The quality parser recognises a deliberately small set of patterns, and answers *unknown* for anything else (§5) | Each recognised pattern is checked against the real *arr's parser on a recorded corpus (§11); a pattern the *arr reads differently is a test failure | Porting the *arr's whole `QualityParser`: hundreds of special cases, and each one we get slightly wrong is a removed release |
+| Filter **after** the cache and after renaming, per instance | The cache keeps the indexer's raw page, shared by every instance (indexer-proxy §2). Profiles and libraries differ per instance, and a profile change applies at the next request with no purge | Filtering before caching: one entry per instance, stale after any profile change |
+| Off by default; `log` mode first | Same rollout as title renaming (language-titles §6.6): see what would be removed before anything is | On by default: an upgrade changes what the *arr sees |
+| Custom-format regexes run under `fancy-regex` with a backtracking limit; a pattern that does not compile or hits the limit is *unknown* | The patterns are .NET regexes written by users and guides (lookarounds are common, so the plain `regex` crate cannot run them); they are external data and must not be able to stall the proxy | The `regex` crate alone: no lookaround, so most TRaSH formats would be *unknown*. PCRE bindings: a C dependency |
+
+## 3. Where it runs, and on what
+
+The filter runs in `GET /torznab/{instance}/{indexer}/api` for `t=search|tvsearch|movie` (never for
+`caps` or downloads), after `search_with_extras` and `rewrite_page`, before links are minted. It sees the
+same `Release` fields the *arr will see: `title` (possibly renamed), `size`, `categories`, `attrs`.
+
+### 3.1 Which profile judges a release
+
+| Request | Profile | Upgrade rule (§4.3) |
+|---|---|---|
+| Search with a movie id (`tmdbid`/`imdbid`) that resolves to a library movie | That movie's profile | Yes, against the movie's file |
+| Search with `tvdbid` + `season` + `ep` that resolves to a library episode | The series' profile | Yes, against that episode's file |
+| Search with `tvdbid` (+ `season`, no `ep`) that resolves to a library series | The series' profile | No (a season pack covers many files) |
+| RSS (no `q`, no ids), text search, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
+
+With several profiles a release is removed only if **every** one of them rejects it: predatarr does not
+know which item an RSS release belongs to, so a release some profile could want stays. An instance whose
+items use no known profile (sync not run yet, profile deleted) filters nothing. Items are resolved through
+the filter's own snapshot (`src/filter/service.rs`): `media_title` ids joined with `item` profiles and files, built
+only for instances whose filter is not `off` (the titles index covers only instances with titles on). A
+file counts for R3 only when the *arr reported its score and cutoff state (`FileEvidence.scored`).
+
+### 3.2 Paging (the *arr's search loop)
+
+The *arr asks for the next page while a page holds `limit` releases (indexer-proxy §12.5, language-titles
+P5), and stops at the first shorter one. A filtered page is shorter, so filtering page 0 of a 300-result
+search would hide pages 1 and 2. Rules, per request kind:
+
+- **Searches (id or text), in `on` mode** (`log` changes nothing the *arr sees, paging included). At `offset=0`, when the upstream page was full, the proxy fetches the
+  following upstream pages itself (through the cache and the budgets, like any request) until a short
+  page or the *arr's own cap of 1 000 results (§13 P2), filters all of them, and answers with every kept
+  release in one page (the *arr accepts a first page larger than `limit`, language-titles P5). Any
+  `offset > 0` request is answered with an empty valid page, so the *arr ends there. The upstream traffic
+  is the same the *arr would have caused by paging itself, and every page is cached for the next
+  instance.
+- **RSS.** The *arr never asks for a second RSS page, not even with 2 500 releases newer than its
+  last sync (§13 P3), so filtering an RSS page hides nothing behind it. The oldest release of a filtered
+  RSS page is always kept, so the *arr's "covered since last sync" date check sees the same oldest date as
+  before.
+- **Never empty an RSS answer.** The *arr's indexer save and test send an RSS-shaped search and fail
+  when it holds nothing (indexer-proxy §12.3). An RSS page that would be filtered to zero releases is
+  sent unfiltered.
+
+## 4. Rules
+
+A release is removed when at least one rule says *no* for every profile that judges it (§3.1). The
+reasons are recorded per removal (§7).
+
+### 4.1 R1 `quality_not_allowed`: the profile does not allow the release's quality
+
+The parsed quality (§5) must be known and listed in the profile, with `allowed` false on its item and its
+group. A quality the profile does not list at all is *unknown* (the *arr's list and ours may differ). An
+`Unknown` parse is *unknown*, even though the *arr itself would reject a release of unknown quality
+unless the profile allows `Unknown`.
+
+### 4.2 R2 `below_min_format_score`: the custom-format score cannot reach `minFormatScore`
+
+The score is an interval `[low, high]` (§6.3). The release is removed when `high < minFormatScore`.
+
+### 4.3 R3 `not_an_upgrade`: the item's file is already as good or better (switch `filter_upgrades`)
+
+Only for the requests marked in §3.1, and only when the item has a file with a known quality and
+custom-format score (the per-file score comes from `GET /api/v3/moviefile`, see queue-automation). The
+*arr's rules, the same ones `queue::verify::arr_upgrade` applies to downloads, give a definite *no* when:
+
+- the profile does not allow upgrades; or
+- the file meets the cutoff: the *arr says `qualityCutoffNotMet = false` and the file's score is at least
+  `cutoffFormatScore`; or
+- the release's quality is known and ranks **below** the file's in the profile; or
+- the qualities rank equal (same quality, or same group), the release carries no revision above the
+  file's (no `PROPER`/`REPACK`/`v2`+, §5.3), and the release's `high` score is below
+  `file score + max(1, minUpgradeFormatScore)`.
+
+Anything else (better quality, unknown quality, a revision, an unknown file) is *unknown* and kept.
+Interactive searches cannot be told apart from automatic ones (indexer-proxy §12.5), so with this rule
+on, an interactive search in the *arr no longer lists the releases its own "Not an upgrade" rejection
+would have greyed out. That is the reason for the separate switch.
+
+### 4.4 Not in v1
+
+| Rejection in the *arr | Why not yet |
+|---|---|
+| Size outside the quality definition (`/api/v3/qualitydefinition` × runtime) | Needs runtime per item and the definitions; easy follow-up (F5) |
+| Release profiles / restrictions (required and ignored terms) | Plain term lists, a good next rule (F5) |
+| Profile language (Radarr) and language custom formats | Language parsing from titles is unreliable; a language CF is *unknown* (§6.2), which is safe |
+| Unknown movie or series, not monitored, not wanted | Matching every RSS release to an item: a separate, riskier decision (§14 D3) |
+| Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
+
+## 5. Quality parser
+
+`src/filter/quality.rs`. Input: the release title. Output: `Parsed { quality: Option<Quality>, revision:
+Revision, group: Option<String> }`. `quality` is `None` (*unknown*) unless the title matches exactly one
+source rule and, where the quality needs one, exactly one resolution rule, with none of the conflict
+markers below.
+
+### 5.1 Tokens
+
+The title is split on `.`, ` `, `_`, `-`, `[`, `]`, `(`, `)` into case-insensitive tokens, keeping their
+order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecutive tokens. Titles over
+512 bytes, or with control characters, parse as *unknown*.
+
+### 5.2 Source × resolution → quality
+
+| Source marker (any) | Source | Resolution needed | Radarr quality | Sonarr quality |
+|---|---|---|---|---|
+| `REMUX` with or without a Blu-ray marker | Remux | 1080p, 2160p | `Remux-1080p`, `Remux-2160p` | `Bluray-1080p Remux`, `Bluray-2160p Remux` |
+| `BluRay`, `Blu-Ray`, `BDRip`, `BRRip` (no `REMUX`), with an `x264`/`x265`/`h264`/`h265`/`HEVC`/`XviD` codec | Bluray | 480p, 576p, 720p, 1080p, 2160p | `Bluray-<res>` | `Bluray-<res>` |
+| `WEB-DL`, `WEBDL`, `WEB` | WEBDL | 480p, 720p, 1080p, 2160p | `WEBDL-<res>` | `WEBDL-<res>` |
+| `WEBRip` (one word) | WEBRip | 480p, 720p, 1080p, 2160p | `WEBRip-<res>` | `WEBRip-<res>` |
+| `HDTV` | HDTV | 720p, 1080p, 2160p | `HDTV-<res>` | `HDTV-<res>` |
+| `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* (Sonarr reads these as `SDTV` or `Unknown`) |
+| `TS`, `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown* |
+
+Resolution markers: `480p`, `576p`, `720p`, `1080p`, `2160p`, and `4K` with `UHD` when no other
+resolution is given (`1080p.UHD.BluRay` is `Bluray-1080p` in both). Conflict markers that make the result
+*unknown*: two different sources, two different resolutions, disk images (`BR-DISK`, `BDMV`, `ISO`,
+`COMPLETE`, `BD25`, `BD50`; Radarr calls them `BR-DISK`, Sonarr `Bluray-<res>`), a Blu-ray release
+without one of the codecs above (`1080p.BluRay.AVC.DTS-HD` may be a disk), `Raw-HD`, `1080i`, `DVD`,
+`SCR`/`SCREENER`, `R5`/`REGIONAL`, `WORKPRINT`, `TELECINE`, `HDRip`, `3D`, `WEB-Rip` (Radarr reads it as
+WEBRip, Sonarr as WEBDL), a resolution the table does not pair with the source, and no source at all
+(`1080p.x264` is `Bluray-1080p` or `HDTV-1080p` depending on the name, and an anime
+`[Group] Show - 12 (1080p)` is `HDTV-1080p` in Sonarr). Every row is a claim checked by the corpus test
+(§11): a title for which predatarr returns a quality must get the **same** quality name from the real
+*arr. Rows that fail are removed from the table, not patched with guesses.
+
+### 5.3 Revision
+
+`PROPER`, `REPACK` or a `v2`…`v9` token make the revision "above 1" (the *arr: version 2;
+`REAL.PROPER` adds `real = 1`). R3 needs no more than that: a revision above 1 makes R3 *unknown* at equal
+quality (§4.3), because it may be the *arr's "proper" upgrade.
+
+### 5.4 Release group
+
+The text after the last `-`, when it is one token of 2–30 letters or digits and the token in front of
+the `-` is a number or a known codec, audio, source or HDR marker (`x264`, `HEVC`, `DTS`, `MA`, `10bit`,
+`HDR`, `BluRay`, `WEB`, …). A trailing `[rartv]`, `[rarbg]`, `[eztv]` or `[ettv]` is dropped first.
+Otherwise *unknown*: `BR-DISK-NOGRP` is group `DISK-NOGRP` to the *arr, `[SubsPlease] Show - 12`
+names its group in front. Checked against the *arr's `releaseGroup` in the corpus.
+
+## 6. Custom formats
+
+`src/filter/formats.rs`. Built once per instance from `arr_cache.custom_formats_json` and rebuilt when
+the cache row changes (its `fetched_at`); a release is then judged with no allocation beyond its tokens.
+
+### 6.1 Matching (the *arr's semantics)
+
+A custom format matches when every **group** of its specifications matches, a group being all
+specifications of one implementation. A group matches when none of its `required` specifications fails
+and at least one of its specifications passes. `negate` flips a specification's own result before that.
+With three values (Kleene logic): a failing required spec makes the group *no*; else a passing spec makes
+it *yes*; else an unknown spec makes it *unknown*; else *no*. A format is *yes* when all groups are *yes*,
+*no* when any is *no*, otherwise *unknown*.
+
+### 6.2 Specification types
+
+| Implementation | Evaluated as | Unknown when |
+|---|---|---|
+| `ReleaseTitleSpecification` | regex, case-insensitive. Sonarr: on the full title. Radarr: on its `simpleReleaseTitle`, which replaces the movie name by `A.Movie` (§13 P5), so predatarr matches both the full title and the title with everything before the year replaced by `A.Movie` | the pattern does not compile, is over 1 000 chars, or hits the backtracking limit; Radarr: the two matches differ, or the title has no year |
+| `SourceSpecification` | the parsed source against the format's source value (Radarr and Sonarr enums, §13 P4) | the quality is *unknown* |
+| `ResolutionSpecification` | the parsed resolution | the resolution is *unknown* |
+| `QualityModifierSpecification` (Radarr) | `REMUX` modifier for Remux, none for the others | the quality is *unknown* |
+| `SizeSpecification` | the release size against `min`/`max` (GB, as the *arr defines them) | the size is 0 |
+| `ReleaseGroupSpecification` | regex on the parsed group (§5.4) | no group, or the regex is unusable |
+| `LanguageSpecification`, `IndexerFlagSpecification`, `EditionSpecification`, `YearSpecification`, `ReleaseTypeSpecification`, anything else | — | always |
+
+### 6.3 Score
+
+For each format in the judging profile's `formatItems` with a non-zero score: *yes* adds the score to
+`low` and `high`; *unknown* adds it to `high` when positive and to `low` when negative. The release's score
+is then known to lie in `[low, high]`. Formats missing from `formatItems` score 0, as in the *arr.
+
+### 6.4 Bounds on external patterns
+
+Patterns come from the *arr's API and are untrusted input: at most 1 000 characters each,
+at most 2 000 specifications per instance, compiled with `fancy-regex` with a backtrack limit of 100 000
+steps and a compiled size limit of 1 MiB; a failure on any of these makes that specification *unknown*
+and is counted (shown on the report page, §8). A pattern that hits the backtracking limit once stays
+*unknown* until the engine is rebuilt: in the trial a pathological pattern took 3–5 ms per title to reach
+the limit, too much to pay on every release of every page. Titles are at most 512 bytes (§5.1). The title
+is matched as given, never interpolated into a pattern.
+
+## 7. Modes, counting and the report
+
+Instance settings (flat, like `titles_*`):
+
+| Setting | Values | Default |
+|---|---|---|
+| `filter_mode` | `off` (nothing judged), `log` (judge and count, remove nothing), `on` (remove) | `off` |
+| `filter_upgrades` | apply R3 | `true` |
+
+Counting, per instance and UTC day, in memory and flushed with the other indexer counters (every 2 s):
+`judged`, `removed`, `kept_unknown` (kept because something was *unknown*), `kept_guard` (kept by the RSS guards of §3.2), and
+removals per rule. Stored in `filter_day (instance_id, day, judged, removed, kept_unknown, kept_guard,
+quality_not_allowed, below_min_format_score, not_an_upgrade)` (migration `0026`), trimmed after a year. In `log` mode `removed`
+counts what *would* have been removed.
+
+The last 200 removals per instance (title, indexer, rule, the profile that decided, time) are kept in
+memory only (they hold public release names, but nothing needs them after a restart), for the report.
+
+## 8. API and GUI
+
+| Endpoint | |
+|---|---|
+| `GET /api/v1/instances/{id}/release-filter?days=1–90` | mode, the per-day counters, the recent removals, and the engine state: profiles known, formats known, specifications *unknown* by implementation, patterns that failed to compile (names only) |
+
+Session cookie or API key, read permission like the other instance reads. No writes besides the settings
+(the existing `PATCH /instances/{id}` with `settings`). The answer also carries the server's UTC day (`today`), so the page fills the days without reading the clock.
+
+- **Instance settings:** a "Release filter" section (its switch turns the mode to `log`) with the mode and the upgrade switch, explaining that
+  `on` also hides rejected releases from interactive searches.
+- **Release filter page** (`/indexers/filter`, Smart Indexing group): per instance the counters (stacked chart per
+  day: kept, removed by rule), the recent removals table, and the engine state with the unsupported
+  specifications, so a user can see why little is removed.
+- **Smart indexing flow:** stage 5 becomes *Working* and links to the page.
+
+## 9. Interplay
+
+- **Language titles.** The filter judges the renamed title (what the *arr will parse). Releases added by
+  an expansion are judged like the others.
+- **Cache.** Untouched: entries stay raw; the `X-Predatarr-Cache` header describes the base search.
+- **Hunt purge.** Unchanged. A hunt whose search is filtered to nothing finds nothing, as it would have in
+  the *arr.
+- **Release check (SPEC §6.4).** It asks the *arr, whose search comes through the proxy, so it sees the
+  filtered answer, the same releases the *arr can grab.
+- **Queue automation.** Independent; R3 and `arr_upgrade` share the rule code.
+
+## 10. Performance
+
+| Measure | Budget | Measured 2026-10-25 (`tests/bench.rs`, release build, host load ≈ 9 on 6 cores) |
+|---|---|---|
+| Parse and judge 100 releases never seen before, 46 scored formats (the corpus formats twice), 1 or 6 profiles | p99 < 10 ms | 4.8–5.4 ms, one outlier run 21 ms before the warm-up page was added |
+| The same 100 releases again (RSS polls, cache hits) | p99 < 2 ms | 0.4–0.8 ms |
+| Engine build (compile all patterns) | < 200 ms, off the request path | 11–19 ms |
+
+The first draft's 2 ms budget for a cold page was missed: Radarr's title formats run twice per release
+(full and name-blanked title, §6.2) and patterns with lookarounds go through fancy-regex's backtracking
+VM, about 50 µs per release for 46 formats. Two measures keep it off the common path: the results of
+each `(title, size)` are remembered per instance (up to 20 000 titles, emptied when full, rebuilt with
+the engine), and a group stops at its first failing required or first passing optional specification.
+A cold page only comes with an indexer call, which takes hundreds of milliseconds anyway.
+
+## 11. Tests (all in containers)
+
+| Where | What |
+|---|---|
+| `src/filter/quality.rs` unit tests | every row and conflict of §5.2; revision; group; long and control-character titles |
+| `tests/filter_corpus.rs` | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 6.4.4 and Sonarr 4.0.20): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed. Zero disagreements is the exit criterion |
+| `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
+| `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
+| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
+| `tests/filter_api.rs` | settings validation, report shape, auth |
+| `tests/bench.rs` addition | §10 budgets |
+| web tests | settings section, report page, flow stage |
+
+New dependency: `fancy-regex` (and its `regex` dependency), tried in a disposable `--network none`
+container, pinned by `Cargo.lock`, checked by `cargo deny`.
+
+## 12. Security
+
+- Patterns, profile and file data come from the *arr's API (an authenticated, validated source, but
+  external): bounded as in §6.4; JSON is parsed with the existing tolerant models.
+- No new outbound traffic: the search walk of §3.2 goes through the same cache, budgets and limits.
+- Release titles in the recent-removals list are public names; they are escaped by React and never logged
+  at `info` or above.
+- The report endpoint is behind the normal API auth; it exposes no keys or URLs.
+
+## 13. Probe questions and results
+
+| # | Question | Result |
+|---|---|---|
+| P1 | Does `GET /api/v3/parse?title=` give the *arr's quality, revision, group and matched custom formats without a library item? | **Yes**, both (probed 2026-10-25 with Radarr 6.4.4 and Sonarr 4.0.20). Radarr returns `parsedMovieInfo.quality.quality {name, source, resolution, modifier}`, `releaseGroup`, `simpleReleaseTitle` (the name replaced by `A.Movie`) and `customFormats`; a format with a lookbehind pattern (`(?<=\b)remux\b`) matched. Sonarr returns `parsedEpisodeInfo.quality` (`Bluray-1080p Remux`, source `blurayRaw`), `releaseGroup`, `releaseType` and `customFormats` |
+| P2 | Does the *arr stop paging a search at 1 000 results, and after the first page shorter than `limit`? | **Yes.** Against 1 500 results in full pages, Radarr's `MoviesSearch`, its interactive search (1 000 releases listed) and Sonarr's `EpisodeSearch` each asked offsets 0, 100, …, 900 and stopped: 10 pages. The stop at a short page was already known (indexer-proxy §12.5) |
+| P3 | Does RSS page past page 0, and what ends it? | **Never.** Four `RssSync` runs per *arr, with 0, 0, 250 and 2 500 releases newer than the last sync on a feed of full pages: one request each, offset 0 |
+| P4 | The specification enum values (`GET /api/v3/customformat/schema`) | Radarr `SourceSpecification`: unknown 0, cam 1, telesync 2, telecine 3, workprint 4, dvd 5, tv 6, webdl 7, webrip 8, bluray 9; `QualityModifierSpecification`: none 0, regional 1, screener 2, rawhd 3, brdisk 4, remux 5. Sonarr `SourceSpecification`: unknown 0, television 1, televisionRaw 2, web 3, webRip 4, dvd 5, bluray 6, blurayRaw 7 (Remux). `ResolutionSpecification` (both): the vertical resolution, 360 … 2160 |
+| P5 | What does a release-title regex see? | Radarr: `simpleReleaseTitle` (`\bMatrix\b` matched none of the 77 `The.Matrix.1999…` titles). Sonarr: the full title (`\bOffice\b` matched all 77 `The Office US…` titles) |
+| P6 | Which tags do the two *arr read differently, or differently by name? | `720p.WEB-Rip` (Radarr WEBRip, Sonarr WEBDL); `1080p.x264` with no source (Bluray or HDTV, by name); `WEB-DL` with no resolution (480p or 720p, by name); disk images (Radarr BR-DISK, Sonarr Bluray); `DVD9`, `DVDSCR`, `CAM`, `TS`, `R5` (Sonarr `Unknown` or `SDTV`). All are *unknown* in §5.2. Recorded: 385 Radarr and 313 Sonarr titles in `tests/fixtures/filter-corpus.json` |
+
+## 14. Open decisions
+
+| # | Question | Recommendation |
+|---|---|---|
+| D1 | Default `filter_upgrades` on? It hides greyed-out releases from interactive search | On, but only matters once `filter_mode` is switched from `off` |
+| D2 | Walk upstream pages for searches (§3.2) or only filter short pages? | Walk: otherwise popular titles with full pages are never filtered, and it costs no extra queries |
+| D3 | Remove RSS releases that match no library item? | Not in v1; needs title matching for every release and is the riskiest rule |
+
+## 15. Milestones
+
+| | Delivers | Exit criterion |
+|---|---|---|
+| F0 | Probe script and recorded corpus (titles, qualities, groups, custom formats, enums, paging) | **Done 2026-10-25**: P2–P6 answered in §13 (`sh docs/specs/release-filter-probe/probe.sh`, about 3 min; output in `release-filter-probe/probe-output.txt`) |
+| F1 **[built]** | Quality parser and custom-format engine with unit and corpus tests | **Met 2026-10-25**: zero disagreements; quality known for 280 of 385 Radarr and 202 of 313 Sonarr titles, 70 % and 80 % of the format answers definite |
+| F2 **[built]** | Judge (R1–R3), settings (and their section in the instance settings), proxy integration with `log`/`on`, paging rules, counters | **Met 2026-10-25**: `tests/filter_proxy.rs` passes; bench budgets of §10 met (the cold-page budget revised, §10) |
+| F3 **[built]** | Report endpoint, release filter page, flow stage *Working*, README (the settings section came with F2) | Web tests pass; the page is in the e2e audit route list |
+| F4 | Optional audit: compare a sample of removals against the *arr's `/parse` in the background and show disagreements | — |
+| F5 | Size limits and release profiles (§4.4) | — |

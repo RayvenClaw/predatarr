@@ -236,6 +236,7 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     report.items = items.len();
     db::put_cache(&deps.db, inst.id, &meta).await?;
     db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
+    crate::filter::changed();
     // The title store must never hold a sync back; it is rebuilt from what was just read.
     match crate::db::titles::replace_library(&deps.db, inst.id, &library, now).await {
         Ok(()) => crate::titles::changed(),

@@ -824,6 +824,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/release-filter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["filter_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/resume": {
         parameters: {
             query?: never;
@@ -2004,8 +2020,78 @@ export interface components {
             /** @description Languages the *arr parsed from the release name. */
             release_langs: components["schemas"]["Track"][];
             release_name?: string | null;
+            /** @description The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise). */
+            scored?: boolean;
             /** Format: int64 */
             size: number;
+        };
+        FilterDay: {
+            /** Format: int64 */
+            below_min_format_score: number;
+            /**
+             * Format: int64
+             * @description UTC day number (Unix seconds / 86 400).
+             */
+            day: number;
+            /** Format: int64 */
+            judged: number;
+            /**
+             * Format: int64
+             * @description Kept by the RSS guards (never empty, oldest release stays).
+             */
+            kept_guard: number;
+            /**
+             * Format: int64
+             * @description Kept because something could not be judged for sure.
+             */
+            kept_unknown: number;
+            /** Format: int64 */
+            not_an_upgrade: number;
+            /** Format: int64 */
+            quality_not_allowed: number;
+            /**
+             * Format: int64
+             * @description Removed, or in `log` mode would have been.
+             */
+            removed: number;
+        };
+        /** @description What the filter works with for this instance. */
+        FilterEngine: {
+            /** @description Formats with a pattern that did not compile. */
+            broken: string[];
+            formats: number;
+            profiles: number;
+            /** @description Profiles used by an item: they judge RSS and searches for unknown items. */
+            profiles_in_use: number;
+            /**
+             * Format: int64
+             * @description Patterns switched off after running into the backtracking limit.
+             */
+            runaway_patterns: number;
+            /** @description Specifications always judged "unknown", by implementation. */
+            unsupported: components["schemas"]["Unsupported"][];
+        };
+        /**
+         * @description What the proxy does with releases an instance would reject anyway
+         *     (docs/specs/release-filter.md §7).
+         * @enum {string}
+         */
+        FilterMode: "off" | "log" | "on";
+        FilterReport: {
+            /** @description Oldest first. */
+            days: components["schemas"]["FilterDay"][];
+            engine?: components["schemas"]["FilterEngine"] | null;
+            /** Format: int64 */
+            instance_id: number;
+            mode: components["schemas"]["FilterMode"];
+            /** @description The last removals (at most 200), newest first; kept in memory only. */
+            recent: components["schemas"]["Removal"][];
+            /**
+             * Format: int64
+             * @description The server's current UTC day number; `days` covers the days up to it.
+             */
+            today: number;
+            upgrades: boolean;
         };
         /** @description Item counts at the end of a day, as on the dashboard. */
         FindingCounts: {
@@ -2517,6 +2603,17 @@ export interface components {
              * @default 2592000
              */
             exhausted_retry_after: number;
+            /**
+             * @description Release filter (docs/specs/release-filter.md): drop releases the instance would reject anyway.
+             * @default off
+             */
+            filter_mode: components["schemas"]["FilterMode"];
+            /**
+             * @description Also drop releases that are surely no upgrade of the item's file (hides them from
+             *     interactive searches too).
+             * @default true
+             */
+            filter_upgrades: boolean;
             /**
              * Format: int32
              * @description Seconds between full library syncs (3 600 – 604 800).
@@ -3427,6 +3524,18 @@ export interface components {
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
         };
+        /** @description One removal, for the report (spec §7). `would`: counted in `log` mode, not removed. */
+        Removal: {
+            /** Format: int64 */
+            at: number;
+            /** Format: int64 */
+            indexer_id: number;
+            /** Format: int64 */
+            profile_id: number;
+            rule: string;
+            title: string;
+            would: boolean;
+        };
         RenameOut: {
             /** @description False for `log` mode: nothing was changed. */
             applied: boolean;
@@ -3987,6 +4096,10 @@ export interface components {
         Tri: "pass" | "fail" | "unknown";
         /** @enum {string} */
         UndeterminedAudio: "unknown" | "assume_original" | "fail";
+        Unsupported: {
+            count: number;
+            implementation: string;
+        };
         UsageDay: {
             /**
              * Format: int64
@@ -6203,6 +6316,46 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    filter_report: {
+        parameters: {
+            query?: {
+                /** @description Days of counters, 1 – 90 (default 30). */
+                days?: number | null;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilterReport"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

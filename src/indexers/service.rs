@@ -371,16 +371,18 @@ impl Indexers {
 
     /// The *arr's search plus `extras` (text searches for the same item), all through the cache
     /// and the budgets. The first search decides success: a failing extra is ignored, so an
-    /// expansion never makes a search worse. Returns how many extras ran.
+    /// expansion never makes a search worse. Returns how many extras ran, and how many releases the
+    /// first search brought by itself (whether its page was full).
     pub async fn search_with_extras(
         self: &Arc<Self>,
         ix: &IndexerRow,
         query: &Query,
         extras: Vec<Query>,
-    ) -> Result<(Page, Origin, usize), ProxyError> {
+    ) -> Result<(Page, Origin, usize, usize), ProxyError> {
         if extras.is_empty() || query.offset > 0 || !self.has_room_for_extras(ix).await {
             let (page, origin) = self.search(ix, query).await?;
-            return Ok((page, origin, 0));
+            let base = page.releases.len();
+            return Ok((page, origin, 0, base));
         }
         let ran = extras.len();
         let (base, rest) = tokio::join!(
@@ -388,6 +390,7 @@ impl Indexers {
             futures_util::future::join_all(extras.iter().map(|q| self.search(ix, q)))
         );
         let (mut page, origin) = base?;
+        let base_len = page.releases.len();
         let mut seen: std::collections::HashSet<String> = page.releases.iter().map(|r| r.guid.clone()).collect();
         let mut same: std::collections::HashSet<(String, u64)> =
             page.releases.iter().map(|r| (r.title.to_lowercase(), r.size)).collect();
@@ -403,7 +406,7 @@ impl Indexers {
             }
         }
         page.total = page.total.max(page.releases.len() as u64);
-        Ok((page, origin, ran))
+        Ok((page, origin, ran, base_len))
     }
 
     // ---- the cache -------------------------------------------------------------------------------
@@ -728,7 +731,8 @@ impl Indexers {
                 ("degraded", Some(now + (30i64 << n).min(3600)))
             }
         };
-        tracing::warn!(indexer = ix.id, code = e.code(), "indexer request failed");
+        // `error` names the HTTP status or Newznab error code; it never holds the URL (it carries the key).
+        tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "indexer request failed");
         db::record_failure(&self.db, ix.id, e.code(), state, until).await
     }
 

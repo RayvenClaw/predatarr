@@ -72,6 +72,8 @@ pub struct AppState {
     pub indexers: Arc<crate::indexers::Indexers>,
     /// Local language titles (docs/specs/language-titles.md).
     pub titles: Arc<crate::titles::Titles>,
+    /// The release filter (docs/specs/release-filter.md).
+    pub filter: Arc<crate::filter::Filter>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -92,6 +94,7 @@ impl AppState {
         let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
+        let filter = crate::filter::Filter::new(db.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -101,6 +104,7 @@ impl AppState {
             discover,
             indexers,
             titles,
+            filter,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
@@ -187,6 +191,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         ))
         .routes(routes!(routes::instances::test_draft))
         .routes(routes!(routes::instances::test_instance))
+        .routes(routes!(routes::filter::filter_report))
         .routes(routes!(routes::instances::sync_instance))
         .routes(routes!(routes::instances::hunt_instance))
         .routes(routes!(routes::instances::pause_instance))

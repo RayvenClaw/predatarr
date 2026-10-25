@@ -1,0 +1,328 @@
+//! The release filter in the indexer proxy: modes, rules, paging and the RSS guards
+//! (docs/specs/release-filter.md §3, §4, §7).
+
+mod common;
+
+use axum::http::StatusCode;
+use common::indexer::*;
+use common::*;
+use predatarr::db::library::{self as lib_db, CacheRow};
+use predatarr::rules::{FileEvidence, QualityInfo};
+use predatarr::settings::{FilterMode, InstanceSettings};
+use predatarr::titles::index::MediaKind;
+use predatarr::titles::library::LibraryTitle;
+use serde_json::json;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=238&imdbid=0068646";
+const SEARCH_PAGE_2: &str = "t=movie&cat=2000,2040&extended=1&offset=100&limit=100&tmdbid=238&imdbid=0068646";
+const RSS: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100";
+
+fn item(host: &str, guid: &str, title: &str, date: &str) -> String {
+    format!(
+        r#"<item><title>{title}</title><guid>{guid}</guid><link>{host}/files/1.torrent?apikey={UPSTREAM_KEY}</link>
+<pubDate>{date}</pubDate><size>1500000000</size><category>2040</category>
+<enclosure url="{host}/files/1.torrent?apikey={UPSTREAM_KEY}" length="1500000000" type="application/x-bittorrent"/>
+<torznab:attr name="category" value="2040"/></item>"#
+    )
+}
+
+fn rel(host: &str, guid: &str, title: &str) -> String {
+    item(host, guid, title, "Mon, 19 Oct 2026 10:00:00 +0000")
+}
+
+fn feed(items: &[String]) -> ResponseTemplate {
+    xml(format!(
+        r#"<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>m</title>
+<torznab:response offset="0" total="{}"/>{}</channel></rss>"#,
+        items.len(),
+        items.concat()
+    ))
+}
+
+/// Answers movie searches that carry `name=value` (priority over the generic mocks).
+async fn answer(server: &MockServer, extra: &[(&str, &str)], items: &[String]) {
+    let mut m = Mock::given(method("GET")).and(path("/api")).and(query_param("t", "movie"));
+    for (k, v) in extra {
+        m = m.and(query_param(*k, *v));
+    }
+    m.respond_with(feed(items)).with_priority(1).mount(server).await;
+}
+
+/// HD-1080p: Bluray-720p and CAM refused, WEBDL/Bluray/Remux-1080p allowed, cutoff Remux-1080p.
+/// The "LQ" group scores -100 against a minimum of 0.
+fn profiles() -> serde_json::Value {
+    let q = |id: i64, name: &str, res: i64, allowed: bool| json!({ "quality": { "id": id, "name": name, "resolution": res }, "allowed": allowed, "items": [] });
+    json!([{
+        "id": 1, "name": "HD-1080p", "upgradeAllowed": true, "cutoff": 30,
+        "minFormatScore": 0, "cutoffFormatScore": 0, "minUpgradeFormatScore": 1,
+        "items": [ q(25, "CAM", 0, false), q(6, "Bluray-720p", 720, false), q(3, "WEBDL-1080p", 1080, true),
+                   q(7, "Bluray-1080p", 1080, true), q(30, "Remux-1080p", 1080, true) ],
+        "formatItems": [ { "format": 1, "score": -100 } ]
+    }])
+}
+
+fn formats() -> serde_json::Value {
+    json!([{ "id": 1, "name": "LQ", "specifications": [ { "implementation": "ReleaseGroupSpecification",
+        "negate": false, "required": false, "fields": [ { "name": "value", "value": "^LQ$" } ] } ] }])
+}
+
+/// The Godfather (tmdb 238) in the library with a Bluray-1080p file short of the cutoff, the
+/// instance's profile and formats cached, and the filter switched to `mode`.
+async fn enable(s: &Setup, mode: FilterMode, upgrades: bool) {
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    lib_db::put_cache(
+        db,
+        s.instance,
+        &CacheRow {
+            languages_json: "[]".into(),
+            profiles_json: profiles().to_string(),
+            custom_formats_json: formats().to_string(),
+            tags_json: "[]".into(),
+            media_mgmt_json: "{}".into(),
+            fetched_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    let file = FileEvidence {
+        quality: QualityInfo { name: "Bluray-1080p".into(), resolution: 1080, source: "bluray".into() },
+        cf_score: 0,
+        cutoff_not_met: true,
+        scored: true,
+        ..FileEvidence::default()
+    };
+    sqlx::query(
+        "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, quality_profile_id,
+                           file_json, synced_at)
+         VALUES (?, 'movie', 1, 'The Godfather', 'godfather', 1, 1, 1, ?, ?)",
+    )
+    .bind(s.instance)
+    .bind(serde_json::to_string(&file).unwrap())
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    let godfather = LibraryTitle {
+        kind: MediaKind::Movie,
+        arr_id: 1,
+        tvdb_id: None,
+        tmdb_id: Some(238),
+        imdb_id: Some(68646),
+        title: "The Godfather".into(),
+        year: Some(1972),
+        original_title: None,
+        original_lang: None,
+        alternates: vec![],
+    };
+    predatarr::db::titles::replace_library(db, s.instance, &[godfather], now).await.unwrap();
+    set_mode(s, mode, upgrades).await;
+}
+
+async fn set_mode(s: &Setup, mode: FilterMode, upgrades: bool) {
+    let settings = InstanceSettings { filter_mode: mode, filter_upgrades: upgrades, ..InstanceSettings::default() };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+fn titles_of(r: &Resp) -> Vec<String> {
+    r.raw
+        .split("<item>")
+        .skip(1)
+        .filter_map(|i| i.split("<title>").nth(1)?.split("</title>").next().map(str::to_owned))
+        .collect()
+}
+
+/// The releases of the Godfather search: one per rule, an upgrade, and one of unknown quality.
+async fn mount_mixed(s: &Setup) {
+    let h = s.upstream.uri();
+    answer(
+        &s.upstream,
+        &[("tmdbid", "238")],
+        &[
+            rel(&h, "r1", "The.Godfather.1972.720p.BluRay.x264-GRP"),
+            rel(&h, "r2", "The.Godfather.1972.1080p.BluRay.x264-LQ"),
+            rel(&h, "r3", "The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-GRP"),
+            rel(&h, "r4", "The.Godfather.1972.1080p.Remux.AVC.DTS-HD.MA-GRP"),
+            rel(&h, "r5", "The.Godfather.1972.1080p.x264-GRP"),
+        ],
+    )
+    .await;
+}
+
+const ALL_FIVE: [&str; 5] = [
+    "The.Godfather.1972.720p.BluRay.x264-GRP",
+    "The.Godfather.1972.1080p.BluRay.x264-LQ",
+    "The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-GRP",
+    "The.Godfather.1972.1080p.Remux.AVC.DTS-HD.MA-GRP",
+    "The.Godfather.1972.1080p.x264-GRP",
+];
+
+async fn counters(s: &Setup) -> (i64, i64, i64, i64, i64, i64) {
+    s.app.state.filter.flush().await;
+    sqlx::query_as(
+        "SELECT judged, removed, kept_unknown, quality_not_allowed, below_min_format_score, not_an_upgrade
+         FROM filter_day WHERE instance_id = ?",
+    )
+    .bind(s.instance)
+    .fetch_optional(&s.app.state.db)
+    .await
+    .unwrap()
+    .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn off_changes_nothing_and_counts_nothing() {
+    let s = setup().await;
+    mount_mixed(&s).await;
+    enable(&s, FilterMode::Off, true).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(titles_of(&r), ALL_FIVE);
+    assert_eq!(counters(&s).await, (0, 0, 0, 0, 0, 0));
+}
+
+#[tokio::test]
+async fn log_counts_what_it_would_remove_and_changes_nothing() {
+    let s = setup().await;
+    mount_mixed(&s).await;
+    enable(&s, FilterMode::Log, true).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(titles_of(&r), ALL_FIVE);
+    assert_eq!(counters(&s).await, (5, 3, 1, 1, 1, 1));
+    let recent = s.app.state.filter.recent(s.instance);
+    assert_eq!(recent.len(), 3);
+    assert!(recent.iter().all(|r| r.would && r.profile_id == 1));
+}
+
+#[tokio::test]
+async fn on_removes_what_the_instance_would_reject_and_keeps_the_rest() {
+    let s = setup().await;
+    mount_mixed(&s).await;
+    enable(&s, FilterMode::On, true).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        titles_of(&r),
+        ["The.Godfather.1972.1080p.Remux.AVC.DTS-HD.MA-GRP", "The.Godfather.1972.1080p.x264-GRP"],
+        "720p (not allowed), the LQ group (score), WEB-DL (below the file) go; the upgrade and the unknown stay"
+    );
+    assert!(r.raw.contains("/dl/") && !r.raw.contains(UPSTREAM_KEY));
+    let recent = s.app.state.filter.recent(s.instance);
+    let mut rules: Vec<&str> = recent.iter().map(|r| r.rule.as_str()).collect();
+    rules.sort_unstable();
+    assert_eq!(rules, ["below_min_format_score", "not_an_upgrade", "quality_not_allowed"]);
+    assert!(recent.iter().all(|r| !r.would));
+
+    // Without the upgrade rule the WEB-DL stays. The cache keeps the raw page: no new upstream call.
+    set_mode(&s, FilterMode::On, false).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(titles_of(&r).len(), 3);
+    assert_eq!(searches(&s.upstream).await, 1);
+}
+
+#[tokio::test]
+async fn a_search_with_full_pages_is_answered_at_once_and_page_two_is_empty() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let refused: Vec<String> =
+        (0..100).map(|i| rel(&h, &format!("p0-{i}"), &format!("The.Godfather.1972.720p.BluRay.x264-G{i}"))).collect();
+    let wanted: Vec<String> =
+        (0..30).map(|i| rel(&h, &format!("p1-{i}"), &format!("The.Godfather.1972.1080p.Remux.AVC-G{i}"))).collect();
+    answer(&s.upstream, &[("tmdbid", "238"), ("offset", "0")], &refused).await;
+    answer(&s.upstream, &[("tmdbid", "238"), ("offset", "100")], &wanted).await;
+    enable(&s, FilterMode::On, true).await;
+
+    let r = s.api(SEARCH).await;
+    let titles = titles_of(&r);
+    assert_eq!(titles.len(), 30, "page 0 was all 720p; page 1 came along");
+    assert!(titles.iter().all(|t| t.contains("Remux")));
+    assert_eq!(searches(&s.upstream).await, 2, "upstream pages 0 and 1, stopping at the short one");
+
+    let next = s.api(SEARCH_PAGE_2).await;
+    assert_eq!(next.status, StatusCode::OK);
+    assert!(titles_of(&next).is_empty(), "the *arr's page 2 was already in page 1");
+    assert_eq!(searches(&s.upstream).await, 2);
+}
+
+#[tokio::test]
+async fn log_mode_does_not_change_paging() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let refused: Vec<String> =
+        (0..100).map(|i| rel(&h, &format!("p0-{i}"), &format!("The.Godfather.1972.720p.BluRay.x264-G{i}"))).collect();
+    answer(&s.upstream, &[("tmdbid", "238"), ("offset", "0")], &refused).await;
+    enable(&s, FilterMode::Log, true).await;
+    assert_eq!(titles_of(&s.api(SEARCH).await).len(), 100);
+    assert_eq!(searches(&s.upstream).await, 1, "no walk in log mode");
+}
+
+#[tokio::test]
+async fn rss_never_becomes_empty_and_keeps_its_oldest_release() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let old = "Mon, 12 Oct 2026 10:00:00 +0000";
+    let new = "Mon, 19 Oct 2026 10:00:00 +0000";
+    // RSS: no profile in use besides HD-1080p, so a 720p release is refused for every item.
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&[
+            item(&h, "a", "Other.Movie.2020.720p.BluRay.x264-GRP", new),
+            item(&h, "b", "Other.Movie.2020.1080p.BluRay.x264-GRP", new),
+            item(&h, "c", "Old.Movie.2019.720p.BluRay.x264-GRP", old),
+        ]))
+        .with_priority(2)
+        .mount(&s.upstream)
+        .await;
+    enable(&s, FilterMode::On, true).await;
+    let r = s.api(RSS).await;
+    assert_eq!(
+        titles_of(&r),
+        ["Other.Movie.2020.1080p.BluRay.x264-GRP", "Old.Movie.2019.720p.BluRay.x264-GRP"],
+        "the newest 720p goes, the oldest release stays for the *arr's date check"
+    );
+    // A page of nothing but refused releases is sent whole: the *arr's indexer test needs a result.
+    s.upstream.reset().await;
+    mount_ok(&s.upstream).await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&[item(&h, "x", "Other.Movie.2020.720p.BluRay.x264-GRP", new)]))
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    predatarr::indexers::service::cache_changed();
+    sqlx::query("DELETE FROM cache_entry").execute(&s.app.state.db).await.unwrap();
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), ["Other.Movie.2020.720p.BluRay.x264-GRP"]);
+}
+
+#[tokio::test]
+async fn an_unknown_item_is_judged_by_every_profile_in_use() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(
+        &s.upstream,
+        &[("tmdbid", "999")],
+        &[
+            rel(&h, "u1", "Unknown.Movie.2020.720p.BluRay.x264-GRP"),
+            rel(&h, "u2", "Unknown.Movie.2020.1080p.WEB-DL.DD5.1.H.264-GRP"),
+        ],
+    )
+    .await;
+    enable(&s, FilterMode::On, true).await;
+    let r = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=999").await;
+    assert_eq!(
+        titles_of(&r),
+        ["Unknown.Movie.2020.1080p.WEB-DL.DD5.1.H.264-GRP"],
+        "no item: R1 by the profile in use, no upgrade rule"
+    );
+}

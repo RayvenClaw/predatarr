@@ -100,6 +100,12 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
         end: false,
       },
       {
+        to: "/indexers/filter",
+        label: "Release filter",
+        icon: "M4 5h16l-6 7.5V19l-4 1.5v-8z",
+        end: false,
+      },
+      {
         to: "/titles",
         label: "Language titles",
         icon: "M4 5h9M9 3v2m1.5 9.5L8 11M4 17l5-8 5 8M13 21l4-9 4 9M14.5 18h5",

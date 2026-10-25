@@ -18,6 +18,7 @@ const routes = [
   "/indexers/sync",
   "/indexers/import",
   "/indexers/cache",
+  "/indexers/filter",
   "/titles",
   "/activity",
   "/history",

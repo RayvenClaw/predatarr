@@ -518,6 +518,7 @@ async fn refetch_with(
         }
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
+        crate::filter::changed();
     }
     for &sid in series {
         let s: Series = match client.get(&format!("/api/v3/series/{sid}"), &[]).await {
@@ -538,6 +539,7 @@ async fn refetch_with(
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
+        crate::filter::changed();
         db::delete_series_except(&deps.db, inst.id, sid, &keep).await?;
     }
     let _ = settings;

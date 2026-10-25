@@ -24,6 +24,11 @@
   gap: var(--sp-3);
 }
 
+/* A release name is one long word: let it break anywhere rather than widen the table. */
+.release {
+  overflow-wrap: anywhere;
+}
+
 .keyBox {
   font-family: var(--font-mono, monospace);
   word-break: break-all;

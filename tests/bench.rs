@@ -211,3 +211,91 @@ async fn parsing_and_re_emitting_a_page_stays_within_the_budget() {
     println!("bench: parse + re-emit of 100 releases p99 {p:?}");
     assert!(p <= Duration::from_millis(30), "page handling p99 {p:?} exceeds the 30 ms budget");
 }
+
+/// docs/specs/release-filter.md §10: judging a page of 100 releases against 46 custom formats (the
+/// corpus formats twice, lookarounds included), with one profile and with six (RSS).
+#[test]
+#[ignore = "release-mode benchmark; see the module docs"]
+fn release_filter_judges_a_page_within_budget() {
+    use predatarr::arr::ArrKind;
+    use predatarr::arr::models::{CustomFormat, QualityProfile};
+    use predatarr::filter::formats::Formats;
+    use predatarr::filter::judge::{self, Subject};
+    use predatarr::filter::quality;
+
+    let corpus: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/filter-corpus.json")).unwrap(),
+    )
+    .unwrap();
+    let mut formats: Vec<CustomFormat> = serde_json::from_value(corpus["radarr"]["custom_formats"].clone()).unwrap();
+    let doubled: Vec<CustomFormat> = formats
+        .iter()
+        .cloned()
+        .map(|mut f| {
+            f.id += 1000;
+            f
+        })
+        .collect();
+    formats.extend(doubled);
+    let started = Instant::now();
+    let engine = Formats::build(ArrKind::Radarr, &formats);
+    let build = started.elapsed();
+    let items: Vec<serde_json::Value> = formats
+        .iter()
+        .enumerate()
+        .map(|(i, f)| serde_json::json!({ "format": f.id, "score": if i % 3 == 0 { -50 } else { 25 } }))
+        .collect();
+    let profile = |id: i64| -> QualityProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "upgradeAllowed": true, "minFormatScore": 0, "formatItems": items,
+            "items": [ { "quality": { "id": 7, "name": "Bluray-1080p", "resolution": 1080 }, "allowed": true, "items": [] },
+                       { "quality": { "id": 6, "name": "Bluray-720p", "resolution": 720 }, "allowed": id % 2 == 0, "items": [] } ]
+        }))
+        .unwrap()
+    };
+    let six: Vec<QualityProfile> = (1..=6).map(profile).collect();
+    let titles: Vec<String> = corpus["radarr"]["titles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(100)
+        .map(|t| t["title"].as_str().unwrap().to_owned())
+        .collect();
+    let page = |engine: &Formats, subject: &Subject<'_>| {
+        let t = Instant::now();
+        for title in &titles {
+            let parsed = quality::parse(title, ArrKind::Radarr);
+            std::hint::black_box(judge::judge(subject, engine, title, 4_000_000_000, &parsed));
+        }
+        t.elapsed()
+    };
+    let p99 = |mut times: Vec<Duration>| {
+        times.sort();
+        times[times.len() * 99 / 100]
+    };
+    let one = Subject { kind: ArrKind::Radarr, profiles: vec![&six[0]], file: None };
+    let all = Subject { kind: ArrKind::Radarr, profiles: six.iter().collect(), file: None };
+    // Warm the process up (allocator, page faults) with one page that is not measured.
+    page(&Formats::build(ArrKind::Radarr, &formats), &all);
+    // Cold: releases never seen before, every format evaluated (a fresh engine per page).
+    let cold = |subject: &Subject<'_>| {
+        p99((0..50).map(|_| page(&Formats::build(ArrKind::Radarr, &formats), subject)).collect())
+    };
+    let (cold_one, cold_all) = (cold(&one), cold(&all));
+    // Warm: the same releases again (RSS polls, cache hits).
+    let (warm_one, warm_all) =
+        (p99((0..200).map(|_| page(&engine, &one)).collect()), p99((0..200).map(|_| page(&engine, &all)).collect()));
+    eprintln!(
+        "release filter: build {build:?}; 100 releases p99 cold {cold_one:?} / {cold_all:?}, warm {warm_one:?} / \
+         {warm_all:?} (1 / 6 profiles)"
+    );
+    assert!(build < Duration::from_millis(200), "build {build:?}");
+    assert!(
+        cold_one < Duration::from_millis(10) && cold_all < Duration::from_millis(10),
+        "cold {cold_one:?} {cold_all:?}"
+    );
+    assert!(
+        warm_one < Duration::from_millis(2) && warm_all < Duration::from_millis(2),
+        "warm {warm_one:?} {warm_all:?}"
+    );
+}

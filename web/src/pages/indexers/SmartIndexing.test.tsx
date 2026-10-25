@@ -5,7 +5,7 @@ import { renderPage } from "../../test/render";
 import { SmartIndexingPage } from "./SmartIndexingPage";
 
 describe("Smart indexing flow", () => {
-  it("lists the stages in order and marks the one not built yet", () => {
+  it("lists the stages in order, all working, with links to their pages", () => {
     mockApi({});
     renderPage(<SmartIndexingPage />);
     const stages = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
@@ -17,9 +17,10 @@ describe("Smart indexing flow", () => {
       "5. Filter per instance",
       "6. Answer",
     ]);
-    expect(stages[4]).toMatch(/Planned$/);
+    expect(stages.every((t) => t?.endsWith("Working"))).toBe(true);
     const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
     expect(href("Cache and health")).toBe("/indexers/cache");
     expect(href("Language titles")).toBe("/titles");
+    expect(href("Release filter")).toBe("/indexers/filter");
   });
 });

@@ -288,6 +288,7 @@ pub async fn create_instance(
     audit(&st, &principal, "instance_created", id, json!({ "kind": req.kind, "name": name })).await?;
     st.hunt.start(id);
     crate::titles::changed();
+    crate::filter::changed();
     let row = load(&st, id).await?;
     Ok((StatusCode::CREATED, Json(to_out(&st, row).await?)))
 }
@@ -365,6 +366,7 @@ pub async fn update_instance(
     }
     audit(&st, &principal, "instance_updated", row.id, json!({ "fields": changed })).await?;
     crate::titles::changed();
+    crate::filter::changed();
     st.hunt.start(row.id);
     st.hunt.send(row.id, Control::Reload);
     if settings_changed {
@@ -391,6 +393,7 @@ pub async fn delete_instance(
     db::delete_instance(&st.db, row.id).await?;
     audit(&st, &principal, "instance_deleted", row.id, json!({ "name": row.name })).await?;
     crate::titles::changed();
+    crate::filter::changed();
     Ok(StatusCode::NO_CONTENT)
 }
 

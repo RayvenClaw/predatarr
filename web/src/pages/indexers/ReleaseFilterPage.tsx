@@ -1,0 +1,280 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router";
+import { api, unwrap, type Schemas } from "../../api/client";
+import { useInstances, type Instance } from "../../api/queries";
+import { TimeChart, type Series } from "../../components/TimeChart";
+import {
+  Card,
+  Chip,
+  EmptyState,
+  ErrorState,
+  Field,
+  Loading,
+  PageHeader,
+  RelTime,
+  Select,
+  Tile,
+  Tiles,
+  cx,
+  ui,
+} from "../../components/ui";
+import { formatCount, formatShare, plural } from "../../lib/format";
+import s from "./Indexers.module.css";
+
+type Report = Schemas["FilterReport"];
+type Day = Schemas["FilterDay"] & { date: string };
+
+const RANGES = [7, 30, 90] as const;
+
+const RULES = {
+  quality_not_allowed: "Quality not allowed",
+  below_min_format_score: "Custom-format score too low",
+  not_an_upgrade: "No upgrade of the file",
+} as const;
+
+/** The wording of a rule, or its code for one this page does not know yet. */
+function ruleText(rule: string): string {
+  return (RULES as Record<string, string | undefined>)[rule] ?? rule;
+}
+
+const MODES: Record<Report["mode"], { label: string; tone: "ok" | "warn" | "outline" }> = {
+  off: { label: "Off", tone: "outline" },
+  log: { label: "Only recording", tone: "warn" },
+  on: { label: "Removing", tone: "ok" },
+};
+
+const SERIES: Series<Day>[] = [
+  {
+    key: "quality",
+    label: RULES.quality_not_allowed,
+    tone: "s1",
+    value: (d) => d.quality_not_allowed,
+  },
+  {
+    key: "score",
+    label: RULES.below_min_format_score,
+    tone: "s2",
+    value: (d) => d.below_min_format_score,
+  },
+  { key: "upgrade", label: RULES.not_an_upgrade, tone: "s3", value: (d) => d.not_an_upgrade },
+  { key: "kept", label: "Kept", tone: "context", value: (d) => d.judged - d.removed },
+];
+
+/** Every day of the range, oldest first, with zeros where nothing was judged. */
+export function fillDays(rows: Schemas["FilterDay"][], days: number, today: number): Day[] {
+  const by = new Map(rows.map((r) => [r.day, r]));
+  return Array.from({ length: days }, (_, i) => {
+    const day = today - days + 1 + i;
+    const date = new Date(day * 86_400_000).toISOString().slice(0, 10);
+    const r = by.get(day);
+    return {
+      date,
+      day,
+      judged: r?.judged ?? 0,
+      removed: r?.removed ?? 0,
+      kept_unknown: r?.kept_unknown ?? 0,
+      kept_guard: r?.kept_guard ?? 0,
+      quality_not_allowed: r?.quality_not_allowed ?? 0,
+      below_min_format_score: r?.below_min_format_score ?? 0,
+      not_an_upgrade: r?.not_an_upgrade ?? 0,
+    };
+  });
+}
+
+function useReport(id: number, days: number) {
+  return useQuery({
+    queryKey: ["release-filter", id, days],
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/instances/{id}/release-filter", {
+          params: { path: { id }, query: { days } },
+          signal,
+        }),
+      ),
+    refetchInterval: 30_000,
+  });
+}
+
+function InstanceFilter({ inst, days }: { inst: Instance; days: number }) {
+  const report = useReport(inst.id, days);
+  const r = report.data;
+  const filled = r ? fillDays(r.days, days, r.today) : [];
+  const sum = (k: keyof Schemas["FilterDay"]) => filled.reduce((n, d) => n + d[k], 0);
+  const judged = sum("judged");
+  const removed = sum("removed");
+  const recording = r?.mode === "log";
+  return (
+    <Card aria-label={`Release filter of ${inst.name}`}>
+      <div className={s.stack}>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>
+          <Link to={`/instances/${inst.id}`}>{inst.name}</Link>{" "}
+          {r && <Chip tone={MODES[r.mode].tone}>{MODES[r.mode].label}</Chip>}
+        </h2>
+        {report.isPending && <Loading />}
+        {report.isError && (
+          <ErrorState error={report.error} onRetry={() => void report.refetch()} />
+        )}
+        {r?.mode === "off" && (
+          <p className={cx(ui.muted, ui.flush)}>
+            Off: every release reaches the instance. Switch it on under{" "}
+            <Link to={`/instances/${inst.id}`}>the instance's settings</Link>; it starts by only
+            recording.
+          </p>
+        )}
+        {r && r.mode !== "off" && (
+          <>
+            <Tiles label={`Releases judged for ${inst.name}`}>
+              <Tile
+                label="Judged"
+                value={formatCount(judged)}
+                note={`Over the last ${plural(days, "day")}.`}
+              />
+              <Tile
+                label={recording ? "Would be removed" : "Removed"}
+                value={formatCount(removed)}
+                note={judged > 0 ? formatShare(removed, judged) : "Nothing judged yet."}
+              />
+              <Tile
+                label="Kept, not sure"
+                value={formatCount(sum("kept_unknown"))}
+                note="Something about them could not be judged for certain."
+              />
+            </Tiles>
+            {judged > 0 ? (
+              <TimeChart
+                days={filled}
+                series={SERIES}
+                kind="stack"
+                label={`Releases per day for ${inst.name}: ${formatCount(removed)} of ${formatCount(judged)} ${recording ? "would be removed" : "removed"}`}
+              />
+            ) : (
+              <EmptyState title="Nothing judged in this period">
+                Releases are judged when Radarr or Sonarr search through predatarr's indexers.
+              </EmptyState>
+            )}
+            <Recent report={r} name={inst.name} />
+            <Engine report={r} />
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function Recent({ report, name }: { report: Report; name: string }) {
+  if (report.recent.length === 0) return null;
+  return (
+    <details>
+      <summary>
+        {report.mode === "log" ? "Would have removed" : "Removed"} lately (
+        {formatCount(report.recent.length)})
+      </summary>
+      <div className={ui.tableWrap}>
+        <table className={ui.table} aria-label={`Recently removed releases of ${name}`}>
+          <thead>
+            <tr>
+              <th scope="col">Release</th>
+              <th scope="col">Why</th>
+              <th scope="col">When</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.recent.map((x, i) => (
+              <tr key={`${x.at}-${i}`}>
+                <td className={s.release}>{x.title}</td>
+                <td>{ruleText(x.rule)}</td>
+                <td>
+                  <RelTime at={x.at} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+function Engine({ report }: { report: Report }) {
+  const e = report.engine;
+  if (!e) {
+    return <p className={cx(ui.hint, ui.flush)}>The filter is being built after the change.</p>;
+  }
+  const unknown = e.unsupported.reduce((n, u) => n + u.count, 0);
+  return (
+    <div className={s.stack}>
+      <p className={cx(ui.hint, ui.flush)}>
+        Judged with {plural(e.profiles_in_use, "quality profile")} in use (of {e.profiles}) and{" "}
+        {plural(e.formats, "custom format")}.{" "}
+        {report.upgrades
+          ? "Releases that are no upgrade of the item's file are removed too."
+          : "Upgrades are not judged."}
+      </p>
+      {e.profiles_in_use === 0 && (
+        <p className={cx(ui.hint, ui.flush)}>
+          No quality profile is known yet: nothing is removed until the next library sync.
+        </p>
+      )}
+      {unknown > 0 && (
+        <p className={cx(ui.hint, ui.flush)}>
+          Never judged ({plural(unknown, "condition")}, these count as "not sure"):{" "}
+          {e.unsupported
+            .map((u) => `${u.implementation.replace(/Specification$/, "")} ×${u.count}`)
+            .join(", ")}
+          .
+        </p>
+      )}
+      {e.broken.length > 0 && (
+        <p className={cx(ui.hint, ui.flush)}>
+          Patterns predatarr cannot run, in: {e.broken.join(", ")}.
+        </p>
+      )}
+      {e.runaway_patterns > 0 && (
+        <p className={cx(ui.hint, ui.flush)}>
+          {plural(e.runaway_patterns, "pattern")} took too long and{" "}
+          {e.runaway_patterns === 1 ? "is" : "are"} skipped until the next sync.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ReleaseFilterPage() {
+  const instances = useInstances();
+  const [days, setDays] = useState<number>(30);
+  return (
+    <>
+      <PageHeader
+        crumbs={[{ label: "Smart indexing flow", to: "/smart-indexing" }]}
+        title="Release filter"
+        description="Releases each instance would reject anyway are removed before they reach it. Only releases predatarr is sure about are removed."
+      />
+      <Field label="Period">
+        {(p) => (
+          <Select {...p} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {RANGES.map((d) => (
+              <option key={d} value={d}>
+                Last {d} days
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      {instances.isPending && <Loading />}
+      {instances.isError && (
+        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
+      {instances.data?.length === 0 && (
+        <Card>
+          <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+        </Card>
+      )}
+      <div className={s.stack}>
+        {instances.data?.map((i) => (
+          <InstanceFilter key={i.id} inst={i} days={days} />
+        ))}
+      </div>
+    </>
+  );
+}

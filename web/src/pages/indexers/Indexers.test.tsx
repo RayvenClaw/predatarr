@@ -92,6 +92,7 @@ describe("navigation", () => {
     expect(names(screen.getByRole("group", { name: "Smart Indexing" }))).toEqual([
       "Smart indexing flow",
       "Cache and health",
+      "Release filter",
       "Language titles",
     ]);
     expect(names(system)).toEqual(["Instances", "Logs", "Settings"]);
