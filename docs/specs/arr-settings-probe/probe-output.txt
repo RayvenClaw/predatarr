@@ -1,0 +1,261 @@
+
+FINDING radarr: Webhook notification schema
+    fields: url (url); method (select); username (textbox, privacy userName); password (password, privacy password); headers (keyValueList)
+    method options: [(1, 'POST'), (2, 'PUT')]
+    event flags: onApplicationUpdate, onDownload, onGrab, onHealthIssue, onHealthRestored, onManualInteractionRequired, onMovieAdded, onMovieDelete, onMovieFileDelete, onMovieFileDeleteForUpgrade, onRename, onUpgrade
+    supported (supportsOn*=true): supportsOnApplicationUpdate, supportsOnDownload, supportsOnGrab, supportsOnHealthIssue, supportsOnHealthRestored, supportsOnManualInteractionRequired, supportsOnMovieAdded, supportsOnMovieDelete, supportsOnMovieFileDelete, supportsOnMovieFileDeleteForUpgrade, supportsOnRename, supportsOnUpgrade
+    other top level: configContract, implementation, implementationName, includeHealthWarnings, infoLink, name, tags
+
+FINDING radarr: creating a webhook (POST /api/v3/notification)
+    receiver answers 401 -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [401:Unauthorized] [POST] at [http://hook:8080/hook/radarr/401]
+    receiver answers 500 -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [500:InternalServerError] [POST] at [http://hook:8080/hook/radarr/500]
+    receiver answers 500, ?forceSave=true -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [500:InternalServerError] [POST] at [http://hook:8080/hook/radarr/500f]
+    receiver answers 200 -> 201
+    requests the saves sent: [('POST', '/hook/radarr/401', 'Test'), ('POST', '/hook/radarr/500', 'Test'), ('POST', '/hook/radarr/500f', 'Test'), ('POST', '/hook/radarr', 'Test')]
+
+FINDING radarr: what a webhook request looks like (the save's test event)
+    headers: accept, accept-encoding, authorization, connection, content-length, content-type, host, traceparent, user-agent
+    authorization: Basic <base64 of predatarr:secret>
+    basic credentials decode to the configured pair: True
+    content-type: application/json; user-agent: Radarr/6.4.4.10685 (alpine 3.24.2)
+    test payload fields: applicationUrl, eventType, instanceName, movie{folderPath,id,releaseDate,tags,title,tmdbId,year}, release{customFormatScore,indexer,quality,qualityVersion,releaseGroup,releaseTitle,size}, remoteMovie{imdbId,title,tmdbId,year}
+    test payload: {"movie": {"id": 1, "title": "Test Title", "year": 1970, "releaseDate": "1970-01-01", "folderPath": "C:\\testpath", "tmdbId": 0, "tags": ["test-tag"]}, "remoteMovie": {"tmdbId": 1234, "imdbId": "5678", "title": "Test title", "year": 1970}, "release": {"quality": "Test Quality", "qualityVersion": 1, "releaseGroup": "Test Group", "releaseTitle": "Test Title", "indexer": "Test Indexer", "size": 9999999, "customFormatScore": 0}, "eventType": "Test", "instanceName": "Radarr", "applicationUrl": ""}
+
+FINDING radarr: reading a webhook back and saving it again
+    GET password field value -> '********'
+    PUT of the read-back resource -> 202; it sent 0 test request(s); the stored password still works: False
+    POST /notification/test -> 200
+    name unique? second POST with the same name -> 400 Should be unique
+
+FINDING sonarr: Webhook notification schema
+    fields: url (url); method (select); username (textbox, privacy userName); password (password, privacy password); headers (keyValueList)
+    method options: [(1, 'POST'), (2, 'PUT')]
+    event flags: onApplicationUpdate, onDownload, onEpisodeFileDelete, onEpisodeFileDeleteForUpgrade, onGrab, onHealthIssue, onHealthRestored, onImportComplete, onManualInteractionRequired, onRename, onSeriesAdd, onSeriesDelete, onUpgrade
+    supported (supportsOn*=true): supportsOnApplicationUpdate, supportsOnDownload, supportsOnEpisodeFileDelete, supportsOnEpisodeFileDeleteForUpgrade, supportsOnGrab, supportsOnHealthIssue, supportsOnHealthRestored, supportsOnImportComplete, supportsOnManualInteractionRequired, supportsOnRename, supportsOnSeriesAdd, supportsOnSeriesDelete, supportsOnUpgrade
+    other top level: configContract, implementation, implementationName, includeHealthWarnings, infoLink, name, tags
+
+FINDING sonarr: creating a webhook (POST /api/v3/notification)
+    receiver answers 401 -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [401:Unauthorized] [POST] at [http://hook:8080/hook/sonarr/401]
+    receiver answers 500 -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [500:InternalServerError] [POST] at [http://hook:8080/hook/sonarr/500]
+    receiver answers 500, ?forceSave=true -> 400 Unable to send test message: Unable to post to webhook: HTTP request failed: [500:InternalServerError] [POST] at [http://hook:8080/hook/sonarr/500f]
+    receiver answers 200 -> 201
+    requests the saves sent: [('POST', '/hook/sonarr/401', 'Test'), ('POST', '/hook/sonarr/500', 'Test'), ('POST', '/hook/sonarr/500f', 'Test'), ('POST', '/hook/sonarr', 'Test')]
+
+FINDING sonarr: what a webhook request looks like (the save's test event)
+    headers: accept, accept-encoding, authorization, connection, content-length, content-type, host, traceparent, user-agent
+    authorization: Basic <base64 of predatarr:secret>
+    basic credentials decode to the configured pair: True
+    content-type: application/json; user-agent: Sonarr/4.0.20.3014 (alpine 3.24.2)
+    test payload fields: applicationUrl, episodes[{episodeNumber,id,seasonNumber,seriesId,title,tvdbId}], eventType, instanceName, series{id,path,tags,title,tmdbId,tvMazeId,tvdbId,type,year}
+    test payload: {"series": {"id": 1, "title": "Test Title", "path": "C:\\testpath", "tvdbId": 1234, "tvMazeId": 0, "tmdbId": 0, "type": "standard", "year": 0, "tags": ["test-tag"]}, "episodes": [{"id": 123, "episodeNumber": 1, "seasonNumber": 1, "title": "Test title", "seriesId": 0, "tvdbId": 0}], "eventType": "Test", "instanceName": "Sonarr", "applicationUrl": ""}
+
+FINDING sonarr: reading a webhook back and saving it again
+    GET password field value -> '********'
+    PUT of the read-back resource -> 202; it sent 0 test request(s); the stored password still works: False
+    POST /notification/test -> 200
+    name unique? second POST with the same name -> 400 Should be unique
+
+FINDING radarr: events after adding two movies (one with a file on disk)
+    MovieAdded: 1099 bytes, credentials ok True; fields: addMethod, applicationUrl, eventType, instanceName, movie{folderPath,genres,id,images,imdbId,originalLanguage,overview,releaseDate,tags,title,tmdbId,year}
+    MovieAdded: 1220 bytes, credentials ok True; fields: addMethod, applicationUrl, eventType, instanceName, movie{folderPath,genres,id,images,imdbId,originalLanguage,overview,releaseDate,tags,title,tmdbId,year}
+
+FINDING radarr: MovieAdded payload
+    {"movie": {"id": 1, "title": "The Matrix", "year": 1999, "releaseDate": "1999-11-25", "folderPath": "/media/movies/The Matrix (1999)", "tmdbId": 603, "imdbId": "tt0133093", "overview": "Set in the 22nd century, The Matrix tells the story of a computer hacker who joins a group of underground insurgents fighting the vast and powerful computers who now rule the earth.", "genres": ["Action", "Science Fiction"], "images": [{"coverType": "poster", "url": "/MediaCover/1/poster.jpg?h=340a5ffa546ac99b1ece", "remoteUrl": "https://image.tmdb.org/t/p/original/dXNAPwY7VrqMAo51EKhhCJfaGb5.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?h=b5e2693ff477100dabb9", "remoteUrl": "https://image.tmdb.org/t/p/original/tlm8UkiQsitc8rSuIAscQDCnP8d.jpg"}], "tags": [], "originalLanguage": {"id": 1, "name": "English"}}, "addMethod": "manual", "eventType": "MovieAdded", "instanceName": "Radarr", "app
+
+FINDING radarr: release push
+    -> 200 approved=True rejections=[]
+
+FINDING radarr: Grab payload
+    {"movie": {"id": 2, "title": "The Godfather", "year": 1972, "releaseDate": "1994-09-01", "folderPath": "/media/movies/The Godfather (1972)", "tmdbId": 238, "imdbId": "tt0068646", "overview": "Spanning the years 1945 to 1955, a chronicle of the fictional Italian-American Corleone crime family. When organized crime family patriarch, Vito Corleone barely survives an attempt on his life, his youngest son, Michael steps in to take care of the would-be killers, launching a campaign of bloody revenge.", "genres": ["Drama", "Crime"], "images": [{"coverType": "poster", "url": "/MediaCover/2/poster.jpg?h=8a248c6dbdcbfdb3af5e", "remoteUrl": "https://image.tmdb.org/t/p/original/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"}, {"coverType": "fanart", "url": "/MediaCover/2/fanart.jpg?h=998911b6662ff4aba261", "remoteUrl": "https://image.tmdb.org/t/p/original/ejdD20cdHNFAYAN2DlqPToXKyzx.jpg"}], "tags": [], "originalLanguage": {"id": 1, "name": "English"}}, "remoteMovie": {"tmdbId": 238, "imdbId": "tt0068646", "title": "The Godfather", "year": 1972}, "release": {"quality": "Bluray-1080p", "qualityVersion": 1, "releaseGroup": "PROBE", "releaseTitle": "The.Godfather.1972.1080p.BluRay.x264-PROBE", "indexer": "probe", "size": 0, "customFormatScore": 0, "customFormats": [], "languages": [{"id": 1, "name": "English"}], "indexerFlags": []}, "downloadClient": "probe blackhole", "downloadClientType": "Usenet Blackhole", "customFormatInfo": {"customFormats": [], "customFormatScore": 0}, "eventType": "Grab", "instanc
+    (gave up waiting for automatic import after 90 s)
+
+FINDING radarr: the blackhole download in the queue
+    {"status": "downloading", "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading", "statusMessages": [], "downloadId": "probe blackhole_The.Godfather.1972.1080p.BluRay.x264-PROBE_639285403991800000"}
+
+FINDING radarr_events(): probe step failed
+      File "/probe.py", line 69, in run
+        f(*a)
+      File "/probe.py", line 279, in radarr_events
+        {"path": f["path"], "movieId": godfather, "quality": f["quality"], "languages": f["languages"], "downloadId": rec["downloadId"],
+                 ~^^^^^^^^
+    TypeError: string indices must be integers, not 'str'
+
+FINDING sonarr: events after adding a series with two episode files on disk
+    SeriesAdd: 1385 bytes, credentials ok True; fields: applicationUrl, eventType, instanceName, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+
+FINDING sonarr: SeriesAdd payload
+    {"series": {"id": 1, "title": "Breaking Bad", "titleSlug": "breaking-bad", "path": "/media/tv/Breaking Bad", "tvdbId": 81189, "tvMazeId": 169, "tmdbId": 1396, "imdbId": "tt0903747", "type": "standard", "year": 2008, "genres": ["Crime", "Drama", "Thriller", "Western"], "images": [{"coverType": "banner", "url": "/MediaCover/1/banner.jpg?lastWrite=639285405598440000", "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg"}, {"coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=639285405600120000", "remoteUrl": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?lastWrite=639285405601200000", "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"}, {"coverType": "clearlogo", "url": "/MediaCover/1/clearlogo.png?lastWrite=639285405602280000", "remoteUrl": "https://artw
+
+FINDING sonarr: release push
+    -> 200 approved=True rejections=[]
+
+FINDING sonarr: Grab payload
+    {"series": {"id": 1, "title": "Breaking Bad", "titleSlug": "breaking-bad", "path": "/media/tv/Breaking Bad", "tvdbId": 81189, "tvMazeId": 169, "tmdbId": 1396, "imdbId": "tt0903747", "type": "standard", "year": 2008, "genres": ["Crime", "Drama", "Thriller", "Western"], "images": [{"coverType": "banner", "url": "/MediaCover/1/banner.jpg?lastWrite=639285405598440000", "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg"}, {"coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=639285405600120000", "remoteUrl": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?lastWrite=639285405601200000", "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"}, {"coverType": "clearlogo", "url": "/MediaCover/1/clearlogo.png?lastWrite=639285405602280000", "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/81189/clearlogo/611b4df33bac5.png"}], "tags": [], "originalLanguage": {"id": 1, "name": "English"}}, "episodes": [{"id": 21, "episodeNumber": 3, "seasonNumber": 1, "title": "...And the Bag's in the River", "overview": "Walter fights with Jesse over his drug use, causing him to leave Walter alone with their captive, Krazy-8. Meanwhile, Hank has a scared straight moment with Walter Jr..", "airDate": "2008-02-10", "airDateUtc": "2008-02-11T02:00:00Z", "seriesId": 1, "tvdbId": 349235}], "release": {"quality": "Bluray-1080p", "qualityVersion": 1, "releaseGroup": "
+    (gave up waiting for automatic import after 90 s)
+
+FINDING sonarr: the blackhole download in the queue
+    {"status": "completed", "trackedDownloadStatus": "warning", "trackedDownloadState": "importBlocked", "statusMessages": [{"title": "One or more episodes expected in this release were not imported or missing from the release", "messages": []}, {"title": "Breaking.Bad.S01E03.1080p.BluRay.x264-PROBE.mkv", "messages": ["Sample"]}], "downloadId": "probe blackhole_Breaking.Bad.S01E03.1080p.BluRay.x264-PROBE_639285405881200000"}
+
+FINDING sonarr: events after a pushed release is grabbed and its download imported
+    Grab: 2349 bytes, credentials ok True; fields: applicationUrl, customFormatInfo{customFormatScore,customFormats}, downloadClient, downloadClientType, episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, instanceName, release{customFormatScore,customFormats,indexer,languages,quality,qualityVersion,releaseGroup,releaseTitle,size}, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+    ManualInteractionRequired: 2660 bytes, credentials ok True; fields: applicationUrl, customFormatInfo{customFormatScore,customFormats}, downloadClient, downloadClientType, downloadId, downloadInfo{quality,qualityVersion,size,title}, downloadStatus, downloadStatusMessages[{messages,title}], episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, instanceName, release{releaseType}, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+    Download: 3049 bytes, credentials ok True; fields: applicationUrl, customFormatInfo{customFormatScore,customFormats}, downloadClient, downloadClientType, downloadId, episodeFile{dateAdded,id,languages,mediaInfo,path,quality,qualityVersion,relativePath,releaseGroup,size,sourcePath}, episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, instanceName, isUpgrade, release{releaseType}, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+    Download: 2862 bytes, credentials ok True; fields: applicationUrl, destinationPath, episodeFiles[{dateAdded,id,languages,mediaInfo,path,quality,qualityVersion,relativePath,releaseGroup,size}], episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, fileCount, instanceName, release{releaseType}, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}, sourcePath
+    Download: 3043 bytes, credentials ok True; fields: applicationUrl, destinationPath, downloadClient, downloadClientType, downloadId, episodeFiles[{dateAdded,id,languages,mediaInfo,path,quality,qualityVersion,relativePath,releaseGroup,size}], episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, fileCount, instanceName, release{releaseType}, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}, sourcePath
+
+FINDING sonarr: Download payload
+    {"series": {"id": 1, "title": "Breaking Bad", "titleSlug": "breaking-bad", "path": "/media/tv/Breaking Bad", "tvdbId": 81189, "tvMazeId": 169, "tmdbId": 1396, "imdbId": "tt0903747", "type": "standard", "year": 2008, "genres": ["Crime", "Drama", "Thriller", "Western"], "images": [{"coverType": "banner", "url": "/MediaCover/1/banner.jpg?lastWrite=639285405598440000", "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg"}, {"coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=639285405600120000", "remoteUrl": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?lastWrite=639285405601200000", "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"}, {"coverType": "clearlogo", "url": "/MediaCover/1/clearlogo.png?lastWrite=639285405602280000", "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/81189/clearlogo/611b4df33bac5.png"}], "tags": [], "originalLanguage": {"id": 1, "name": "English"}}, "episodes": [{"id": 21, "episodeNumber": 3, "seasonNumber": 1, "title": "...And the Bag's in the River", "overview": "Walter fights with Jesse over his drug use, causing him to leave Walter alone with their captive, Krazy-8. Meanwhile, Hank has a scared straight moment with Walter Jr..", "airDate": "2008-02-10", "airDateUtc": "2008-02-11T02:00:00Z", "seriesId": 1, "tvdbId": 349235}], "episodeFile": {"id": 3, "relativePath": "Season 1/Breaking.Bad.S01E03.1080p.
+
+FINDING sonarr: events after rename and deleting an episode file
+    Rename: 4211 bytes, credentials ok True; fields: applicationUrl, eventType, instanceName, renamedEpisodeFiles[{dateAdded,id,languages,mediaInfo,path,previousPath,previousRelativePath,quality,qualityVersion,relativePath,size}], series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+    EpisodeFileDelete: 2602 bytes, credentials ok True; fields: applicationUrl, deleteReason, episodeFile{dateAdded,id,languages,mediaInfo,path,quality,qualityVersion,relativePath,size}, episodes[{airDate,airDateUtc,episodeNumber,id,overview,seasonNumber,seriesId,title,tvdbId}], eventType, instanceName, series{genres,id,images,imdbId,originalLanguage,path,tags,title,titleSlug,tmdbId,tvMazeId,tvdbId,type,year}
+
+FINDING sonarr: Rename payload
+    {"series": {"id": 1, "title": "Breaking Bad", "titleSlug": "breaking-bad", "path": "/media/tv/Breaking Bad", "tvdbId": 81189, "tvMazeId": 169, "tmdbId": 1396, "imdbId": "tt0903747", "type": "standard", "year": 2008, "genres": ["Crime", "Drama", "Thriller", "Western"], "images": [{"coverType": "banner", "url": "/MediaCover/1/banner.jpg?lastWrite=639285405598440000", "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg"}, {"coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=639285405600120000", "remoteUrl": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?lastWrite=639285405601200000", "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"}, {"coverType": "clearlogo", "url": "/MediaCover/1/clearlogo.png?lastWrite=639285405602280000", "remoteUrl": "https://artw
+
+FINDING sonarr: EpisodeFileDelete payload
+    {"series": {"id": 1, "title": "Breaking Bad", "titleSlug": "breaking-bad", "path": "/media/tv/Breaking Bad", "tvdbId": 81189, "tvMazeId": 169, "tmdbId": 1396, "imdbId": "tt0903747", "type": "standard", "year": 2008, "genres": ["Crime", "Drama", "Thriller", "Western"], "images": [{"coverType": "banner", "url": "/MediaCover/1/banner.jpg?lastWrite=639285405598440000", "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg"}, {"coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=639285405600120000", "remoteUrl": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg"}, {"coverType": "fanart", "url": "/MediaCover/1/fanart.jpg?lastWrite=639285405601200000", "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"}, {"coverType": "clearlogo", "url": "/MediaCover/1/clearlogo.png?lastWrite=639285405602280000", "remoteUrl": "https://artw
+
+FINDING radarr: GET /api/v3/health
+    item fields: message, source, type, wikiUrl
+    before (no indexer): [('IndexerRssCheck', 'error', 'No indexers available with RSS sync enabled, Radarr will not grab new releases automatically', 'https://wiki.servarr.com/radarr/system#no-indexers-available-with-rss-sync-enabled-radarr-will-not-grab-new-releases-automatically'), ('IndexerSearchCheck', 'warning', 'No indexers available with Automatic Search enabled, Radarr will not provide any automatic search results', 'https://wiki.servarr.com/radarr/system#no-indexers-available-with-automatic-search-enabled-radarr-will-not-provide-any-automatic-search-results')]
+    an RSS-enabled indexer added -> 201 
+    with it: []
+    after deleting it again: [('IndexerRssCheck', 'error'), ('IndexerSearchCheck', 'warning')]
+
+FINDING radarr: events after the indexer checks recovering and failing again
+    none
+
+FINDING radarr: LanguageSpecification schema
+    fields: [('value', 'select', 0), ('exceptLanguage', 'checkbox', False)]
+    options (first/special): [(-1, 'Any'), (-2, 'Original'), (0, 'Unknown'), (1, 'English'), (4, 'German'), (8, 'Japanese')]
+    option count: 60
+    other implementations: ['EditionSpecification', 'IndexerFlagSpecification', 'LanguageSpecification', 'QualityModifierSpecification', 'ReleaseGroupSpecification', 'ReleaseTitleSpecification', 'ResolutionSpecification', 'SizeSpecification', 'SourceSpecification', 'YearSpecification']
+
+FINDING radarr: creating a language custom format
+    POST /customformat -> 201; again with the same name -> 400 Must be unique.
+    read back: {"id": 1, "name": "German Audio (predatarr)", "includeCustomFormatWhenRenaming": false, "specifications": [{"name": "German", "implementation": "LanguageSpecification", "implementationName": "Language", "infoLink": "https://wiki.servarr.com/radarr/settings#custom-formats-2", "negate": false, "required": true, "fields": [{"order": 0, "name": "value", "label": "Language", "value": 4, "type": "select", "advanced": false, "selectOptions": [{"value": -1, "name": "Any", "order": 0, "dividerAfter": fal
+    every profile lists it at once: True; its score in 'Any': 0
+    profile fields: cutoff, cutoffFormatScore, formatItems, id, items, language, minFormatScore, minUpgradeFormatScore, name, upgradeAllowed
+    'Any' before: upgradeAllowed=False minFormatScore=0 cutoffFormatScore=0 minUpgradeFormatScore=1
+
+FINDING radarr: scoring it in a profile (PUT /qualityprofile/{id} with the whole read-back profile)
+    PUT -> 202 ; read back score 100, cutoffFormatScore 100
+    parse 'The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP' before scoring: score, formats, languages = (0, ['German Audio (predatarr)'], ['German', 'English'])
+    after: (100, ['German Audio (predatarr)'], ['German', 'English'])
+    'The.Matrix.1999.1080p.BluRay.x264-GRP' (no language tag): (0, [], ['English'])
+    MULTi: (0, [], ['English'])
+
+FINDING radarr: PUT /qualityprofile with only id and formatItems
+    -> 400 [
+  {
+    "propertyName": "Name",
+    "errorMessage": "\u0027Name\u0027 must not be empty.",
+    "severity": "error",
+    "errorCode": "NotEmptyValidator",
+    "formattedMessageArguments": [],
+    "formattedMessagePlaceholderValues": {
+      "propertyName": "Name",
+      "propertyValue": null
+    }
+
+
+FINDING radarr: DELETE /customformat/{id} of a scored format
+    -> 200; still listed in a profile: False
+
+FINDING radarr: media management
+    fields: autoRenameFolders, autoUnmonitorPreviouslyDownloadedMovies, chmodFolder, chownGroup, copyUsingHardlinks, createEmptyMovieFolders, deleteEmptyFolders, downloadPropersAndRepacks, enableMediaInfo, extraFileExtensions, fileDate, id, importExtraFiles, minimumFreeSpaceWhenImporting, pathsDefaultStatic, recycleBin, recycleBinCleanupDays, rescanAfterRefresh, scriptImportPath, setPermissionsLinux, skipFreeSpaceCheckWhenImporting, useScriptImport
+    defaults: importExtraFiles=False extraFileExtensions='srt'
+    PUT /config/mediamanagement/{id} with the whole read-back object, two fields changed -> 202; fields that changed: ['extraFileExtensions', 'importExtraFiles']
+    PUT with only id and the two fields -> 400 'Minimum Free Space When Importing' must be greater than or equal to '100'.; fields that changed: []
+    PUT with an odd extension list 'srt,../x,sub' -> 202 
+
+FINDING radarr: delay profiles
+    default: [{"enableUsenet": true, "enableTorrent": true, "preferredProtocol": "usenet", "usenetDelay": 0, "torrentDelay": 0, "bypassIfHighestQuality": true, "bypassIfAboveCustomFormatScore": false, "minimumCustomFormatScore": 0, "order": 2147483647, "tags": [], "id": 1}]
+
+FINDING radarr: creating a tagged delay profile
+    POST -> 201; read back: {"enableUsenet": true, "enableTorrent": true, "preferredProtocol": "usenet", "usenetDelay": 240, "torrentDelay": 240, "bypassIfHighestQuality": false, "bypassIfAboveCustomFormatScore": true, "minimumCustomFormatScore": 100, "order": 1, "tags": [1], "id": 2}
+    a second one without tags -> 400 'Tags' must not be empty.
+    order of all: [(1, 2147483647, []), (2, 1, [1])]
+
+FINDING radarr: the profile's own language
+    'Any' profile language before: {'id': -2, 'name': 'Original'}; set to Any (-1) -> 202
+
+FINDING radarr: does the delay hold an English release and let a German one through?
+    English push -> 200 approved False ['Waiting for better quality release']; queue for the movie: [('The.Godfather.Part.II.1974.1080p.BluRay.x264-ENG', 'delay')]
+    German push -> 200 approved False ['Release containing at least one matching movie is already pending, delaying pushed release'] score 100; queue now: [('The.Godfather.Part.II.1974.1080p.BluRay.x264-ENG', 'delay')]
+    Grab webhooks since: []
+
+FINDING radarr: a failing or slow receiver
+    POST /notification/test while it answers 500 -> [400, 400, 400] 
+    NotificationStatus rows after the failures: [('Webhook (predatarr)', '2026-10-25 15:58:56.2297476Z', '2026-10-25 15:59:00.4795371Z', 1, None)]
+    a real event right after (receiver back to 200): delivered ['MovieAdded']; rows now [('Webhook (predatarr)', '2026-10-25 15:58:56.2297476Z', '2026-10-25 15:59:00.4795371Z', 0, None)]
+    receiver takes 40 s: the test returned 200 after 40.0 s 
+
+FINDING sonarr: GET /api/v3/health
+    item fields: message, source, type, wikiUrl
+    before (no indexer): [('IndexerRssCheck', 'error', 'No indexers available with RSS sync enabled, Sonarr will not grab new releases automatically', 'https://wiki.servarr.com/sonarr/system#no-indexers-available-with-rss-sync-enabled-sonarr-will-not-grab-new-releases-automatically'), ('IndexerSearchCheck', 'warning', 'No indexers available with Automatic Search enabled, Sonarr will not provide any automatic search results', 'https://wiki.servarr.com/sonarr/system#no-indexers-available-with-automatic-search-enabled-sonarr-will-not-provide-any-automatic-search-results')]
+    an RSS-enabled indexer added -> 201 
+    with it: []
+    after deleting it again: [('IndexerRssCheck', 'error'), ('IndexerSearchCheck', 'warning')]
+
+FINDING sonarr: events after the indexer checks recovering and failing again
+    none
+
+FINDING sonarr: LanguageSpecification schema
+    fields: [('value', 'select', 0), ('exceptLanguage', 'checkbox', False)]
+    options (first/special): [(-2, 'Original'), (0, 'Unknown'), (1, 'English'), (4, 'German'), (8, 'Japanese')]
+    option count: 48
+    other implementations: ['IndexerFlagSpecification', 'LanguageSpecification', 'ReleaseGroupSpecification', 'ReleaseTitleSpecification', 'ReleaseTypeSpecification', 'ResolutionSpecification', 'SizeSpecification', 'SourceSpecification']
+
+FINDING sonarr: creating a language custom format
+    POST /customformat -> 201; again with the same name -> 400 Must be unique.
+    read back: {"id": 1, "name": "German Audio (predatarr)", "includeCustomFormatWhenRenaming": false, "specifications": [{"name": "German", "implementation": "LanguageSpecification", "implementationName": "Language", "infoLink": "https://wiki.servarr.com/sonarr/settings#custom-formats-2", "negate": false, "required": true, "fields": [{"order": 0, "name": "value", "label": "Language", "value": 4, "type": "select", "advanced": false, "selectOptions": [{"value": -2, "name": "Original", "order": 0}, {"value": 0, 
+    every profile lists it at once: True; its score in 'Any': 0
+    profile fields: cutoff, cutoffFormatScore, formatItems, id, items, minFormatScore, minUpgradeFormatScore, name, upgradeAllowed
+    'Any' before: upgradeAllowed=False minFormatScore=0 cutoffFormatScore=0 minUpgradeFormatScore=1
+
+FINDING sonarr: scoring it in a profile (PUT /qualityprofile/{id} with the whole read-back profile)
+    PUT -> 202 ; read back score 100, cutoffFormatScore 100
+    parse 'Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-GRP' before scoring: score, formats, languages = (0, ['German Audio (predatarr)'], ['German', 'English'])
+    after: (100, ['German Audio (predatarr)'], ['German', 'English'])
+    'Breaking.Bad.S01E01.1080p.BluRay.x264-GRP' (no language tag): (0, [], ['English'])
+    MULTi: (0, [], ['English'])
+
+FINDING sonarr: PUT /qualityprofile with only id and formatItems
+    -> 400 [
+  {
+    "propertyName": "Name",
+    "errorMessage": "\u0027Name\u0027 must not be empty.",
+    "severity": "error",
+    "errorCode": "NotEmptyValidator",
+    "formattedMessageArguments": [],
+    "formattedMessagePlaceholderValues": {
+      "propertyName": "Name",
+      "propertyValue": null
+    }
+
+
+FINDING sonarr: DELETE /customformat/{id} of a scored format
+    -> 200; still listed in a profile: False
+
+FINDING sonarr: media management
+    fields: autoUnmonitorPreviouslyDownloadedEpisodes, chmodFolder, chownGroup, copyUsingHardlinks, createEmptySeriesFolders, deleteEmptyFolders, downloadPropersAndRepacks, enableMediaInfo, episodeTitleRequired, extraFileExtensions, fileDate, id, importExtraFiles, minimumFreeSpaceWhenImporting, recycleBin, recycleBinCleanupDays, rescanAfterRefresh, scriptImportPath, setPermissionsLinux, skipFreeSpaceCheckWhenImporting, useScriptImport
+    defaults: importExtraFiles=False extraFileExtensions='srt'
+    PUT /config/mediamanagement/{id} with the whole read-back object, two fields changed -> 202; fields that changed: ['extraFileExtensions', 'importExtraFiles']
+    PUT with only id and the two fields -> 400 'Minimum Free Space When Importing' must be greater than or equal to '100'.; fields that changed: []
+    PUT with an odd extension list 'srt,../x,sub' -> 202 
+
+FINDING sonarr: delay profiles
+    default: [{"enableUsenet": true, "enableTorrent": true, "preferredProtocol": "usenet", "usenetDelay": 0, "torrentDelay": 0, "bypassIfHighestQuality": true, "bypassIfAboveCustomFormatScore": false, "minimumCustomFormatScore": 0, "order": 2147483647, "tags": [], "id": 1}]
+
+FINDING sonarr: creating a tagged delay profile
+    POST -> 201; read back: {"enableUsenet": true, "enableTorrent": true, "preferredProtocol": "usenet", "usenetDelay": 240, "torrentDelay": 240, "bypassIfHighestQuality": false, "bypassIfAboveCustomFormatScore": true, "minimumCustomFormatScore": 100, "order": 1, "tags": [1], "id": 2}
+    a second one without tags -> 400 'Tags' must not be empty.
+    order of all: [(1, 2147483647, []), (2, 1, [1])]
+
+FINDING sonarr: a failing or slow receiver
+    POST /notification/test while it answers 500 -> [400, 400, 400] 
+    NotificationStatus rows after the failures: [('Webhook (predatarr)', '2026-10-25 16:00:09.1033878Z', '2026-10-25 16:00:13.3674062Z', 1, None)]
+    a real event right after (receiver back to 200): delivered ['SeriesAdd']; rows now [('Webhook (predatarr)', '2026-10-25 16:00:09.1033878Z', '2026-10-25 16:00:13.3674062Z', 0, None)]
+    receiver takes 40 s: the test returned 200 after 40.0 s 

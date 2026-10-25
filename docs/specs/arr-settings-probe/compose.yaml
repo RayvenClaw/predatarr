@@ -1,0 +1,49 @@
+# Disposable stack for the *arr settings specs (webhook, language formats, extra files, delay profiles,
+# health): real Radarr and Sonarr beside a mock webhook receiver and the indexer-proxy probe's mock Torznab indexer. Run via probe.sh.
+name: predatarr-arrprobe
+networks:
+  probe: { internal: true }
+  egress: {}
+services:
+  media:
+    build: { context: ../../.., dockerfile: docker/e2e/media.Dockerfile }
+    image: predatarr-e2e-media:local
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes: ["media:/media"]
+  hook:
+    build: { context: ., dockerfile: hook.Dockerfile }
+    image: predatarr-arrprobe-hook:local
+    networks: [probe]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+  torznab:
+    build: { context: ../indexer-proxy-probe, dockerfile: mock.Dockerfile }
+    image: predatarr-probe-mock:local
+    networks: [probe]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:uid=65532,gid=65532"]
+  radarr:
+    image: linuxserver/radarr:version-6.4.4.10685@sha256:ea6822c956d26db648b237919f41340318f32e5b7dcc4ba702cf256a0f5f3c12
+    networks: [probe, egress]
+    environment: &arrenv
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Etc/UTC
+    volumes: ["cfg-radarr:/config", "media:/media"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:7878/ping"], interval: 3s, retries: 60 }
+    depends_on: { media: { condition: service_completed_successfully } }
+  sonarr:
+    image: linuxserver/sonarr:version-4.0.20.3014@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+    networks: [probe, egress]
+    environment: *arrenv
+    volumes: ["cfg-sonarr:/config", "media:/media"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:8989/ping"], interval: 3s, retries: 60 }
+    depends_on: { media: { condition: service_completed_successfully } }
+volumes: { cfg-radarr: {}, cfg-sonarr: {}, media: {} }

@@ -18,13 +18,14 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 |---|---|---|---|
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
-| Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation | predatarr choosing and grabbing releases itself (§6.3) |
+| Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
 | Titles | — | local German title lookup from the *arr, the IMDb dataset and Wikidata; query expansion and release renaming in the indexer proxy, no third-party service ([feature spec](specs/language-titles.md)) | fuzzy matching, writing aliases into the *arr |
+| *arr settings | — | webhook, language custom formats, extra-file import, delay profiles, health ([umbrella spec](specs/arr-settings.md)) | quality definitions, naming, release profiles, writes to items |
 | Filter | — | drop releases an instance's quality profile and custom formats would reject before the proxy answers; one-sided, never removes what the *arr could grab ([feature spec, draft](specs/release-filter.md)) | ranking or choosing releases (§6.3) |
 
 ### Huntarr parity
