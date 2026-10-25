@@ -30,6 +30,16 @@ fn cache_header(r: &Resp) -> &str {
     r.headers.get("x-predatarr-cache").and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
+/// What the *arr gets when the indexer cannot answer: a valid empty page, never an error it would
+/// count against the indexer (spec §5.5).
+#[track_caller]
+fn assert_stood_in(r: &Resp) {
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(cache_header(r), "error");
+    assert!(!r.headers.contains_key("retry-after"));
+    assert!(r.raw.contains("<rss") && !r.raw.contains("<item>") && !r.raw.contains("<error"), "{}", r.raw);
+}
+
 const RADARR_SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093";
 const RSS: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100";
 
@@ -123,6 +133,33 @@ async fn caps_are_limited_to_the_links_categories() {
     let s = setup_with(json!({ "categories": [2000] })).await;
     let c = s.api("t=caps").await;
     assert!(c.raw.contains("id=\"2040\"") && !c.raw.contains("id=\"5000\""), "{}", c.raw);
+}
+
+#[tokio::test]
+async fn caps_outlive_their_cache_entry_when_the_indexer_is_down() {
+    let s = setup().await;
+    s.api("t=caps").await;
+    sqlx::query("DELETE FROM cache_entry").execute(&s.app.state.db).await.unwrap();
+    predatarr::indexers::service::cache_changed();
+    s.upstream.reset().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(503)).mount(&s.upstream).await;
+    let c = s.api("t=caps").await;
+    assert_eq!(c.status, StatusCode::OK, "{}", c.raw);
+    assert_eq!(cache_header(&c), "error");
+    assert!(c.raw.contains("movie-search") && c.raw.contains("id=\"5070\""), "the last caps it gave: {}", c.raw);
+}
+
+#[tokio::test]
+async fn an_indexer_never_reached_still_gives_the_arr_caps() {
+    let s = setup_with(json!({ "categories": [2000, 2040] })).await;
+    sqlx::query("UPDATE indexer SET caps_json = NULL").execute(&s.app.state.db).await.unwrap();
+    s.upstream.reset().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).mount(&s.upstream).await;
+    let c = s.api("t=caps").await;
+    assert_eq!(c.status, StatusCode::OK, "{}", c.raw);
+    assert!(!c.raw.contains("<error"), "{}", c.raw);
+    assert!(c.raw.contains("<movie-search available=\"yes\" supportedParams=\"q\"/>"), "{}", c.raw);
+    assert!(c.raw.contains("id=\"2000\"") && c.raw.contains("id=\"2040\""), "{}", c.raw);
 }
 
 #[tokio::test]
@@ -244,18 +281,17 @@ async fn when_the_indexer_fails_an_older_answer_is_served() {
 }
 
 #[tokio::test]
-async fn without_an_older_answer_a_failure_backs_the_indexer_off() {
+async fn without_an_older_answer_a_failure_backs_the_indexer_off_and_the_arr_never_sees_it() {
     let s = setup().await;
     s.upstream.reset().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).mount(&s.upstream).await;
     let r = s.api(RADARR_SEARCH).await;
-    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{}", r.raw);
-    assert!(r.headers.contains_key("retry-after"));
+    assert_stood_in(&r);
     assert!(!r.raw.contains(UPSTREAM_KEY));
     let n = upstream_requests(&s.upstream).await;
-    // The next calls don't hammer a failing indexer.
-    for _ in 0..3 {
-        assert_eq!(s.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    // The next calls don't hammer a failing indexer, and RSS is answered the same way.
+    for q in [RADARR_SEARCH, RADARR_SEARCH, RSS] {
+        assert_stood_in(&s.api(q).await);
     }
     assert_eq!(upstream_requests(&s.upstream).await, n);
     let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
@@ -277,14 +313,14 @@ async fn a_failure_log_names_the_status_but_not_the_key() {
     s.upstream.reset().await;
     // 503 and Newznab 201 appear in no other test here, so the entries found are this test's.
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(503)).mount(&s.upstream).await;
-    assert_eq!(s.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
     let s2 = setup().await;
     s2.upstream.reset().await;
     Mock::given(method("GET"))
         .respond_with(xml(r#"<error code="201" description="Incorrect parameter"/>"#.to_owned()))
         .mount(&s2.upstream)
         .await;
-    assert_eq!(s2.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_stood_in(&s2.api(RADARR_SEARCH).await);
 
     let failed =
         predatarr::logs::LogBuffer::global().query(tracing::Level::WARN, Some("indexer request failed"), None, 1000);
@@ -299,19 +335,19 @@ async fn a_failure_log_names_the_status_but_not_the_key() {
 }
 
 #[tokio::test]
-async fn a_rate_limited_indexer_answers_429_with_its_retry_after() {
+async fn a_rate_limited_indexer_is_backed_off_for_its_retry_after() {
     let s = setup().await;
     s.upstream.reset().await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1800"))
         .mount(&s.upstream)
         .await;
-    let r = s.api(RADARR_SEARCH).await;
-    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(r.headers["retry-after"], "1800");
-    let again = s.api(RADARR_SEARCH).await;
-    assert_eq!(again.status, StatusCode::TOO_MANY_REQUESTS, "still backing off");
-    assert_eq!(upstream_requests(&s.upstream).await, 1);
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
+    assert_eq!(upstream_requests(&s.upstream).await, 1, "still backing off");
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    let until = ix.body["backoff_until"].as_i64().unwrap();
+    assert!((until - predatarr::now() - 1800).abs() <= 5, "the indexer's own Retry-After: {}", ix.body);
 }
 
 #[tokio::test]
@@ -323,7 +359,7 @@ async fn a_refused_key_disables_the_indexer_until_it_is_fixed() {
         .mount(&s.upstream)
         .await;
     let r = s.api(RADARR_SEARCH).await;
-    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_stood_in(&r);
     assert!(!r.raw.contains("100"), "the *arr is not told its own key is wrong: {}", r.raw);
     let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
     assert_eq!(
@@ -360,7 +396,7 @@ async fn pages_that_are_not_indexer_answers_are_not_cached() {
         )
         .mount(&s.upstream)
         .await;
-    assert_eq!(s.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cache_entry").fetch_one(&s.app.state.db).await.unwrap();
     assert_eq!(n, 0);
 }
@@ -373,7 +409,7 @@ async fn an_oversized_answer_is_refused() {
         .respond_with(ResponseTemplate::new(200).set_body_string("x".repeat(6 * 1024 * 1024)))
         .mount(&s.upstream)
         .await;
-    assert_eq!(s.api(RADARR_SEARCH).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
 }
 
 #[tokio::test]
@@ -424,7 +460,8 @@ async fn bad_requests_are_answered_in_newznab_terms_and_never_forwarded() {
         assert!(r.raw.contains(&format!("code=\"{code}\"")), "{q}: {}", r.raw);
     }
     assert_eq!(upstream_requests(&s.upstream).await, 0);
-    // A function the indexer's own caps do not offer.
+    // A function the indexer's own caps do not offer (the *arr still holds older caps): not
+    // forwarded, and an empty page rather than an error the *arr would hold against the indexer.
     s.api("t=caps").await;
     sqlx::query("UPDATE indexer SET caps_json = ?")
         .bind(r#"{"max":100,"default":100,"modes":[{"name":"search","params":["q"]}],"categories":[]}"#)
@@ -432,8 +469,9 @@ async fn bad_requests_are_answered_in_newznab_terms_and_never_forwarded() {
         .await
         .unwrap();
     s.app.state.indexers.invalidate_auth();
-    let r = s.api(RADARR_SEARCH).await;
-    assert!(r.raw.contains("code=\"203\""), "{}", r.raw);
+    let n = upstream_requests(&s.upstream).await;
+    assert_stood_in(&s.api(RADARR_SEARCH).await);
+    assert_eq!(upstream_requests(&s.upstream).await, n);
 }
 
 fn download_path(xml: &str) -> String {
@@ -484,7 +522,8 @@ async fn a_login_page_instead_of_a_release_file_is_not_passed_on() {
         .mount(&s.upstream)
         .await;
     let file = s.app.send(get(&dl)).await;
-    assert_eq!(file.status, StatusCode::BAD_GATEWAY);
+    // A 404 makes the *arr try the next release; any other error would mark the indexer failed.
+    assert_eq!(file.status, StatusCode::NOT_FOUND);
     assert!(!file.raw.contains("login"));
 }
 
@@ -496,11 +535,7 @@ async fn a_release_link_to_a_forbidden_address_is_never_fetched() {
     Mock::given(method("GET")).and(path("/api")).respond_with(xml(evil)).mount(&s.upstream).await;
     let r = s.api("t=movie&q=x").await;
     let file = s.app.send(get(&download_path(&r.raw))).await;
-    assert_eq!(
-        file.status,
-        StatusCode::BAD_GATEWAY,
-        "link-local destinations are refused by the resolver or the client"
-    );
+    assert_eq!(file.status, StatusCode::NOT_FOUND, "link-local destinations are refused by the resolver or the client");
 }
 
 #[tokio::test]

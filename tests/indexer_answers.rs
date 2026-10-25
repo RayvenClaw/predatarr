@@ -48,7 +48,7 @@ async fn answers_are_counted_by_origin_with_predatarrs_answer_time() {
     assert_eq!(s.api(&q(50)).await.headers["x-predatarr-cache"], "miss");
     assert_eq!(s.api("t=caps").await.status, StatusCode::OK);
     // Last, because a failure backs the indexer off.
-    assert_ne!(s.api(&q(7)).await.status, StatusCode::OK);
+    assert_eq!(s.api(&q(7)).await.headers["x-predatarr-cache"], "error", "an empty page stands in");
     // A wrong key or a bad parameter is not an answer worth counting: anyone can send those.
     let wrong = format!("/torznab/{}/{}/api?{}&apikey=nope", s.instance, s.indexer, q(1));
     assert_eq!(s.app.send(get(&wrong)).await.status, StatusCode::UNAUTHORIZED);

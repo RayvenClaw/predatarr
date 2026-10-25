@@ -28,7 +28,7 @@ const STAGES: Stage[] = [
     what: "An equal request is answered from the cache, so the indexer is not asked twice.",
     details: [
       "Identical requests arriving together share one call to the indexer.",
-      "When an indexer fails or is rate limited, an older copy of the answer is served instead of an error.",
+      "When an indexer fails or is rate limited, an older copy of the answer is served, or else an empty page: the *arr never gets an error.",
       "Before a hunt, the cached searches for that item are dropped so it sees fresh results.",
     ],
     to: { path: "/indexers/cache", label: "Cache and health" },
@@ -38,7 +38,7 @@ const STAGES: Stage[] = [
     built: true,
     what: "A miss goes to the indexer within its daily budget, spacing and concurrency limits.",
     details: [
-      "Failures back an indexer off, so the *arr is not blocked by repeated errors.",
+      "Failures back an indexer off inside predatarr. The *arr never sees an indexer fail, so it never benches one, and hunts wait while no linked indexer can search.",
       "The calls and their outcomes feed the statistics.",
     ],
     to: { path: "/indexers/stats", label: "Indexer statistics" },

@@ -21,7 +21,7 @@ use crate::http::error::RawResponse;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
 use crate::indexers::service::Answered;
 use crate::indexers::stats;
-use crate::indexers::upstream::{self, FetchError, NZB_RULES, TORRENT_RULES};
+use crate::indexers::upstream::{self, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::settings::FilterMode;
@@ -73,23 +73,37 @@ fn param_error(e: ParamError) -> Response {
     xml_error(StatusCode::BAD_REQUEST, e.code(), e.text())
 }
 
-fn proxy_error(e: ProxyError) -> Response {
-    match e {
-        ProxyError::Disabled => {
-            retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", 300)
-        }
-        ProxyError::Backoff { retry_after, rate_limited: true } => {
-            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", retry_after)
-        }
-        ProxyError::Backoff { retry_after, rate_limited: false } => {
-            retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", retry_after)
-        }
-        ProxyError::Fetch(FetchError::RateLimited(after)) => {
-            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))
-        }
-        ProxyError::Fetch(_) => retry_error(StatusCode::SERVICE_UNAVAILABLE, "The upstream indexer is unavailable", 60),
-        ProxyError::NotSupported => xml_error(StatusCode::BAD_REQUEST, 203, "Function not available"),
-        ProxyError::Internal => xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"),
+/// What the *arr gets when predatarr cannot answer from the indexer: a valid, empty page. An error
+/// would make the *arr mark the indexer failed and stop using it for minutes to hours (spec §12.4);
+/// predatarr keeps the indexer's health itself (backoff, stale answers, the hunt's indexer gate).
+fn unavailable(e: &ProxyError, ix: &IndexerRow, torrent: bool) -> Response {
+    tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; the *arr gets an empty page");
+    reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[stand_in()])
+}
+
+/// Marks an answer that stands in for one the indexer could not give.
+fn stand_in() -> (&'static str, String) {
+    ("x-predatarr-cache", "error".to_owned())
+}
+
+/// Caps when the indexer cannot be asked and nothing is cached: the last ones it gave, else plain
+/// text search in the link's categories (what the *arr assumes of an indexer without caps).
+fn fallback_caps(ix: &IndexerRow, allowed: &[u32]) -> xml::Caps {
+    if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok()) {
+        return caps;
+    }
+    let mode = |name: &str, params: &[&str]| xml::Mode {
+        name: name.to_owned(),
+        params: params.iter().map(|p| (*p).to_owned()).collect(),
+    };
+    xml::Caps {
+        max: 100,
+        default: 100,
+        modes: vec![mode("search", &["q"]), mode("tv-search", &["q", "season", "ep"]), mode("movie-search", &["q"])],
+        categories: allowed
+            .iter()
+            .map(|id| xml::Category { id: *id, name: id.to_string(), subs: Vec::new() })
+            .collect(),
     }
 }
 
@@ -196,7 +210,10 @@ async fn api(
             Ok((caps, origin)) => {
                 (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin))
             }
-            Err(e) => (proxy_error(e), None),
+            Err(e) => {
+                tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not give its caps; the last known are served");
+                (reply(StatusCode::OK, xml::caps_xml(&fallback_caps(&ix, &allowed), &allowed), &[stand_in()]), None)
+            }
         };
         st.indexers.record_answer(&answered(origin, 0, 0, 0));
         return resp;
@@ -231,7 +248,7 @@ async fn api(
         Ok(p) => p,
         Err(e) => {
             st.indexers.record_answer(&answered(None, 0, 0, 0));
-            return proxy_error(e);
+            return unavailable(&e, &ix, torrent);
         }
     };
     if walk {
@@ -310,6 +327,8 @@ async fn download(
     if st.throttle.is_locked(&user, ip, now) {
         return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900);
     }
+    // Any failure past the token is also "no such item": the *arr takes a 404 for a release that is
+    // gone and tries the next one, where any other error marks the indexer failed (spec §5.5).
     let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
     let Some(url) = st.indexers.open_link(instance_id, indexer_id, &token) else {
         st.throttle.record_failure(&user, ip, now);
@@ -344,13 +363,12 @@ async fn download(
     match db::take_grab(&st.db, ix.id, db::day_of(now), ix.grabs_per_day).await {
         Ok(true) => {}
         Ok(false) => {
-            return retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", db::secs_to_midnight(now));
+            tracing::info!(indexer = ix.id, "the day's grab limit is spent; a release download was refused");
+            return gone();
         }
-        Err(_) => return xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"),
+        Err(_) => return gone(),
     }
-    let Some(client) = st.indexers.client_for(&ix) else {
-        return xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error");
-    };
+    let Some(client) = st.indexers.client_for(&ix) else { return gone() };
     let started = std::time::Instant::now();
     let fetched = upstream::download(&client, &url, ix.allow_http, timeout, rules).await;
     let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
@@ -363,12 +381,9 @@ async fn download(
             }
             served(file.body, file.content_type)
         }
-        Err(FetchError::RateLimited(after)) => {
-            retry_error(StatusCode::TOO_MANY_REQUESTS, "Request limit reached", after.unwrap_or(900).max(60))
-        }
         Err(e) => {
             tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "a release download failed");
-            retry_error(StatusCode::BAD_GATEWAY, "The upstream indexer could not deliver the file", 60)
+            gone()
         }
     }
 }

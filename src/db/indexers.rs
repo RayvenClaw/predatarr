@@ -815,21 +815,24 @@ pub async fn usage_day(db: &SqlitePool, id: i64, day: i64) -> Result<UsageRow, s
     .unwrap_or(UsageRow { day, ..UsageRow::default() }))
 }
 
-/// True if the instance has linked, enabled indexers and every one of them has spent its day's
-/// query limit (so a search would reach none of them).
-pub async fn all_linked_exhausted(db: &SqlitePool, instance_id: i64, day: i64) -> Result<bool, sqlx::Error> {
-    let (total, spent): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN i.queries_per_day IS NOT NULL
-                AND COALESCE(u.queries, 0) >= i.queries_per_day THEN 1 ELSE 0 END), 0)
+/// True if the instance has linked, enabled indexers and none of them can take a search now: each
+/// has spent its day's query limit, is backing off, or had its credentials refused. The *arr never
+/// learns this (the proxy answers it with empty pages), so the hunt must not search into it.
+pub async fn all_linked_unavailable(db: &SqlitePool, instance_id: i64, now: i64) -> Result<bool, sqlx::Error> {
+    let (total, out): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN (i.queries_per_day IS NOT NULL
+                AND COALESCE(u.queries, 0) >= i.queries_per_day)
+                OR i.state = 'disabled' OR COALESCE(i.backoff_until, 0) > ? THEN 1 ELSE 0 END), 0)
          FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
          LEFT JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
          WHERE l.instance_id = ? AND l.enabled = 1 AND i.enabled = 1",
     )
-    .bind(day)
+    .bind(now)
+    .bind(day_of(now))
     .bind(instance_id)
     .fetch_one(db)
     .await?;
-    Ok(total > 0 && spent == total)
+    Ok(total > 0 && out == total)
 }
 
 // ---- release files ---------------------------------------------------------------------------

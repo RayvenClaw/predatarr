@@ -55,7 +55,7 @@ async fn upstream_calls_are_counted_with_their_response_times_and_outcomes() {
     let file = s.app.send(get(&download_path(&first.raw))).await;
     assert_eq!(file.status, StatusCode::OK);
     // Last, because a failure backs the indexer off.
-    assert_ne!(s.api(&q(7)).await.status, StatusCode::OK);
+    assert_eq!(s.api(&q(7)).await.headers["x-predatarr-cache"], "error");
 
     let r = s.app.send(get("/api/v1/indexers/stats?days=7").cookie(&s.cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
@@ -177,7 +177,7 @@ async fn the_24_hour_limits_are_estimated_from_when_the_indexer_refused() {
         .with_priority(1)
         .mount(&s.upstream)
         .await;
-    assert_ne!(s.api(&q(3)).await.status, StatusCode::OK);
+    assert_eq!(s.api(&q(3)).await.headers["x-predatarr-cache"], "error", "the *arr got an empty page");
     s.upstream.reset().await;
     Mock::given(method("GET"))
         .respond_with(xml(r#"<error code="501" description="Download limit reached"/>"#.into()))
@@ -185,7 +185,7 @@ async fn the_24_hour_limits_are_estimated_from_when_the_indexer_refused() {
         .await;
     let second_link = first.raw.split("<link>").nth(2).unwrap().split("</link>").next().unwrap().to_owned();
     let refused = s.app.send(get(second_link.split("predatarr.test").nth(1).unwrap())).await;
-    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.raw);
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.raw);
 
     let r = s.app.send(get("/api/v1/indexers/stats").cookie(&s.cookie)).await;
     assert_eq!(r.body["limit_days"], json!(30));

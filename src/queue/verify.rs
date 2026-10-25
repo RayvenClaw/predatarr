@@ -167,6 +167,9 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
                         _ => {}
                     }
                     let cmp = compare_quality(subject.profile, &cur.quality, &cand.quality);
+                    // The file is in violation anyway, so a quality the *arr itself still wants
+                    // counts too, even where the target leaves quality to the *arr.
+                    let arr_wants = cur.cutoff_not_met && subject.profile.is_some_and(|p| p.upgrade_allowed);
                     if cur_finding.kinds & kinds::QUALITY != 0 {
                         match cmp {
                             Some(Ordering::Greater) => improves.push("quality"),
@@ -175,6 +178,8 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
                         }
                     } else if cand_kinds & kinds::QUALITY != 0 {
                         blocks.push("lower_quality");
+                    } else if arr_wants && cmp == Some(Ordering::Greater) {
+                        improves.push("quality");
                     }
                     if cand.cf_score < cur.cf_score {
                         blocks.push("lower_custom_format_score");
@@ -238,6 +243,7 @@ mod tests {
             "items": [
                 {"quality": {"id": 1, "name": "SDTV", "resolution": 480}, "items": [], "allowed": false},
                 {"quality": {"id": 4, "name": "HDTV-720p", "resolution": 720}, "items": [], "allowed": true},
+                {"quality": {"id": 9, "name": "HDTV-1080p", "resolution": 1080}, "items": [], "allowed": true},
                 {"quality": {"id": 3, "name": "WEBDL-1080p", "resolution": 1080}, "items": [], "allowed": true},
                 {"quality": {"id": 7, "name": "Bluray-1080p", "resolution": 1080}, "items": [], "allowed": true}
             ]
@@ -460,6 +466,49 @@ mod tests {
         let v = verify(&subject, None, &cand);
         assert_eq!(v.decision, Decision::Better, "{v:?}");
     }
+    #[test]
+    fn a_better_quality_counts_on_a_fallback_file_while_the_arr_cutoff_is_unmet() {
+        // A "German household" target leaves quality to the *arr; an English+Japanese HDTV
+        // episode passes only a fallback alternative, and a Dual Audio Bluray of it waited as
+        // "no improvement" although the *arr asked for it.
+        let t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "German household",
+            "accept": [
+                { "audio": { "all_of": ["deu", "eng"] } },
+                { "audio": { "any_of": ["deu"] } },
+                { "audio": { "any_of": ["eng"] } }
+            ],
+            "quality": { "use_arr_cutoff": false },
+            "undetermined_audio": "fail",
+            "upgrade_until": 2
+        }))
+        .unwrap();
+        let p = profile();
+        let subject = Subject { target: &t, original: Lang::parse("jpn"), profile: Some(&p) };
+        let bluray = download(&["English", "Japanese"], q("Bluray-1080p", 1080));
+
+        let hdtv = current("eng/jpn", q("HDTV-1080p", 1080), true);
+        let v = verify(&subject, Some(&hdtv), &bluray);
+        assert_eq!((v.decision, v.improves.as_slice()), (Decision::Better, &["quality".to_owned()][..]), "{v:?}");
+
+        // The *arr's cutoff is met: nothing to gain.
+        let met = current("eng/jpn", q("HDTV-1080p", 1080), false);
+        assert_eq!(verify(&subject, Some(&met), &bluray).blocks, ["no_improvement"]);
+        // A profile that allows no upgrades.
+        let mut frozen = profile();
+        frozen.upgrade_allowed = false;
+        let s = Subject { profile: Some(&frozen), ..subject };
+        assert_eq!(verify(&s, Some(&hdtv), &bluray).blocks, ["no_improvement"]);
+        // Equal quality is no upgrade, and the language must not get worse on the way.
+        let same = current("eng/jpn", q("Bluray-1080p", 1080), true);
+        assert_eq!(verify(&subject, Some(&same), &bluray).blocks, ["no_improvement"]);
+        let japanese = download(&["Japanese"], q("Bluray-1080p", 1080));
+        assert_eq!(verify(&subject, Some(&hdtv), &japanese).blocks, ["loses_language"]);
+        // A file on the preferred alternative meets the target and stays.
+        let german = current("ger", q("HDTV-1080p", 1080), true);
+        assert_eq!(verify(&subject, Some(&german), &bluray).blocks, ["current_meets_target"]);
+    }
+
     /// `profile()` with the score rules of a real *arr profile.
     fn scored(allowed: bool) -> QualityProfile {
         let mut p = profile();

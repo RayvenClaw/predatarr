@@ -83,6 +83,8 @@ async fn radarr_finds_and_accepts_a_release_named_by_its_german_title() {
     const PUT: reqwest::Method = reqwest::Method::PUT;
     const PATCH: reqwest::Method = reqwest::Method::PATCH;
 
+    // reqwest is built without a default crypto provider (rustls-no-provider).
+    predatarr::tls::install_provider();
     let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
     let arr_key = secret("arr_key");
     let radarr = Api { base: env("E2E_RADARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };

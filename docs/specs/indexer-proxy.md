@@ -139,8 +139,9 @@ categories it was not given. Modes the upstream's caps do not list are refused w
 
 `t=caps` is served from the cached upstream caps, **re-emitted** with: the link's categories only,
 only the search modes and parameters the upstream really supports, `limits` clamped to our caps,
-no upstream-specific `server` details. An unreachable upstream with no cached caps answers `503`
-with `Retry-After`; the *arr then marks the indexer failed and backs off on its own.
+no upstream-specific `server` details. An unreachable upstream with no cached caps answers the last
+caps it gave (`indexer.caps_json`) or, for an indexer never reached, plain text search (`q`; `season`,
+`ep` for TV) in the link's categories, never an error (§5.5).
 
 ### 5.4 Results and download links
 
@@ -157,7 +158,9 @@ Unknown attributes are dropped. Items with no title, no link or no size are drop
 - **Grab.** `/dl/{id}` fetches the file upstream, streams it to the *arr, counts one grab
   (`grabs_per_day`), and records it so the Outcomes page can attribute a fix to the indexer
   directly (SPEC §7.10, today inferred from *arr history). Expired id → `404` and the *arr
-  re-searches.
+  re-searches. Every other failure past a valid id (upstream down, a refused or non-release file, a
+  spent grab limit, our own `grabs_per_day`) is the same `404`: the *arr takes it for a release that
+  is gone and tries the next one, where any other status marks the indexer failed.
 - **Response checks.** `Content-Type` must be `application/x-bittorrent`, `application/x-nzb`,
   `application/octet-stream` or `text/xml` (nzb); ≤ 5 MiB torrent, ≤ 50 MiB nzb. An HTML or
   JSON error body (an expired-key page) is refused and **not** cached.
@@ -165,16 +168,24 @@ Unknown attributes are dropped. Items with no title, no link or no size are drop
 
 ### 5.5 Errors toward the *arr
 
-Plain Newznab-style errors, nothing about upstream URLs or keys. Every failure toward the *arr costs the
-indexer at least a minute of unavailability in that *arr (all searches, not only the failed one), so
-the proxy prefers a stale or empty-but-valid answer to an error wherever the data allows (§7.3):
+**The *arr never learns that an indexer is offline.** Every failure toward the *arr costs the
+indexer at least a minute of unavailability in that *arr (all searches, not only the failed one,
+§12.4) and shows up in its health list, so predatarr keeps the indexer's health to itself (§8.2)
+and the *arr only ever sees valid answers. The hunt holds its searches back while no linked indexer
+can answer (§8.1), which is what the *arr's own backoff used to do.
 
 | Situation | Answer |
 |---|---|
-| Upstream rate limit / our quota used | `429` + `Retry-After`, unless a stale entry exists (§7.3). The *arr honours it but **rounds up** to its own ladder (§12.4), so 60 s costs 1 min and 61 s costs 5 |
-| Upstream auth failure (`100`–`199`, HTTP 401/403) | `503` with a generic text, not `401` (a `401` would tell the *arr its own key is wrong); the indexer goes `disabled` (§8.2) |
-| Upstream down / timeout / malformed XML | stale entry if allowed, else `503`. The *arr ignores `Retry-After` on 5xx and backs off 1 min, then escalating (§12.4) |
+| Upstream down / timeout / malformed XML / auth failure (`100`–`199`, HTTP 401/403) / rate limit / our quota or turn (§8.1) / breaker open / a mode the upstream no longer offers | stale entry if allowed (§7.3), else HTTP 200 with an **empty page**, marked `X-Predatarr-Cache: error` and counted as an `error` answer (§8.4). Never cached |
+| Caps unavailable | the last known caps (§5.3) |
+| Release download fails | `404` "no such item" (§5.4) |
 | Validation failure | `400` with Newznab error code `200`–`203` |
+| Wrong proxy key, unknown or unlinked indexer | `401` (§5.1); repeated failures `429` |
+
+The cost of the empty page: an RSS poll or an interactive search during an outage finds nothing.
+RSS loses nothing, as the *arr keeps its last-seen release only from a non-empty answer and pages
+back to it on the next one. An empty page carries no `<error>`, so the *arr neither backs off
+nor shows a health warning.
 
 ## 6. Index sync
 
@@ -286,12 +297,12 @@ the same request as its RSS poll (§12.5), it shares the `rss` entry.
   the breaker.
 - **Stale-while-revalidate for RSS.** An RSS entry past `fresh` but inside 2× `fresh` is served
   at once and refreshed in the background, so the *arr never waits on a slow indexer for RSS.
-- **Never fail where stale or a valid empty page will do.** Each error costs the indexer 1–180 min in
-  that *arr (§12.4). Order: fresh → stale (inside its window) → upstream → error.
+- **Never fail.** Each error costs the indexer 1–180 min in that *arr (§12.4). Order: fresh → stale
+  (inside its window) → upstream → empty page (§5.5).
 - **Only good responses are stored:** HTTP 200, well-formed, no Newznab `<error>`, passed the
   checks of §5.4. A zero-result page is stored as negative.
 - **Budget interaction.** A cache hit costs no upstream query and no quota. A miss that would
-  exceed `queries_per_day` is answered from stale if possible, else `429`.
+  exceed `queries_per_day` is answered from stale if possible, else with an empty page.
 - **Bounds.** Total size default 1 GiB (50 MiB–4 GiB), entry ≤ 5 MiB. A janitor (every 5 min)
   deletes expired entries and evicts least-recently-hit first down to 90 % of the bound. Every
   proxy answer carries `X-Predatarr-Cache: hit|miss|stale|coalesced` (no other internals).
@@ -326,8 +337,10 @@ interval; excess requests wait up to 5 s, then fail as `limited`. Counters live 
 `indexer_usage`, updated in the same transaction as the request log row.
 
 The existing hunt caps (SPEC §5.5) count *search units*. With the proxy they can also read
-`indexer_usage`: a hunt that finds every linked indexer out of `queries_per_day` skips dispatch
-instead of burning a command that returns nothing (reported as `indexers_exhausted`).
+`indexer_usage` and the breaker: a hunt that finds no linked indexer able to search (each out of
+`queries_per_day`, backing off, or `disabled`) skips dispatch instead of burning a command that
+returns nothing (gate `Indexers`, `db::indexers::all_linked_unavailable`). The *arr cannot do this
+itself any more, since it never sees an indexer fail (§5.5).
 
 ### 8.2 Circuit breaker
 
@@ -338,11 +351,11 @@ instead of burning a command that returns nothing (reported as `indexers_exhaust
 | auth failure (`100`–`102`, HTTP 401/403) | `state = disabled`, no retries until the user edits or tests the indexer; GUI shows the reason |
 | first success | `failures = 0`, `state = ok` |
 
-During backoff no upstream call is made; requests are served stale or answered `503`+`Retry-After`.
+During backoff no upstream call is made; requests are served stale or with an empty page (§5.5).
 
 A release download that brings a Newznab `<error>` document instead of the file (a spent download
-limit is `501` with HTTP 200) fails with the error it names; a limit is answered `429`+`Retry-After`
-without backing the indexer's searches off.
+limit is `501` with HTTP 200) is counted with the error it names and answered `404` (§5.4), without
+backing the indexer's searches off.
 
 ### 8.3 Statistics **[built]**
 
@@ -632,10 +645,10 @@ pointing it at a real indexer to check your own.
 |---|---|
 | `src/indexers/*` unit tests | param canonicalisation and allowlist, TTL selection, XML parse and re-emit round-trip (fixtures), entity/DTD bomb rejected, link rewrite hides the upstream key, planner (table-driven: create/update/delete/unmanaged/guard), breaker state machine |
 | `tests/indexer_api.rs` | auth, validation, key write-only and encrypted, URL change needs the key, audit, delete cascades, backup without keys |
-| `tests/indexer_proxy.rs` (wiremock upstream) | caps filtering; miss then hit (upstream called once); two parallel identical requests → one upstream call; stale-if-error; negative caching; RSS stale-while-revalidate; 429 → `Retry-After`; daily quota; wrong/other-instance/foreign-credential key all `401` and indistinguishable; session cookie rejected on `/torznab`; no `apikey` in logs, cache rows or errors; HTML body not cached; oversize rejected; download counts one grab and a retry within 10 min counts none; redirect to link-local refused |
+| `tests/indexer_proxy.rs` (wiremock upstream) | caps filtering; miss then hit (upstream called once); two parallel identical requests → one upstream call; stale-if-error; negative caching; RSS stale-while-revalidate; every upstream failure, backoff and quota → empty page, never an error; caps outlive their entry; failed downloads → `404`; daily quota; wrong/other-instance/foreign-credential key all `401` and indistinguishable; session cookie rejected on `/torznab`; no `apikey` in logs, cache rows or errors; HTML body not cached; oversize rejected; download counts one grab and a retry within 10 min counts none; redirect to link-local refused |
 | `tests/proxy_listener.rs` | one port serves both: TLS handshake and plain request on the same socket; plain http reaches `/torznab/**` and `/api/v1/health` only; a browser's `GET`/`HEAD` of a GUI page gets a `307` to https, but not through a proxy, nor once a proxy that adds no headers brings it back with the redirect's marker cookie (a marker of a redirect to another page or host, or a forged one, still redirects); `/api/v1`, other methods, non-browser clients, proxied pages and cookies get `421`; a peer outside the nets is closed; a silent client is dropped after 5 s; `PREDATARR_TLS=off` and `PREDATARR_PLAIN_HTTP=off` behave; the https side is unchanged (existing `http_security` tests still pass) |
 | `tests/indexer_sync.rs` (mock *arr) | create, update (`full`) and no-op (`add_remove`), delete only managed, unmanaged same-name entry untouched, delete guard, per-entry failure isolation, `off` writes nothing, key rotation re-pushes |
-| `tests/hunt.rs` additions | purge before dispatch; `indexers_exhausted` skip |
+| `tests/hunt.rs` additions | purge before dispatch; skip while every linked indexer is out of queries, backing off or disabled |
 | `tests/e2e_indexers.rs` (real Radarr + Sonarr and a mock indexer in `compose.test.yaml`: `docker compose -f compose.test.yaml run --rm e2e-indexers`) **[built]** | sync adds the indexer, the *arr's own test passes, an interactive search through the *arr returns results via the proxy, the second search is a cache hit (upstream counter 1), unlink deletes the entry, an unmanaged entry survives |
 | `tests/bench.rs` | cache hit p99 < 20 ms with 100 concurrent clients and 100k entries; miss overhead (parse + re-emit of 100 items) < 30 ms; cache stays under its bound |
 | web tests / Playwright | Indexers page, link dialog, sync preview and apply, cache and usage views, keys never shown |

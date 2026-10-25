@@ -1,7 +1,7 @@
 //! End-to-end for the indexer proxy against real Radarr and Sonarr and a mock Torznab indexer
 //! (docs/specs/indexer-proxy.md): predatarr adds itself to the *arr as an indexer, the *arr's own
 //! save test and searches go through the proxy, repeated searches hit the cache, and sync removes
-//! only what it created.
+//! only what it created. An indexer that goes down stays out of the *arr's own failure list.
 //!
 //! Ignored by default; `docker compose -f compose.test.yaml run --rm e2e-indexers`.
 
@@ -73,6 +73,27 @@ fn field(entry: &Value, name: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// reqwest 0.13 brings no TLS crypto provider of its own; predatarr installs the one it uses.
+fn client() -> reqwest::Client {
+    predatarr::tls::install_provider();
+    reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap()
+}
+
+/// A predatarr session for the admin the stack was set up with.
+async fn predatarr_session(http: &reqwest::Client) -> Api {
+    let base = env("E2E_PREDATARR");
+    let login = http
+        .post(format!("{base}/api/v1/auth/login"))
+        .header("Origin", &base)
+        .json(&json!({ "username": "admin", "password": secret("admin_password") }))
+        .send()
+        .await
+        .unwrap();
+    assert!(login.status().is_success());
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    Api { base, http: http.clone(), headers: vec![("Cookie", cookie)] }
+}
+
 /// What the mock indexer was asked by predatarr: `(path, query)` of every search.
 async fn indexer_searches(http: &reqwest::Client) -> Vec<(String, Value)> {
     let log: Value = http.get(format!("{}/_log", env("E2E_INDEXER"))).send().await.unwrap().json().await.unwrap();
@@ -89,22 +110,13 @@ async fn indexer_searches(http: &reqwest::Client) -> Vec<(String, Value)> {
 #[tokio::test]
 #[ignore = "needs the compose.test.yaml stack"]
 async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
+    let http = client();
     let arr_key = secret("arr_key");
     let radarr = Api { base: env("E2E_RADARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
     let sonarr = Api { base: env("E2E_SONARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
 
-    let base = env("E2E_PREDATARR");
-    let login = http
-        .post(format!("{base}/api/v1/auth/login"))
-        .header("Origin", &base)
-        .json(&json!({ "username": "admin", "password": secret("admin_password") }))
-        .send()
-        .await
-        .unwrap();
-    assert!(login.status().is_success());
-    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
-    let p = Api { base: base.clone(), http: http.clone(), headers: vec![("Cookie", cookie)] };
+    let p = predatarr_session(&http).await;
+    let base = p.base.clone();
     const DELETE: reqwest::Method = reqwest::Method::DELETE;
     const GET: reqwest::Method = reqwest::Method::GET;
     const POST: reqwest::Method = reqwest::Method::POST;
@@ -373,4 +385,147 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
         "unlinking never touches Prowlarr's entry"
     );
     radarr.ok(DELETE, &format!("/api/v3/indexer/{manual_id}"), None).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the compose.test.yaml stack"]
+async fn an_indexer_that_goes_down_never_shows_as_failed_in_radarr() {
+    const GET: reqwest::Method = reqwest::Method::GET;
+    const POST: reqwest::Method = reqwest::Method::POST;
+    const PUT: reqwest::Method = reqwest::Method::PUT;
+    const DELETE: reqwest::Method = reqwest::Method::DELETE;
+    let http = client();
+    let arr_key = secret("arr_key");
+    let radarr = Api { base: env("E2E_RADARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+    let p = predatarr_session(&http).await;
+    let mode = |m: &str| {
+        let url = format!("{}/_mode?p=flipdown&m={m}", env("E2E_INDEXER"));
+        let http = http.clone();
+        async move { assert!(http.get(url).send().await.unwrap().status().is_success()) }
+    };
+    mode("ok").await;
+    let instances = p.ok(GET, "/api/v1/instances", None).await;
+    let instance = match instances.as_array().unwrap().iter().find(|i| i["kind"] == "radarr") {
+        Some(i) => i["id"].as_i64().unwrap(),
+        None => p
+            .ok(
+                POST,
+                "/api/v1/instances",
+                Some(json!({ "kind": "radarr", "name": "radarr", "base_url": env("E2E_RADARR"), "api_key": arr_key, "allow_http": true })),
+            )
+            .await["id"]
+            .as_i64()
+            .unwrap(),
+    };
+    // What an earlier, failed run of this test left behind.
+    let leftover = p.ok(GET, "/api/v1/indexers", None).await;
+    let leftover = leftover.as_array().unwrap().iter().find(|i| i["name"] == "e2e-down").map(|i| i["id"].clone());
+    if let Some(id) = leftover {
+        p.call(DELETE, &format!("/api/v1/instances/{instance}/indexers/{id}"), None).await;
+        p.call(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(&json!({}))).await;
+        p.ok(DELETE, &format!("/api/v1/indexers/{id}"), None).await;
+    }
+    for e in radarr.ok(GET, "/api/v3/indexer", None).await.as_array().unwrap() {
+        if e["name"] == "direct-down" {
+            radarr.ok(DELETE, &format!("/api/v3/indexer/{}", e["id"]), None).await;
+        }
+    }
+
+    // Radarr, a movie to search for, and a predatarr indexer on the mock's switchable path.
+    let roots = radarr.ok(GET, "/api/v3/rootfolder", None).await;
+    if !roots.as_array().unwrap().iter().any(|r| r["path"] == "/media/movies") {
+        radarr.ok(POST, "/api/v3/rootfolder", Some(json!({ "path": "/media/movies" }))).await;
+    }
+    let profile = radarr.ok(GET, "/api/v3/qualityprofile", None).await[0]["id"].as_i64().unwrap();
+    let have = radarr.ok(GET, "/api/v3/movie", None).await;
+    let movie_id = match have.as_array().unwrap().iter().find(|m| m["tmdbId"] == 603) {
+        Some(m) => m["id"].as_i64().unwrap(),
+        None => {
+            let mut m = radarr.ok(GET, "/api/v3/movie/lookup/tmdb?tmdbId=603", None).await;
+            m["qualityProfileId"] = json!(profile);
+            m["path"] = json!("/media/movies/The Matrix (1999)");
+            m["monitored"] = json!(true);
+            m["addOptions"] = json!({ "searchForMovie": false });
+            radarr.ok(POST, "/api/v3/movie", Some(m)).await["id"].as_i64().unwrap()
+        }
+    };
+    let ix = p
+        .ok(POST, "/api/v1/indexers", Some(json!({ "name": "e2e-down", "protocol": "torrent", "base_url": "http://indexer:8080/flipdown", "allow_http": true, "api_key": "UPSTREAMKEY-e2e" })))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    p.ok(PUT, &format!("/api/v1/instances/{instance}/indexers/{ix}"), Some(json!({}))).await;
+    p.ok(
+        PUT,
+        &format!("/api/v1/instances/{instance}/indexer-sync"),
+        Some(json!({ "level": "full", "proxy_url": "http://predatarr:9797" })),
+    )
+    .await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(json!({}))).await;
+    assert_eq!(r["failed"], json!(0), "{r}");
+    let entry = radarr
+        .ok(GET, "/api/v3/indexer", None)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "e2e-down (predatarr)")
+        .expect("the entry exists in Radarr")["id"]
+        .as_i64()
+        .unwrap();
+
+    // The control: the same indexer added to Radarr directly, the way it would see it without predatarr.
+    let mut direct = radarr
+        .ok(GET, "/api/v3/indexer/schema", None)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["implementation"] == "Torznab")
+        .unwrap()
+        .clone();
+    direct["name"] = json!("direct-down");
+    direct["enableRss"] = json!(false);
+    direct["enableAutomaticSearch"] = json!(false);
+    direct["enableInteractiveSearch"] = json!(true);
+    for f in direct["fields"].as_array_mut().unwrap() {
+        match f["name"].as_str() {
+            Some("baseUrl") => f["value"] = json!("http://indexer:8080/flipdown"),
+            Some("apiKey") => f["value"] = json!("whatever"),
+            Some("categories") => f["value"] = json!([2000, 2040]),
+            _ => {}
+        }
+    }
+    let direct_id = radarr.ok(POST, "/api/v3/indexer?forceSave=true", Some(direct)).await["id"].as_i64().unwrap();
+
+    // The indexer goes down. Radarr's interactive searches still go through predatarr.
+    mode("rl503").await;
+    for _ in 0..2 {
+        let (status, found) = radarr.call(GET, &format!("/api/v3/release?movieId={movie_id}"), None).await;
+        assert_eq!(status, 200, "{found}");
+        assert!(
+            !found.as_array().unwrap().iter().any(|r| r["indexerId"] == entry),
+            "an indexer that is down brings nothing: {found}"
+        );
+    }
+    let ours = p.ok(GET, &format!("/api/v1/indexers/{ix}"), None).await;
+    assert_eq!(ours["state"], json!("degraded"), "predatarr knows: {ours}");
+    assert!(ours["backoff_until"].is_i64(), "{ours}");
+
+    // Radarr records a failure for every error an indexer answers (spec §12.4) and lists it in its
+    // health: the direct entry shows up there, predatarr's never does.
+    let health = wait_for("Radarr to list the direct entry as failing", 60, || async {
+        let h = radarr.ok(GET, "/api/v3/health", None).await;
+        h.to_string().contains("direct-down").then_some(h)
+    })
+    .await;
+    assert!(!health.to_string().contains("e2e-down"), "Radarr saw predatarr's indexer fail: {health}");
+    radarr.ok(DELETE, &format!("/api/v3/indexer/{direct_id}"), None).await;
+
+    // Clean up: back up, unlinked, the entry gone from Radarr, the indexer deleted.
+    mode("ok").await;
+    p.ok(DELETE, &format!("/api/v1/instances/{instance}/indexers/{ix}"), None).await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(json!({}))).await;
+    assert_eq!(r["deleted"], json!(1), "{r}");
+    p.ok(DELETE, &format!("/api/v1/indexers/{ix}"), None).await;
 }

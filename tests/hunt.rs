@@ -1848,19 +1848,80 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
         tags_json: "[]",
     };
     idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
-    assert!(!idx::all_linked_exhausted(&db, h.id, idx::day_of(predatarr::now())).await.unwrap());
+    assert!(!idx::all_linked_unavailable(&db, h.id, predatarr::now()).await.unwrap());
     assert!(idx::take_query(&db, ix, idx::day_of(predatarr::now()), Some(1)).await.unwrap());
     assert!(
         !idx::take_query(&db, ix, idx::day_of(predatarr::now()), Some(1)).await.unwrap(),
         "the budget is a hard limit"
     );
-    assert!(idx::all_linked_exhausted(&db, h.id, idx::day_of(predatarr::now())).await.unwrap());
+    assert!(idx::all_linked_unavailable(&db, h.id, predatarr::now()).await.unwrap());
 
     h.tick(true).await;
     assert!(h.arr.posts().is_empty(), "no search is sent while no indexer could answer it");
 
     // Tomorrow, or a higher limit, and the hunt goes on.
     sqlx::query("UPDATE indexer SET queries_per_day = 10").execute(&db).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
+    use predatarr::db::indexers as idx;
+    let mut h = Hunt::new(json!({})).await;
+    let db = h.app.state.db.clone();
+    let link = idx::LinkSettings {
+        enabled: true,
+        categories_json: "[]",
+        enable_rss: true,
+        enable_auto: true,
+        enable_interactive: true,
+        min_seeders: 1,
+        priority: None,
+        tags_json: "[]",
+    };
+    let mut ids = Vec::new();
+    for name in ["backing-off", "refused"] {
+        let new = idx::NewIndexer {
+            name,
+            protocol: "usenet",
+            base_url: "http://127.0.0.1:1",
+            api_path: "/api",
+            allow_http: true,
+            enabled: true,
+            priority: 25,
+            timeout_s: 20,
+            queries_per_day: None,
+            grabs_per_day: None,
+            min_interval_ms: 0,
+            max_concurrent: 2,
+        };
+        let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+        idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
+        ids.push(ix);
+    }
+    let now = predatarr::now();
+    sqlx::query("UPDATE indexer SET state = 'degraded', backoff_until = ? WHERE id = ?")
+        .bind(now + 600)
+        .bind(ids[0])
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(!idx::all_linked_unavailable(&db, h.id, now).await.unwrap(), "one indexer can still search");
+    sqlx::query("UPDATE indexer SET state = 'disabled' WHERE id = ?").bind(ids[1]).execute(&db).await.unwrap();
+    assert!(idx::all_linked_unavailable(&db, h.id, now).await.unwrap());
+
+    // The *arr would see an empty page from each and call it "nothing found": predatarr holds back.
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "no search is sent while every indexer is down");
+
+    // The backoff runs out, and the hunt goes on.
+    sqlx::query("UPDATE indexer SET backoff_until = ? WHERE id = ?")
+        .bind(now - 1)
+        .bind(ids[0])
+        .execute(&db)
+        .await
+        .unwrap();
     h.tick(true).await;
     assert_eq!(h.arr.posts().len(), 1);
 }

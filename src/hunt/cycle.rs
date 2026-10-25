@@ -824,7 +824,7 @@ pub enum Gate {
     Window,
     Queue(i64),
     Caps,
-    /// Every indexer linked to the instance has spent its day's query limit.
+    /// No indexer linked to the instance can search now (day's limit spent, backing off, or refused).
     Indexers,
     /// The *arr's health list says it cannot search automatically (docs/specs/arr-health.md §4).
     ArrHealth,
@@ -874,7 +874,7 @@ pub async fn dispatch_next(
     let mut planned = next.clone();
     if planned.spec.is_search() && planned.trigger == "auto" {
         // A search would reach no indexer, and the *arr would take it for "nothing found".
-        if crate::db::indexers::all_linked_exhausted(&deps.db, inst.id, crate::db::indexers::day_of(now)).await? {
+        if crate::db::indexers::all_linked_unavailable(&deps.db, inst.id, now).await? {
             queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
             return Ok(Some(Err(Gate::Indexers)));
         }

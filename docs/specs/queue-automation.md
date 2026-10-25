@@ -73,8 +73,12 @@ Decision `better` needs at least one improvement and no block:
     download;
   - `preferred_alternative`: with `upgrade_until` set, the current file passes only a fallback
     alternative and the download passes a preferred one (SPEC §4.2);
-  - `quality`: only if the current file is below the cutoff or minimum resolution and the
-    download ranks strictly higher in the item's quality profile (resolution if unlisted).
+  - `quality`: the download ranks strictly higher in the item's quality profile (resolution
+    if unlisted), and the current file fails the target's quality rule (cutoff or minimum
+    resolution) — or, when the violation is about something else (e.g. a fallback language
+    alternative), the *arr still wants an upgrade: its profile allows upgrades and reports
+    `qualityCutoffNotMet`. So a Bluray with the same languages replaces an HDTV file that only
+    reaches a fallback alternative, even under `use_arr_cutoff: false`.
 - Blocks: `loses_language` (current passes, download doesn't, or current passes a preferred
   alternative and the download only a fallback one), `lower_quality` (download breaks
   the minimum resolution, or is lower where the quality already fails), `quality_not_allowed`

@@ -44,11 +44,11 @@ async fn the_daily_query_limit_stops_upstream_calls_and_serves_what_is_cached() 
     assert_eq!(r.body["queries_per_day"], json!(2));
     assert_eq!(s.api(&q(1)).await.status, StatusCode::OK);
     assert_eq!(s.api(&q(2)).await.status, StatusCode::OK);
-    // Spent: a new search is turned away until midnight, telling the *arr how long.
+    // Spent: a new search gets an empty page, not a 429 the *arr would hold against the indexer.
     let third = s.api(&q(3)).await;
-    assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS, "{}", third.raw);
-    let after: u64 = third.headers["retry-after"].to_str().unwrap().parse().unwrap();
-    assert!((1..=86_400).contains(&after));
+    assert_eq!(third.status, StatusCode::OK, "{}", third.raw);
+    assert_eq!(third.headers["x-predatarr-cache"], "error");
+    assert!(!third.headers.contains_key("retry-after") && !third.raw.contains("<item>"), "{}", third.raw);
     assert_eq!(searches(&s.upstream).await, 2, "nothing more reached the indexer");
     // What is cached is still served, and an expired answer stands in for a refused one.
     assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "hit");
@@ -113,11 +113,12 @@ async fn calls_to_one_indexer_are_spaced_and_limited_in_number() {
         started.elapsed()
     );
 
-    // A turn too far away is not waited for: the *arr is told to come back.
+    // A turn too far away is not waited for: that search gets an empty page, never an error.
     assert_eq!(edit(&s, json!({ "min_interval_ms": 3000 })).await.status, StatusCode::OK);
     let url = |n| s.url(&q(n));
     let all = futures_util::future::join_all((10..16).map(|n| s.app.send(get(&url(n))))).await;
-    assert!(all.iter().any(|r| r.status == StatusCode::SERVICE_UNAVAILABLE && r.headers.contains_key("retry-after")));
+    assert!(all.iter().all(|r| r.status == StatusCode::OK && !r.headers.contains_key("retry-after")));
+    assert!(all.iter().any(|r| r.headers["x-predatarr-cache"] == "error"));
     let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
     assert_eq!(ix.body["state"], json!("ok"), "waiting for one's turn is not a failure");
 }
@@ -167,14 +168,15 @@ async fn a_retried_grab_is_served_from_the_file_cache_and_counts_once() {
     let second_link = second_release.split("<link>").nth(2).unwrap().split("</link>").next().unwrap().to_owned();
     let path_only = second_link.split("predatarr.test").nth(1).unwrap().to_owned();
     let refused = s.app.send(get(&path_only)).await;
-    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.raw);
-    assert!(refused.headers.contains_key("retry-after"));
+    // "No such item": the *arr moves on to another release instead of marking the indexer failed.
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.raw);
+    assert!(!refused.headers.contains_key("retry-after"));
     let usage = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
     assert_eq!(usage.body["grabs_today"], json!(1));
 }
 
 #[tokio::test]
-async fn a_spent_download_limit_is_passed_on_as_one() {
+async fn a_spent_download_limit_is_counted_but_the_arr_only_sees_the_release_gone() {
     let s = setup().await;
     let dl = download_path(&s.api(&q(1)).await.raw);
     s.upstream.reset().await;
@@ -184,8 +186,8 @@ async fn a_spent_download_limit_is_passed_on_as_one() {
         .mount(&s.upstream)
         .await;
     let file = s.app.send(get(&dl)).await;
-    assert_eq!(file.status, StatusCode::TOO_MANY_REQUESTS, "{}", file.raw);
-    assert!(file.headers.contains_key("retry-after"));
+    assert_eq!(file.status, StatusCode::NOT_FOUND, "{}", file.raw);
+    assert!(!file.headers.contains_key("retry-after"));
     let stats = s.app.send(get("/api/v1/indexers/stats?days=1").cookie(&s.cookie)).await;
     assert_eq!(stats.body["indexers"][0]["errors"], json!([{ "code": "indexer_rate_limited", "count": 1 }]));
 }
@@ -213,7 +215,7 @@ async fn release_files_are_judged_by_what_they_are() {
         let file = s.app.send(get(&dl)).await;
         assert_eq!(file.status == StatusCode::OK, ok, "{ctype} {:?}", String::from_utf8_lossy(&body));
         if !ok {
-            assert_eq!(file.status, StatusCode::BAD_GATEWAY);
+            assert_eq!(file.status, StatusCode::NOT_FOUND);
         }
     }
 }

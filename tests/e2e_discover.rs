@@ -138,6 +138,8 @@ impl Predatarr {
 #[tokio::test]
 #[ignore = "needs the compose.test.yaml services and internet egress"]
 async fn discovery_adds_and_monitors_in_a_real_sonarr() {
+    // reqwest is built without a default crypto provider (rustls-no-provider).
+    predatarr::tls::install_provider();
     let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
     let sonarr = Sonarr { base: env("E2E_SONARR"), key: secret("arr_key"), http: http.clone() };
 

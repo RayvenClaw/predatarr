@@ -290,6 +290,8 @@ impl Predatarr {
 #[tokio::test]
 #[ignore = "needs the compose.test.yaml stack"]
 async fn real_radarr_and_sonarr_produce_the_expected_findings() {
+    // reqwest is built without a default crypto provider (rustls-no-provider).
+    predatarr::tls::install_provider();
     let http = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap();
     let key = secret("arr_key");
     let radarr = Arr { base: env("E2E_RADARR"), key: key.clone(), http: http.clone() };
