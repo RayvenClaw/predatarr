@@ -50,7 +50,7 @@ anything outside the *arr queue, and deleting library files, series or movies.
 | `queue_remove_stalled` | true | remove downloads without progress for `queue_stalled_after` |
 | `queue_remove_unimportable` | false | remove finished downloads that can't be imported and are provably not better |
 | `queue_remove_not_upgrade` | true | remove finished downloads the *arr calls no upgrade, when predatarr finds them no better either (§5.4) |
-| `queue_precheck_downloads` | false | judge downloads still in progress from the quality, languages and custom format score the *arr parsed from the release name; one verifiably no better than the item's current file gets a *remove* proposal `pending_not_upgrade` (always blocklisted). Unknown quality, item, target or file leaves it alone |
+| `queue_precheck_downloads` | false | judge downloads still in progress from the quality, languages and custom format score the *arr parsed from the release name; one verifiably no better than the item's current file gets a *remove* proposal `pending_not_upgrade` (always blocklisted). Unknown quality, item, target or file leaves it alone. Each scan judges again: once the download is better after all (or the *arr would upgrade to it), an open proposal expires as `no_longer_applies` |
 | `queue_stalled_after` | 24 h (1 h – 30 d) | time without a byte of progress |
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
@@ -85,6 +85,24 @@ Decision `better` needs at least one improvement and no block:
 
 Results: `better`, `not_better`, `unverifiable`. Only `not_better` can lead to a removal as
 "unimportable"; `unverifiable` downloads stay.
+
+**The *arr's own upgrade rules** (`arr_upgrade` on the verdict). A `not_better` download is
+still kept, never removed as "no upgrade", when the *arr itself would upgrade to it, judged
+with the same inputs the *arr uses: the item's quality profile and the current file's real
+custom-format score and cutoff state. In the *arr's order:
+
+1. the profile must allow upgrades (`upgradeAllowed`);
+2. the file must be short of the cutoff: `qualityCutoffNotMet`, or a score below
+   `cutoffFormatScore`;
+3. a better quality (profile order) is an upgrade, a worse one never is;
+4. at equal quality the score must rise, by at least `minUpgradeFormatScore`.
+
+It never outweighs the target: a download that loses a wanted language or whose quality the
+profile forbids is no upgrade whatever its score. `arr_upgrade` only keeps a download; it
+never makes predatarr import one (`better` stays language/target based). Radarr's movie
+listing carries no custom-format score, so the sync reads it per file from
+`GET /api/v3/moviefile?movieFileIds=…` (100 ids per call; a failed call keeps the listing's
+values and logs a warning). Sonarr's episode files include it.
 
 ## 5. The scan (`src/queue/engine.rs`)
 

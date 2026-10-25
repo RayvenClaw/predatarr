@@ -420,8 +420,26 @@ pub struct QualityProfile {
     pub items: Vec<ProfileItem>,
     #[serde(default)]
     pub cutoff_format_score: i64,
+    /// Lowest custom-format score a release may have to be accepted at all.
+    #[serde(default)]
+    pub min_format_score: i64,
+    /// How much higher a release's score must be than the file's for the *arr to upgrade.
+    #[serde(default)]
+    pub min_upgrade_format_score: i64,
     #[serde(default)]
     pub format_items: Vec<FormatItem>,
+}
+
+/// What `GET /api/v3/moviefile` adds to a movie's file: the *arr computes the custom-format
+/// score there, while the movie listing leaves it out.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileScore {
+    pub id: i64,
+    #[serde(default)]
+    pub custom_format_score: Option<i64>,
+    #[serde(default)]
+    pub quality_cutoff_not_met: Option<bool>,
 }
 
 impl QualityProfile {

@@ -14,8 +14,8 @@ use utoipa::ToSchema;
 
 use super::{Deps, Resolved, Resolver};
 use crate::arr::models::{
-    CustomFormat, Episode, ExtraFile, FsListing, LanguageRef, MediaFile, MediaManagement, Movie, QualityProfile,
-    Series, SystemStatus, Tag, poster_path, subtitles_for,
+    CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile, MediaManagement, Movie,
+    QualityProfile, Series, SystemStatus, Tag, poster_path, subtitles_for,
 };
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
@@ -250,6 +250,41 @@ pub(crate) fn wants_extras(resolver: &Resolver, tags: &[i64]) -> bool {
     matches!(resolver.resolve(tags), Resolved::Target(_, t) if t.wants_external_subs())
 }
 
+/// Movie files asked for per `GET /api/v3/moviefile` call (the ids go into the query string).
+const SCORE_BATCH: usize = 100;
+
+/// Fill in the custom-format score and cutoff state of the movies' files. Radarr's movie listing
+/// reports neither, so without this every file would count as score 0 with its cutoff met.
+/// A failed call leaves the listing's values; only an authentication failure is an error.
+pub(crate) async fn movie_file_scores(client: &ArrClient, movies: &mut [Movie]) -> Result<(), ArrError> {
+    let ids: Vec<i64> = movies.iter().filter_map(|m| m.movie_file.as_ref().map(|f| f.id)).filter(|&i| i > 0).collect();
+    let mut scores: HashMap<i64, FileScore> = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(SCORE_BATCH) {
+        let query: Vec<(&str, String)> = chunk.iter().map(|id| ("movieFileIds", id.to_string())).collect();
+        match client.get_list::<Vec<Value>>("/api/v3/moviefile", &query).await {
+            Ok(values) => {
+                for v in values {
+                    if let Ok(s) = serde_json::from_value::<FileScore>(v) {
+                        scores.insert(s.id, s);
+                    }
+                }
+            }
+            Err(e @ ArrError::Auth(_)) => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, "reading the custom-format scores of movie files failed");
+                break;
+            }
+        }
+    }
+    for f in movies.iter_mut().filter_map(|m| m.movie_file.as_mut()) {
+        if let Some(s) = scores.get(&f.id) {
+            f.custom_format_score = s.custom_format_score.or(f.custom_format_score);
+            f.quality_cutoff_not_met = s.quality_cutoff_not_met.or(f.quality_cutoff_not_met);
+        }
+    }
+    Ok(())
+}
+
 /// A movie's record and file evidence. The third value is `Some(video stem)`
 /// when its external subtitles should be fetched: only when a subtitle rule
 /// could use them and embedded tracks don't already settle it (SPEC §5.1).
@@ -384,7 +419,8 @@ async fn radarr(
 ) -> Result<Vec<ItemRecord>, SyncError> {
     progress.set_phase("movies", 0);
     let raw: Vec<Value> = client.get_list("/api/v3/movie", &[]).await?;
-    let movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
+    let mut movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
+    movie_file_scores(client, &mut movies).await?;
     library.extend(movies.iter().filter_map(LibraryTitle::from_movie));
     let prev = previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
 

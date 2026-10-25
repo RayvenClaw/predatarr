@@ -504,6 +504,9 @@ async fn refetch_with(
             if !m.valid() {
                 continue;
             }
+            let mut one = [m];
+            sync::movie_file_scores(client, &mut one).await?;
+            let [m] = one;
             let (rec, mut file, fetch) = movie_record(m, prev.get(&id), &resolver, now);
             if let (Some(stem), Some(f)) = (fetch, file.as_mut())
                 && let Ok(subs) = movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await

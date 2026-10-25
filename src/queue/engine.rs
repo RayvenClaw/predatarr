@@ -158,6 +158,7 @@ impl ImportEval {
             && !self.has_plan()
             && self.files.iter().all(|f| {
                 !matches!(f.skip, Some("rejected_by_arr" | "outside_download" | "other_download" | "not_matched"))
+                    && !f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)
             })
     }
 
@@ -202,7 +203,14 @@ fn combine(verdicts: Vec<Verdict>) -> Verdict {
     let mut blocks: Vec<String> = verdicts.iter().flat_map(|v| v.blocks.clone()).collect();
     improves.dedup();
     blocks.dedup();
-    Verdict { decision, improves, blocks, inferred: verdicts.iter().any(|v| v.inferred) }
+    Verdict {
+        decision,
+        improves,
+        blocks,
+        inferred: verdicts.iter().any(|v| v.inferred),
+        // Every entry the *arr would upgrade: one that it would not makes the download no upgrade.
+        arr_upgrade: verdicts.iter().all(|v| v.arr_upgrade),
+    }
 }
 
 /// Which library items a listed file belongs to, taken from what the grab
@@ -269,7 +277,7 @@ async fn evaluate_import(
             selected: false,
         };
         fe.skip = judge(deps, inst, client.kind, ctx, g, &mut fe).await?;
-        eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| v.decision == Decision::Unverifiable);
+        eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| v.decision == Decision::Unverifiable || v.arr_upgrade);
         eval.files.push(fe);
     }
     select(&mut eval);
@@ -325,37 +333,44 @@ async fn judge(
     Ok(None)
 }
 
+/// What `precheck` makes of a download still in progress.
+enum Precheck {
+    /// Every entry is verifiably no better than what its item has: the files to show, one line
+    /// per entry in the shape of an import listing.
+    Remove(Vec<Value>),
+    /// An entry is better, or the *arr's own rules call it an upgrade.
+    Keep,
+    /// Not enough is known to judge; the download is left alone.
+    Unknown,
+}
+
 /// Judge a download that is still in progress from what the *arr parsed out of its name.
-/// `Some` only when every entry is matched to a known item with a target and is verifiably no
-/// better than what the item has; anything unknown leaves the download alone. The files shown
-/// are one line per entry, in the shape of an import listing.
-async fn precheck(
-    deps: &Deps,
-    inst: &InstanceRow,
-    ctx: &Ctx,
-    kind: ArrKind,
-    g: &Group,
-) -> Result<Option<Vec<Value>>, SyncError> {
+async fn precheck(deps: &Deps, inst: &InstanceRow, ctx: &Ctx, kind: ArrKind, g: &Group) -> Result<Precheck, SyncError> {
     let mut lines = Vec::new();
     for rec in &g.records {
         let (item_kind, arr_id) = match kind {
             ArrKind::Radarr => ("movie", rec.movie_id),
             ArrKind::Sonarr => ("episode", rec.episode_id),
         };
-        let Some(arr_id) = arr_id.filter(|id| *id > 0) else { return Ok(None) };
-        let Some(evidence) = rec.evidence() else { return Ok(None) };
-        let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else { return Ok(None) };
-        let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
-        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(None) };
-        // The item has a file to be compared with; one without is filled by any download.
-        let Some(current) = item.file_json.as_deref().and_then(|j| serde_json::from_str::<FileEvidence>(j).ok()) else {
-            return Ok(None);
+        let Some(arr_id) = arr_id.filter(|id| *id > 0) else { return Ok(Precheck::Unknown) };
+        let Some(evidence) = rec.evidence() else { return Ok(Precheck::Unknown) };
+        let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else {
+            return Ok(Precheck::Unknown);
         };
+        let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
+        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(Precheck::Unknown) };
+        // The item has a file to be compared with; one without is filled by any download.
+        let Some(file_json) = item.file_json.as_deref() else { return Ok(Precheck::Keep) };
+        let Ok(current) = serde_json::from_str::<FileEvidence>(file_json) else { return Ok(Precheck::Unknown) };
         let profile = item.quality_profile_id.and_then(|id| ctx.profiles.iter().find(|p| p.id == id));
         let original = item.original_lang.as_deref().and_then(Lang::parse);
         let verdict = verify::verify(&Subject { target, original, profile }, Some(&current), &evidence);
+        // Better by the target, or by the *arr's own rules: leave the download be.
+        if verdict.decision == Decision::Better || verdict.arr_upgrade {
+            return Ok(Precheck::Keep);
+        }
         if verdict.decision != Decision::NotBetter {
-            return Ok(None);
+            return Ok(Precheck::Unknown);
         }
         lines.push(json!({
             "name": clip(rec.title.as_deref().unwrap_or(""), 200),
@@ -370,7 +385,7 @@ async fn precheck(
             "selected": false,
         }));
     }
-    Ok((!lines.is_empty()).then_some(lines))
+    Ok(if lines.is_empty() { Precheck::Unknown } else { Precheck::Remove(lines) })
 }
 
 /// Is `g` a download still on its way, which `precheck` may judge?
@@ -514,11 +529,17 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
         let offer = Offer { deps, inst, settings, g, now };
         match g.class {
             Class::Healthy if settings.queue_precheck_downloads && in_progress(g) => {
-                if let Some(files) = precheck(deps, inst, ctx, client.kind, g).await? {
-                    let mut detail = evidence(g, now, &seen);
-                    detail["files"] = Value::Array(files);
-                    report.proposed +=
-                        offer.make(reason::PENDING_NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
+                match precheck(deps, inst, ctx, client.kind, g).await? {
+                    Precheck::Remove(files) => {
+                        let mut detail = evidence(g, now, &seen);
+                        detail["files"] = Value::Array(files);
+                        report.proposed +=
+                            offer.make(reason::PENDING_NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
+                    }
+                    // Judged by rules since changed, or about an item that changed: the open
+                    // proposal no longer holds. A run checks again anyway; the page should not wait.
+                    Precheck::Keep => offer.withdraw(reason::PENDING_NOT_UPGRADE).await?,
+                    Precheck::Unknown => {}
                 }
             }
             Class::Healthy => {}
@@ -724,6 +745,12 @@ struct Offer<'a> {
 impl Offer<'_> {
     /// Record a proposal (or, in auto mode within the daily limit, an
     /// approved action). Returns whether a new row was created.
+    /// Expire this download's open proposal for `reason`: it no longer holds.
+    async fn withdraw(&self, reason: &str) -> Result<(), SyncError> {
+        qdb::withdraw(&self.deps.db, self.inst.id, &self.g.key, reason, "no_longer_applies", self.now).await?;
+        Ok(())
+    }
+
     async fn make(&self, reason: &str, items: &[i64], detail: Value, daily_left: &mut i64) -> Result<bool, SyncError> {
         let action = action_for(reason);
         if qdb::dismissed(&self.deps.db, self.inst.id, &self.g.key, action).await? {
@@ -801,7 +828,7 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
         }
         reason::PENDING_NOT_UPGRADE => {
             // Look once more: a download that has turned out better (or whose item changed) stays.
-            if precheck(deps, inst, ctx, client.kind, g).await?.is_none() {
+            if !matches!(precheck(deps, inst, ctx, client.kind, g).await?, Precheck::Remove(_)) {
                 return Ok(Outcome::Expired("no_longer_applies"));
             }
             // The point is that the release is not fetched again: it is always blocklisted.

@@ -805,3 +805,78 @@ async fn a_download_in_progress_that_would_be_no_upgrade_is_removed_and_blocklis
     assert_eq!(deleted.len(), 1);
     assert!(deleted[0].starts_with("/api/v3/queue/11?") && deleted[0].contains("blocklist=true"), "{deleted:?}");
 }
+
+/// Radarr's movie listing carries no custom-format score; `GET /moviefile` does.
+async fn radarr_with_scores(scores: Value) -> MockServer {
+    let server = arr::radarr().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/moviefile"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(scores))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn stored_file(q: &Q, title: &str) -> Value {
+    let json: String = sqlx::query_scalar("SELECT file_json FROM item WHERE title = ?")
+        .bind(title)
+        .fetch_one(&q.app.state.db)
+        .await
+        .unwrap();
+    serde_json::from_str(&json).unwrap()
+}
+
+#[tokio::test]
+async fn radarr_file_scores_are_read_from_the_moviefile_endpoint() {
+    let server = radarr_with_scores(json!([
+        { "id": 102, "customFormatScore": 1500, "qualityCutoffNotMet": false },
+        { "id": 101, "customFormatScore": 300, "qualityCutoffNotMet": true }
+    ]))
+    .await;
+    let q = Q::on("radarr", server).await;
+    let dual = stored_file(&q, "Dual").await;
+    assert_eq!(dual["cf_score"], 1500, "{dual}");
+    let eng = stored_file(&q, "Eng Only").await;
+    assert_eq!((eng["cf_score"].as_i64(), eng["cutoff_not_met"].as_bool()), (Some(300), Some(true)), "{eng}");
+    // A file the endpoint does not list keeps what the listing said.
+    assert_eq!(stored_file(&q, "Und Nothing").await["cf_score"], 0);
+}
+
+#[tokio::test]
+async fn a_download_the_arr_would_upgrade_to_is_left_running() {
+    // Movie 2 has the right languages but a score under the profile's cutoff (1000): the *arr
+    // still upgrades it to a release with a higher score, so predatarr must not remove it.
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    let mut dl = downloading(11, 2, "DL1", json!([{ "id": 4, "name": "German" }]));
+    dl.0["customFormatScore"] = json!(500);
+    q.offer(vec![dl.clone()]);
+    let s = on(json!({ "queue_precheck_downloads": true }));
+    let r = q.scan(s.clone(), 60).await;
+    assert_eq!(r.proposed, 0, "{r:?}");
+    assert!(q.actions().await.is_empty());
+
+    // With the score already past the cutoff, the same release is no upgrade and goes.
+    let high =
+        radarr_with_scores(json!([{ "id": 102, "customFormatScore": 1500, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", high).await;
+    q.offer(vec![dl]);
+    let r = q.scan(s.clone(), 60).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+
+    // The proposal stays open while the verdict holds. Once the next scan finds the *arr would
+    // upgrade after all (the file, or the rules judging it, changed), it takes the proposal back
+    // instead of leaving a stale "would be no upgrade" waiting for a decision.
+    assert_eq!(q.scan(s.clone(), 120).await.proposed, 0);
+    assert_eq!(q.actions().await[0].state, "proposed");
+    sqlx::query("UPDATE item SET file_json = json_set(file_json, '$.cf_score', 0) WHERE title = 'Dual'")
+        .execute(&q.app.state.db)
+        .await
+        .unwrap();
+    let r = q.scan(s, 180).await;
+    assert_eq!((r.proposed, r.done), (0, 0), "{r:?}");
+    let a = &q.actions().await[0];
+    assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("no_longer_applies")));
+    assert!(q.arr.deleted().is_empty());
+}

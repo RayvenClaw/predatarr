@@ -224,6 +224,30 @@ pub async fn dismissed(db: &SqlitePool, instance_id: i64, group_key: &str, actio
     Ok(n > 0)
 }
 
+/// Expire the group's open (proposed or approved) actions for `reason`; how many there were.
+pub async fn withdraw(
+    db: &SqlitePool,
+    instance_id: i64,
+    group_key: &str,
+    reason: &str,
+    error: &str,
+    now: i64,
+) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE queue_action SET state = 'expired', error = ?, updated_at = ?, finished_at = ?
+         WHERE instance_id = ? AND group_key = ? AND reason = ? AND state IN ('proposed', 'approved')",
+    )
+    .bind(error)
+    .bind(now)
+    .bind(now)
+    .bind(instance_id)
+    .bind(group_key)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 /// Automatic actions started since `since` (the daily limit).
 pub async fn auto_actions_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(

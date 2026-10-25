@@ -1,7 +1,9 @@
 //! Is a finished download better than the file an item has now? Pure: no I/O.
 //!
-//! "Better" is judged against the item's target (SPEC §4), never against the
-//! *arr's own opinion, and only from facts predatarr can see. A download has
+//! "Better" is judged against the item's target (SPEC §4), and only from facts
+//! predatarr can see. The *arr's own upgrade rules (profile, cutoff, custom-format
+//! scores) never make a download better; they only keep it from being removed
+//! (`Verdict::arr_upgrade`). A download has
 //! no mediaInfo and no subtitles yet, so its audio counts only through the
 //! languages in its release name, and anything it can't show stays unknown.
 //! Unknown never counts as better.
@@ -39,6 +41,12 @@ pub struct Verdict {
     pub blocks: Vec<String>,
     /// The language match relied on the release name, not on a track.
     pub inferred: bool,
+    /// The *arr's own rules (upgrades allowed, cutoff not met, quality order, custom-format
+    /// score and `minUpgradeFormatScore`) call it an upgrade and nothing wanted is lost. The
+    /// decision stays `not_better` (predatarr never imports on this alone), but the download
+    /// is not removed as "no upgrade".
+    #[serde(default)]
+    pub arr_upgrade: bool,
 }
 
 /// What the verdict is judged against.
@@ -64,6 +72,29 @@ fn compare_quality(profile: Option<&QualityProfile>, cur: &QualityInfo, cand: &Q
         return Some(b.cmp(&a));
     }
     (cur.resolution > 0 && cand.resolution > 0).then(|| cand.resolution.cmp(&cur.resolution))
+}
+
+/// Would the *arr itself upgrade `cur` to `cand`? Its rules, in its order: the profile must allow
+/// upgrades; the file must still be short of the cutoff (quality below the cutoff quality, or
+/// custom-format score below `cutoffFormatScore`); a better quality wins, a worse one never
+/// does; at equal quality the score must rise by at least `minUpgradeFormatScore`.
+fn arr_upgrade(profile: Option<&QualityProfile>, cur: &FileEvidence, cand: &FileEvidence) -> bool {
+    let Some(p) = profile else { return false };
+    if !p.upgrade_allowed || !(cur.cutoff_not_met || cur.cf_score < p.cutoff_format_score) {
+        return false;
+    }
+    match compare_quality(Some(p), &cur.quality, &cand.quality) {
+        Some(Ordering::Greater) => true,
+        Some(Ordering::Less) => false,
+        Some(Ordering::Equal) => {
+            cand.cf_score > cur.cf_score && cand.cf_score - cur.cf_score >= p.min_upgrade_format_score
+        }
+        None => {
+            cur.quality.name == cand.quality.name
+                && cand.cf_score > cur.cf_score
+                && cand.cf_score - cur.cf_score >= p.min_upgrade_format_score
+        }
+    }
 }
 
 /// Judge `candidate` against `current` (`None`: the item has no file).
@@ -173,11 +204,17 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     let inferred = decision == Decision::Better
         && release_known
         && improves.iter().any(|i| matches!(*i, "audio_language" | "preferred_alternative"));
+    // Losing a wanted language, or a quality the profile refuses, outweighs any score.
+    let arr_upgrade = decision == Decision::NotBetter
+        && cand_accept != Tri::Fail
+        && !blocks.iter().any(|b| matches!(*b, "loses_language" | "quality_not_allowed"))
+        && current.is_some_and(|cur| arr_upgrade(subject.profile, cur, candidate));
     Verdict {
         decision,
         improves: improves.into_iter().map(str::to_owned).collect(),
         blocks: blocks.into_iter().map(str::to_owned).collect(),
         inferred,
+        arr_upgrade,
     }
 }
 
@@ -422,5 +459,59 @@ mod tests {
         // A fallback still fills a missing file.
         let v = verify(&subject, None, &cand);
         assert_eq!(v.decision, Decision::Better, "{v:?}");
+    }
+    /// `profile()` with the score rules of a real *arr profile.
+    fn scored(allowed: bool) -> QualityProfile {
+        let mut p = profile();
+        p.upgrade_allowed = allowed;
+        p.cutoff_format_score = 500;
+        p.min_upgrade_format_score = 50;
+        p
+    }
+
+    fn with_score(mut f: FileEvidence, score: i64) -> FileEvidence {
+        f.cf_score = score;
+        f
+    }
+
+    #[test]
+    fn the_arr_rules_decide_whether_a_better_release_is_an_upgrade() {
+        let p = scored(true);
+        let cur = |score| with_score(current("ger", q("HDTV-720p", 720), false), score);
+        let better = |score| with_score(download(&["German"], q("WEBDL-1080p", 1080)), score);
+
+        // The file's score reached the cutoff: the *arr stops upgrading, so it is no upgrade.
+        let v = run(Some(&cur(600)), &better(900), Some(&p));
+        assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, false), "{v:?}");
+        // Below the cutoff score, a better quality is an upgrade the download must keep.
+        let v = run(Some(&cur(0)), &better(0), Some(&p));
+        assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, true), "{v:?}");
+        // The profile forbids upgrades.
+        assert!(!run(Some(&cur(0)), &better(0), Some(&scored(false))).arr_upgrade);
+        // No profile, no opinion.
+        assert!(!run(Some(&cur(0)), &better(0), None).arr_upgrade);
+    }
+
+    #[test]
+    fn at_equal_quality_the_score_must_rise_by_the_minimum() {
+        let p = scored(true);
+        let cur = with_score(current("ger", q("WEBDL-1080p", 1080), false), 100);
+        let cand = |score| with_score(download(&["German"], q("WEBDL-1080p", 1080)), score);
+        assert!(!run(Some(&cur), &cand(100), Some(&p)).arr_upgrade, "same score");
+        assert!(!run(Some(&cur), &cand(120), Some(&p)).arr_upgrade, "+20 is below minUpgradeFormatScore 50");
+        assert!(run(Some(&cur), &cand(150), Some(&p)).arr_upgrade);
+        assert!(!run(Some(&cur), &cand(50), Some(&p)).arr_upgrade, "a lower score is never an upgrade");
+        // A worse quality is not rescued by its score.
+        let worse = with_score(download(&["German"], q("HDTV-720p", 720)), 900);
+        assert!(!run(Some(&cur), &worse, Some(&p)).arr_upgrade);
+    }
+
+    #[test]
+    fn a_score_never_outweighs_a_lost_language() {
+        let p = scored(true);
+        let cur = with_score(current("ger", q("HDTV-720p", 720), false), 0);
+        let english = with_score(download(&["English"], q("WEBDL-1080p", 1080)), 900);
+        let v = run(Some(&cur), &english, Some(&p));
+        assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, false), "{v:?}");
     }
 }
