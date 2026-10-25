@@ -368,22 +368,29 @@ struct Evidence<'a> {
     entries: usize,
 }
 
-fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
-    let r = &g.records[0];
+/// What the *arr says about the entries, at most six distinct lines. A status message's title
+/// is the release or file its lines are about, already shown with the action; only a title
+/// without lines is a message of its own. Blank lines are dropped.
+fn evidence_messages(records: &[QueueRecord]) -> Vec<String> {
+    let lines = records.iter().flat_map(|rec| {
+        let status = rec.status_messages.iter().flat_map(|m| {
+            let title = m.title.as_ref().filter(|_| m.messages.is_empty());
+            m.messages.iter().chain(title)
+        });
+        rec.error_message.iter().chain(status)
+    });
     let mut messages: Vec<String> = vec![];
-    for rec in &g.records {
-        if let Some(e) = &rec.error_message {
-            messages.push(clip(e, 300));
-        }
-        for m in &rec.status_messages {
-            messages.extend(m.messages.iter().map(|t| clip(t, 300)));
-            if let Some(t) = &m.title {
-                messages.push(clip(t, 300));
-            }
+    for line in lines.map(|l| clip(l.trim(), 300)).filter(|l| !l.is_empty()) {
+        if messages.len() < 6 && !messages.contains(&line) {
+            messages.push(line);
         }
     }
-    messages.dedup();
-    messages.truncate(6);
+    messages
+}
+
+fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
+    let r = &g.records[0];
+    let messages = evidence_messages(&g.records);
     let since = match g.class {
         Class::Stalled => g.records.iter().filter_map(|r| seen.get(&r.id)).map(|s| s.last_progress_at).max(),
         _ => g.blocked_since,
@@ -869,4 +876,27 @@ async fn import(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repor
         }
     }
     Ok(Outcome::Done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arr::models::StatusMessage;
+
+    #[test]
+    fn the_arrs_messages_leave_out_blank_lines_and_the_titles_they_are_filed_under() {
+        let cf = "Not a Custom Format upgrade for existing episode file(s). New: [] (0) do not improve on Existing: [English] (100)";
+        let warning = "Found matching series via grab history, but release was matched to series by ID.";
+        // Sonarr's answer for a blocked episode.
+        let rec = QueueRecord {
+            error_message: Some(String::new()),
+            status_messages: vec![
+                StatusMessage { title: Some("Show.S01E01.German.1080p.WEB-GROUP".into()), messages: vec![cf.into()] },
+                StatusMessage { title: Some(format!(" {warning} ")), messages: vec![] },
+                StatusMessage { title: Some(" ".into()), messages: vec!["  ".into()] },
+            ],
+            ..QueueRecord::default()
+        };
+        assert_eq!(evidence_messages(&[rec.clone(), rec]), [cf, warning]);
+    }
 }

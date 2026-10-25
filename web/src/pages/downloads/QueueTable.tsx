@@ -188,6 +188,9 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
           <div role="columnheader" className={s.qCell}>
             Seen
           </div>
+          <div role="columnheader" className={s.qCell}>
+            Left · last progress
+          </div>
         </div>
       )}
       <div className={s.qBody} style={{ height: virtualizer.getTotalSize() }}>
@@ -206,6 +209,12 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
             <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
           );
           const seen = <RelTime at={e.first_seen_at} />;
+          const progress = (
+            <>
+              {e.bytes_left ? `${formatBytes(e.bytes_left)} · ` : ""}
+              <RelTime at={e.last_progress_at} />
+            </>
+          );
           return (
             <div
               key={vi.key}
@@ -231,6 +240,7 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
                   <span className={s.muted}>
                     <InstanceLink e={e} /> · {why(e)}
                   </span>
+                  <span className={s.muted}>progress: {progress}</span>
                 </div>
               ) : (
                 <>
@@ -248,6 +258,9 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
                   </div>
                   <div role="gridcell" className={cx(s.qCell, s.muted)}>
                     {seen}
+                  </div>
+                  <div role="gridcell" className={cx(s.qCell, s.qClip, s.muted)}>
+                    {progress}
                   </div>
                 </>
               )}

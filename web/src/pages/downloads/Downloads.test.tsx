@@ -650,6 +650,39 @@ describe("downloads page", () => {
     ).toBeTruthy();
   });
 
+  it("leaves blank lines and the names the card shows out of the *arr's lines", async () => {
+    const title = "Show.S01E01.German.Subbed.1080p.WEB-GROUP";
+    const cf =
+      "Not a Custom Format upgrade for existing episode file(s). New: [] (0) do not improve on Existing: [English] (100)";
+    // As older scans stored a Sonarr answer: an empty error, the line, the release it is filed under.
+    const stored = action(4, {
+      action: "remove",
+      reason: "not_upgrade",
+      title,
+      detail: detail({
+        status: "completed",
+        messages: ["", cf, title, ` ${cf}`],
+        files: [],
+      }),
+    });
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [stored] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    const said = await screen.findByRole("list", { name: "What the *arr says" });
+    expect(
+      within(said)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([cf]);
+    expect(screen.getAllByText(title)).toHaveLength(1);
+  });
+
   it("says so when queue automation is off everywhere", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [instance()] },
@@ -1299,6 +1332,79 @@ describe("downloads page", () => {
     );
     expect(screen.queryByText("Could not load the history")).toBeNull();
     expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
+  });
+
+  it("decides on several ticked proposals at once and tells what failed", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? [
+                action(5, { title: "Alpha" }),
+                action(6, { title: "Beta" }),
+                action(7, { title: "Gamma" }),
+              ]
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/dismiss": (c) =>
+        c.path.endsWith("/6/dismiss")
+          ? { status: 409, body: apiError("conflict", "Only a proposed action can be dismissed.") }
+          : { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    renderDownloads();
+    fireEvent.click(await screen.findByLabelText("Select Alpha"));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Select all 3" }));
+    expect(screen.getByText("3 selected")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss selected" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss 3 proposals?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(api.find("POST", "/queue/actions/7/dismiss")).toHaveLength(1));
+    expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1);
+    expect(await screen.findByText("1 proposal could not be dismissed")).toBeTruthy();
+    expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
+  });
+
+  it("orders the queue as chosen and keeps the order in the URL", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, { title: "Zulu", first_seen_at: 1_700_000_000 }),
+          entry(2, { title: "Alpha", first_seen_at: 1_700_000_500 }),
+        ],
+      },
+    });
+    renderDownloads();
+    const titles = async () =>
+      (await queueRows()).map((r) => within(r).getByText(/^(Zulu|Alpha)$/).textContent);
+    expect(await titles()).toEqual(["Zulu", "Alpha"]);
+    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "title" } });
+    await waitFor(() => expect(currentLocation()).toBe("/downloads?sort=title"));
+    expect(await titles()).toEqual(["Alpha", "Zulu"]);
+  });
+
+  it("summarises the queue by state", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [entry(1), entry(2, { class: "stalled" }), entry(3, { class: "failed" })],
+      },
+    });
+    renderDownloads();
+    const summary = await screen.findByRole("group", { name: "Queue summary" });
+    expect(within(summary).getByText("waiting for import").textContent).toBe(
+      "1 waiting for import",
+    );
+    expect(within(summary).getByText(/Refreshing every minute|Live/)).toBeTruthy();
   });
 });
 

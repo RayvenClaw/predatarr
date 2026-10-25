@@ -1,0 +1,256 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { api, unwrap } from "../../api/client";
+import { keys, type Instance, type QueueAction } from "../../api/queries";
+import { Button, Chip, Confirm, ErrorText, RelTime, ui, type Tone } from "../../components/ui";
+import { liveConnected } from "../../lib/events";
+import {
+  formatBytes,
+  formatDuration,
+  label,
+  QUEUE_IMPROVE_LABEL,
+  QUEUE_NOTE_LABEL,
+  QUEUE_REASON_LABEL,
+  QUEUE_RESULT_LABEL,
+  QUEUE_STATE_LABEL,
+} from "../../lib/format";
+import s from "./Downloads.module.css";
+import { readEvidence, type FileEvidence } from "./model";
+
+const STATE_TONE: Record<string, Tone> = {
+  proposed: "warn",
+  approved: "info",
+  executing: "info",
+  done: "ok",
+  failed: "danger",
+  dismissed: "neutral",
+  expired: "neutral",
+};
+
+function fileLine(f: FileEvidence) {
+  const parts = [f.quality, f.languages.join(" + ") || "no language label", formatBytes(f.size)];
+  if (f.customFormatScore) parts.push(`score ${f.customFormatScore}`);
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** The *arr's lines worth showing: older proposals also stored blank lines and the release and
+ * file names the lines were filed under, which the card shows already. */
+function arrLines(messages: string[], title: string, files: FileEvidence[]) {
+  const known = new Set([title, ...files.map((f) => f.name)].map((t) => t.trim()));
+  const out: string[] = [];
+  for (const m of messages.map((x) => x.trim())) {
+    if (m && !known.has(m) && !out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+function whyNot(f: FileEvidence) {
+  const code = f.skip ?? f.verdict?.blocks[0] ?? null;
+  return code ? label(QUEUE_NOTE_LABEL, code) : "";
+}
+
+function Files({ files }: { files: FileEvidence[] }) {
+  if (!files.length) return null;
+  return (
+    <ul className={s.files} aria-label="Files in the download">
+      {files.map((f, i) => (
+        <li key={`${f.name}-${i}`} className={`${s.file} ${f.selected ? s.selected : ""}`}>
+          <span>
+            <strong>{f.name}</strong>
+            {f.items.length > 0 && <span className={s.muted}> → {f.items.join(", ")}</span>}
+          </span>
+          <span className={s.muted}>{fileLine(f)}</span>
+          {f.selected && f.verdict ? (
+            <span>
+              Better: {f.verdict.improves.map((k) => label(QUEUE_IMPROVE_LABEL, k)).join(", ")}
+              {f.verdict.inferred && " (language taken from the release name)"}
+            </span>
+          ) : (
+            <span className={s.muted}>Not imported: {whyNot(f) || "no reason recorded"}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The instance a row belongs to, linked to its page. A deleted instance has no name. */
+function InstanceName({ id, name }: { id: number; name: string }) {
+  if (!name) return null;
+  return (
+    <span className={ui.hint}>
+      <Link to={`/instances/${id}`}>{name}</Link>
+    </span>
+  );
+}
+
+function approvalText(a: QueueAction, inst: Instance | undefined) {
+  if (a.action === "import") {
+    return `${a.instance_name} imports the selected files. As with any upgrade it replaces the file the item has now, following its own recycle bin setting. predatarr checks once more right before it asks.`;
+  }
+  const st = inst?.settings;
+  const parts = ["The download is removed from the queue."];
+  if (st?.queue_remove_from_client !== false) {
+    parts.push("It is also removed from the download client, with its data.");
+  }
+  if (st?.queue_blocklist !== false) parts.push("The release is blocklisted.");
+  parts.push("Library files are not touched.");
+  return parts.join(" ");
+}
+
+/** What came of the last decision on a proposal. */
+export interface Decision {
+  id: number;
+  title: string;
+  what: "approve" | "dismiss";
+  /** Set once the reload after a failure has taken the proposal off the list. */
+  error?: unknown;
+}
+
+export function ActionCard({
+  a,
+  inst,
+  onDecided,
+  selected,
+  onSelect,
+}: {
+  a: QueueAction;
+  inst: Instance | undefined;
+  onDecided?: (d: Decision) => void;
+  /** With `onSelect`, an open proposal can be ticked for a bulk decision. */
+  selected?: boolean;
+  onSelect?: (checked: boolean) => void;
+}) {
+  const qc = useQueryClient();
+  const ev = readEvidence(a.detail);
+  const messages = arrLines(ev.messages, a.title, ev.files);
+  const decide = useMutation({
+    mutationFn: (what: "approve" | "dismiss") =>
+      unwrap(
+        what === "approve"
+          ? api.POST("/api/v1/queue/actions/{id}/approve", {
+              params: { path: { id: a.id } },
+            })
+          : api.POST("/api/v1/queue/actions/{id}/dismiss", {
+              params: { path: { id: a.id } },
+            }),
+      ),
+    onSuccess: async (_, what) => {
+      onDecided?.({ id: a.id, title: a.title, what });
+      const proposals = { queryKey: [...keys.queue, "proposed"] };
+      // A reload of the proposals already on its way may have been answered before this
+      // decision: landing after it, it would bring the card back, Approve and all. It is
+      // dropped, and asked again once the server has the decision.
+      const overtaken = qc.isFetching(proposals) > 0;
+      await qc.cancelQueries(proposals);
+      // The decided proposal leaves every list of proposals at once, the nav badge's too. The
+      // server's queue.updated reloads the rest; without live updates, reload the history here.
+      qc.setQueriesData<QueueAction[]>(proposals, (list) => list?.filter((x) => x.id !== a.id));
+      if (overtaken) void qc.invalidateQueries(proposals);
+      if (!liveConnected()) void qc.invalidateQueries({ queryKey: [...keys.queue, "history"] });
+    },
+    // Mostly a 409: the proposal went stale (expired, or decided in another tab), and the
+    // reload takes its card away, with the dialog showing the error: the page says it then.
+    // A failure the card outlives (a 500, a lost connection) shows on the card alone, so a
+    // later, unrelated end of the proposal cannot raise it out of nowhere.
+    onError: (error, what) => {
+      const proposals = { queryKey: [...keys.queue, "proposed"] };
+      void Promise.all([
+        qc.invalidateQueries(proposals),
+        qc.invalidateQueries({ queryKey: [...keys.queue, "history"] }),
+      ]).then(() => {
+        const listed = qc
+          .getQueriesData<QueueAction[]>({ ...proposals, type: "active" })
+          .some(([, list]) => list?.some((x) => x.id === a.id));
+        if (!listed) onDecided?.({ id: a.id, title: a.title, what, error });
+      });
+    },
+  });
+  const open = a.state === "proposed";
+  // A decision in flight, or made, leaves nothing else to decide: a second one would only
+  // earn a 409 "Only a proposed action can be …".
+  const decided = decide.isPending || decide.isSuccess;
+  const busy = (what: "approve" | "dismiss") => decide.isPending && decide.variables === what;
+  return (
+    <li className={s.row}>
+      <div className={s.head}>
+        {open && onSelect && (
+          <input
+            type="checkbox"
+            aria-label={`Select ${a.title}`}
+            checked={selected ?? false}
+            disabled={decided}
+            onChange={(e) => onSelect(e.target.checked)}
+          />
+        )}
+        <Chip tone={STATE_TONE[a.state] ?? "neutral"}>{label(QUEUE_STATE_LABEL, a.state)}</Chip>
+        <strong>{label(QUEUE_REASON_LABEL, a.reason)}</strong>
+        <Chip tone="outline">{a.trigger === "manual" ? "Approved by you" : "Automatic"}</Chip>
+        <InstanceName id={a.instance_id} name={a.instance_name} />
+        <span className={s.when}>
+          <RelTime at={a.updated_at} />
+        </span>
+      </div>
+      <div className={s.title}>{a.title}</div>
+      {a.item_ids.length > 0 && (
+        <div className={s.items}>
+          {a.item_ids.map((id) => (
+            <Link key={id} to={`/findings?item=${id}`}>
+              Item {id}
+            </Link>
+          ))}
+        </div>
+      )}
+      {a.action === "import" ? (
+        <Files files={ev.files} />
+      ) : (
+        <>
+          {messages.length > 0 && (
+            <ul className={s.messages} aria-label="What the *arr says">
+              {messages.map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+          )}
+          {(a.reason === "unimportable" || a.reason === "not_upgrade") && (
+            <Files files={ev.files} />
+          )}
+          {ev.waitedSecs != null && ev.waitedSecs > 0 && (
+            <span className={s.muted}>
+              {a.reason === "stalled" ? "No progress for" : "Waiting for"}{" "}
+              {formatDuration(ev.waitedSecs)}
+            </span>
+          )}
+        </>
+      )}
+      {a.error && <span className={s.muted}>Result: {label(QUEUE_RESULT_LABEL, a.error)}</span>}
+      {open && (
+        <div className={s.buttons}>
+          <Confirm
+            trigger={
+              <Button variant="primary" busy={busy("approve")} disabled={decided}>
+                Approve
+              </Button>
+            }
+            title={a.action === "import" ? "Import this download?" : "Remove this download?"}
+            description={approvalText(a, inst)}
+            confirmLabel={a.action === "import" ? "Import" : "Remove"}
+            onConfirm={() => decide.mutateAsync("approve")}
+          />
+          <Confirm
+            trigger={
+              <Button busy={busy("dismiss")} disabled={decided}>
+                Dismiss
+              </Button>
+            }
+            title="Dismiss this proposal?"
+            description="The download stays as it is, and predatarr won't propose this download again. This can't be undone."
+            confirmLabel="Dismiss"
+            onConfirm={() => decide.mutateAsync("dismiss")}
+          />
+        </div>
+      )}
+      {decide.isError && <ErrorText error={decide.error} />}
+    </li>
+  );
+}

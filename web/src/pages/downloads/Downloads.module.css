@@ -112,7 +112,7 @@
 }
 
 .qScroller {
-  --qcols: 11rem minmax(14rem, 2.6fr) minmax(6rem, 0.7fr) minmax(12rem, 1.7fr) 7.5rem;
+  --qcols: 11rem minmax(14rem, 2.6fr) minmax(6rem, 0.7fr) minmax(12rem, 1.7fr) 7.5rem 9rem;
 
   max-height: min(70vh, 44rem);
   overflow: auto;
@@ -250,4 +250,25 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--sp-2) var(--sp-3);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
