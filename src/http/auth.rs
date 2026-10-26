@@ -36,19 +36,22 @@ const PROXY_REJECT_AUDIT_SECS: i64 = 600;
 const RECENT_MAX: usize = 10_000;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Noted {
+pub(crate) enum Noted {
     ApiKey(i64),
     AiKey(i64),
     ProxyReject(IpAddr),
+    /// A live read of an instance's *arr health checks.
+    HealthRefresh(i64),
 }
 
-/// When each of a few things last caused a write, so a busy client causes at most one per period.
+/// When each of a few things last caused a write or a live call, so busy clients cause at most one
+/// per period.
 #[derive(Default)]
 pub struct Recent(Mutex<HashMap<Noted, i64>>);
 
 impl Recent {
-    /// Whether `what` is due a write now (and if so, notes it as written).
-    fn due(&self, what: Noted, every: i64, now: i64) -> bool {
+    /// Whether `what` is due now (and if so, notes it as done).
+    pub(crate) fn due(&self, what: Noted, every: i64, now: i64) -> bool {
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if m.get(&what).is_some_and(|&last| now - last < every) {
             return false;

@@ -172,15 +172,15 @@ impl Titles {
                 tracing::warn!(error = %e, "building the title index failed");
             }
             let mut last_schedule = std::time::Instant::now() - SCHEDULE_EVERY;
+            // One timer for the whole loop: a sleep made anew each pass started over after every
+            // rebuild, so a library that kept changing kept the counters (and the scheduled IMDb
+            // and Wikidata checks) from ever running.
+            let mut flush = tokio::time::interval(FLUSH_EVERY);
+            flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
-                    () = CHANGED.notified() => {
-                        tokio::time::sleep(REBUILD_DELAY).await;
-                        if let Err(e) = me.rebuild().await {
-                            tracing::warn!(error = %e, "rebuilding the title index failed");
-                        }
-                    }
-                    () = tokio::time::sleep(FLUSH_EVERY) => {
+                    biased;
+                    _ = flush.tick() => {
                         me.flush().await;
                         if last_schedule.elapsed() >= SCHEDULE_EVERY {
                             last_schedule = std::time::Instant::now();
@@ -192,6 +192,12 @@ impl Titles {
                                 let again = me.clone();
                                 tokio::spawn(async move { again.refresh_wikidata().await });
                             }
+                        }
+                    }
+                    () = CHANGED.notified() => {
+                        tokio::time::sleep(REBUILD_DELAY).await;
+                        if let Err(e) = me.rebuild().await {
+                            tracing::warn!(error = %e, "rebuilding the title index failed");
                         }
                     }
                 }

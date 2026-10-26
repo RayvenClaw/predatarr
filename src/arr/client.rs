@@ -409,9 +409,20 @@ impl ArrClient {
     }
 
     /// GET a library list: 300 s timeout, 512 MiB cap.
-    pub async fn get_list<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, ArrError> {
+    pub async fn get_list<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, ArrError> {
         let bytes = self.get_bytes(path, query, Size::List, LIST_BODY_CAP).await?;
-        self.decode(&bytes)
+        // Off the async workers: a library list runs to hundreds of MB, and parsing it held a
+        // worker for seconds, stalling the requests (the indexer proxy among them) queued on it.
+        let app = self.kind.app_name();
+        tokio::task::spawn_blocking(move || {
+            serde_json::from_slice(&bytes).map_err(|e| ArrError::Invalid(app, e.to_string()))
+        })
+        .await
+        .map_err(|_| ArrError::Invalid(app, "decoding the list did not finish".to_owned()))?
     }
 
     /// POST a JSON body. Never retried: a command must not be sent twice.
@@ -687,6 +698,53 @@ mod tests {
         assert_eq!(proxied.1.as_deref(), Some(cert.as_bytes()));
         assert!(HttpClient::new(None).unwrap().through("http://127.0.0.1:3128").unwrap().1.is_none());
         assert!(http.through("not a url").is_err());
+    }
+
+    /// One thread for every task: a list decoded on it would stop the ticker for the whole parse.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_big_list_is_decoded_beside_the_other_tasks() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let item = r#"{"id":1,"title":"Some Series","path":"/tv/Some Series","monitored":true,"tags":[1,2,3]},"#;
+        let mut body = String::from("[");
+        for _ in 0..60_000 {
+            body.push_str(item);
+        }
+        body.pop();
+        body.push(']');
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 2048];
+            let _ = conn.read(&mut request).await;
+            let head =
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n", body.len());
+            conn.write_all(head.as_bytes()).await.unwrap();
+            conn.write_all(body.as_bytes()).await.unwrap();
+        });
+        let http = HttpClient::new(None).unwrap();
+        let base = Url::parse(&format!("http://{addr}/")).unwrap();
+        let client = ArrClient::new(&http, ArrKind::Sonarr, base, SecretString::from("k".to_owned()));
+        let ticks = Arc::new(std::sync::Mutex::new(Vec::<std::time::Instant>::new()));
+        let ticker = {
+            let ticks = ticks.clone();
+            tokio::spawn(async move {
+                loop {
+                    ticks.lock().unwrap().push(std::time::Instant::now());
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+        };
+        let started = std::time::Instant::now();
+        let list: Vec<serde_json::Value> = client.get_list("/api/v3/series", &[]).await.unwrap();
+        let took = started.elapsed();
+        ticker.abort();
+        // The gap up to now counts too: a parse on this thread ends the call with no tick after it.
+        ticks.lock().unwrap().push(std::time::Instant::now());
+        assert_eq!(list.len(), 60_000);
+        let ticks = ticks.lock().unwrap();
+        let worst = ticks.windows(2).map(|w| w[1] - w[0]).max().unwrap_or_default();
+        assert!(worst * 3 < took, "the ticker stood still for {worst:?} of {took:?}");
     }
 
     #[tokio::test]

@@ -237,6 +237,23 @@ impl Drop for CheckSlot {
     }
 }
 
+/// Ends a sync's "syncing" state when dropped: see [`Supervisor::sync_now`].
+struct SyncDone<'a> {
+    sup: &'a Supervisor,
+    shared: &'a Shared,
+    id: i64,
+    ticker: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for SyncDone<'_> {
+    fn drop(&mut self) {
+        self.ticker.abort();
+        self.shared.syncing.store(false, Ordering::Relaxed);
+        self.sup.emit(Event::InstanceStatus { instance_id: self.id });
+        self.sup.emit(Event::ItemsUpdated { instance_id: self.id });
+    }
+}
+
 pub struct Supervisor {
     deps: Deps,
     workers: Mutex<HashMap<i64, Worker>>,
@@ -517,9 +534,12 @@ impl Supervisor {
                 }
             })
         };
+        // However this ends (a write below failing with `?`, or the caller dropped), the GUI stops
+        // showing "syncing" and the progress ticker stops. Reset only on success and failure, the
+        // flag stayed set, and the ticker ran, until the next sync.
+        let _done = SyncDone { sup: self, shared: &shared, id: inst.id, ticker };
         let result = sync::full(&self.deps, inst, &shared.progress).await;
-        ticker.abort();
-        let outcome = match result {
+        match result {
             Ok(report) => {
                 let json = serde_json::to_string(&report).unwrap_or_default();
                 db::record_sync(&self.deps.db, inst.id, Some(started), None, true, None, &json).await?;
@@ -576,11 +596,7 @@ impl Supervisor {
                 db::record_sync(&self.deps.db, inst.id, None, None, false, Some(e.code()), "{}").await?;
                 Err(e)
             }
-        };
-        shared.syncing.store(false, Ordering::Relaxed);
-        self.emit(Event::InstanceStatus { instance_id: inst.id });
-        self.emit(Event::ItemsUpdated { instance_id: inst.id });
-        outcome
+        }
     }
 
     /// One hunt tick: track, (re)plan when a cycle is due, dispatch the next

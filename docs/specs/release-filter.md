@@ -68,7 +68,8 @@ search would hide pages 1 and 2. Rules, per request kind:
 
 - **Searches (id or text), in `on` mode** (`log` changes nothing the *arr sees, paging included). At `offset=0`, when the upstream page was full, the proxy fetches the
   following upstream pages itself (through the cache and the budgets, like any request) until a short
-  page or the *arr's own cap of 1 000 results (§13 P2), filters all of them, and answers with every kept
+  page, a page that brings no new release, or the *arr's own cap of 1 000 results and 10 pages (§13 P2),
+  filters all of them, and answers with every kept
   release in one page (the *arr accepts a first page larger than `limit`, language-titles P5). Any
   `offset > 0` request is answered with an empty valid page, so the *arr ends there. The upstream traffic
   is the same the *arr would have caused by paging itself, and every page is cached for the next

@@ -1431,17 +1431,22 @@ pub enum Logged {
     Arr(ArrRequestAdd),
 }
 
-/// Write what was logged in one transaction, in order, so ids follow arrival. A row for an instance
+/// Write what was logged, in order, so ids follow arrival. A row for an instance
 /// or indexer deleted since is dropped.
 pub async fn log_add_many(db: &SqlitePool, rows: &[Logged]) -> Result<(), sqlx::Error> {
-    let mut tx = super::begin_write(db).await?;
+    // Through Bulk, each logged row (an *arr request with its legs and releases) whole in one
+    // transaction: after a stall the backlog can be 20 000 requests and 200 000 releases, and one
+    // transaction over all of them held the write lock for seconds, which made the next backlog
+    // larger still.
+    let mut bulk = super::Bulk::new(db);
     for row in rows {
+        let conn = bulk.conn().await?;
         match row {
-            Logged::Request(r) => insert_request(&mut tx, r, None).await?,
-            Logged::Arr(a) => insert_arr_request(&mut tx, a).await?,
+            Logged::Request(r) => insert_request(conn, r, None).await?,
+            Logged::Arr(a) => insert_arr_request(conn, a).await?,
         }
     }
-    tx.commit().await
+    bulk.commit().await
 }
 
 /// An *arr request, its log rows and its releases.

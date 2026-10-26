@@ -2134,3 +2134,44 @@ async fn the_health_gate_can_be_switched_off_and_the_api_shows_the_list() {
     let problems = overview.body["problems"].to_string();
     assert!(problems.contains("Radarr health: IndexerSearchCheck: No indexers available"), "{problems}");
 }
+
+#[tokio::test]
+async fn open_tabs_share_one_live_health_read() {
+    let (h, _health) = with_health(json!({}), no_indexers()).await;
+    let cookie = h.app.login().await;
+    let reads = || async {
+        h.server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/v3/health").count()
+    };
+    let stale = || async {
+        sqlx::query("UPDATE arr_health SET fetched_at = 1 WHERE instance_id = ?")
+            .bind(h.id)
+            .execute(&h.app.state.db)
+            .await
+            .unwrap();
+    };
+    stale().await;
+    let before = reads().await;
+    let url = format!("/api/v1/instances/{}/health", h.id);
+    let ask = || h.app.send(common::get(&url).cookie(&cookie));
+    let answers = futures_util::future::join_all((0..5).map(|_| ask())).await;
+    assert!(answers.iter().all(|r| r.status == StatusCode::OK));
+    assert_eq!(reads().await - before, 1, "five tabs, one read of the *arr");
+    // Stale again within the minute (as after a failed read): still no second read.
+    stale().await;
+    assert_eq!(ask().await.status, StatusCode::OK);
+    assert_eq!(reads().await - before, 1);
+}
+
+#[tokio::test]
+async fn a_stream_that_fell_behind_ends_so_the_gui_reloads() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let mut open = open_events(&app.router, "cookie", &cookie).await;
+    // More hunt events than the channel holds, before the stream reads one: some are lost.
+    for i in 0..300 {
+        let _ = app.state.hunt.events.send(predatarr::hunt::Event::ItemsUpdated { instance_id: i });
+    }
+    // The GUI reconnects after a lost stream and fetches everything again, so ending it is how
+    // it learns that it missed something.
+    assert!(ends_within(&mut open, Duration::from_secs(2)).await, "the stream ends after a lag");
+}

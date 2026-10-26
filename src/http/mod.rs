@@ -137,6 +137,16 @@ impl AppState {
         self.shutting_down.send_replace(true);
     }
 
+    /// The last thing before the process exits, once the server has stopped: write out what the
+    /// indexer, title and filter counters hold in memory (up to two seconds' worth, lost on every
+    /// restart before), then close the database so its WAL is checkpointed.
+    pub async fn finish(&self) {
+        self.indexers.flush().await;
+        self.titles.flush().await;
+        self.filter.flush().await;
+        self.db.close().await;
+    }
+
     /// Changes to true when `shutdown` is called.
     pub fn on_shutdown(&self) -> watch::Receiver<bool> {
         self.shutting_down.subscribe()

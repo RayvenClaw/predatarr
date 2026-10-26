@@ -702,15 +702,20 @@ impl Filter {
             if let Err(e) = me.rebuild().await {
                 tracing::warn!(error = %e, "building the release filter failed");
             }
+            // One timer for the whole loop: a sleep made anew each pass started over after every
+            // rebuild, and refetches that kept marking items changed kept the counts from flushing.
+            let mut flush = tokio::time::interval(FLUSH_EVERY);
+            flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
+                    biased;
+                    _ = flush.tick() => me.flush().await,
                     () = CHANGED.notified() => {
                         tokio::time::sleep(REBUILD_DELAY).await;
                         if let Err(e) = me.rebuild_dirty().await {
                             tracing::warn!(error = %e, "rebuilding the release filter failed");
                         }
                     }
-                    () = tokio::time::sleep(FLUSH_EVERY) => me.flush().await,
                 }
             }
         });

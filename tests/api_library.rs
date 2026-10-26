@@ -633,3 +633,30 @@ async fn a_save_during_a_long_sync_answers_and_evaluates_when_the_sync_ends() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
+
+#[tokio::test]
+async fn a_sync_that_is_dropped_midway_stops_showing_as_syncing() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    // The library list now takes a long time.
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])).set_delay(std::time::Duration::from_secs(5)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let inst = predatarr::db::library::get_instance(&c.app.state.db, id).await.unwrap().unwrap();
+    // No worker: it would start a sync of its own the moment this one lets go of the lock.
+    c.app.state.hunt.stop(id);
+    drop(c.app.state.hunt.lock_for(id).lock().await);
+    let mut sync = Box::pin(c.app.state.hunt.sync_now(&inst));
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut sync).await;
+    assert!(early.is_err());
+    assert!(c.app.state.hunt.run_state(id).syncing, "the sync is under way");
+    drop(sync);
+    assert!(!c.app.state.hunt.run_state(id).syncing, "a dropped sync is no longer shown as running");
+}

@@ -459,3 +459,45 @@ async fn every_connection_is_tuned_and_the_wal_is_checkpointed_in_the_background
     assert_eq!(log, done, "nothing is left in the WAL to copy back");
     pool.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_log_backlog_lets_other_writers_in() {
+    let _one_at_a_time = HEAVY.lock().await;
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let (pool, id) = open_with_instance(dir.path()).await;
+    // What piles up behind a stalled flush: thousands of *arr requests with their releases.
+    let release = |i: usize| idx::ReleaseAdd {
+        indexer_id: 1,
+        title: format!("Some.Series.S01E{:02}.1080p.WEB-DL-GRP{i}", i % 50),
+        sent_title: None,
+        would_title: None,
+        title_ambiguous: false,
+        size: 1_500_000_000,
+        seeders: Some(10),
+        decision: "sent",
+        rule: None,
+        profile_id: None,
+        note: None,
+    };
+    let rows: Vec<idx::Logged> = (0..2_000)
+        .map(|n| {
+            idx::Logged::Arr(idx::ArrRequestAdd {
+                at: n,
+                instance_id: id,
+                entry: "torrent".into(),
+                kind: "rss",
+                query: "t=tvsearch&cat=5000".into(),
+                ms: 5,
+                note: None,
+                skipped: Vec::new(),
+                legs: Vec::new(),
+                releases: (0..100).map(release).collect(),
+            })
+        })
+        .collect();
+    let p = pool.clone();
+    let write = async move { idx::log_add_many(&p, &rows).await };
+    alongside(&pool, id, "writing the request log", "SELECT COUNT(*) FROM arr_request", write).await;
+    assert_eq!(count(&pool, "arr_request").await, 2_000);
+    assert_eq!(count(&pool, "arr_request_release").await, 200_000);
+}

@@ -542,3 +542,44 @@ async fn rules_and_explain_show_how_a_release_is_judged() {
 fn urlencode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
+
+/// Five refused releases named after the offset asked for: every page is full and new.
+struct EveryPageFull(String);
+impl wiremock::Respond for EveryPageFull {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let offset =
+            req.url.query_pairs().find(|(k, _)| k == "offset").map(|(_, v)| v.into_owned()).unwrap_or_default();
+        let items: Vec<String> = (0..5)
+            .map(|i| rel(&self.0, &format!("o{offset}-{i}"), &format!("The.Godfather.1972.720p.BluRay.x264-G{i}")))
+            .collect();
+        feed(&items)
+    }
+}
+
+#[tokio::test]
+async fn the_page_walk_stops_after_a_few_pages_or_when_nothing_new_comes() {
+    let small = "t=movie&cat=2000,2040&extended=1&offset=0&limit=5&tmdbid=238&imdbid=0068646";
+    // Every page full and new: ten pages in all, not on to offset 1000.
+    let s = setup().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .and(query_param("tmdbid", "238"))
+        .respond_with(EveryPageFull(s.upstream.uri()))
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    enable(&s, FilterMode::On, true).await;
+    assert_eq!(s.api(small).await.status, StatusCode::OK);
+    assert_eq!(searches(&s.upstream).await, 10, "ten pages, as the *arr would ask");
+
+    // An indexer that ignores the offset sends the same page again: the walk ends there.
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let same: Vec<String> =
+        (0..5).map(|i| rel(&h, &format!("same-{i}"), &format!("The.Godfather.1972.720p.BluRay.x264-G{i}"))).collect();
+    answer(&s.upstream, &[("tmdbid", "238")], &same).await;
+    enable(&s, FilterMode::On, true).await;
+    assert_eq!(s.api(small).await.status, StatusCode::OK);
+    assert_eq!(searches(&s.upstream).await, 2, "one repeated page ends the walk");
+}

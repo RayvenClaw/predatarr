@@ -674,9 +674,15 @@ fn logged(a: &Answered, query: &Query, error: Option<&ProxyError>) -> RequestAdd
     }
 }
 
+/// Pages [`walk_pages`] fetches after the first, at most: the *arr itself asks 10 pages in all
+/// (release-filter spec §13 P2). Without it a small `limit` (or an
+/// indexer that pages by 5) took up to 199 upstream calls, one after the other, for one search.
+const WALK_MAX_PAGES: u32 = 9;
+
 /// Fetch the pages after the first while they are full, as the *arr itself would (spec §13 P2: up
 /// to 1 000 results), and add their releases to `page`. Each page goes through the cache and the
-/// budgets like any request; a failing page ends the walk with what came before it.
+/// budgets like any request; a failing page ends the walk with what came before it, and so does
+/// one that brings nothing new (an indexer that ignores `offset` sends the same page again).
 async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usize, page: &mut Page) {
     let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
     let cap = caps.map(|c| c.max.max(c.default)).filter(|m| *m > 0).unwrap_or(query.limit);
@@ -684,14 +690,20 @@ async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usi
     let mut seen: std::collections::HashSet<String> = page.releases.iter().map(|r| r.guid.clone()).collect();
     let mut last = base_len;
     let mut offset = 0u32;
-    while last >= step as usize && offset + step < ARR_MAX_RESULTS {
+    let mut pages = 0;
+    while last >= step as usize && offset + step < ARR_MAX_RESULTS && pages < WALK_MAX_PAGES {
         offset += step;
+        pages += 1;
         let mut next = query.clone();
         next.offset = offset;
         next.limit = step;
         let Ok((more, _)) = st.indexers.search(ix, &next).await else { break };
+        let before = page.releases.len();
         last = more.releases.len();
         page.releases.extend(more.releases.into_iter().filter(|r| seen.insert(r.guid.clone())));
+        if page.releases.len() == before {
+            break;
+        }
     }
     page.total = page.total.max(page.releases.len() as u64);
 }

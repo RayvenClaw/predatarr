@@ -156,3 +156,51 @@ async fn the_log_keeps_only_its_newest_rows() {
     assert_eq!(del.status, StatusCode::NO_CONTENT, "{}", del.raw);
     assert_eq!(rows(&requests(&s, "").await).len(), 0);
 }
+
+#[tokio::test]
+async fn what_is_still_pending_at_shutdown_is_written_out() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    let new = idb::NewIndexer {
+        name: "mock",
+        protocol: "usenet",
+        base_url: "http://127.0.0.1:1",
+        api_path: "/api",
+        allow_http: true,
+        enabled: true,
+        priority: 25,
+        timeout_s: 20,
+        queries_per_day: None,
+        grabs_per_day: None,
+        min_interval_ms: 0,
+        max_concurrent: 2,
+        rss_prefetch_minutes: None,
+    };
+    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();
+    // Logged in memory, as the proxy does; the flush loop is not running.
+    app.state.indexers.log_request(RequestAdd {
+        at: predatarr::now(),
+        instance_id: None,
+        indexer_id: ix,
+        kind: "rss",
+        source: "prefetch",
+        query: Some("t=search".into()),
+        title: None,
+        origin: "miss",
+        error: None,
+        ms: 12,
+        releases: 3,
+        filtered: 0,
+        extras: 0,
+    });
+    app.state.finish().await;
+    assert!(app.state.db.is_closed());
+    drop(app);
+    let reopened = predatarr::db::open(dir.path()).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM indexer_request WHERE indexer_id = ?")
+        .bind(ix)
+        .fetch_one(&reopened)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "the request logged just before the stop is kept");
+}

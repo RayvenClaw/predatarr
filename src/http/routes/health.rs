@@ -47,8 +47,15 @@ pub async fn instance_health(
     let inst = load(&st, id).await?;
     let deps = st.hunt.deps();
     let (_, row) = arrcfg::stored_health(deps, inst.id).await.map_err(|_| ApiError::INTERNAL)?;
-    let stale = row.as_ref().and_then(|r| r.fetched_at).is_none_or(|t| crate::now() - t >= FRESH_SECS);
-    if stale && inst.enabled && inst.paused_reason.is_none() {
+    let now = crate::now();
+    let stale = row.as_ref().and_then(|r| r.fetched_at).is_none_or(|t| now - t >= FRESH_SECS);
+    // One live read per instance and period, whoever asks: several open tabs each read the *arr,
+    // and while it was down every poll waited on another read that failed.
+    if stale
+        && inst.enabled
+        && inst.paused_reason.is_none()
+        && st.recent.due(crate::http::auth::Noted::HealthRefresh(inst.id), FRESH_SECS, now)
+    {
         // A failed read keeps the last list; the error is in the answer.
         if let Ok(client) = crate::hunt::sync::client_for(deps, &inst) {
             let _ = arrcfg::refresh_health(deps, inst.id, &client).await;

@@ -299,6 +299,7 @@ async fn serve() -> Result<()> {
     let plain_conns = state.plain_conns.clone();
     let web_dir = Path::new(WEB_DIR);
     let st = state.clone();
+    let last = state.clone();
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
@@ -329,6 +330,8 @@ async fn serve() -> Result<()> {
         predatarr::listener::harden(server.http_builder(), header_read);
         server.serve(service).await.context(format!("serving {bind}"))?;
     }
+    tracing::info!("server stopped; writing out pending counters");
+    last.finish().await;
     Ok(())
 }
 

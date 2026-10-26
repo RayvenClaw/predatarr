@@ -365,3 +365,29 @@ async fn the_rename_log_keeps_only_the_newest_rows_per_instance() {
         sqlx::query_as("SELECT would_rename FROM title_stat").fetch_one(&s.app.state.db).await.unwrap();
     assert_eq!(would, 1, "the counters went out in the same flush");
 }
+
+#[tokio::test]
+async fn counters_are_written_while_changes_keep_coming() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[]).await;
+    answer(&s.upstream, "q", "Der Pate", &[item(&h, "g2", "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "The Godfather", &[]).await;
+    enable(&s, TitleRewrite::Log, &[godfather()]).await;
+    s.app.state.titles.start();
+    s.api(GODFATHER_SEARCH).await;
+    // A library that keeps changing (webhooks, refetches): a rebuild is always due.
+    let written = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            predatarr::titles::changed();
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let n: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM title_stat").fetch_one(&s.app.state.db).await.unwrap();
+            if n > 0 {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(written.is_ok(), "the counters were never flushed");
+}

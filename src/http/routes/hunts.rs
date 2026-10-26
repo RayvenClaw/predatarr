@@ -233,7 +233,12 @@ impl Feed {
                 _ = self.ping.tick() => return Some(ping()),
                 e = self.hunt.recv() => match e {
                     Ok(e) => return Some(sse_event(&e)),
-                    Err(RecvError::Lagged(_)) => continue,
+                    // Missed item and instance updates leave the GUI showing stale data until the
+                    // next one. It refetches everything when a lost stream comes back, so end it.
+                    Err(RecvError::Lagged(missed)) => {
+                        tracing::debug!(missed, "an event stream fell behind; ending it so the GUI reloads");
+                        return None;
+                    }
                     Err(RecvError::Closed) => return None,
                 },
                 l = self.log.recv() => match l {
