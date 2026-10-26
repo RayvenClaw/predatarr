@@ -2,7 +2,7 @@
 //! must be left alone, and near-misses that must never be renamed (docs/specs/language-titles.md §6.5,
 //! §11). A wrong rename is worse than a missed one, so the negative corpus has no tolerance.
 
-use predatarr::titles::index::{AliasInput, Ctx, MediaInput, MediaKind, TitleIndex, Verdict};
+use predatarr::titles::index::{AliasInput, Ctx, MediaInput, MediaKind, TitleIndex, Verdict, Why};
 use predatarr::titles::normalize::{Scratch, release_form};
 
 struct Item {
@@ -154,7 +154,10 @@ fn every_german_spelling_of_every_alias_is_renamed_exactly() {
                         let got = renamed(&idx, &release);
                         // An alias equal to the title itself needs no rename.
                         let own = release_form(it.title, ' ').eq_ignore_ascii_case(&release_form(&spelling, ' '));
-                        if own {
+                        // A series whose title carries a year ("… (2024)") has a namesake: a
+                        // release without the year is renamed only in a search for it.
+                        let namesake = it.kind == Series && it.title.ends_with(')');
+                        if own || namesake {
                             assert!(got.is_none(), "{release}");
                         } else {
                             assert_eq!(got.as_deref(), Some(want.as_str()), "{release}");
@@ -296,9 +299,14 @@ fn tricky_titles_with_punctuation_and_a_year_in_the_title() {
     assert_eq!(renamed(&idx, "Tom.und.Jerry.S01E01.German-GRP").as_deref(), Some("Tom.and.Jerry.S01E01.German-GRP"));
     assert!(matches!(find(&idx, "Tom.and.Jerry.S01E01.German-GRP"), Verdict::Own { .. }));
     assert_eq!(
-        renamed(&idx, "Avatar.Der.Herr.der.Elemente.S01E01.German.DL-GRP").as_deref(),
+        renamed(&idx, "Avatar.Der.Herr.der.Elemente.2024.S01E01.German.DL-GRP").as_deref(),
         Some("Avatar.The.Last.Airbender.2024.S01E01.German.DL-GRP")
     );
+    // Without the year it may be the 2005 show of the same German name.
+    assert!(matches!(
+        find(&idx, "Avatar.Der.Herr.der.Elemente.S01E01.German.DL-GRP"),
+        Verdict::Skip { why: Why::YearMissing, .. }
+    ));
     assert_eq!(
         renamed(&idx, "Frieren.S01E01.German.DL-GRP").as_deref(),
         Some("Frieren.Beyond.Journeys.End.S01E01.German.DL-GRP")

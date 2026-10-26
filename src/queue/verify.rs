@@ -105,6 +105,13 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     cand_target.undetermined_audio = UndeterminedAudio::Unknown;
     let mut cand = candidate.clone();
     cand.cutoff_not_met = false;
+    // "Original" (a German DL release: German plus the original audio) is the item's original
+    // language. Without one known it stays undetermined.
+    if let Some(original) = subject.original {
+        for t in cand.release_langs.iter_mut().filter(|t| t.lang.is_none() && t.raw.eq_ignore_ascii_case("original")) {
+            t.lang = Some(original);
+        }
+    }
     // When the release names its languages, those stand in for its audio
     // tracks: a language it doesn't name is then known to be missing. With no
     // such label the audio stays unknown.
@@ -120,6 +127,9 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     let mut improves: Vec<&str> = vec![];
     let mut blocks: Vec<&str> = vec![];
     let mut unverified = false;
+    // The current file has what the target wants and the download may or may not: no proof of a
+    // loss, but nothing else it improves may outweigh that either.
+    let mut at_risk = false;
 
     if let Some(p) = subject.profile
         && let Some((_, false)) = p.place(&cand.quality.name)
@@ -151,16 +161,16 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
                             improves.push(if subs { "subtitles" } else { "audio_language" });
                         }
                         (Tri::Fail, Tri::Unknown) => unverified = true,
-                        (Tri::Pass, other) if other != Tri::Pass => blocks.push("loses_language"),
-                        (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                        (Tri::Pass, Tri::Fail) | (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                        (Tri::Pass, Tri::Unknown) => at_risk = true,
                         // Both pass: only reaching or leaving the preferred
                         // alternatives (`upgrade_until`) changes anything.
                         (Tri::Pass, Tri::Pass) => {
                             match (cur_finding.trace.preferred.unwrap_or(Tri::Pass), cand_preferred) {
                                 (Tri::Fail, Tri::Pass) => improves.push("preferred_alternative"),
                                 (Tri::Fail, Tri::Unknown) => unverified = true,
-                                (Tri::Pass, other) if other != Tri::Pass => blocks.push("loses_language"),
-                                (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                                (Tri::Pass, Tri::Fail) | (Tri::Unknown, Tri::Fail) => blocks.push("loses_language"),
+                                (Tri::Pass, Tri::Unknown) => at_risk = true,
                                 _ => {}
                             }
                         }
@@ -191,6 +201,12 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
 
     let decision = if !blocks.is_empty() {
         Decision::NotBetter
+    } else if at_risk {
+        // Unknown is neither a loss nor a gain (§4): an unlabelled release may lack the language
+        // the current file has, so a better quality alone does not make it better.
+        improves.clear();
+        blocks.push("language_unverified");
+        Decision::Unverifiable
     } else if !improves.is_empty() {
         Decision::Better
     } else if unverified {
@@ -562,5 +578,76 @@ mod tests {
         let english = with_score(download(&["English"], q("WEBDL-1080p", 1080)), 900);
         let v = run(Some(&cur), &english, Some(&p));
         assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, false), "{v:?}");
+    }
+
+    /// The "German household" example target (SPEC §4.2), quality left to the *arr.
+    fn household() -> TargetDef {
+        serde_json::from_value(serde_json::json!({
+            "name": "German household",
+            "accept": [
+                { "audio": { "all_of": ["deu", "eng"] } },
+                { "audio": { "any_of": ["deu"] } },
+                { "audio": { "any_of": ["eng"] } },
+                { "audio": { "any_of": ["$original"] }, "subtitles": { "any_of": ["eng", "deu"] } }
+            ],
+            "quality": { "use_arr_cutoff": false },
+            "undetermined_audio": "fail",
+            "upgrade_until": 2
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn unknown_languages_are_no_loss_and_no_gain() {
+        // Sonarr lists "DUAL"/"Tri Audio" anime releases with no language word as the
+        // series' original language; once that guess is dropped the download's audio is unknown.
+        // Such downloads were removed as `loses_language` on that guess.
+        let t = household();
+        let p = profile();
+        let subject = Subject { target: &t, original: Lang::parse("jpn"), profile: Some(&p) };
+        // An English file reaches only a fallback alternative, so the *arr cutoff still counts.
+        let english = current("eng/jpn", q("HDTV-1080p", 1080), true);
+        let unlabelled = download(&[], q("Bluray-1080p", 1080));
+        let v = verify(&subject, Some(&english), &unlabelled);
+        assert_eq!(
+            (v.decision, v.blocks.as_slice()),
+            (Decision::Unverifiable, &["language_unverified".to_owned()][..])
+        );
+        // Better quality never outweighs a language it might lose.
+        assert!(v.improves.is_empty(), "{v:?}");
+
+        // A release that names a language the target does not take still loses it.
+        let v = verify(&subject, Some(&english), &download(&["French"], q("Bluray-1080p", 1080)));
+        assert_eq!(v.blocks, ["loses_language"], "{v:?}");
+    }
+
+    #[test]
+    fn original_in_the_release_languages_is_the_items_original() {
+        // Radarr lists a German DL release as German + Original. A target that wants both German
+        // and English audio is met by it only through "Original".
+        let t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "both", "accept": [{ "audio": { "all_of": ["deu", "eng"] } }]
+        }))
+        .unwrap();
+        let subject = Subject { target: &t, original: Lang::parse("eng"), profile: None };
+        let german = current("ger", q("WEBDL-1080p", 1080), false);
+        let dl = FileEvidence {
+            release_langs: vec![
+                Track { raw: "German".into(), lang: Lang::parse("German") },
+                Track { raw: "Original".into(), lang: None },
+            ],
+            quality: q("Bluray-1080p", 1080),
+            ..FileEvidence::default()
+        };
+        let v = verify(&subject, Some(&german), &dl);
+        assert_eq!(
+            (v.decision, v.improves.as_slice()),
+            (Decision::Better, &["audio_language".to_owned()][..]),
+            "{v:?}"
+        );
+
+        // Without a known original language "Original" stays undetermined.
+        let unknown = Subject { original: None, ..subject };
+        assert_eq!(verify(&unknown, Some(&german), &dl).decision, Decision::Unverifiable);
     }
 }

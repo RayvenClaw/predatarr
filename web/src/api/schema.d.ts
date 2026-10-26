@@ -3950,7 +3950,7 @@ export interface components {
             key?: string | null;
             /** Format: int64 */
             media_id?: number | null;
-            /** @description Why a match was refused: `ambiguous`, `other_item` or `year_mismatch`. */
+            /** @description Why a match was refused: `ambiguous`, `other_item`, `year_mismatch` or `year_missing`. */
             reason?: string | null;
             renamed?: string | null;
             /** @description `none`, `own` (already the title the *arr expects), `rename` or `skipped`. */
@@ -3972,7 +3972,7 @@ export interface components {
         OutcomeSummary: {
             /**
              * Format: int64
-             * @description Findings fixed in the range.
+             * @description Findings fixed in the range (not counting those a rule change cleared).
              */
             fixed: number;
             /**
@@ -4005,6 +4005,12 @@ export interface components {
              * @description Findings that appeared in the range.
              */
             opened: number;
+            /**
+             * Format: int64
+             * @description Findings a rule change cleared in the range (target, assignment, setting or *arr profile
+             *     edits): no longer flagged, but not fixed, so left out of `fixed` and the time to fix.
+             */
+            reassessed: number;
             /**
              * Format: int64
              * @description Search units spent in the range.

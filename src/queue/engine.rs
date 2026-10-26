@@ -15,6 +15,7 @@ use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, Q
 use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions};
 use crate::db::library::{self as lib, InstanceRow};
 use crate::db::queue::{self as qdb, ActionRow, NewAction, SeenRow, state};
+use crate::filter::language;
 use crate::hunt::sync::{Meta, SyncError, parse_each};
 use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
 use crate::lang::Lang;
@@ -263,6 +264,10 @@ async fn evaluate_import(
     files.truncate(MAX_FILES);
     let mut eval = ImportEval::default();
     if files.is_empty() {
+        // An empty listing proves nothing by itself: a `matched_by_id` download predatarr has just
+        // imported lists no files while it is still in the queue. Only the *arr's own word that
+        // nothing in it can be imported makes the download unimportable.
+        eval.unverifiable = !arr_finds_nothing_to_import(g);
         eval.note = Some("no_files".into());
         return Ok(eval);
     }
@@ -277,7 +282,13 @@ async fn evaluate_import(
             selected: false,
         };
         fe.skip = judge(deps, inst, client.kind, ctx, g, &mut fe).await?;
-        eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| v.decision == Decision::Unverifiable || v.arr_upgrade);
+        // A file the *arr refuses is judged all the same: one that would be better keeps the
+        // download from being removed as unimportable, which needs proof that it is no better.
+        eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| {
+            v.decision == Decision::Unverifiable
+                || v.arr_upgrade
+                || (fe.skip.is_some() && v.decision == Decision::Better)
+        });
         eval.files.push(fe);
     }
     select(&mut eval);
@@ -291,7 +302,9 @@ async fn evaluate_import(
     Ok(eval)
 }
 
-/// Fill in `fe`'s items and verdict; returns why it could not be judged.
+/// Fill in `fe`'s items and verdict; returns why it can't be imported. A file the *arr rejects
+/// for a reason predatarr does not second-guess (sample, unexpected episode…) is never imported,
+/// but it is still judged where it can be.
 async fn judge(
     deps: &Deps,
     inst: &InstanceRow,
@@ -300,9 +313,19 @@ async fn judge(
     g: &Group,
     fe: &mut FileEval,
 ) -> Result<Option<&'static str>, SyncError> {
-    if fe.file.rejections.iter().any(|r| !overridable(&r.reason)) {
-        return Ok(Some("rejected_by_arr"));
-    }
+    let rejected = fe.file.rejections.iter().any(|r| !overridable(&r.reason));
+    let skip = judge_file(deps, inst, kind, ctx, g, fe).await?;
+    Ok(if rejected { Some("rejected_by_arr") } else { skip })
+}
+
+async fn judge_file(
+    deps: &Deps,
+    inst: &InstanceRow,
+    kind: ArrKind,
+    ctx: &Ctx,
+    g: &Group,
+    fe: &mut FileEval,
+) -> Result<Option<&'static str>, SyncError> {
     if !inside_download(g, &fe.file.path) {
         return Ok(Some("outside_download"));
     }
@@ -353,7 +376,11 @@ async fn precheck(deps: &Deps, inst: &InstanceRow, ctx: &Ctx, kind: ArrKind, g: 
             ArrKind::Sonarr => ("episode", rec.episode_id),
         };
         let Some(arr_id) = arr_id.filter(|id| *id > 0) else { return Ok(Precheck::Unknown) };
-        let Some(evidence) = rec.evidence() else { return Ok(Precheck::Unknown) };
+        let Some(mut evidence) = rec.evidence() else { return Ok(Precheck::Unknown) };
+        let labelled = rec.title.as_deref().is_some_and(|t| names_languages(kind, t, evidence.release_langs.len()));
+        if !labelled {
+            evidence.release_langs.clear();
+        }
         let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else {
             return Ok(Precheck::Unknown);
         };
@@ -370,6 +397,11 @@ async fn precheck(deps: &Deps, inst: &InstanceRow, ctx: &Ctx, kind: ArrKind, g: 
             return Ok(Precheck::Keep);
         }
         if verdict.decision != Decision::NotBetter {
+            return Ok(Precheck::Unknown);
+        }
+        // The *arr scored an unlabelled release by the language it stood in for it, so a lower
+        // custom-format score is no proof either; once downloaded, its listing shows more.
+        if !labelled && verdict.blocks.iter().any(|b| b == "lower_custom_format_score") {
             return Ok(Precheck::Unknown);
         }
         lines.push(json!({
@@ -403,7 +435,10 @@ fn item_title(i: &qdb::ItemFacts) -> String {
 /// Pick the files to import: verified better, best per item, no overlaps.
 fn select(eval: &mut ImportEval) {
     let mut order: Vec<usize> = (0..eval.files.len())
-        .filter(|&i| eval.files[i].verdict.as_ref().is_some_and(|v| v.decision == Decision::Better))
+        .filter(|&i| {
+            let f = &eval.files[i];
+            f.skip.is_none() && f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better)
+        })
         .collect();
     let rank = |f: &FileEval| {
         (f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
@@ -491,6 +526,9 @@ pub async fn run(
     }
     let ctx = load_ctx(deps, inst.id).await?;
     let records = fetch_queue(client).await?;
+    // The instance's queue figure: otherwise only the max_queue gate wrote it, so with that gate
+    // off it showed a count from days ago.
+    crate::db::hunts::record_queue(&deps.db, inst.id, records.len() as i64, now).await?;
     let result = scan(&Env { deps, inst, client, settings, ctx: &ctx }, records, now).await;
     // Every scan rewrites what the Downloads page shows and may expire actions, also one an
     // error cut short, so tell it each time.
@@ -741,6 +779,25 @@ fn holding_back(eval: &ImportEval) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Does the *arr itself say the download holds nothing it could import ("No files found are
+/// eligible for import in …")?
+fn arr_finds_nothing_to_import(g: &Group) -> bool {
+    classify::arr_messages(&g.records)
+        .iter()
+        .any(|m| m.to_lowercase().contains("no files found are eligible for import"))
+}
+
+/// Does the release name state its audio languages? Without a language word the *arr lists the
+/// item's original language in their place (`AggregateLanguages`), and "MULTi" promises more
+/// languages than it names unless the indexer's multi-language setting filled them in. Neither
+/// says what the download really holds.
+fn names_languages(kind: ArrKind, title: &str, listed: usize) -> bool {
+    if language::has_multi(title) {
+        return listed > 1;
+    }
+    language::title_names_language(kind, title) == Some(true)
 }
 
 /// Is the *arr's "not an upgrade" for this download to be acted on as it stands?

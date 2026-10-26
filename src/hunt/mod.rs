@@ -464,7 +464,7 @@ impl Supervisor {
     pub async fn evaluate(&self, id: i64) -> Result<usize, BoxError> {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
-        let n = evaluate::instance(&self.deps, id).await?;
+        let n = evaluate::reassess(&self.deps, id).await?;
         self.emit(Event::ItemsUpdated { instance_id: id });
         Ok(n)
     }

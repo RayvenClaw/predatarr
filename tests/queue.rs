@@ -324,6 +324,9 @@ async fn auto_mode_imports_by_itself_within_the_daily_limit() {
     q.offer(vec![german_release(11, 8, "DL1"), german_release(12, 1, "DL2")]);
     let auto = on(json!({ "queue_mode": "auto", "queue_daily_actions": 1 }));
     assert_eq!(q.scan(auto.clone(), 0).await.proposed, 0);
+    // Every scan records the queue size the instance shows, with the max_queue gate off too.
+    let cp = predatarr::db::hunts::hunt_checkpoint(&q.app.state.db, q.id).await.unwrap();
+    assert_eq!((cp.queue_total, cp.queue_checked_at), (Some(2), Some(q.t0)));
     let r = q.scan(auto.clone(), 2 * HOUR).await;
     assert_eq!(r.done, 1, "{r:?}");
     let states: Vec<_> = q.actions().await.iter().map(|a| (a.state.clone(), a.trigger.clone())).collect();
@@ -916,4 +919,79 @@ async fn a_judged_download_without_a_proposal_says_why_predatarr_holds_back() {
     let r = q.scan(on(json!({})), 2 * HOUR + 120).await;
     assert_eq!(r.proposed, 0, "{r:?}");
     assert_eq!(notes(&q).await[&12].as_deref(), Some("dismissed"));
+}
+
+#[tokio::test]
+async fn a_release_name_without_languages_is_not_judged_by_the_arrs_stand_in() {
+    // Sonarr lists "DUAL" and "Tri Audio" releases that name no language as the
+    // series' original language. That stand-in made downloads "lose" a language they may
+    // well have; they were removed and blocklisted.
+    let q = Q::new().await;
+    let english = json!([{ "id": 1, "name": "English" }]);
+    let mut unlabelled = downloading(11, 1, "DL1", english.clone());
+    unlabelled.0["title"] = json!("Eng.Only.2020.1080p.BluRay.DUAL.x264-GRP");
+    let mut multi = downloading(12, 1, "DL2", english.clone());
+    multi.0["title"] = json!("Eng.Only.2020.MULTi.1080p.BluRay.x264-GRP");
+    let mut french = downloading(13, 1, "DL3", json!([{ "id": 2, "name": "French" }]));
+    french.0["title"] = json!("Eng.Only.2020.FRENCH.1080p.BluRay.x264-GRP");
+    q.offer(vec![unlabelled, multi, french]);
+
+    let r = q.scan(on(json!({ "queue_precheck_downloads": true })), 60).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    // Only the release that names its language is known to be no better.
+    assert_eq!(
+        (a[0].reason.as_str(), a[0].title.as_str()),
+        ("pending_not_upgrade", "Eng.Only.2020.FRENCH.1080p.BluRay.x264-GRP")
+    );
+}
+
+#[tokio::test]
+async fn an_empty_listing_proves_a_download_unimportable_only_when_the_arr_says_so() {
+    // Right after predatarr imported a "matched by ID" episode the download was still
+    // queued with no files left to list, and the next scan proposed removing and blocklisting it.
+    let q = Q::new().await;
+    let just_imported = saying(german_release(11, 8, "DL1"), BY_ID);
+    let nothing_there =
+        saying(german_release(12, 1, "DL2"), "No files found are eligible for import in /downloads/DL2");
+    q.offer(vec![just_imported, nothing_there]);
+    q.arr.set(|s| s.listings.clear());
+
+    let removing = on(json!({ "queue_remove_unimportable": true }));
+    q.scan(removing.clone(), 0).await;
+    let r = q.scan(removing, 2 * HOUR).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    assert_eq!((a[0].reason.as_str(), a[0].title.as_str()), ("unimportable", "Release.DL2"));
+    let notes = notes(&q).await;
+    assert_eq!(notes[&11], Some("no_files".into()));
+}
+
+#[tokio::test]
+async fn a_better_file_the_arr_refuses_is_kept_not_removed_as_unimportable() {
+    // A German DL Bluray waited with "Unable to determine if file is a sample" and was
+    // proposed for removal, never judged. predatarr still doesn't import it, but a removal needs
+    // proof that it is no better.
+    let q = Q::new().await;
+    let sample = "Unable to determine if file is a sample";
+    let refuse = |mut r: (Value, Value)| {
+        r.1["rejections"] = json!([{ "reason": sample, "type": "permanent" }]);
+        saying(r, sample)
+    };
+    // Movie 8 has French audio: German fixes it. Movie 1 is English: Spanish does not.
+    q.offer(vec![
+        refuse(german_release(11, 8, "DL1")),
+        refuse(release(12, 1, "DL2", json!([{ "id": 3, "name": "Spanish" }]), 0)),
+    ]);
+
+    let removing = on(json!({ "queue_remove_unimportable": true }));
+    q.scan(removing.clone(), 0).await;
+    let r = q.scan(removing, 2 * HOUR).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    assert_eq!((a[0].action.as_str(), a[0].title.as_str()), ("remove", "Release.DL2"));
+    // The refused German file is judged better, but never imported.
+    let notes = notes(&q).await;
+    assert_eq!(notes[&11], Some("rejected_by_arr".into()));
+    assert!(q.arr.posts().iter().all(|c| c["name"] != "ManualImport"));
 }

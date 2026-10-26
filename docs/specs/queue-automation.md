@@ -50,7 +50,13 @@ anything outside the *arr queue, and deleting library files, series or movies.
 | `queue_remove_stalled` | true | remove downloads without progress for `queue_stalled_after` |
 | `queue_remove_unimportable` | false | remove finished downloads that can't be imported and are provably not better |
 | `queue_remove_not_upgrade` | true | remove finished downloads the *arr calls no upgrade, when predatarr finds them no better either (§5.4) |
-| `queue_precheck_downloads` | false | judge downloads still in progress from the quality, languages and custom format score the *arr parsed from the release name; one verifiably no better than the item's current file gets a *remove* proposal `pending_not_upgrade` (always blocklisted). Unknown quality, item, target or file leaves it alone. Each scan judges again: once the download is better after all (or the *arr would upgrade to it), an open proposal expires as `no_longer_applies` |
+| `queue_precheck_downloads` | false | judge downloads still in progress from the quality, languages and custom format score the *arr parsed from the release name; one verifiably no better than the item's current file gets a *remove* proposal `pending_not_upgrade` (always blocklisted). Unknown quality, item, target or file leaves it alone. When the release name names no language
+(read as the *arr reads it: Radarr's simple title, Sonarr's tokens after the episode number) or
+says MULTi without the indexer's multi-language setting filling it in, the *arr's `languages`
+are only its stand-in (the item's original language) and are dropped: the audio is unknown, and
+a lower custom format score, scored by that stand-in, proves nothing either. (Judged by
+it, "DUAL", "Tri Audio" and unlabelled anime downloads would be removed as
+`loses_language`.) Each scan judges again: once the download is better after all (or the *arr would upgrade to it), an open proposal expires as `no_longer_applies` |
 | `queue_stalled_after` | 24 h (1 h – 30 d) | time without a byte of progress |
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
@@ -63,7 +69,11 @@ anything outside the *arr queue, and deleting library files, series or movies.
 Judged against the item's **target** (SPEC §4), from facts predatarr can see. A download has
 no mediaInfo and no subtitles yet, so its audio counts only through the languages in its
 release name (the *arr's `languages`); with no such label the audio is *unknown*, and
-"assume original" is never applied to it. Unknown never counts as an improvement.
+"assume original" is never applied to it. Unknown never counts as an improvement, and never as a
+loss: where the current file passes and the download's languages are unknown the verdict is
+`unverifiable` (`language_unverified`), whatever else the download improves, since it may lack
+the language the current file has. A release language "Original" (Radarr's German DL: German
+plus the original audio) stands for the item's original language.
 
 Decision `better` needs at least one improvement and no block:
 
@@ -79,8 +89,8 @@ Decision `better` needs at least one improvement and no block:
     alternative), the *arr still wants an upgrade: its profile allows upgrades and reports
     `qualityCutoffNotMet`. So a Bluray with the same languages replaces an HDTV file that only
     reaches a fallback alternative, even under `use_arr_cutoff: false`.
-- Blocks: `loses_language` (current passes, download doesn't, or current passes a preferred
-  alternative and the download only a fallback one), `lower_quality` (download breaks
+- Blocks: `loses_language` (current passes, the download verifiably doesn't, or current passes
+  a preferred alternative and the download verifiably only a fallback one), `lower_quality` (download breaks
   the minimum resolution, or is lower where the quality already fails), `quality_not_allowed`
   (the profile forbids it), `lower_custom_format_score`.
 - A current file that already meets its target is left alone (`current_meets_target`); one
@@ -131,7 +141,9 @@ demand (approval, "scan now").
    `queue_blocked_after` → list the files (`GET /api/v3/manualimport?downloadId=…`) and judge
    each:
    - the *arr's rejections must be only "not an upgrade"-type ones (upgrade / cutoff / custom
-     format score); anything else (sample, unknown series, no space …) is a real obstacle;
+     format score); anything else (sample, unknown series, no space …) is a real obstacle
+     (`rejected_by_arr`): such a file is never imported, but it is still judged, and one that
+     would be better keeps the download from being removed as `unimportable`;
    - the file must lie inside the download's output path and carry the same download id;
    - it must match what was grabbed: Radarr `movie.id` among the entries' movies; Sonarr
      `series.id` among the entries' series and every mapped episode among the grabbed
@@ -145,7 +157,10 @@ demand (approval, "scan now").
    listing has files and none of them was skipped as `rejected_by_arr`, `outside_download`,
    `other_download` or `not_matched` → *remove* proposal `not_upgrade` (unverifiable files
    don't stop it: the *arr has compared); else none better and none unverifiable and
-   `queue_remove_unimportable` → *remove* proposal `unimportable`.
+   `queue_remove_unimportable` → *remove* proposal `unimportable`. An empty listing proves
+   that only when the *arr itself says "No files found are eligible for import": a
+   `matched_by_id` download predatarr has just imported lists no files while it is still queued
+   (note `no_files`).
    At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
    A judged download without a proposal keeps a note saying why: the verdict's own reason
    (`no_improvement`, `not_matched`, `language_unverified`…), or, where that would hide it,

@@ -118,4 +118,5 @@ export const SKIP_REASON: Record<string, string> = {
   ambiguous: "two library items share this title and the year does not decide",
   other_item: "it belongs to another library item than the one searched",
   year_mismatch: "the year is not the item's year",
+  year_missing: "the release lacks the year that tells this item from a namesake",
 };

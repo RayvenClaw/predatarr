@@ -85,7 +85,7 @@ async fn refresh(deps: &Deps, inst: &InstanceRow, client: &ArrClient) -> Result<
     let meta = crate::hunt::sync::fetch_meta(client, crate::now()).await?;
     lib::put_cache(&deps.db, inst.id, &meta).await?;
     crate::filter::instance_changed(inst.id);
-    crate::hunt::evaluate::instance(deps, inst.id).await.map_err(|e| {
+    crate::hunt::evaluate::reassess(deps, inst.id).await.map_err(|e| {
         tracing::error!(instance = inst.id, error = %e, "evaluating after an *arr settings change failed");
         Error::Internal
     })?;

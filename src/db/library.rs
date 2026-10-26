@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
+use super::outcomes::Cause;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct InstanceRow {
@@ -507,12 +508,13 @@ pub async fn write_findings(
     instance_id: i64,
     findings: &[FindingRecord],
     now: i64,
+    cause: Cause,
 ) -> Result<(), sqlx::Error> {
-    write_findings_in(db, instance_id, None, findings, now).await
+    write_findings_in(db, instance_id, None, findings, now, cause).await
 }
 
-/// Like [`write_findings`] for only `scope`'s items: `findings` are theirs, and the findings of
-/// every other item stay as they are.
+/// Like [`write_findings`] for only `scope`'s items, just read again: `findings` are theirs, and
+/// the findings of every other item stay as they are.
 pub async fn write_findings_for(
     db: &SqlitePool,
     instance_id: i64,
@@ -520,7 +522,7 @@ pub async fn write_findings_for(
     findings: &[FindingRecord],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    write_findings_in(db, instance_id, Some(scope), findings, now).await
+    write_findings_in(db, instance_id, Some(scope), findings, now, Cause::Library).await
 }
 
 async fn write_findings_in(
@@ -529,6 +531,7 @@ async fn write_findings_in(
     scope: Option<&[i64]>,
     findings: &[FindingRecord],
     now: i64,
+    cause: Cause,
 ) -> Result<(), sqlx::Error> {
     const COLS: &str = "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, \
                         f.warnings_json, f.media_info_missing FROM finding f JOIN item i ON i.id = f.item_id";
@@ -581,7 +584,7 @@ async fn write_findings_in(
     }
     bulk.commit().await?;
     let mut tx = super::begin_write(db).await?;
-    super::outcomes::sync_outcomes(&mut tx, instance_id, now).await?;
+    super::outcomes::sync_outcomes(&mut tx, instance_id, now, cause).await?;
     tx.commit().await
 }
 

@@ -5,23 +5,31 @@ use super::sync::Meta;
 use super::{Deps, Resolved, Resolver};
 use crate::BoxError;
 use crate::db::library::{self as db, EvalRow, FindingRecord};
+use crate::db::outcomes::Cause;
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Finding, Policy};
 use crate::settings::InstanceSettings;
 
-/// Evaluate all items of `instance_id`. Callers hold the instance's eval lock.
+/// Evaluate all items of `instance_id` after its library was read. Callers hold the instance's
+/// eval lock.
 pub async fn instance(deps: &Deps, instance_id: i64) -> Result<usize, BoxError> {
-    run(deps, instance_id, None).await
+    run(deps, instance_id, None, Cause::Library).await
+}
+
+/// Evaluate all items of `instance_id` after only the rules changed: what turns ok was not fixed,
+/// and the outcome statistics must not count it. Callers hold the instance's eval lock.
+pub async fn reassess(deps: &Deps, instance_id: i64) -> Result<usize, BoxError> {
+    run(deps, instance_id, None, Cause::Policy).await
 }
 
 /// Evaluate only `item_ids`, after a refetch of just those: reading and judging a whole library
 /// for a handful of changed items kept the database busy for seconds, as often as downloads were
 /// imported. Callers hold the instance's eval lock.
 pub async fn items(deps: &Deps, instance_id: i64, item_ids: &[i64]) -> Result<usize, BoxError> {
-    run(deps, instance_id, Some(item_ids)).await
+    run(deps, instance_id, Some(item_ids), Cause::Library).await
 }
 
-async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>) -> Result<usize, BoxError> {
+async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>, cause: Cause) -> Result<usize, BoxError> {
     let Some(inst) = db::get_instance(&deps.db, instance_id).await? else { return Ok(0) };
     let settings = InstanceSettings::from_db(&inst.settings_json);
     let policy = Policy { monitored_only: settings.monitored_only, skip_unreleased: settings.skip_unreleased };
@@ -39,7 +47,7 @@ async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>) -> Result<usi
     let n = findings.len();
     let now = crate::now();
     match scope {
-        None => db::write_findings(&deps.db, instance_id, &findings, now).await?,
+        None => db::write_findings(&deps.db, instance_id, &findings, now, cause).await?,
         Some(ids) => db::write_findings_for(&deps.db, instance_id, ids, &findings, now).await?,
     }
     if let Err(e) = crate::db::history::snapshot(&deps.db, instance_id, now).await {

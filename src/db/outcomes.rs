@@ -13,16 +13,35 @@ const LABEL_WINDOW: i64 = 900;
 /// Rows read to compute the time-to-fix figures; more are ignored (newest kept).
 const TTF_ROWS: i64 = 200_000;
 
+/// Why an instance's findings were evaluated again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The library was read again: a finding that is ok now was fixed.
+    Library,
+    /// Only the rules changed (a target, an assignment, a setting, the *arr's profiles, a
+    /// restore): a finding that is ok now was not fixed, the rule that flagged it went away.
+    Policy,
+}
+
+/// `fixed_by` of an outcome a rule change closed. Counted apart from fixes.
+pub const POLICY: &str = "policy";
+
 /// Open and close outcomes to match the findings just written for `instance_id`.
-pub async fn sync_outcomes(tx: &mut SqliteConnection, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
-    // Fixed: the finding is ok now.
+pub async fn sync_outcomes(
+    tx: &mut SqliteConnection,
+    instance_id: i64,
+    now: i64,
+    cause: Cause,
+) -> Result<(), sqlx::Error> {
+    // Fixed (or, after a rule change, no longer flagged): the finding is ok now.
     sqlx::query(
-        "UPDATE item_outcome SET closed_at = ?1
+        "UPDATE item_outcome SET closed_at = ?1, fixed_by = ?3
          WHERE instance_id = ?2 AND closed_at IS NULL
            AND EXISTS (SELECT 1 FROM finding f WHERE f.item_id = item_outcome.item_id AND f.status = 'ok')",
     )
     .bind(now)
     .bind(instance_id)
+    .bind((cause == Cause::Policy).then_some(POLICY))
     .execute(&mut *tx)
     .await?;
     // Still open: follow the target and kinds the finding has now.
@@ -211,11 +230,13 @@ pub fn percentiles(mut secs: Vec<i64>) -> Option<(i64, i64)> {
 pub struct Summary {
     /// Stretches that began in the range.
     pub opened: i64,
-    /// Stretches that ended in the range.
+    /// Stretches that ended in the range because the item was fixed.
     pub fixed: i64,
     pub fixed_by_hunt: i64,
     pub fixed_by_queue: i64,
     pub fixed_by_subtitle: i64,
+    /// Stretches a rule change ended in the range (not fixes).
+    pub reassessed: i64,
     /// Violating now (whatever the range).
     pub open_now: i64,
 }
@@ -224,10 +245,11 @@ pub async fn summary(db: &SqlitePool, from: i64, to: i64, instance: Option<i64>)
     sqlx::query_as(
         "SELECT
            COALESCE(SUM(opened_at >= ?1 AND opened_at < ?2), 0) AS opened,
-           COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2), 0) AS fixed,
+           COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2 AND fixed_by IS NOT 'policy'), 0) AS fixed,
            COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2 AND fixed_by = 'hunt'), 0) AS fixed_by_hunt,
            COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2 AND fixed_by = 'queue'), 0) AS fixed_by_queue,
            COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2 AND fixed_by = 'subtitle'), 0) AS fixed_by_subtitle,
+           COALESCE(SUM(closed_at >= ?1 AND closed_at < ?2 AND fixed_by = 'policy'), 0) AS reassessed,
            COALESCE(SUM(closed_at IS NULL), 0) AS open_now
          FROM item_outcome WHERE (?3 IS NULL OR instance_id = ?3)",
     )
@@ -238,7 +260,7 @@ pub async fn summary(db: &SqlitePool, from: i64, to: i64, instance: Option<i64>)
     .await
 }
 
-/// Time to fix over the outcomes that closed in the range.
+/// Time to fix over the outcomes that were fixed in the range.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TimeToFix {
     pub count: i64,
@@ -258,7 +280,7 @@ pub struct KindTime {
 pub async fn time_to_fix(db: &SqlitePool, from: i64, to: i64, instance: Option<i64>) -> Result<TimeToFix, sqlx::Error> {
     let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
         "SELECT kinds, opened_at, closed_at FROM item_outcome
-         WHERE closed_at >= ?1 AND closed_at < ?2 AND (?3 IS NULL OR instance_id = ?3)
+         WHERE closed_at >= ?1 AND closed_at < ?2 AND fixed_by IS NOT 'policy' AND (?3 IS NULL OR instance_id = ?3)
          ORDER BY closed_at DESC LIMIT ?4",
     )
     .bind(from)
@@ -332,7 +354,7 @@ pub struct TargetRow {
     pub name: Option<String>,
     /// Outcomes still open.
     pub open: i64,
-    /// Outcomes that closed (fixed).
+    /// Outcomes that closed because the item was fixed.
     pub fixed: i64,
     /// Searches over all these outcomes.
     pub searches: i64,
@@ -353,7 +375,7 @@ pub async fn targets(
     sqlx::query_as(
         "SELECT o.target_id, t.name AS name,
                 COALESCE(SUM(o.closed_at IS NULL), 0) AS open,
-                COALESCE(SUM(o.closed_at IS NOT NULL), 0) AS fixed,
+                COALESCE(SUM(o.closed_at IS NOT NULL AND o.fixed_by IS NOT 'policy'), 0) AS fixed,
                 COALESCE(SUM(o.searches), 0) AS searches,
                 COALESCE(SUM(CASE WHEN o.closed_at IS NULL THEN o.searches ELSE 0 END), 0) AS unresolved_searches,
                 COALESCE(SUM(o.closed_at IS NULL AND h.state = 'exhausted'), 0) AS exhausted

@@ -219,13 +219,18 @@ Complexity: at most `max_tokens` (≤ 8) hash probes per release, none per varia
 - Kind must match the instance (Sonarr → `series`, Radarr → `movie`) and the result's category range
   (5xxx / 2xxx) must too. The category sniffing of the original tool is not needed because the instance already says.
 - No rename when the matched key is shorter than 4 normalised characters or a single token on a stop list.
+- **A series title with a year needs it** (`year_missing`). Sonarr's "Dark Matter (2024)" carries the year
+  because another show has the name. Outside an id search for that item, a release without the year is left
+  alone: renaming it to the expected title would add the year and hand a namesake's release (`Dark.Matter.S01E01`,
+  `Avatar.Der.Herr.der.Elemente.S01E01` of the 2005 show) to the item. In an id search the result is for the
+  item, and the year is what lets Sonarr match it.
 - Never rename in `t=caps`, never touch `guid`, `link`, `size` or attributes.
 
 ### 6.6 Renaming
 
 Replace the matched prefix of the **original** string (offsets from step 1) by the item's expected title, joined
 with the separator the release used (`.`, `_`, ` `), and keep the suffix byte for byte. A year the release lacks
-is not invented. The unmodified title goes into a `torznab:attr` named `predatarr_original_title` (the *arr ignores
+is not invented, except the one in a series title (§6.5: only in a search for that item). The unmodified title goes into a `torznab:attr` named `predatarr_original_title` (the *arr ignores
 unknown attributes) and into the GUI log. `rewrite = log` computes everything, counts `would_rename`, changes nothing.
 
 ## 7. Query expansion (`src/titles/plan.rs`, `src/indexers/service.rs`)

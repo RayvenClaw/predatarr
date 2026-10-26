@@ -525,6 +525,16 @@ fn episode_end(title: &str) -> Option<usize> {
     end
 }
 
+/// Does the release title itself name a language, read where the *arr reads it (Radarr's simple
+/// title, Sonarr's tokens from the last episode number on)? Without one the *arr lists the item's
+/// original language in its place. `None` when predatarr cannot tell.
+pub fn title_names_language(kind: ArrKind, title: &str) -> Option<bool> {
+    let i = Inputs { kind, title, group: None, indexer: &[], media: None, episode_titles: None, multi: None };
+    let named: Vec<bool> = readings(&i).iter().map(|t| parse(kind, t).iter().any(|l| *l != UNKNOWN)).collect();
+    let first = *named.first()?;
+    named.iter().all(|n| *n == first).then_some(first)
+}
+
 /// The languages the *arr will decide on for this release (`AggregateLanguages`), or `None` when
 /// predatarr cannot be sure.
 pub fn decide(i: &Inputs<'_>) -> Option<Vec<Lang>> {
@@ -698,5 +708,23 @@ mod tests {
         assert_eq!(decide(&i), None);
         assert_eq!(episode_end("[SubsPlease] Frieren - 12 (1080p) [A1B2C3D4]"), Some(25));
         assert_eq!(episode_end("Show.Name.1080p"), None);
+    }
+
+    #[test]
+    fn a_title_names_its_languages_or_leaves_them_to_the_stand_in() {
+        // The *arr lists the series' original language for a release that names none.
+        let s = ArrKind::Sonarr;
+        let r = ArrKind::Radarr;
+        let dual = "Long.Ago.The.Snow.Fell.Upon.My.Rooftop.S01E09.1080p.CR.WEB-DL.DUAL.AAC2.0.H.264.MSubs-SomeTeam";
+        assert_eq!(title_names_language(s, dual), Some(false));
+        assert_eq!(title_names_language(s, "[SubsPlease] Kitchen the Animation - 05 (1080p) [F1C617EA]"), Some(false));
+        let german = "Someone.in.the.Garden.S01E10.German.AC3D.DL.1080p.WebHD.x265-GrP";
+        assert_eq!(title_names_language(s, german), Some(true));
+        // Radarr reads its simple title: a language word in the movie's name doesn't count.
+        assert_eq!(title_names_language(r, "Eng.Only.2020.1080p.BluRay.DUAL.x264-GRP"), Some(false));
+        let dl = "Some.Will.Walk.Far.2026.German.EAC3D.DL.1080p.Hybrid.BluRay.x264-team";
+        assert_eq!(title_names_language(r, dl), Some(true));
+        // No episode number: Sonarr's cut is unknown.
+        assert_eq!(title_names_language(s, "Show.Name.1080p"), None);
     }
 }

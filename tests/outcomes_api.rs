@@ -80,7 +80,7 @@ async fn evaluation_opens_one_outcome_per_violation_and_closes_it_when_ok() {
         .await
         .unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, opened + 60).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, opened + 60, outcomes::Cause::Library).await.unwrap();
     tx.commit().await.unwrap();
     let open = open_ids(&app).await;
     assert!(!open.contains(&fixed) && open.contains(&unknown));
@@ -98,7 +98,7 @@ async fn evaluation_opens_one_outcome_per_violation_and_closes_it_when_ok() {
         .await
         .unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, predatarr::now() + 120).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, predatarr::now() + 120, outcomes::Cause::Library).await.unwrap();
     tx.commit().await.unwrap();
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM item_outcome WHERE item_id = ?")
         .bind(fixed)
@@ -140,6 +140,54 @@ async fn labels_only_credit_recent_unlabelled_fixes() {
         "an old fix and an already credited one keep their label"
     );
     let _ = id;
+}
+
+#[tokio::test]
+async fn a_rule_change_that_clears_a_finding_is_not_a_fix() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (id, _server) = synced(&app, "radarr").await;
+    let ids = open_ids(&app).await;
+    let (cleared, fixed) = (ids[0], ids[1]);
+    let opened: i64 = sqlx::query_scalar("SELECT opened_at FROM item_outcome WHERE item_id = ?")
+        .bind(cleared)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    // A target edit makes one finding ok: the rule went away, the file did not change.
+    sqlx::query("UPDATE finding SET status = 'ok' WHERE item_id = ?")
+        .bind(cleared)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let mut tx = app.state.db.begin().await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, opened + 60, outcomes::Cause::Policy).await.unwrap();
+    tx.commit().await.unwrap();
+    // A later sync finds the other one fixed.
+    sqlx::query("UPDATE finding SET status = 'ok' WHERE item_id = ?").bind(fixed).execute(&app.state.db).await.unwrap();
+    let mut tx = app.state.db.begin().await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, opened + 120, outcomes::Cause::Library).await.unwrap();
+    tx.commit().await.unwrap();
+    let by: Vec<(i64, Option<String>)> =
+        sqlx::query_as("SELECT item_id, fixed_by FROM item_outcome WHERE closed_at IS NOT NULL ORDER BY item_id")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(by, [(cleared, Some("policy".into())), (fixed, None)]);
+
+    // An import right after does not turn the cleared one into predatarr's fix.
+    outcomes::label_fix(&app.state.db, &[cleared], "hunt", opened + 120).await.unwrap();
+    let r = app.send(get(&format!("/api/v1/stats/outcomes?days=30&instance={id}")).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let s = &r.body["summary"];
+    assert_eq!(
+        (s["fixed"].clone(), s["reassessed"].clone(), s["fixed_by_hunt"].clone()),
+        (json!(1), json!(1), json!(0))
+    );
+    assert_eq!(r.body["time_to_fix"]["count"], 1, "only the real fix has a time to fix");
+    assert_eq!(r.body["time_to_fix"]["median_secs"], 120);
+    let target = &r.body["targets"][0];
+    assert_eq!(target["fixed"], 1, "{target}");
 }
 
 #[tokio::test]

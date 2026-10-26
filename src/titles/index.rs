@@ -116,6 +116,9 @@ pub enum Why {
     OtherItem,
     /// The year in the release is not the item's year.
     YearMismatch,
+    /// The *arr's title ends in a year that sets the item apart from a namesake, the release has
+    /// none, and no search for the item asked for it.
+    YearMissing,
 }
 
 impl Why {
@@ -124,6 +127,7 @@ impl Why {
             Self::Ambiguous => "ambiguous",
             Self::OtherItem => "other_item",
             Self::YearMismatch => "year_mismatch",
+            Self::YearMissing => "year_missing",
         }
     }
 }
@@ -321,6 +325,18 @@ impl TitleIndex {
             && (y - iy).abs() > 1
         {
             return Verdict::Skip { item: Some(item), why: Why::YearMismatch };
+        }
+        // The *arr's title carries a year to tell the item from a namesake: "Dark Matter (2024)"
+        // beside the 2015 show. A release without that year may be the namesake's, and outside a
+        // search for this item nothing says otherwise; renaming it would hand it to the item,
+        // which the *arr itself would not. (`Dark.Matter.S01E01` from RSS was renamed this way.)
+        if !own
+            && ctx.searched.is_none()
+            && year.is_none()
+            && normalize::trailing_year(&self.items[item as usize].expected_norm)
+                .is_some_and(|y| key.rsplit(' ').next() != Some(y))
+        {
+            return Verdict::Skip { item: Some(item), why: Why::YearMissing };
         }
         if own { Verdict::Own { item } } else { Verdict::Rename { item, orig_end, key: key.to_owned() } }
     }
@@ -671,10 +687,52 @@ mod tests {
             vec![alias("Avatar - Der Herr der Elemente", "imdb", "official", Some("DE"))],
         )])
         .finish();
-        let r = "Avatar.Der.Herr.der.Elemente.S01E01.German.DL";
-        assert!(matches!(find(&idx, r), Verdict::Rename { .. }), "{:?}", find(&idx, r));
         let r = "Avatar.Der.Herr.der.Elemente.2024.S01E01.German.DL";
         assert!(matches!(find(&idx, r), Verdict::Rename { .. }), "{:?}", find(&idx, r));
+        // Without the year it may be the 2005 show of the same German name: renamed only in a
+        // search for the 2024 one.
+        let r = "Avatar.Der.Herr.der.Elemente.S01E01.German.DL";
+        assert!(matches!(find(&idx, r), Verdict::Skip { why: Why::YearMissing, .. }), "{:?}", find(&idx, r));
+        let searched = Ctx { searched: Some(0) };
+        let v = idx.find(1, r, searched, &mut Scratch::default());
+        assert!(matches!(v, Verdict::Rename { .. }), "{v:?}");
+    }
+
+    #[test]
+    fn a_namesake_without_the_year_is_not_handed_to_the_item() {
+        // This once renamed `Dark.Matter.S01E01` (the 2015 show's name too) from RSS to
+        // `Dark.Matter.2024.S01E01`, which Sonarr then matches to the 2024 series.
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Series,
+            "Dark Matter (2024)",
+            Some(2024),
+            vec![alias("Dark Matter", "arr", "alternative", None)],
+        )])
+        .finish();
+        let r = "Dark.Matter.S01E01.1080p.WEB.h264-GRP";
+        assert!(matches!(find(&idx, r), Verdict::Skip { item: Some(0), why: Why::YearMissing }), "{:?}", find(&idx, r));
+        // With the year the release says which show it is.
+        assert!(matches!(find(&idx, "Dark.Matter.2024.S01E01.1080p.WEB.h264-GRP"), Verdict::Own { .. }));
+        // A search for the item asked for it: the rename lets Sonarr take it.
+        let v = idx.find(1, r, Ctx { searched: Some(0) }, &mut Scratch::default());
+        assert_eq!(
+            match v {
+                Verdict::Rename { item, orig_end, .. } => Some(idx.renamed(r, item, orig_end)),
+                _ => None,
+            },
+            Some("Dark.Matter.2024.S01E01.1080p.WEB.h264-GRP".into())
+        );
+        // A movie title has no such year: nothing changes for Radarr.
+        let movies = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "The Godfather",
+            Some(1972),
+            vec![alias("Der Pate", "imdb", "official", None)],
+        )])
+        .finish();
+        assert!(matches!(find(&movies, "Der.Pate.German.DL.1080p"), Verdict::Rename { .. }));
     }
 
     #[test]

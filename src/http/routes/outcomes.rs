@@ -28,7 +28,7 @@ pub struct OutcomesQuery {
 pub struct OutcomeSummary {
     /// Findings that appeared in the range.
     pub opened: i64,
-    /// Findings fixed in the range.
+    /// Findings fixed in the range (not counting those a rule change cleared).
     pub fixed: i64,
     /// Of those, fixed by a predatarr hunt (search, grab, import).
     pub fixed_by_hunt: i64,
@@ -38,6 +38,9 @@ pub struct OutcomeSummary {
     pub fixed_by_subtitle: i64,
     /// Fixed some other way (the *arr's own searches, manual imports …).
     pub fixed_elsewhere: i64,
+    /// Findings a rule change cleared in the range (target, assignment, setting or *arr profile
+    /// edits): no longer flagged, but not fixed, so left out of `fixed` and the time to fix.
+    pub reassessed: i64,
     /// Findings still open now, whatever the range.
     pub open_now: i64,
     /// Search units spent in the range.
@@ -149,6 +152,7 @@ pub async fn outcomes(
             fixed_by_queue: s.fixed_by_queue,
             fixed_by_subtitle: s.fixed_by_subtitle,
             fixed_elsewhere: s.fixed - s.fixed_by_hunt - s.fixed_by_queue - s.fixed_by_subtitle,
+            reassessed: s.reassessed,
             open_now: s.open_now,
             searches,
             searches_per_hunt_fix: (s.fixed_by_hunt > 0).then(|| searches as f64 / s.fixed_by_hunt as f64),
