@@ -7900,7 +7900,7 @@
               "string",
               "null"
             ],
-            "description": "Why predatarr is holding back, if it looked: `waiting`, `no_files`,\n`listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,\n`current_meets_target`, `language_unverified`, `no_improvement`…"
+            "description": "Why predatarr is holding back, if it looked: `waiting`, `no_files`,\n`listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,\n`current_meets_target`, `language_unverified`, `no_improvement`…, or why a judged\ndownload got no proposal: `arr_would_upgrade`, `import_off`, `dismissed`."
           },
           "queue_id": {
             "type": "integer",

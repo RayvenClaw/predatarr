@@ -194,7 +194,8 @@ pub struct EntryOut {
     pub class: String,
     /// Why predatarr is holding back, if it looked: `waiting`, `no_files`,
     /// `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
-    /// `current_meets_target`, `language_unverified`, `no_improvement`…
+    /// `current_meets_target`, `language_unverified`, `no_improvement`…, or why a judged
+    /// download got no proposal: `arr_would_upgrade`, `import_off`, `dismissed`.
     pub note: Option<String>,
     /// What the *arr says holds a finished download back: `not_upgrade`,
     /// `matched_by_id` or `other`; none without a message.

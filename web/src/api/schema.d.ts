@@ -2362,7 +2362,8 @@ export interface components {
             /**
              * @description Why predatarr is holding back, if it looked: `waiting`, `no_files`,
              *     `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
-             *     `current_meets_target`, `language_unverified`, `no_improvement`…
+             *     `current_meets_target`, `language_unverified`, `no_improvement`…, or why a judged
+             *     download got no proposal: `arr_would_upgrade`, `import_off`, `dismissed`.
              */
             note?: string | null;
             /** Format: int64 */

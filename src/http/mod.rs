@@ -379,6 +379,7 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     .layer(from_fn(timeout_except_streams))
     .layer(from_fn_with_state(state.clone(), body_limit))
     .layer(from_fn_with_state(state.clone(), plain_guard))
+    .layer(from_fn(catch_panics))
     .layer(from_fn(request_context))
 }
 
@@ -546,6 +547,11 @@ where
     req.map(Body::new)
 }
 
+/// A panic while answering fails only this request, with a generic 500 (`crate::panics`).
+async fn catch_panics(req: Request, next: Next) -> Response {
+    crate::panics::catch_async(next.run(req)).await.unwrap_or_else(|| error::ApiError::INTERNAL.into_response())
+}
+
 /// A 30 s limit on producing the response head, except for the SSE stream,
 /// whose response legitimately stays open, and the database snapshot, which gets 2 min.
 async fn timeout_except_streams(req: Request, next: Next) -> Response {
@@ -643,6 +649,23 @@ mod tests {
         let body: serde_json::Value =
             serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["error"]["code"], "timeout");
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handler_answers_a_generic_500_and_the_router_keeps_serving() {
+        let app = Router::new()
+            .route("/boom", get(|| async { panic!("secret detail") as &str }))
+            .route("/ok", get(|| async { "ok" }))
+            .layer(from_fn(catch_panics))
+            .layer(from_fn(request_context));
+        let call = |uri| app.clone().oneshot(axum::http::Request::builder().uri(uri).body(Body::empty()).unwrap());
+        let resp = call("/boom").await.unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let raw = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["error"]["code"], "internal");
+        assert!(!String::from_utf8_lossy(&raw).contains("secret detail"));
+        assert_eq!(call("/ok").await.unwrap().status(), StatusCode::OK);
     }
 
     #[test]

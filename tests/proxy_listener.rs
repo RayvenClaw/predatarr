@@ -31,7 +31,9 @@ async fn serve(app: &TestApp, nets: Vec<IpNet>, plain: bool) -> Server {
     let addr = std_listener.local_addr().unwrap();
     let service = app.router.clone().into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move {
-        axum_server::from_tcp(std_listener).unwrap().acceptor(acceptor).serve(service).await.unwrap();
+        let mut server = axum_server::from_tcp(std_listener).unwrap().acceptor(acceptor);
+        predatarr::listener::harden(server.http_builder(), HEADER_READ);
+        server.serve(service).await.unwrap();
     });
     Server { addr, _dir: dir }
 }
@@ -45,6 +47,8 @@ fn client() -> reqwest::Client {
 }
 
 const SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093";
+/// The header-read timeout the test servers run with.
+const HEADER_READ: Duration = Duration::from_secs(1);
 
 #[tokio::test]
 async fn one_port_answers_both_protocols() {
@@ -363,4 +367,35 @@ async fn the_arr_webhook_may_call_in_clear_and_nothing_else_under_hooks() {
         let r = c.request(method.parse().unwrap(), url(path)).send().await.unwrap();
         assert_eq!(r.status(), 421, "{method} {path}");
     }
+}
+
+#[tokio::test]
+async fn a_client_that_drips_its_request_head_is_cut_off() {
+    let s = setup().await;
+    let srv = serve(&s.app, private(), true).await;
+    let mut conn = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    conn.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
+    let started = std::time::Instant::now();
+    let mut buf = [0u8; 256];
+    // One header byte every 200 ms: never a complete head.
+    let closed = loop {
+        if started.elapsed() > Duration::from_secs(8) {
+            break false;
+        }
+        if conn.write_all(b"X").await.is_err() {
+            break true;
+        }
+        match tokio::time::timeout(Duration::from_millis(200), conn.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break true,
+            // hyper may answer 408 before closing; the close follows.
+            Ok(Ok(_)) => continue,
+            Err(_) => continue,
+        }
+    };
+    assert!(closed, "the connection is still open after {:?}", started.elapsed());
+    assert!(started.elapsed() < HEADER_READ * 4, "closed after {:?}", started.elapsed());
+
+    // A client that sends its request whole is unaffected.
+    let r = client().get(format!("http://{}/api/v1/health", srv.addr)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
 }

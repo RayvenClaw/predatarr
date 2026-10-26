@@ -14,6 +14,7 @@ pub mod indexers;
 pub mod lang;
 pub mod listener;
 pub mod logs;
+pub mod panics;
 pub mod queue;
 pub mod rules;
 pub mod secrets;

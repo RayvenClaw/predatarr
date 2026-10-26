@@ -27,6 +27,24 @@ use crate::config::canonical_ip;
 /// How long a new connection may stay silent before it is dropped.
 const SNIFF_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a client may take to send a request's head, and an idle keep-alive connection may
+/// wait for its next request. The request timeout only starts once the head is in.
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// HTTP/2 pings an idle connection this often, and drops it when a ping goes unanswered for
+/// [`H2_PING_TIMEOUT`].
+const H2_PING_EVERY: Duration = Duration::from_secs(30);
+const H2_PING_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Give hyper a timer and time limits. Without a timer hyper skips its header-read timeout, so a
+/// client sending a header byte every few seconds held its connection (and task) forever.
+pub fn harden(b: &mut hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioExecutor>, header_read: Duration) {
+    b.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(header_read);
+    b.http2()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .keep_alive_interval(H2_PING_EVERY)
+        .keep_alive_timeout(H2_PING_TIMEOUT);
+}
+
 /// The peers of live plain-http connections. A peer address (ip and port) is unique while its
 /// connection lives, so the request layer can ask "did this request arrive in clear?".
 #[derive(Default)]

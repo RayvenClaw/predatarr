@@ -279,7 +279,14 @@ async fn api(
                 _ => None,
             }
         };
-        st.filter.apply(f, instance_id, indexer_id, &query, &mut page, Feed { torrent, media_of: &mut media_of });
+        // A release title the filter cannot cope with lets the page through unjudged: a 500 would
+        // count against the indexer in the *arr (spec §5.5).
+        let judged = crate::panics::catch(|| {
+            st.filter.apply(f, instance_id, indexer_id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
+        });
+        if judged.is_none() {
+            tracing::warn!(indexer = indexer_id, "the release filter failed on a page; it is served unjudged");
+        }
     }
     let filtered = before_filter - page.releases.len();
     let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {

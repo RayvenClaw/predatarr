@@ -130,6 +130,22 @@ impl From<sqlx::Error> for ProxyError {
 
 type Flight = Arc<OnceCell<Result<Arc<Stored>, ProxyError>>>;
 
+/// Removes a flight's entry when dropped, unless a newer flight took the key meanwhile.
+struct Landing<'a> {
+    flights: &'a Mutex<HashMap<[u8; 32], Flight>>,
+    key: [u8; 32],
+    cell: &'a Flight,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
+        if flights.get(&self.key).is_some_and(|c| Arc::ptr_eq(c, self.cell)) {
+            flights.remove(&self.key);
+        }
+    }
+}
+
 pub struct Indexers {
     pub(crate) db: SqlitePool,
     pub(crate) key: Arc<SecretKey>,
@@ -384,7 +400,7 @@ impl Indexers {
             return Some(client.clone());
         }
         let url = self.key.decrypt(enc, &db::outbound_proxy_aad(ix.id)).ok()?;
-        let client = HttpClient::with_proxy(None, std::str::from_utf8(&url).ok()?).ok()?;
+        let client = self.http.through(std::str::from_utf8(&url).ok()?).ok()?;
         clients.insert(ix.id, (enc.clone(), client.clone()));
         Some(client)
     }
@@ -392,7 +408,7 @@ impl Indexers {
     /// A client through `proxy_url` (to test a proxy before it is saved), or the shared one.
     pub fn client_via(&self, proxy_url: Option<&str>) -> Option<HttpClient> {
         match proxy_url {
-            Some(u) => HttpClient::with_proxy(None, u).ok(),
+            Some(u) => self.http.through(u).ok(),
             None => Some(self.http.clone()),
         }
     }
@@ -567,6 +583,10 @@ impl Indexers {
         let result = cell
             .get_or_init(|| async {
                 mine.store(true, Ordering::Relaxed);
+                // Lands the flight however this call ends: done, or dropped because the *arr hung
+                // up. Removed only after completion, a cancelled call with nobody waiting behind it
+                // left its empty cell in `flights` for good.
+                let _landing = Landing { flights: &self.flights, key, cell: &cell };
                 let epoch = CACHE_EPOCH.load(Ordering::Relaxed);
                 let stored = self.upstream_call(job).await?;
                 match self.store(&key, job, &stored).await {
@@ -584,11 +604,13 @@ impl Indexers {
             })
             .await
             .clone();
-        let mine = mine.load(Ordering::Relaxed);
-        if mine {
-            self.flights.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        }
-        (result, !mine)
+        (result, !mine.load(Ordering::Relaxed))
+    }
+
+    /// Upstream calls in flight (their single-flight entries).
+    #[doc(hidden)]
+    pub fn flights_in_air(&self) -> usize {
+        self.flights.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     async fn store(&self, key: &[u8; 32], job: &Job, stored: &Stored) -> Result<(), sqlx::Error> {

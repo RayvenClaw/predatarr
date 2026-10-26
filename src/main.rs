@@ -256,6 +256,7 @@ fn gen_cert(out: &Path, hosts: &[String]) -> Result<()> {
 async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     init_tracing(&cfg);
+    predatarr::panics::install();
     cfg.check_data_dir()?;
     let key = match &cfg.secret_key {
         SecretSource::File(path) => SecretKey::load(path).context("PREDATARR_SECRET_KEY_FILE")?,
@@ -299,34 +300,32 @@ async fn serve() -> Result<()> {
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
+    let handle = axum_server::Handle::new();
+    let stop = handle.clone();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        st.shutdown();
+        stop.graceful_shutdown(Some(Duration::from_secs(10)));
+    });
+    let header_read = predatarr::listener::HEADER_READ_TIMEOUT;
     if let Some((cert, key)) = tls {
         predatarr::tls::install_provider();
         let config = predatarr::tls::load(&cert, &key)
             .await
             .context("PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE: cannot load a PEM certificate chain and key")?;
-        let handle = axum_server::Handle::new();
-        let stop = handle.clone();
-        tokio::spawn(async move {
-            shutdown_signal().await;
-            st.shutdown();
-            stop.graceful_shutdown(Some(Duration::from_secs(10)));
-        });
         let plain = plain.then_some((plain_nets, plain_conns));
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, plain_http = plain.is_some(), "listening");
-        axum_server::bind(bind)
-            .acceptor(predatarr::listener::SniffAcceptor::new(config, plain))
-            .handle(handle)
-            .serve(service)
-            .await
-            .context(format!("serving {bind}"))?;
+        let mut server =
+            axum_server::bind(bind).acceptor(predatarr::listener::SniffAcceptor::new(config, plain)).handle(handle);
+        predatarr::listener::harden(server.http_builder(), header_read);
+        server.serve(service).await.context(format!("serving {bind}"))?;
     } else {
-        let listener = tokio::net::TcpListener::bind(bind).await.context(format!("binding {bind}"))?;
+        let listener = std::net::TcpListener::bind(bind).context(format!("binding {bind}"))?;
+        listener.set_nonblocking(true)?;
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
-        let stop = async move {
-            shutdown_signal().await;
-            st.shutdown();
-        };
-        axum::serve(listener, service).with_graceful_shutdown(stop).await?;
+        let mut server = axum_server::from_tcp(listener)?.handle(handle);
+        predatarr::listener::harden(server.http_builder(), header_read);
+        server.serve(service).await.context(format!("serving {bind}"))?;
     }
     Ok(())
 }

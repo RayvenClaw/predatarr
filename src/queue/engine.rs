@@ -579,17 +579,32 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                 if let Some(n) = &eval.note {
                     notes.insert(g.key.clone(), n.clone());
                 }
-                let mut detail = evidence(g, now, &seen);
-                detail["files"] = Value::Array(eval.detail());
-                if eval.has_plan() && settings.queue_import {
-                    let items = eval.item_ids();
-                    report.proposed += offer.make(reason::BETTER, &items, detail, &mut daily_left).await? as usize;
+                let proposal = if eval.has_plan() && settings.queue_import {
+                    Some(reason::BETTER)
                 } else if g.arr_block == Some(ArrBlock::NotUpgrade)
                     && (arr_final || (eval.confirms_no_upgrade() && settings.queue_remove_not_upgrade))
                 {
-                    report.proposed += offer.make(reason::NOT_UPGRADE, &[], detail, &mut daily_left).await? as usize;
+                    Some(reason::NOT_UPGRADE)
                 } else if !eval.has_plan() && !eval.unverifiable && settings.queue_remove_unimportable {
-                    report.proposed += offer.make(reason::UNIMPORTABLE, &[], detail, &mut daily_left).await? as usize;
+                    Some(reason::UNIMPORTABLE)
+                } else {
+                    None
+                };
+                match proposal {
+                    Some(r) if offer.dismissed(r).await? => {
+                        notes.insert(g.key.clone(), "dismissed".into());
+                    }
+                    Some(r) => {
+                        let items = if r == reason::BETTER { eval.item_ids() } else { vec![] };
+                        let mut detail = evidence(g, now, &seen);
+                        detail["files"] = Value::Array(eval.detail());
+                        report.proposed += offer.make(r, &items, detail, &mut daily_left).await? as usize;
+                    }
+                    None => {
+                        if let Some(n) = holding_back(&eval) {
+                            notes.insert(g.key.clone(), n.into());
+                        }
+                    }
                 }
             }
             _ => {}
@@ -714,6 +729,20 @@ async fn reconcile(
     Ok(())
 }
 
+/// Why a judged download gets no proposal, when the verdict's own note would hide it: importing
+/// is off, or the *arr would take a file predatarr doesn't call better, so it is neither
+/// imported nor removed. `None` keeps the verdict's note (`no_improvement`, `not_matched`…).
+fn holding_back(eval: &ImportEval) -> Option<&'static str> {
+    if eval.has_plan() {
+        // Only reached with importing off.
+        Some("import_off")
+    } else if eval.files.iter().any(|f| f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)) {
+        Some("arr_would_upgrade")
+    } else {
+        None
+    }
+}
+
 /// Is the *arr's "not an upgrade" for this download to be acted on as it stands?
 fn trust_not_upgrade(s: &InstanceSettings, g: &Group) -> bool {
     s.queue_remove_not_upgrade && s.queue_not_upgrade_trust_arr && g.arr_block == Some(ArrBlock::NotUpgrade)
@@ -743,17 +772,22 @@ struct Offer<'a> {
 }
 
 impl Offer<'_> {
-    /// Record a proposal (or, in auto mode within the daily limit, an
-    /// approved action). Returns whether a new row was created.
     /// Expire this download's open proposal for `reason`: it no longer holds.
     async fn withdraw(&self, reason: &str) -> Result<(), SyncError> {
         qdb::withdraw(&self.deps.db, self.inst.id, &self.g.key, reason, "no_longer_applies", self.now).await?;
         Ok(())
     }
 
+    /// Did a person dismiss this kind of action for this download before?
+    async fn dismissed(&self, reason: &str) -> Result<bool, SyncError> {
+        Ok(qdb::dismissed(&self.deps.db, self.inst.id, &self.g.key, action_for(reason)).await?)
+    }
+
+    /// Record a proposal (or, in auto mode within the daily limit, an
+    /// approved action). Returns whether a new row was created.
     async fn make(&self, reason: &str, items: &[i64], detail: Value, daily_left: &mut i64) -> Result<bool, SyncError> {
         let action = action_for(reason);
-        if qdb::dismissed(&self.deps.db, self.inst.id, &self.g.key, action).await? {
+        if self.dismissed(reason).await? {
             return Ok(false);
         }
         let auto = self.settings.queue_mode == QueueMode::Auto && *daily_left > 0;

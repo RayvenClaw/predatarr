@@ -331,8 +331,10 @@ const NOT_A_GROUP_RADARR: &[&str] = &["eng", "jap", "ger", "fra", "fre", "ita", 
 fn group(title: &str, kind: ArrKind) -> Option<String> {
     let mut rest = title.trim_end();
     for s in SUFFIXES {
-        if rest.len() >= s.len() && rest[rest.len() - s.len()..].eq_ignore_ascii_case(s) {
-            rest = &rest[..rest.len() - s.len()];
+        // `get`, not indexing: the cut may fall inside a multi-byte character (a Japanese title).
+        let cut = rest.len().saturating_sub(s.len());
+        if rest.get(cut..).is_some_and(|end| end.eq_ignore_ascii_case(s)) {
+            rest = &rest[..cut];
         }
     }
     let (head, grp) = rest.rsplit_once('-')?;
@@ -437,6 +439,12 @@ mod tests {
             ("Movie.2020.720p.BluRay.x264-", None),
             ("Movie.2020.1080p.BluRay.x264", None),
             ("Spider-Man.2002", None),
+            // This release name crashed the parser: the `[rartv]` check cut inside `ト`.
+            (
+                "[BDMV] My Calm Sailboat The Movie: You're Here『僕のしずかなヨットの旅 THE MOVIE ユアーヒアー』 Blu-ray ザ・エクストラ版",
+                None,
+            ),
+            ("ユアーヒアー-NOGRP[rartv]", None),
         ] {
             assert_eq!(parse(title, ArrKind::Radarr).group.as_deref(), group, "{title}");
         }

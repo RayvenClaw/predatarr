@@ -147,6 +147,12 @@ demand (approval, "scan now").
    don't stop it: the *arr has compared); else none better and none unverifiable and
    `queue_remove_unimportable` → *remove* proposal `unimportable`.
    At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
+   A judged download without a proposal keeps a note saying why: the verdict's own reason
+   (`no_improvement`, `not_matched`, `language_unverified`…), or, where that would hide it,
+   `import_off` (a better file, importing switched off), `arr_would_upgrade` (no better for
+   the target, but the *arr's profile would upgrade to it, so predatarr neither imports nor
+   removes it; a `matched_by_id` download then needs a person) or `dismissed` (the proposal
+   was dismissed before and is not made again).
 5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). In `auto` mode new actions are created approved
    while the daily budget lasts, else proposed. Before running, the action must still apply
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored

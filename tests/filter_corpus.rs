@@ -331,3 +331,35 @@ fn language_ids_match_the_arr() {
         }
     }
 }
+
+/// Release titles come from indexers in any script, and a panic takes the whole process down
+/// (`panic = "abort"`), so every Radarr and Sonarr search fails until it restarts. Every fourth corpus
+/// title with a multi-byte character at each position goes through what the proxy runs per release.
+#[test]
+fn no_title_can_crash_the_parser() {
+    let c = corpus();
+    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+        let formats: Vec<CustomFormat> = serde_json::from_value(c[app]["custom_formats"].clone()).unwrap();
+        let engine = Formats::build(kind, &formats);
+        let base: Vec<&str> =
+            c[app]["titles"].as_array().unwrap().iter().step_by(4).filter_map(|e| e["title"].as_str()).collect();
+        let m = MediaFacts {
+            title: "Show 2019".to_owned(),
+            year: Some(2019),
+            original: language::by_name(kind, "English"),
+        };
+        let episodes = vec!["Pilot".to_owned(); 4];
+        let mut n = 0usize;
+        for title in base {
+            for (i, (at, _)) in title.char_indices().chain([(title.len(), ' ')]).enumerate() {
+                let wide = ["é", "ト", "😀", "』"][i % 4];
+                let t = format!("{}{wide}{}", &title[..at], &title[at..]);
+                let parsed = quality::parse(&t, kind);
+                let f = gather(kind, &t, &parsed, &PARSE, Some(&m), &episodes);
+                engine.evaluate(&Release { title: &t, size: 0, parsed: &parsed, facts: &f });
+                n += 1;
+            }
+        }
+        assert!(n > 10_000, "{app}: only {n} titles tried");
+    }
+}

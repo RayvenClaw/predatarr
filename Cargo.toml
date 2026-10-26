@@ -15,6 +15,7 @@ chacha20poly1305 = "0.11"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
+hyper-util = { version = "0.1", default-features = false, features = ["server-auto", "tokio"] }
 ipnet = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "gzip", "socks", "query"] }
 webpki-root-certs = "1"
@@ -55,4 +56,5 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# Unwinding, so a panic in one request fails only that request (src/panics.rs decides which
+# panics are caught; any other still ends the process).

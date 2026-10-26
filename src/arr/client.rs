@@ -16,6 +16,13 @@ use crate::secrets::SecretString;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(300);
+/// The longest any response may go without sending a byte, on every request of the shared client:
+/// a stalled or half-open connection otherwise held a request with no total timeout (the IMDb
+/// download) forever. As long as [`LIST_TIMEOUT`], since an *arr may think that long before its
+/// first byte.
+pub const READ_STALL: Duration = LIST_TIMEOUT;
+/// TCP keepalive probes on idle pooled connections, so a peer that vanished is noticed.
+const TCP_KEEPALIVE: Duration = Duration::from_secs(60);
 pub const BODY_CAP: usize = 4 * 1024 * 1024;
 pub const LIST_BODY_CAP: usize = 512 * 1024 * 1024;
 pub const POSTER_CAP: usize = 5 * 1024 * 1024;
@@ -207,9 +214,10 @@ impl Resolve for GuardedResolver {
     }
 }
 
-/// The shared outbound HTTP client (one connection pool for all instances).
+/// The shared outbound HTTP client (one connection pool for all instances). Keeps the extra CA it
+/// was built with, for the clients made from it that go through a proxy.
 #[derive(Clone)]
-pub struct HttpClient(reqwest::Client);
+pub struct HttpClient(reqwest::Client, Option<Arc<[u8]>>);
 
 impl HttpClient {
     /// The shared hardened client, for non-*arr sources (anime discovery).
@@ -219,16 +227,18 @@ impl HttpClient {
 
     /// `extra_ca_pem`: PEM bundle added to the built-in roots; verification stays on.
     pub fn new(extra_ca_pem: Option<&[u8]>) -> Result<Self, String> {
-        Self::build(extra_ca_pem, None)
+        Self::build(extra_ca_pem, None, READ_STALL)
     }
 
-    /// The same hardened client, reaching the world through an http(s) or socks5 proxy
-    /// (`socks5h` resolves names at the proxy). For indexers behind a proxy.
-    pub fn with_proxy(extra_ca_pem: Option<&[u8]>, proxy_url: &str) -> Result<Self, String> {
-        Self::build(extra_ca_pem, Some(proxy_url))
+    /// The same hardened client, with its extra CA, reaching the world through an http(s) or
+    /// socks5 proxy (`socks5h` resolves names at the proxy). For indexers behind a proxy. Built
+    /// without the CA, as it was, such an indexer failed TLS verification where it passed direct.
+    pub fn through(&self, proxy_url: &str) -> Result<Self, String> {
+        Self::build(self.1.as_deref(), Some(proxy_url), READ_STALL)
     }
 
-    fn build(extra_ca_pem: Option<&[u8]>, proxy_url: Option<&str>) -> Result<Self, String> {
+    /// `read_stall`: longest wait for the next bytes of a response, whatever its total timeout.
+    fn build(extra_ca_pem: Option<&[u8]>, proxy_url: Option<&str>, read_stall: Duration) -> Result<Self, String> {
         // reqwest has no provider of its own here and panics without one.
         crate::tls::install_provider();
         // The bundled Mozilla roots plus the extra CA, never the host's store: the trust set is
@@ -249,13 +259,16 @@ impl HttpClient {
             .tls_certs_only(roots)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(read_stall)
+            .tcp_keepalive(TCP_KEEPALIVE)
             .dns_resolver(Arc::new(GuardedResolver))
             .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
             .pool_idle_timeout(Duration::from_secs(60));
         if let Some(url) = proxy_url {
             builder = builder.proxy(reqwest::Proxy::all(url).map_err(|_| "the proxy URL is not usable")?);
         }
-        builder.build().map(Self).map_err(|e| format!("building the HTTP client failed: {e}"))
+        let extra_ca = extra_ca_pem.map(Arc::from);
+        builder.build().map(|c| Self(c, extra_ca)).map_err(|e| format!("building the HTTP client failed: {e}"))
     }
 }
 
@@ -665,6 +678,39 @@ fn backoff(attempt: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proxied_client_keeps_the_extra_ca() {
+        let (cert, _) = crate::tls::generate(&["ca.test".to_owned()]).unwrap();
+        let http = HttpClient::new(Some(cert.as_bytes())).unwrap();
+        let proxied = http.through("socks5h://127.0.0.1:1080").unwrap();
+        assert_eq!(proxied.1.as_deref(), Some(cert.as_bytes()));
+        assert!(HttpClient::new(None).unwrap().through("http://127.0.0.1:3128").unwrap().1.is_none());
+        assert!(http.through("not a url").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_response_that_stops_sending_is_given_up() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = conn.read(&mut request).await;
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\npartial").await;
+            // Never another byte, never a close.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(conn);
+        });
+        let http = HttpClient::build(None, None, Duration::from_millis(500)).unwrap();
+        let started = std::time::Instant::now();
+        // No total timeout on the request, as the IMDb download has none.
+        let resp = http.reqwest().get(format!("http://{addr}/")).send().await.unwrap();
+        let body = tokio::time::timeout(Duration::from_secs(10), resp.bytes()).await.expect("the read stall fires");
+        assert!(body.is_err(), "a short body is an error");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
 
     #[test]
     fn base_url_rules() {

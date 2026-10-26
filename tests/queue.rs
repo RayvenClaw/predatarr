@@ -880,3 +880,40 @@ async fn a_download_the_arr_would_upgrade_to_is_left_running() {
     assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("no_longer_applies")));
     assert!(q.arr.deleted().is_empty());
 }
+
+async fn notes(q: &Q) -> BTreeMap<i64, Option<String>> {
+    sqlx::query_as::<_, (i64, Option<String>)>("SELECT queue_id, note FROM queue_seen")
+        .fetch_all(&q.app.state.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect()
+}
+
+#[tokio::test]
+async fn a_judged_download_without_a_proposal_says_why_predatarr_holds_back() {
+    // Movie 2 already meets its target, but its score (0) is under the profile's cutoff: the *arr
+    // would take the German release scoring 500, predatarr calls it no better. Matched by id, the
+    // *arr won't import it on its own, and predatarr neither imports nor removes it.
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    q.offer(vec![saying(german_release(11, 2, "DL1"), BY_ID), saying(german_release(12, 8, "DL2"), BY_ID)]);
+    let s = on(json!({ "queue_remove_unimportable": true, "queue_import": false }));
+    q.scan(s.clone(), 0).await;
+    let r = q.scan(s, 2 * HOUR).await;
+    assert_eq!(r.proposed, 0, "{r:?}");
+    let n = notes(&q).await;
+    assert_eq!(n[&11].as_deref(), Some("arr_would_upgrade"));
+    assert_eq!(n[&12].as_deref(), Some("import_off"), "better, but importing is off");
+
+    // A proposal a person dismissed is not made again, and the page says so.
+    let r = q.scan(on(json!({})), 2 * HOUR + 60).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    assert!(
+        qdb::transition(&q.app.state.db, a[0].id, &["proposed"], "dismissed", None, predatarr::now()).await.unwrap()
+    );
+    let r = q.scan(on(json!({})), 2 * HOUR + 120).await;
+    assert_eq!(r.proposed, 0, "{r:?}");
+    assert_eq!(notes(&q).await[&12].as_deref(), Some("dismissed"));
+}

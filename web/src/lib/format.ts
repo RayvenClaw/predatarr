@@ -222,6 +222,10 @@ export const QUEUE_NOTE_LABEL: Record<string, string> = {
   known_violation: "Breaks the target",
   language_unverified: "Languages can't be verified",
   no_improvement: "Not better than the current file",
+  arr_would_upgrade:
+    "Not better for the target, but the *arr counts it as an upgrade: import or remove it by hand",
+  import_off: "Better, but importing better downloads is switched off",
+  dismissed: "You dismissed predatarr's proposal for it",
 };
 
 /** Why an action ended without doing its job (`ActionOut.error`). */

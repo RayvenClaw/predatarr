@@ -674,3 +674,27 @@ async fn a_purge_reaches_the_in_memory_copy_too() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "miss");
 }
+
+#[tokio::test]
+async fn a_request_dropped_mid_call_leaves_no_flight_behind() {
+    let s = setup().await;
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(xml(results(&s.upstream.uri(), 2)).set_delay(Duration::from_secs(2)))
+        .mount(&s.upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(xml(CAPS.to_owned()))
+        .mount(&s.upstream)
+        .await;
+    let url = s.url(RADARR_SEARCH);
+    // The *arr hangs up while predatarr waits on the indexer, and nobody else asks the same.
+    let gave_up = tokio::time::timeout(Duration::from_millis(500), s.app.send(get(&url))).await;
+    assert!(gave_up.is_err());
+    assert_eq!(searches(&s.upstream).await, 1, "the call was under way");
+    assert_eq!(s.app.state.indexers.flights_in_air(), 0);
+}

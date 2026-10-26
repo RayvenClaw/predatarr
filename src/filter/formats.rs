@@ -372,7 +372,8 @@ pub fn simple_title(title: &str) -> Option<String> {
     if at < 2 || title[..at].contains('_') {
         return None;
     }
-    let sep = &title[at - 1..at];
+    // The character before the year, which need not be one byte (`『2019`).
+    let sep = title[..at].chars().next_back()?;
     Some(format!("A{sep}Movie{sep}{}", &title[at..]))
 }
 
@@ -538,6 +539,7 @@ mod tests {
         assert_eq!(simple_title("Dune Part Two 2024 1080p.BluRay").as_deref(), Some("A Movie 2024 1080p.BluRay"));
         assert_eq!(simple_title("Blade_Runner_2017.1080p"), None);
         assert_eq!(simple_title("1999.1080p"), None);
+        assert_eq!(simple_title("Movie『2019』1080p").as_deref(), Some("A『Movie『2019』1080p"));
     }
 
     #[test]

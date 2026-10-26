@@ -7,6 +7,7 @@ import {
   formatShare,
   isForever,
   plural,
+  QUEUE_NOTE_LABEL,
 } from "./format";
 
 // The server's `ignored_until` for "ignore forever", 4611686018427387903 (i64::MAX / 2), as
@@ -64,5 +65,14 @@ describe("count formatting", () => {
     expect(formatCount(12_345)).toBe("12,345");
     expect(plural(12_345, "title")).toBe("12,345 titles");
     expect(plural(1, "title")).toBe("1 title");
+  });
+});
+
+describe("queue notes", () => {
+  it("names every reason the engine gives for holding a judged download back", () => {
+    for (const code of ["arr_would_upgrade", "import_off", "dismissed"]) {
+      expect(QUEUE_NOTE_LABEL[code], code).toBeTruthy();
+    }
+    expect(QUEUE_NOTE_LABEL.arr_would_upgrade).toMatch(/by hand/);
   });
 });
