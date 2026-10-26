@@ -148,8 +148,8 @@ async fn the_indexer_cache_answers_hits_within_the_budget() {
     let now = predatarr::now();
     sqlx::query(
         "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100000)
-         INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, created_at, fresh_until, stale_until, last_hit_at, terms)
-         SELECT randomblob(32), ?, 'search', x'7b7d', 2, ?, ?, ?, ?, '' FROM c",
+         INSERT INTO cache_entry (key, indexer_id, kind, bytes, created_at, fresh_until, stale_until, last_hit_at, terms)
+         SELECT randomblob(32), ?, 'search', 2, ?, ?, ?, ?, '' FROM c",
     )
     .bind(s.indexer)
     .bind(now)

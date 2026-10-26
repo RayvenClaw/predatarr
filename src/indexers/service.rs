@@ -62,7 +62,8 @@ fn estimate(s: &Stored) -> usize {
         Stored::Page(p) => 600 + p.releases.len() * 1000,
     }
 }
-/// What is kept in the cache. Release links are encrypted (`link` holds hex of the ciphertext).
+/// An answer as the proxy keeps it, in memory and in the cache. Release links are encrypted (`link`
+/// holds hex of the ciphertext); `Indexers::pack` is how it is stored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", content = "v")]
 enum Stored {
@@ -162,6 +163,8 @@ pub struct Indexers {
     pending: Mutex<Pending>,
     /// When each instance's proxy key was last marked as used (it is written at most once a minute).
     key_touched: Mutex<HashMap<i64, i64>>,
+    /// When each healthy indexer last had its `last_ok_at` written (at most once a minute).
+    ok_noted: Mutex<HashMap<i64, i64>>,
     /// What a `/torznab` request needs to know to be let in, kept a few seconds (spec §13: a hit
     /// must stay cheap). Any change made through predatarr clears it.
     auth: Mutex<AuthCache>,
@@ -303,6 +306,7 @@ impl Indexers {
             proxied: Mutex::new(HashMap::new()),
             pending: Mutex::new(Pending::default()),
             key_touched: Mutex::new(HashMap::new()),
+            ok_noted: Mutex::new(HashMap::new()),
             auth: Mutex::new(HashMap::new()),
             l1: std::sync::RwLock::default(),
             feed_noted: Mutex::new(HashMap::new()),
@@ -557,7 +561,7 @@ impl Indexers {
         }
         let epoch = CACHE_EPOCH.load(Ordering::Relaxed);
         let hit = db::cache_get(&self.db, &key, now).await?;
-        let decoded = hit.as_ref().and_then(|r| serde_json::from_slice::<Stored>(&r.body).ok());
+        let decoded = hit.as_ref().and_then(|r| self.unpack(ix.id, &key, &r.body));
         if let (Some(row), Some(stored)) = (&hit, &decoded) {
             if now < row.fresh_until {
                 self.note_hit(&key, now);
@@ -634,10 +638,9 @@ impl Indexers {
     }
 
     async fn store(&self, key: &[u8; 32], job: &Job, stored: &Stored) -> Result<(), sqlx::Error> {
-        let body = serde_json::to_vec(stored).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-        if body.len() > MAX_ENTRY_BYTES {
+        let Some(body) = self.pack(job.ix.id, key, stored) else {
             return Ok(());
-        }
+        };
         let empty = matches!(stored, Stored::Page(p) if p.releases.is_empty());
         let now = crate::now();
         let (fresh, stale) = self.ttl(&job.ix, job.kind, empty);
@@ -696,9 +699,9 @@ impl Indexers {
                     && let Ok(json) = serde_json::to_string(c)
                 {
                     db::put_caps(&self.db, ix.id, &json, now).await?;
+                    self.invalidate_auth();
                 }
-                db::record_ok(&self.db, ix.id, now).await?;
-                self.invalidate_auth();
+                self.record_ok(ix, now).await?;
                 Ok(stored)
             }
             Err(e) => {
@@ -1025,6 +1028,26 @@ impl Indexers {
         self.auth.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// Mark a call to `ix` as answered. An indexer already healthy only has `last_ok_at` moved, at
+    /// most once a minute, and keeps what `proxy_auth` remembered: writing (and forgetting) on
+    /// every call made each search wait for the write lock (17 s was seen) and re-read
+    /// every entry's key and links.
+    async fn record_ok(&self, ix: &IndexerRow, now: i64) -> Result<(), sqlx::Error> {
+        let healthy = ix.state == "ok" && ix.failures == 0 && ix.backoff_until.is_none() && ix.last_error.is_none();
+        {
+            let mut noted = self.ok_noted.lock().unwrap_or_else(|e| e.into_inner());
+            if healthy && noted.get(&ix.id).is_some_and(|last| now - last < 60) {
+                return Ok(());
+            }
+            noted.insert(ix.id, now);
+        }
+        db::record_ok(&self.db, ix.id, now).await?;
+        if !healthy {
+            self.invalidate_auth();
+        }
+        Ok(())
+    }
+
     /// Mark an instance's proxy key as used, at most once a minute.
     pub(crate) fn touch_proxy_key(self: &Arc<Self>, instance_id: i64, now: i64) {
         {
@@ -1149,6 +1172,74 @@ struct LinkPayload {
     n: Option<String>,
 }
 
+/// The first byte of a cache body that [`Indexers::pack`] wrote. Bodies from before are the JSON
+/// of the answer itself, so they start with `{`.
+const BODY_SEALED: u8 = 1;
+
+impl Indexers {
+    /// The cache body of an answer: its JSON with the release links in the clear, compressed, and
+    /// encrypted as one (AAD `cachebody:<indexer>:<cache key>`, so a body only opens as the entry
+    /// it was written for). Each link encrypted on its own was hex of random bytes, half of every
+    /// release, and kept the bodies from compressing below a third; whole, they shrink to about a
+    /// twelfth, and nothing in the clear reaches the disk either way. Compressing first shows only
+    /// a body's length, which the indexer's own answer decides. `None` when a link does not
+    /// decrypt or the JSON passes `MAX_ENTRY_BYTES`: the answer is then not stored.
+    fn pack(&self, indexer_id: i64, key: &[u8; 32], stored: &Stored) -> Option<Vec<u8>> {
+        use std::io::Write;
+        let mut plain = stored.clone();
+        if let Stored::Page(p) = &mut plain {
+            let aad = cache_link_aad(indexer_id);
+            for r in &mut p.releases {
+                let url = self.key.decrypt(&hex::decode(&r.link)?, &aad).ok()?;
+                r.link = String::from_utf8(url.to_vec()).ok()?;
+            }
+        }
+        let json = zeroize::Zeroizing::new(serde_json::to_vec(&plain).ok()?);
+        if json.len() > MAX_ENTRY_BYTES {
+            return None;
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::with_capacity(json.len() / 8), flate2::Compression::default());
+        z.write_all(&json).ok()?;
+        let compressed = zeroize::Zeroizing::new(z.finish().ok()?);
+        let mut body = vec![BODY_SEALED];
+        body.extend(self.key.encrypt(&compressed, &cache_body_aad(indexer_id, key)));
+        Some(body)
+    }
+
+    /// The answer back from a cache body, its links encrypted again as the rest of the proxy
+    /// keeps them; `None` for a body that does not open (another key, damage), which then counts
+    /// as no entry.
+    fn unpack(&self, indexer_id: i64, key: &[u8; 32], body: &[u8]) -> Option<Stored> {
+        use std::io::Read;
+        let sealed = match body.split_first() {
+            Some((b'{', _)) => return serde_json::from_slice(body).ok(),
+            Some((&BODY_SEALED, sealed)) => sealed,
+            _ => return None,
+        };
+        let compressed = self.key.decrypt(sealed, &cache_body_aad(indexer_id, key)).ok()?;
+        let mut json = zeroize::Zeroizing::new(Vec::with_capacity(compressed.len() * 8));
+        flate2::read::ZlibDecoder::new(compressed.as_slice())
+            .take(MAX_ENTRY_BYTES as u64 + 1)
+            .read_to_end(&mut json)
+            .ok()?;
+        if json.len() > MAX_ENTRY_BYTES {
+            return None;
+        }
+        let mut stored: Stored = serde_json::from_slice(&json).ok()?;
+        if let Stored::Page(p) = &mut stored {
+            let aad = cache_link_aad(indexer_id);
+            for r in &mut p.releases {
+                r.link = hex::encode(self.key.encrypt(r.link.as_bytes(), &aad));
+            }
+        }
+        Some(stored)
+    }
+}
+
+fn cache_body_aad(indexer_id: i64, key: &[u8; 32]) -> Vec<u8> {
+    format!("cachebody:{indexer_id}:{}", hex::encode(key)).into_bytes()
+}
+
 fn cache_link_aad(indexer_id: i64) -> Vec<u8> {
     format!("cachelink:{indexer_id}").into_bytes()
 }
@@ -1159,4 +1250,105 @@ fn dl_aad(instance_id: i64, indexer_id: i64) -> Vec<u8> {
 
 fn caps_query() -> Query {
     Query::parse(&[("t".to_owned(), "caps".to_owned())]).expect("a bare caps query is valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn service() -> Arc<Indexers> {
+        crate::tls::install_provider();
+        let db = crate::db::open_memory().await.unwrap();
+        Indexers::new(db, Arc::new(SecretKey::from_bytes([7; 32])), HttpClient::new(None).unwrap())
+    }
+
+    /// A search answer as the proxy keeps it, its links encrypted the way `fetch` leaves them.
+    fn answer(ix: &Indexers, indexer_id: i64, n: usize) -> Stored {
+        let aad = cache_link_aad(indexer_id);
+        let releases = (0..n)
+            .map(|i| {
+                let id = hex::encode(crate::secrets::random_bytes::<20>());
+                let url =
+                    format!("https://api.indexer.example/api?t=get&id={id}&apikey=0123456789abcdef0123456789abcdef");
+                xml::Release {
+                    title: format!(
+                        "Some.Show.S0{}E{:02}.German.DL.1080p.WEB.h264-GROUP{}",
+                        i % 9 + 1,
+                        i % 24 + 1,
+                        i % 7
+                    ),
+                    guid: format!("https://api.indexer.example/details/{id}"),
+                    link: hex::encode(ix.key.encrypt(url.as_bytes(), &aad)),
+                    pub_date: Some("Sun, 25 Oct 2026 21:14:09 +0000".into()),
+                    size: 1_500_000_000 + i as u64 * 7_919,
+                    categories: vec![5000, 5040],
+                    comments: None,
+                    attrs: vec![("grabs".into(), (i * 3).to_string()), ("tvdbid".into(), "81189".into())],
+                }
+            })
+            .collect();
+        Stored::Page(Page { offset: 0, total: n as u64, releases })
+    }
+
+    fn links(ix: &Indexers, indexer_id: i64, s: &Stored) -> Vec<String> {
+        let Stored::Page(p) = s else { panic!("not a page") };
+        let aad = cache_link_aad(indexer_id);
+        p.releases
+            .iter()
+            .map(|r| String::from_utf8(ix.key.decrypt(&hex::decode(&r.link).unwrap(), &aad).unwrap().to_vec()).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn cache_bodies_are_sealed_compressed_and_open_again() {
+        let ix = service().await;
+        let key = [3u8; 32];
+        let stored = answer(&ix, 4, 100);
+        let json = serde_json::to_vec(&stored).unwrap();
+        let body = ix.pack(4, &key, &stored).unwrap();
+        println!("{} bytes of JSON stored as {}", json.len(), body.len());
+        // Was the JSON with every link encrypted on its own: no smaller.
+        assert!(body.len() * 8 < json.len(), "{} bytes of JSON stored as {}", json.len(), body.len());
+        assert_eq!(body[0], BODY_SEALED);
+        let plain = String::from_utf8_lossy(&body);
+        assert!(!plain.contains("apikey") && !plain.contains("Some.Show"), "nothing is in the clear");
+
+        let back = ix.unpack(4, &key, &body).unwrap();
+        assert_eq!(links(&ix, 4, &back), links(&ix, 4, &stored), "the same links, encrypted again");
+        let (Stored::Page(a), Stored::Page(b)) = (&back, &stored) else { unreachable!() };
+        assert_eq!(
+            a.releases.iter().map(|r| &r.title).collect::<Vec<_>>(),
+            b.releases.iter().map(|r| &r.title).collect::<Vec<_>>()
+        );
+        assert_eq!((a.offset, a.total), (b.offset, b.total));
+
+        // A body opens only as the entry it was written for.
+        assert!(ix.unpack(4, &[4u8; 32], &body).is_none(), "another cache key");
+        assert!(ix.unpack(5, &key, &body).is_none(), "another indexer");
+        let mut damaged = body.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(ix.unpack(4, &key, &damaged).is_none(), "a damaged body");
+    }
+
+    /// Bodies stored before were the JSON itself, and still open.
+    #[tokio::test]
+    async fn cache_bodies_from_before_still_open() {
+        let ix = service().await;
+        let stored = answer(&ix, 4, 3);
+        let old = serde_json::to_vec(&stored).unwrap();
+        assert_eq!(old[0], b'{');
+        let back = ix.unpack(4, &[3u8; 32], &old).unwrap();
+        assert_eq!(links(&ix, 4, &back), links(&ix, 4, &stored));
+        let caps = Stored::Caps(Caps::default());
+        let body = ix.pack(4, &[3u8; 32], &caps).unwrap();
+        assert!(matches!(ix.unpack(4, &[3u8; 32], &body), Some(Stored::Caps(_))));
+    }
+
+    /// A link that does not decrypt (another key) keeps the answer out of the cache.
+    #[tokio::test]
+    async fn an_answer_with_a_foreign_link_is_not_stored() {
+        let ix = service().await;
+        let stored = answer(&ix, 4, 3);
+        assert!(ix.pack(5, &[3u8; 32], &stored).is_none());
+    }
 }

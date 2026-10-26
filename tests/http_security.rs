@@ -162,6 +162,35 @@ async fn a_failed_session_touch_does_not_fail_the_request() {
     assert_eq!(app.send(get("/api/v1/auth/me").cookie(&cookie)).await.status, StatusCode::OK);
 }
 
+/// Another writer holding the lock (a bulk write) used to hold every request due for a touch up
+/// to the 5 s busy timeout. The touch happens beside the request now.
+#[tokio::test]
+async fn a_session_touch_does_not_wait_for_the_write_lock() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    app.add_user("admin", PASSWORD).await;
+    let cookie = app.login().await;
+    let db = &app.state.db;
+    let due = predatarr::now() - 120;
+    sqlx::query("UPDATE session SET last_seen_at = ?").bind(due).execute(db).await.unwrap();
+
+    let lock = predatarr::db::begin_write(db).await.unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(app.send(get("/api/v1/auth/me").cookie(&cookie)).await.status, StatusCode::OK);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "waited {:?}", started.elapsed());
+    lock.rollback().await.unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let seen: i64 = sqlx::query_scalar("SELECT last_seen_at FROM session").fetch_one(db).await.unwrap();
+        if seen > due {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the touch never landed");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn wrong_password_and_unknown_user_look_the_same() {
     let app = app_with_user(&[]).await;
@@ -416,4 +445,49 @@ async fn base_path_prefixes_everything() {
 fn sorted(mut v: Vec<(String, String)>) -> Vec<(String, String)> {
     v.sort();
     v
+}
+
+#[tokio::test]
+async fn key_use_is_written_at_most_once_a_minute() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let created = app.send(post("/api/v1/api-keys", json!({ "name": "poller" })).cookie(&cookie)).await;
+    let key = created.body["key"].as_str().unwrap().to_owned();
+    let id = created.body["id"].as_i64().unwrap();
+    let used = || async {
+        sqlx::query_scalar::<_, Option<i64>>("SELECT last_used_at FROM api_key WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(app.send(get("/api/v1/auth/me").header("x-api-key", &key)).await.status, StatusCode::OK);
+    assert!(used().await.is_some(), "the first use is recorded");
+    sqlx::query("UPDATE api_key SET last_used_at = 1 WHERE id = ?").bind(id).execute(&app.state.db).await.unwrap();
+    for _ in 0..5 {
+        assert_eq!(app.send(get("/api/v1/auth/me").header("x-api-key", &key)).await.status, StatusCode::OK);
+    }
+    assert_eq!(used().await, Some(1), "polling within the minute writes nothing");
+}
+
+#[tokio::test]
+async fn a_rejected_proxy_header_is_audited_once_per_peer_and_period() {
+    let app = app(&[("PREDATARR_AUTH_MODE", "proxy"), ("PREDATARR_TRUSTED_PROXIES", "10.0.0.1/32")]).await;
+    for peer in ["10.0.0.9:443", "10.0.0.9:444", "10.0.0.9:445", "10.0.0.8:443"] {
+        let r = app.send(get("/api/v1/auth/me").header("remote-user", "alice").peer(peer)).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    let rejected = app.audit_actions().await.into_iter().filter(|a| a == "proxy_header_rejected").count();
+    assert_eq!(rejected, 2, "one row for each of the two peers");
+}
+
+#[tokio::test]
+async fn wrong_hook_secrets_do_not_fill_the_login_throttle() {
+    let app = app_with_user(&[]).await;
+    for instance in 1..=20 {
+        let r = app.send(req(Method::POST, &format!("/hooks/{instance}")).body("{}".to_owned())).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    }
+    assert_eq!(app.state.throttle.tracked(), 0);
+    assert_eq!(app.state.key_throttle.tracked(), 20);
 }

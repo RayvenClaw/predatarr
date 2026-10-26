@@ -852,8 +852,10 @@ static SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Copy the live database into `dest` and strip what must not leave the host (sessions and
 /// predatarr API and AI key hashes) and what is worthless in a backup: the indexer cache, which
-/// refills on its own and can be most of the file. The final `VACUUM` rewrites the file so the
-/// deleted rows don't linger in free pages.
+/// refills on its own and can be most of the file. The deleted rows must not linger in free pages:
+/// the copy keeps the live file's `auto_vacuum = INCREMENTAL` (`db::open`), so `incremental_vacuum`
+/// gives them all back without the temporary files a `VACUUM` writes (the root filesystem is
+/// read-only). A file still in the old mode falls back to `VACUUM`.
 async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     let dest_str = dest.to_str().ok_or(ApiError::INTERNAL)?;
     sqlx::query("VACUUM INTO ?").bind(dest_str).execute(&st.db).await?;
@@ -861,9 +863,12 @@ async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     sqlx::query("DELETE FROM session").execute(&mut conn).await?;
     sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM cache_body").execute(&mut conn).await?;
     sqlx::query("DELETE FROM cache_entry").execute(&mut conn).await?;
     sqlx::query("DELETE FROM file_cache").execute(&mut conn).await?;
-    sqlx::query("VACUUM").execute(&mut conn).await?;
+    let mode: i64 = sqlx::query_scalar("PRAGMA auto_vacuum").fetch_one(&mut conn).await?;
+    let vacuum = if mode == 2 { "PRAGMA incremental_vacuum" } else { "VACUUM" };
+    sqlx::query(vacuum).execute(&mut conn).await?;
     sqlx::Connection::close(conn).await?;
     Ok(())
 }

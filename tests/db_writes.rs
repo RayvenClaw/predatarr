@@ -203,8 +203,8 @@ async fn deleting_an_indexer_with_a_large_cache_lets_other_writers_in() {
     .last_insert_rowid();
     sqlx::query(
         "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?)
-         INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, created_at, fresh_until, stale_until, last_hit_at)
-         SELECT randomblob(32), ?, 'search', zeroblob(1024), 1024, 1, 1, 1, 1 FROM c",
+         INSERT INTO cache_entry (key, indexer_id, kind, bytes, created_at, fresh_until, stale_until, last_hit_at)
+         SELECT randomblob(32), ?, 'search', 1024, 1, 1, 1, 1 FROM c",
     )
     .bind(ITEMS as i64)
     .bind(indexer)
@@ -217,6 +217,50 @@ async fn deleting_an_indexer_with_a_large_cache_lets_other_writers_in() {
     alongside(&pool, keep, "deleting the indexer", "SELECT COUNT(*) FROM cache_entry", delete).await;
     assert_eq!(count(&pool, "indexer").await, 0);
     assert_eq!(count(&pool, "cache_entry").await, 0);
+}
+
+/// The term purge and the cache statistics scan `cache_entry`. With the bodies in its rows each
+/// scan read the whole cache, holding the write lock for seconds.
+#[tokio::test]
+async fn cache_scans_do_not_read_the_bodies() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let (pool, _) = open_with_instance(dir.path()).await;
+    let indexer = sqlx::query(
+        "INSERT INTO indexer (name, protocol, base_url, api_key_enc, created_at, updated_at)
+         VALUES ('busy', 'torrent', 'https://idx.example', x'00', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let body = vec![b'x'; 32 * 1024];
+    let key = |n: usize| format!("{n:032}").into_bytes();
+    for n in 0..300 {
+        let terms = format!("imdb:tt{n} tmdb:{n}");
+        let put = idx::CachePut {
+            key: &key(n),
+            indexer_id: indexer,
+            kind: "search",
+            body: &body,
+            empty: false,
+            fresh_until: 10,
+            stale_until: 20,
+            terms: &terms,
+        };
+        idx::cache_put(&pool, &put, 1).await.unwrap();
+    }
+    let pages = |table: &'static str| {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dbstat WHERE name = ?").bind(table).fetch_one(&pool)
+    };
+    let (entry, bodies) = (pages("cache_entry").await.unwrap(), pages("cache_body").await.unwrap());
+    assert!(entry < 10, "cache_entry spans {entry} pages");
+    assert!(bodies > 2000, "cache_body spans {bodies} pages");
+
+    assert_eq!(idx::cache_purge_terms(&pool, &[indexer], &["tmdb:7".into()]).await.unwrap(), 1);
+    assert!(idx::cache_get(&pool, &key(7), 5).await.unwrap().is_none());
+    assert_eq!(idx::cache_get(&pool, &key(8), 5).await.unwrap().unwrap().body, body);
+    assert_eq!(count(&pool, "cache_body").await, 299, "the purged entry's body went with it");
+    assert_eq!(idx::cache_stats(&pool).await.unwrap().bytes, 299 * 32 * 1024);
 }
 
 /// Hunt and rescan requests write one row per item through `Bulk`; what they report and store
@@ -381,4 +425,37 @@ fn write_transactions_take_the_lock_at_begin() {
         })
         .collect();
     assert!(deferred.is_empty(), "use db::begin_write for these transactions:\n{}", deferred.join("\n"));
+}
+
+#[tokio::test]
+async fn every_connection_is_tuned_and_the_wal_is_checkpointed_in_the_background() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    // Every pooled connection carries the settings, not only the first one.
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(pool.acquire().await.unwrap());
+    }
+    for c in &mut held {
+        let temp: i64 = sqlx::query_scalar("PRAGMA temp_store").fetch_one(&mut **c).await.unwrap();
+        let cache: i64 = sqlx::query_scalar("PRAGMA cache_size").fetch_one(&mut **c).await.unwrap();
+        let limit: i64 = sqlx::query_scalar("PRAGMA journal_size_limit").fetch_one(&mut **c).await.unwrap();
+        assert_eq!((temp, cache, limit), (2, -8192, 64 * 1024 * 1024), "temp_store = MEMORY");
+    }
+    drop(held);
+    let ix = add_instance(&pool, "wal").await;
+    for i in 0..50 {
+        sqlx::query("UPDATE instance SET name = ? WHERE id = ?")
+            .bind(format!("wal {i}"))
+            .bind(ix)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    db::checkpoint_wal(&pool).await;
+    let (busy, log, done): (i64, i64, i64) =
+        sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)").fetch_one(&pool).await.unwrap();
+    assert_eq!(busy, 0);
+    assert_eq!(log, done, "nothing is left in the WAL to copy back");
+    pool.close().await;
 }

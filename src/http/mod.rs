@@ -62,7 +62,13 @@ pub struct AppState {
     pub db: SqlitePool,
     pub cfg: Arc<Config>,
     pub key: Arc<SecretKey>,
+    /// Failed logins and password checks.
     pub throttle: Arc<auth::LoginThrottle>,
+    /// Failed proxy-key, download-link and webhook checks: apart from `throttle`, so cheap
+    /// unauthenticated requests can't fill the login lockout table.
+    pub key_throttle: Arc<auth::LoginThrottle>,
+    /// Writes a busy client is limited to once a period (key use, rejected proxy headers).
+    pub recent: Arc<auth::Recent>,
     /// Verified against for unknown usernames, so timing doesn't reveal them.
     pub dummy_hash: Arc<str>,
     pub started: Instant,
@@ -115,6 +121,8 @@ impl AppState {
             webhooks,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
+            key_throttle: Arc::default(),
+            recent: Arc::default(),
             dummy_hash: crate::users::dummy_hash().into(),
             started: Instant::now(),
             stream_recheck: STREAM_RECHECK,

@@ -35,18 +35,191 @@ const BULK_HOLD: Duration = Duration::from_millis(250);
 /// blocked writer at most 100 ms apart, so each one gets its turn in it.
 const BULK_GAP: Duration = Duration::from_millis(100);
 
+/// Pool connections, readers and writers together.
+const MAX_CONNECTIONS: u32 = 8;
+/// Page cache per connection, in KiB (SQLite's default is 2 MiB).
+const CACHE_KIB: u32 = 8 * 1024;
+/// The size the WAL file is cut back to after a checkpoint resets it. Without it a WAL that grew
+/// during a long read stays that size on disk for good.
+const WAL_SIZE_LIMIT: u64 = 64 * 1024 * 1024;
+/// How often [`maintain`] checkpoints the WAL.
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(60);
+/// How often [`maintain`] runs `PRAGMA optimize`.
+const OPTIMIZE_EVERY: Duration = Duration::from_secs(3600);
+/// How often [`start_maintenance`] gives free pages back ([`reclaim`]).
+const RECLAIM_EVERY: Duration = Duration::from_secs(600);
+
 /// Open (creating if needed) `<data_dir>/predatarr.db` and run migrations.
 pub async fn open(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
+    make_incremental(&data_dir.join(DB_FILE)).await;
     let opts = SqliteConnectOptions::new()
         .filename(data_dir.join(DB_FILE))
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(BUSY_TIMEOUT);
-    let pool = SqlitePoolOptions::new().max_connections(8).connect_with(opts).await?;
+        .busy_timeout(BUSY_TIMEOUT)
+        // Sorts and temporary indexes stay in memory: the container's root filesystem is
+        // read-only, so a spill to a temp file fails.
+        .pragma("temp_store", "memory")
+        .pragma("cache_size", format!("-{CACHE_KIB}"))
+        .pragma("journal_size_limit", WAL_SIZE_LIMIT.to_string())
+        .optimize_on_close(true, 400);
+    // Connections live as long as the process: sqlx's defaults closed them after 10 idle minutes
+    // and at 30, and each reopen re-ran the connection PRAGMAs (1.8 s was seen for them)
+    // and started with a cold page and statement cache.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(MAX_CONNECTIONS)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(opts)
+        .await?;
     sqlx::migrate!().run(&pool).await?;
     Ok(pool)
+}
+
+/// Keep the database in shape in the background, for as long as the process runs.
+pub fn start_maintenance(db: SqlitePool) {
+    tokio::spawn(async move {
+        let mut checkpoint = tokio::time::interval(CHECKPOINT_EVERY);
+        let mut optimize = tokio::time::interval(OPTIMIZE_EVERY);
+        let mut free = tokio::time::interval(RECLAIM_EVERY);
+        checkpoint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        optimize.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        free.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = checkpoint.tick() => checkpoint_wal(&db).await,
+                _ = optimize.tick() => {
+                    if let Err(e) = sqlx::query("PRAGMA optimize").execute(&db).await {
+                        tracing::warn!(error = %e, "PRAGMA optimize failed");
+                    }
+                }
+                _ = free.tick() => match reclaim(&db).await {
+                    Ok(0) => {}
+                    Ok(pages) => tracing::debug!(pages, "gave free database pages back"),
+                    Err(e) => tracing::warn!(error = %e, "giving free database pages back failed"),
+                },
+            }
+        }
+    });
+}
+
+/// Copy the WAL back into the database without waiting for readers or writers (`PASSIVE`). Left to
+/// itself SQLite checkpoints inside whichever commit crosses 1000 WAL pages, so that one small
+/// write paid for copying everything before it.
+pub async fn checkpoint_wal(db: &SqlitePool) {
+    let r: Result<(i64, i64, i64), _> = sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)").fetch_one(db).await;
+    match r {
+        Ok((busy, log, done)) => tracing::trace!(busy, log, done, "WAL checkpoint"),
+        Err(e) => tracing::warn!(error = %e, "WAL checkpoint failed"),
+    }
+}
+
+/// Make the database file give freed pages back to the filesystem (`auto_vacuum = INCREMENTAL`,
+/// released by [`reclaim`]). Without it the file never shrinks: rows the janitors delete and
+/// cache bodies that get replaced leave free pages behind, which can reach more than half of the
+/// file. The mode can only change by rewriting the file, so an existing database is
+/// copied once with `VACUUM INTO` next to itself and the copy takes its place. That needs no
+/// temporary files (the root filesystem is read-only) but free space for the copy; when anything
+/// fails the database stays as it was and predatarr starts on it.
+async fn make_incremental(path: &Path) {
+    let started = Instant::now();
+    match to_incremental(path).await {
+        Ok(None) => {}
+        Ok(Some((before, after))) => tracing::info!(
+            before_bytes = before,
+            after_bytes = after,
+            ms = started.elapsed().as_millis() as u64,
+            "rewrote the database to give free space back"
+        ),
+        Err(e) => {
+            tracing::warn!(error = %e, "rewriting the database to give free space back failed; it stays as it was")
+        }
+    }
+    let _ = std::fs::remove_file(compact_path(path));
+}
+
+fn compact_path(path: &Path) -> std::path::PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".compact");
+    p.into()
+}
+
+/// The file sizes before and after, when it was rewritten.
+async fn to_incremental(path: &Path) -> Result<Option<(u64, u64)>, Box<dyn std::error::Error + Send + Sync>> {
+    use sqlx::{ConnectOptions, Connection};
+    let mut conn = SqliteConnectOptions::new().filename(path).create_if_missing(true).connect().await?;
+    let (mode, pages): (i64, i64) =
+        sqlx::query_as("SELECT auto_vacuum, page_count FROM pragma_auto_vacuum(), pragma_page_count()")
+            .fetch_one(&mut conn)
+            .await?;
+    if mode == 2 {
+        return Ok(None);
+    }
+    sqlx::query("PRAGMA auto_vacuum = INCREMENTAL").execute(&mut conn).await?;
+    if pages == 0 {
+        // A new file: the mode is set before the first table and nothing needs copying.
+        sqlx::query("VACUUM").execute(&mut conn).await?;
+        conn.close().await?;
+        return Ok(None);
+    }
+    let compact = compact_path(path);
+    let _ = std::fs::remove_file(&compact);
+    let before = std::fs::metadata(path)?.len();
+    sqlx::query("VACUUM INTO ?").bind(compact.to_str().ok_or("the data path is not UTF-8")?).execute(&mut conn).await?;
+    // Closing the last connection checkpoints the WAL into the file and deletes it. A WAL left
+    // behind would be replayed onto the copy, so the copy only takes over without one.
+    conn.close().await?;
+    let wal = |suffix: &str| {
+        let mut p = path.as_os_str().to_owned();
+        p.push(suffix);
+        std::path::PathBuf::from(p)
+    };
+    if std::fs::metadata(wal("-wal")).is_ok_and(|m| m.len() > 0) {
+        return Err("the write-ahead log was not checkpointed".into());
+    }
+    std::fs::File::open(&compact)?.sync_all()?;
+    let _ = std::fs::remove_file(wal("-wal"));
+    let _ = std::fs::remove_file(wal("-shm"));
+    std::fs::rename(&compact, path)?;
+    if let Some(dir) = path.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(Some((before, std::fs::metadata(path)?.len())))
+}
+
+/// Free pages kept for reuse: inserts take them before the file grows again.
+const RECLAIM_KEEP_PAGES: i64 = 1024;
+/// Pages one `incremental_vacuum` gives back; each step holds the write lock for milliseconds.
+const RECLAIM_STEP_PAGES: i64 = 256;
+
+/// Give free pages beyond [`RECLAIM_KEEP_PAGES`] (or a twentieth of the file, if more) back to the
+/// filesystem, a few at a time with pauses between, so other writers keep getting the lock.
+/// Does nothing on a file still in the old mode. Returns the pages given back.
+pub async fn reclaim(db: &SqlitePool) -> Result<i64, sqlx::Error> {
+    let (mode, pages, free): (i64, i64, i64) = sqlx::query_as(
+        "SELECT auto_vacuum, page_count, freelist_count FROM pragma_auto_vacuum(), pragma_page_count(),
+           pragma_freelist_count()",
+    )
+    .fetch_one(db)
+    .await?;
+    if mode != 2 {
+        return Ok(0);
+    }
+    let mut excess = free - RECLAIM_KEEP_PAGES.max(pages / 20);
+    let mut released = 0;
+    while excess > 0 {
+        let step = excess.min(RECLAIM_STEP_PAGES);
+        // A pragma argument can't be a bound parameter; `step` is a number computed here.
+        sqlx::query(&format!("PRAGMA incremental_vacuum({step})")).execute(db).await?;
+        released += step;
+        excess -= step;
+        if excess > 0 {
+            tokio::time::sleep(BULK_GAP).await;
+        }
+    }
+    Ok(released)
 }
 
 /// A transaction that takes the write lock at `BEGIN`, waiting for it up to
@@ -137,7 +310,9 @@ pub async fn delete_batched_by<'q>(
 
 /// A private in-memory database for tests.
 pub async fn open_memory() -> Result<SqlitePool, sqlx::Error> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")?.foreign_keys(true);
+    let opts = SqliteConnectOptions::from_str("sqlite::memory:")?
+        .foreign_keys(true)
+        .auto_vacuum(sqlx::sqlite::SqliteAutoVacuum::Incremental);
     // One connection that never expires: each in-memory connection is its own database.
     let pool =
         SqlitePoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None).connect_with(opts).await?;

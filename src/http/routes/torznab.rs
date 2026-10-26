@@ -128,8 +128,8 @@ fn refuse_key(
     let user = format!("torznab:{instance_id}");
     let now = crate::now();
     if !key_matches(entry, presented.unwrap_or("")) {
-        let locked = st.throttle.is_locked(&user, ip, now);
-        st.throttle.record_failure(&user, ip, now);
+        let locked = st.key_throttle.is_locked(&user, ip, now);
+        st.key_throttle.record_failure(&user, ip, now);
         return Some(if locked {
             retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)
         } else {
@@ -703,14 +703,14 @@ async fn download(
 ) -> Response {
     let user = format!("torznab-dl:{instance_id}");
     let now = crate::now();
-    if st.throttle.is_locked(&user, ip, now) {
+    if st.key_throttle.is_locked(&user, ip, now) {
         return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900);
     }
     // Any failure past the token is also "no such item": the *arr takes a 404 for a release that is
     // gone and tries the next one, where any other error marks the indexer failed (spec §5.5).
     let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
     let Some((url, title)) = st.indexers.open_link(instance_id, indexer_id, &token) else {
-        st.throttle.record_failure(&user, ip, now);
+        st.key_throttle.record_failure(&user, ip, now);
         return gone();
     };
     let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };

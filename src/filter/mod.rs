@@ -11,4 +11,4 @@ pub mod quality;
 
 pub mod service;
 
-pub use service::{Filter, changed};
+pub use service::{Filter, changed, instance_changed, items_changed};

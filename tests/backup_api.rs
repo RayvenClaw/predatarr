@@ -201,8 +201,8 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     let ix = seed_indexer(&c, inst).await;
     let live = &c.app.state.db;
     sqlx::query(
-        "INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, created_at, fresh_until, stale_until, last_hit_at)
-         VALUES (randomblob(32), ?, 'search', zeroblob(1024), 1024, 1, 1, 1, 1)",
+        "INSERT INTO cache_entry (key, indexer_id, kind, bytes, created_at, fresh_until, stale_until, last_hit_at)
+         VALUES (randomblob(32), ?, 'search', 1024, 1, 1, 1, 1)",
     )
     .bind(ix)
     .execute(live)

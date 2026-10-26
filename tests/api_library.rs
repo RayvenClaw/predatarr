@@ -424,6 +424,42 @@ async fn target_changes_reevaluate_and_preview_writes_nothing() {
 }
 
 #[tokio::test]
+async fn only_settings_that_change_statuses_reevaluate() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    let unmonitored = c.get("/api/v1/items?q=Unmonitored").await.body["items"][0]["id"].as_i64().unwrap();
+    let db = c.app.state.db.clone();
+    let status = || {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM finding WHERE item_id = ?")
+                .bind(unmonitored)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(status().await, "excluded");
+    // A stale finding shows whether a save re-evaluated.
+    sqlx::query("UPDATE finding SET status = 'unknown' WHERE item_id = ?")
+        .bind(unmonitored)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    let path = format!("/api/v1/instances/{id}");
+    let r = c.send(Method::PATCH, &path, json!({ "settings": { "batch_missing": 9, "monitored_only": true } })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(status().await, "unknown", "an unchanged policy evaluates nothing");
+
+    let r = c.send(Method::PATCH, &path, json!({ "settings": { "monitored_only": false } })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(status().await, "violation", "monitored_only re-evaluates at once");
+}
+
+#[tokio::test]
 async fn posters_are_proxied_and_checked() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;
@@ -568,4 +604,32 @@ async fn assigning_a_subtitle_target_after_the_first_sync_fetches_external_subti
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(status, "ok");
+}
+
+#[tokio::test]
+async fn a_save_during_a_long_sync_answers_and_evaluates_when_the_sync_ends() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    // A full sync holds the instance's lock for as long as it runs.
+    let lock = c.app.state.hunt.lock_for(id);
+    let held = lock.lock().await;
+    let french = json!({ "name": "French", "accept": [{ "audio": { "any_of": ["fra"] } }] });
+    let started = std::time::Instant::now();
+    let put = c.send(Method::PUT, &format!("/api/v1/targets/{target}"), french).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    let waited = started.elapsed();
+    assert!(waited >= predatarr::hunt::EVALUATE_WAIT, "it waited for the evaluation a while: {waited:?}");
+    assert!(waited < predatarr::hunt::EVALUATE_WAIT + std::time::Duration::from_secs(5), "{waited:?}");
+    // The sync ends: the evaluation that was left running in the background goes through.
+    drop(held);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if titles(&c.get("/api/v1/items?status=ok").await.body) == ["French", "French Frozen"] {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the background evaluation never ran");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }

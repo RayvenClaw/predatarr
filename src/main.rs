@@ -289,6 +289,7 @@ async fn serve() -> Result<()> {
     state.discover.start();
     state.indexers.start_janitor();
     predatarr::retention::start(state.db.clone());
+    predatarr::db::start_maintenance(state.db.clone());
     state.titles.start();
     state.filter.start();
     state.indexers.start_sync_loop();

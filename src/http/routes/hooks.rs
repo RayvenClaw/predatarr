@@ -37,8 +37,8 @@ async fn receive(
     let user = format!("hook:{instance_id}");
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if instance_id == 0 || !st.webhooks.verify(instance_id, authorization).await {
-        let locked = st.throttle.is_locked(&user, ip, now);
-        st.throttle.record_failure(&user, ip, now);
+        let locked = st.key_throttle.is_locked(&user, ip, now);
+        st.key_throttle.record_failure(&user, ip, now);
         return if locked { ApiError::TOO_MANY_ATTEMPTS } else { ApiError::UNAUTHORIZED }.into_response();
     }
     let received = payload::parse(&body);

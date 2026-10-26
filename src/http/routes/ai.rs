@@ -44,7 +44,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/overview", "", "Start here: health summary, detected problems, config, instances, indexers, recent warnings."),
     ("/config", "", "Runtime configuration (environment) with every secret left out."),
     ("/openapi.json", "", "The OpenAPI document: the full schema of every shared endpoint's answer."),
-    ("/database", "", "SQLite size and free space, row count per table, applied migrations."),
+    ("/database", "", "SQLite size and free space, rows and bytes (table, indexes) per table, applied migrations."),
     (
         "/logs",
         "level=error|warn|info|debug|trace, q=<text>, after=<seq>, limit=1-1000",
@@ -627,8 +627,9 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             "warn",
             "database".into(),
             format!(
-                "{} MB of the {} MB database file is free pages: SQLite reuses them, but only a VACUUM \
-                 (with predatarr stopped) gives the space back.",
+                "{} MB of the {} MB database file is free pages. predatarr gives them back on its own once \
+                 the file is in incremental auto-vacuum mode, which a start rewrites it to: see the log \
+                 for why that failed (it needs free disk space for a copy of the file).",
                 free_bytes >> 20,
                 status.db_size_bytes >> 20
             ),
@@ -769,6 +770,9 @@ async fn config_view(State(st): State<AppState>) -> Json<ConfigView> {
 struct TableCount {
     table: String,
     rows: i64,
+    /// Bytes of the table's own pages, and of its indexes'.
+    bytes: i64,
+    index_bytes: i64,
 }
 
 #[derive(Serialize)]
@@ -791,13 +795,24 @@ async fn database(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     )
     .fetch_all(&st.db)
     .await?;
+    // Every b-tree's size in one pass (`dbstat` aggregated per b-tree), summed per table.
+    let sizes: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT m.tbl_name, COALESCE(SUM(CASE WHEN s.name = m.tbl_name THEN s.pgsize END), 0),
+           COALESCE(SUM(CASE WHEN s.name <> m.tbl_name THEN s.pgsize END), 0)
+         FROM dbstat('main', 1) s JOIN sqlite_schema m ON m.name = s.name GROUP BY m.tbl_name",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    let sizes: std::collections::HashMap<String, (i64, i64)> =
+        sizes.into_iter().map(|(t, bytes, index)| (t, (bytes, index))).collect();
     let mut tables = Vec::with_capacity(names.len());
     for name in names {
         // An identifier can't be a bound parameter; this one comes from the schema, not from the
         // request, and is quoted.
         let sql = format!("SELECT COUNT(*) FROM \"{}\"", name.replace('"', "\"\""));
         let rows: i64 = sqlx::query_scalar(&sql).fetch_one(&st.db).await?;
-        tables.push(TableCount { table: name, rows });
+        let (bytes, index_bytes) = sizes.get(&name).copied().unwrap_or_default();
+        tables.push(TableCount { table: name, rows, bytes, index_bytes });
     }
     let migrations: Vec<(i64, String, bool, String)> = sqlx::query_as(
         "SELECT version, description, success, CAST(installed_on AS TEXT) FROM _sqlx_migrations ORDER BY version",
@@ -818,7 +833,8 @@ async fn database(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         "size_bytes": pages * page_size,
         "page_size": page_size,
         "free_pages": free,
-        // Pages SQLite keeps for reuse; only a VACUUM returns them to the disk.
+        // Pages SQLite keeps for reuse. In `incremental` mode `db::reclaim` gives all but a reserve
+        // back to the disk; in `none` only a VACUUM does.
         "free_bytes": free * page_size,
         "auto_vacuum": match auto_vacuum { 1 => "full", 2 => "incremental", _ => "none" },
         "journal_mode": journal,

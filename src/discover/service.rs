@@ -34,6 +34,8 @@ use crate::hunt::Deps;
 const DAY: i64 = 86_400;
 /// Cached AniList relations are trusted this long.
 const RELATION_TTL: i64 = 30 * DAY;
+/// The sources [`SourcesHealth`] tracks, by name.
+const SOURCES: [&str; 6] = ["anilist", "kitsu", "jikan", "arm", "kometa", "fribb"];
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
@@ -268,6 +270,54 @@ impl Discovery {
         entry.last_ok_at = entry.last_ok_at.max(Some(at));
     }
 
+    /// A failure known from elsewhere (the last run's report); never moves a newer one back.
+    fn seed_fail(&self, source: &str, code: &str, at: i64) {
+        let mut h = lock(&self.health);
+        let entry = h.entry(source);
+        if entry.last_error_at.is_none_or(|t| t < at) {
+            entry.last_error_at = Some(at);
+            entry.last_error = Some(code.to_owned());
+        }
+    }
+
+    /// Health lives in memory, so after a restart every source read "never" until the next run, up
+    /// to a day later. Seed it from what the database remembers: the stored lists and the last
+    /// run's source and errors.
+    pub async fn seed_health(&self) {
+        match db::id_lists(&self.deps.db).await {
+            Ok(rows) => {
+                for r in rows.iter().filter(|r| ListName::ALL.iter().any(|n| n.as_str() == r.name)) {
+                    self.seed_ok(&r.name, r.fetched_at);
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "reading id-list metadata failed"),
+        }
+        let run = match db::last_run(&self.deps.db).await {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!(error = %e, "reading the last discovery run failed");
+                return;
+            }
+        };
+        let Some(at) = run.finished_at else { return };
+        if let Some(source) = run.source.as_deref().filter(|s| SOURCES.contains(s))
+            && run.outcome.as_deref() != Some("failed")
+        {
+            self.seed_ok(source, at);
+        }
+        // Only the error codes: a report stored by an older version may lack other fields.
+        let report: serde_json::Value = serde_json::from_str(&run.report_json).unwrap_or_default();
+        let errors = report["errors"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str);
+        for e in errors {
+            if let Some((source, code)) = e.split_once(':')
+                && SOURCES.contains(&source)
+            {
+                self.seed_fail(source, code, at);
+            }
+        }
+    }
+
     fn fail(&self, source: &str, e: &SourceError, report: &mut RunReport) {
         tracing::warn!(source, error = %e, code = e.code(), "discovery source failed");
         let now = crate::now();
@@ -368,6 +418,7 @@ impl Discovery {
         if let Err(e) = loaded {
             tracing::warn!(error = %e, "loading stored id lists failed");
         }
+        self.seed_health().await;
         loop {
             let s = match self.settings().await {
                 Ok(s) => s,

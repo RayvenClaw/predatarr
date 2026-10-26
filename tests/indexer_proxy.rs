@@ -213,7 +213,7 @@ async fn the_answer_never_contains_an_upstream_key_or_link() {
     );
     // Nor does the cache table hold the key in the clear.
     let bodies: Vec<Vec<u8>> =
-        sqlx::query_scalar("SELECT body FROM cache_entry").fetch_all(&s.app.state.db).await.unwrap();
+        sqlx::query_scalar("SELECT body FROM cache_body").fetch_all(&s.app.state.db).await.unwrap();
     assert!(!bodies.is_empty());
     for b in bodies {
         let text = String::from_utf8_lossy(&b);

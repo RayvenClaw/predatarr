@@ -518,13 +518,14 @@ async fn refetch_with(
         }
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
-        crate::filter::changed();
+        crate::filter::items_changed(inst.id, movies.iter().copied(), []);
     }
     for &sid in series {
         let s: Series = match client.get(&format!("/api/v3/series/{sid}"), &[]).await {
             Ok(s) => s,
             Err(ArrError::Status(404)) => {
                 db::delete_series_except(&deps.db, inst.id, sid, &[]).await?;
+                crate::filter::items_changed(inst.id, [], [sid]);
                 continue;
             }
             Err(e) => return Err(e.into()),
@@ -539,7 +540,7 @@ async fn refetch_with(
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
-        crate::filter::changed();
+        crate::filter::items_changed(inst.id, [], [sid]);
         db::delete_series_except(&deps.db, inst.id, sid, &keep).await?;
     }
     let _ = settings;

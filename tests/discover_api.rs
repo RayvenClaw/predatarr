@@ -395,3 +395,32 @@ async fn discovery_changes_are_pushed_over_sse() {
     assert!(text.contains("event: discovery.updated"), "{text}");
     assert!(text.contains(r#"data: {"phase":"decisions"}"#), "{text}");
 }
+
+#[tokio::test]
+async fn source_health_survives_a_restart() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let db = &app.state.db;
+    // What a run and a list refresh left behind before the restart.
+    sqlx::query(
+        "INSERT INTO discovery_run (started_at, finished_at, source, outcome, report_json) VALUES (100, 160, 'anilist', 'partial', ?)",
+    )
+    .bind(json!({ "source": "anilist", "outcome": "partial", "errors": ["kitsu:timeout", "sonarr:auth"] }).to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO id_list (name, sha256, entries, fetched_at, changed_at) VALUES ('fribb', 'x', 1, 90, 90)")
+        .execute(db)
+        .await
+        .unwrap();
+    let before = app.send(get("/api/v1/discovery/status").cookie(&cookie)).await;
+    assert_eq!(before.body["sources"]["anilist"]["last_ok_at"], Value::Null, "{}", before.raw);
+
+    app.state.discover.seed_health().await;
+    let s = app.send(get("/api/v1/discovery/status").cookie(&cookie)).await.body["sources"].clone();
+    assert_eq!(s["anilist"]["last_ok_at"], 160);
+    assert_eq!(s["fribb"]["last_ok_at"], 90);
+    assert_eq!((s["kitsu"]["last_error"].clone(), s["kitsu"]["last_error_at"].clone()), (json!("timeout"), json!(160)));
+    // An error of something that is not a source is not pinned on one.
+    assert_eq!(s["kometa"]["last_error"], Value::Null, "{s}");
+}

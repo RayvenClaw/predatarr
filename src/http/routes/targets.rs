@@ -95,13 +95,13 @@ async fn audit(st: &AppState, p: &Principal, action: &str, id: i64, detail: serd
 /// Re-evaluate every instance that uses the target; if it can use external
 /// subtitles, also resync so they are fetched for its items.
 async fn reevaluate(st: &AppState, target_id: i64, wants_external: bool) -> Result<(), ApiError> {
-    for instance in db::target_users(&st.db, target_id).await? {
-        st.hunt.evaluate(instance).await.map_err(ApiError::internal)?;
-        if wants_external {
+    let instances = db::target_users(&st.db, target_id).await?;
+    if wants_external {
+        for &instance in &instances {
             st.hunt.request_sync(instance);
         }
     }
-    Ok(())
+    st.hunt.evaluate_soon(instances).await.map_err(ApiError::internal)
 }
 
 #[utoipa::path(get, path = "/api/v1/targets", tag = "targets", responses((status = 200, body = [TargetOut])))]

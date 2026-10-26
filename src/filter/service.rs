@@ -3,12 +3,12 @@
 //! and the counters it keeps.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, RwLock};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
@@ -26,23 +26,62 @@ use crate::rules::FileEvidence;
 use crate::settings::{FilterMode, InstanceSettings};
 
 static CHANGED: Notify = Notify::const_new();
+static DIRTY: LazyLock<Mutex<Dirty>> = LazyLock::new(Mutex::default);
 
-/// The library, the *arr's profiles or a setting changed: rebuild soon. Cheap, callable anywhere.
-pub fn changed() {
+/// What changed since the last rebuild.
+#[derive(Default)]
+struct Dirty {
+    /// Every instance: a restore replaced the database.
+    all: bool,
+    /// Instances to build from scratch: their settings, profiles or whole library changed.
+    full: HashSet<i64>,
+    /// Movies and series refetched one by one, by instance: only those are read again.
+    movies: HashMap<i64, HashSet<i64>>,
+    series: HashMap<i64, HashSet<i64>>,
+}
+
+fn mark(f: impl FnOnce(&mut Dirty)) {
+    f(&mut DIRTY.lock().unwrap_or_else(|e| e.into_inner()));
     CHANGED.notify_one();
 }
 
+/// Anything may have changed (a restore): rebuild every instance soon. Cheap, callable anywhere.
+pub fn changed() {
+    mark(|d| d.all = true);
+}
+
+/// An instance's settings, cached profiles or whole library changed (or it was added or
+/// deleted): rebuild it soon.
+pub fn instance_changed(instance_id: i64) {
+    mark(|d| {
+        d.full.insert(instance_id);
+    });
+}
+
+/// Single movies or series of an instance were read again: update just those soon. Reading the
+/// whole library for each refetch kept the database busy for seconds, several times a minute.
+pub fn items_changed(instance_id: i64, movies: impl IntoIterator<Item = i64>, series: impl IntoIterator<Item = i64>) {
+    mark(|d| {
+        d.movies.entry(instance_id).or_default().extend(movies);
+        d.series.entry(instance_id).or_default().extend(series);
+    });
+}
+
 const REBUILD_DELAY: Duration = Duration::from_millis(1500);
+/// More refetched movies and series than this at once are read with the whole library instead.
+const PATCH_MAX: usize = 500;
 const FLUSH_EVERY: Duration = Duration::from_secs(2);
 /// Recent removals kept per instance, in memory only.
 pub const RECENT_KEEP: usize = 200;
 
+#[derive(Clone)]
 struct Movie {
     profile: Option<i64>,
     file: Option<FileFacts>,
     media: MediaFacts,
 }
 
+#[derive(Clone)]
 struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
@@ -68,11 +107,12 @@ pub struct Feed<'a> {
 }
 
 /// What one instance filters with.
+#[derive(Clone)]
 pub struct Inst {
     pub kind: ArrKind,
     pub mode: FilterMode,
     pub upgrades: bool,
-    pub formats: Formats,
+    pub formats: Arc<Formats>,
     pub profiles: HashMap<i64, QualityProfile>,
     /// Profiles used by at least one item, in id order: the judges of RSS and unresolved searches.
     pub in_use: Vec<i64>,
@@ -83,11 +123,15 @@ pub struct Inst {
     by_tvdb: HashMap<u64, usize>,
     /// media_title id → movie or series index.
     by_media: HashMap<i64, usize>,
+    /// The *arr's movie or series id → its index. A refetch appends the item again and leaves
+    /// its old entry empty; the next full build drops those.
+    movie_at: HashMap<i64, usize>,
+    series_at: HashMap<i64, usize>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct State {
     pub instances: HashMap<i64, Arc<Inst>>,
 }
@@ -156,6 +200,10 @@ fn rule_index(r: Rule) -> usize {
 fn id(n: Option<i64>) -> Option<u64> {
     n.filter(|n| *n > 0).map(|n| n as u64)
 }
+
+const ITEM_COLS: &str = "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
+                               quality_profile_id, original_lang_raw, file_json FROM item";
+const MEDIA_COLS: &str = "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title";
 
 #[derive(sqlx::FromRow)]
 struct ItemRow {
@@ -241,26 +289,52 @@ impl Inst {
         media: Vec<MediaRow>,
         multi: HashMap<Proxied, Option<Vec<Lang>>>,
     ) -> Self {
-        let profiles: HashMap<i64, QualityProfile> = profiles.into_iter().map(|p| (p.id, p)).collect();
-        let mut in_use: Vec<i64> =
-            items.iter().filter_map(|i| i.quality_profile_id).filter(|p| profiles.contains_key(p)).collect();
-        in_use.sort_unstable();
-        in_use.dedup();
         let mut inst = Self {
             kind,
             mode: s.filter_mode,
             upgrades: s.filter_upgrades,
-            formats: Formats::build(kind, formats),
-            profiles,
-            in_use,
+            formats: Arc::new(Formats::build(kind, formats)),
+            profiles: profiles.into_iter().map(|p| (p.id, p)).collect(),
+            in_use: Vec::new(),
             movies: Vec::new(),
             by_tmdb: HashMap::new(),
             by_imdb: HashMap::new(),
             series: Vec::new(),
             by_tvdb: HashMap::new(),
             by_media: HashMap::new(),
+            movie_at: HashMap::new(),
+            series_at: HashMap::new(),
             multi,
         };
+        inst.add(items, media);
+        inst
+    }
+
+    /// This snapshot with `movies` and `series` (the *arr's ids) replaced by their current rows
+    /// in `items` and `media`; an id without rows was deleted and judges like an unknown item.
+    fn patched(&self, movies: &HashSet<i64>, series: &HashSet<i64>, items: Vec<ItemRow>, media: Vec<MediaRow>) -> Self {
+        let mut inst = self.clone();
+        for id in movies {
+            if let Some(at) = inst.movie_at.remove(id) {
+                let m = &mut inst.movies[at];
+                (m.profile, m.file) = (None, None);
+            }
+        }
+        for id in series {
+            if let Some(at) = inst.series_at.remove(id) {
+                let s = &mut inst.series[at];
+                s.profile = None;
+                s.episodes.clear();
+                s.titles.clear();
+            }
+        }
+        inst.add(items, media);
+        inst
+    }
+
+    /// Add library rows (movies or series not yet in the snapshot) and their title-index rows.
+    fn add(&mut self, items: Vec<ItemRow>, media: Vec<MediaRow>) {
+        let kind = self.kind;
         let original = |raw: Option<&str>| {
             let raw = raw?;
             if raw.eq_ignore_ascii_case(language::UNKNOWN) {
@@ -274,14 +348,12 @@ impl Inst {
             year: it.year.and_then(|y| i32::try_from(y).ok()),
             original: original(it.original_lang_raw.as_deref()),
         };
-        let mut movie_at: HashMap<i64, usize> = HashMap::new();
-        let mut series_at: HashMap<i64, usize> = HashMap::new();
         for it in items {
             match (kind, it.kind.as_str()) {
                 (ArrKind::Radarr, "movie") => {
-                    movie_at.insert(it.arr_id, inst.movies.len());
+                    self.movie_at.insert(it.arr_id, self.movies.len());
                     let media = media_facts(&it);
-                    inst.movies.push(Movie {
+                    self.movies.push(Movie {
                         profile: it.quality_profile_id,
                         file: facts(it.file_json.as_deref()),
                         media,
@@ -289,16 +361,16 @@ impl Inst {
                 }
                 (ArrKind::Sonarr, "episode") => {
                     let Some(series) = it.series_arr_id else { continue };
-                    let at = *series_at.entry(series).or_insert_with(|| {
-                        inst.series.push(Series {
+                    let at = *self.series_at.entry(series).or_insert_with(|| {
+                        self.series.push(Series {
                             profile: None,
                             episodes: HashMap::new(),
                             titles: HashMap::new(),
                             media: media_facts(&it),
                         });
-                        inst.series.len() - 1
+                        self.series.len() - 1
                     });
-                    let s = &mut inst.series[at];
+                    let s = &mut self.series[at];
                     s.profile = s.profile.or(it.quality_profile_id);
                     if let (Some(se), Some(ep)) = (it.season, it.episode)
                         && let (Ok(se), Ok(ep)) = (u32::try_from(se), u32::try_from(ep))
@@ -315,30 +387,34 @@ impl Inst {
         for m in media {
             match m.kind.as_str() {
                 "movie" => {
-                    let Some(&at) = movie_at.get(&m.arr_id) else { continue };
-                    inst.by_media.insert(m.id, at);
+                    let Some(&at) = self.movie_at.get(&m.arr_id) else { continue };
+                    self.by_media.insert(m.id, at);
                     if let Some(t) = id(m.tmdb_id) {
-                        inst.by_tmdb.insert(t, at);
+                        self.by_tmdb.insert(t, at);
                     }
                     if let Some(i) = id(m.imdb_id) {
-                        inst.by_imdb.insert(i, at);
+                        self.by_imdb.insert(i, at);
                     }
                 }
                 "series" => {
-                    let Some(&at) = series_at.get(&m.arr_id) else { continue };
-                    inst.by_media.insert(m.id, at);
+                    let Some(&at) = self.series_at.get(&m.arr_id) else { continue };
+                    self.by_media.insert(m.id, at);
                     // The *arr's title, as the title index has it.
-                    inst.series[at].media.title = m.title;
-                    inst.series[at].media.year =
-                        m.year.and_then(|y| i32::try_from(y).ok()).or(inst.series[at].media.year);
+                    self.series[at].media.title = m.title;
+                    self.series[at].media.year =
+                        m.year.and_then(|y| i32::try_from(y).ok()).or(self.series[at].media.year);
                     if let Some(t) = id(m.tvdb_id) {
-                        inst.by_tvdb.insert(t, at);
+                        self.by_tvdb.insert(t, at);
                     }
                 }
                 _ => {}
             }
         }
-        inst
+        let profiles = self.movies.iter().map(|m| m.profile).chain(self.series.iter().map(|s| s.profile));
+        let mut in_use: Vec<i64> = profiles.flatten().filter(|p| self.profiles.contains_key(p)).collect();
+        in_use.sort_unstable();
+        in_use.dedup();
+        self.in_use = in_use;
     }
 
     /// The multi-language setting a release of `indexer_id` gets in the *arr: that of the entry the
@@ -427,45 +503,130 @@ impl Filter {
     pub async fn rebuild(&self) -> Result<(), sqlx::Error> {
         let mut instances = HashMap::new();
         for row in lib_db::list_instances(&self.db).await? {
-            let s = InstanceSettings::from_db(&row.settings_json);
-            let Some(kind) = ArrKind::parse(&row.kind) else { continue };
-            if !row.enabled || s.filter_mode == FilterMode::Off {
-                continue;
+            let id = row.id;
+            if let Some(built) = self.build_one(row).await? {
+                instances.insert(id, Arc::new(built));
             }
-            let cache = lib_db::get_cache(&self.db, row.id).await?.unwrap_or_default();
-            let items: Vec<ItemRow> = sqlx::query_as(
-                "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year, quality_profile_id,
-                        original_lang_raw, file_json
-                 FROM item WHERE instance_id = ?",
-            )
-            .bind(row.id)
-            .fetch_all(&self.db)
-            .await?;
-            let media: Vec<MediaRow> =
-                sqlx::query_as(
-                    "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title WHERE instance_id = ?",
-                )
-                    .bind(row.id)
-                    .fetch_all(&self.db)
-                    .await?;
-            let built = tokio::task::spawn_blocking(move || {
-                let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
-                let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
-                let multi = multi_languages(kind, row.id, &cache.indexers_json);
-                Inst::build(kind, &s, profiles, &formats, items, media, multi)
-            })
-            .await
-            .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-            tracing::info!(
-                instance = row.id,
-                profiles = built.profiles.len(),
-                in_use = built.in_use.len(),
-                broken_formats = built.formats.broken.len(),
-                "release filter built"
-            );
-            instances.insert(row.id, Arc::new(built));
         }
         *self.state.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(State { instances });
+        Ok(())
+    }
+
+    /// What `row` filters with, read from scratch; none when its filter is off.
+    async fn build_one(&self, row: lib_db::InstanceRow) -> Result<Option<Inst>, sqlx::Error> {
+        let s = InstanceSettings::from_db(&row.settings_json);
+        let Some(kind) = ArrKind::parse(&row.kind) else { return Ok(None) };
+        if !row.enabled || s.filter_mode == FilterMode::Off {
+            return Ok(None);
+        }
+        let cache = lib_db::get_cache(&self.db, row.id).await?.unwrap_or_default();
+        let items: Vec<ItemRow> =
+            sqlx::query_as(&format!("{ITEM_COLS} WHERE instance_id = ?")).bind(row.id).fetch_all(&self.db).await?;
+        let media: Vec<MediaRow> =
+            sqlx::query_as(&format!("{MEDIA_COLS} WHERE instance_id = ?")).bind(row.id).fetch_all(&self.db).await?;
+        let built = tokio::task::spawn_blocking(move || {
+            let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
+            let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
+            let multi = multi_languages(kind, row.id, &cache.indexers_json);
+            Inst::build(kind, &s, profiles, &formats, items, media, multi)
+        })
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+        tracing::info!(
+            instance = row.id,
+            profiles = built.profiles.len(),
+            in_use = built.in_use.len(),
+            broken_formats = built.formats.broken.len(),
+            "release filter built"
+        );
+        Ok(Some(built))
+    }
+
+    fn put(&self, instance_id: i64, inst: Option<Inst>) {
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = State::clone(&state);
+        match inst {
+            Some(i) => next.instances.insert(instance_id, Arc::new(i)),
+            None => next.instances.remove(&instance_id),
+        };
+        *state = Arc::new(next);
+    }
+
+    /// Build one instance from scratch (or drop it: deleted, disabled or filter off).
+    async fn rebuild_instance(&self, instance_id: i64) -> Result<(), sqlx::Error> {
+        let built = match lib_db::get_instance(&self.db, instance_id).await? {
+            Some(row) => self.build_one(row).await?,
+            None => None,
+        };
+        self.put(instance_id, built);
+        Ok(())
+    }
+
+    /// Read only the refetched movies and series of an instance into its snapshot.
+    async fn patch_instance(
+        &self,
+        instance_id: i64,
+        movies: HashSet<i64>,
+        series: HashSet<i64>,
+    ) -> Result<(), sqlx::Error> {
+        let Some(old) = self.instance(instance_id) else { return self.rebuild_instance(instance_id).await };
+        if movies.len() + series.len() > PATCH_MAX {
+            return self.rebuild_instance(instance_id).await;
+        }
+        if movies.is_empty() && series.is_empty() {
+            return Ok(());
+        }
+        let ids = |q: &mut QueryBuilder<'_, Sqlite>, kind: &str, col: &str, set: &HashSet<i64>| {
+            if set.is_empty() {
+                return;
+            }
+            q.push(format!(" OR (kind = '{kind}' AND {col} IN ("));
+            let mut sep = q.separated(", ");
+            for id in set {
+                sep.push_bind(*id);
+            }
+            sep.push_unseparated("))");
+        };
+        let mut q = QueryBuilder::<Sqlite>::new(format!("{ITEM_COLS} WHERE instance_id = "));
+        q.push_bind(instance_id).push(" AND (0");
+        ids(&mut q, "movie", "arr_id", &movies);
+        ids(&mut q, "episode", "series_arr_id", &series);
+        q.push(")");
+        let items: Vec<ItemRow> = q.build_query_as().fetch_all(&self.db).await?;
+        let mut q = QueryBuilder::<Sqlite>::new(format!("{MEDIA_COLS} WHERE instance_id = "));
+        q.push_bind(instance_id).push(" AND (0");
+        ids(&mut q, "movie", "arr_id", &movies);
+        ids(&mut q, "series", "arr_id", &series);
+        q.push(")");
+        let media: Vec<MediaRow> = q.build_query_as().fetch_all(&self.db).await?;
+        let patched = tokio::task::spawn_blocking(move || old.patched(&movies, &series, items, media))
+            .await
+            .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+        tracing::debug!(instance = instance_id, "release filter updated");
+        self.put(instance_id, Some(patched));
+        Ok(())
+    }
+
+    /// Apply what [`changed`], [`instance_changed`] and [`items_changed`] recorded.
+    async fn rebuild_dirty(&self) -> Result<(), sqlx::Error> {
+        let d = std::mem::take(&mut *DIRTY.lock().unwrap_or_else(|e| e.into_inner()));
+        if d.all {
+            return self.rebuild().await;
+        }
+        for &id in &d.full {
+            self.rebuild_instance(id).await?;
+        }
+        let mut series = d.series;
+        for (id, movies) in d.movies {
+            if !d.full.contains(&id) {
+                self.patch_instance(id, movies, series.remove(&id).unwrap_or_default()).await?;
+            }
+        }
+        for (id, series) in series {
+            if !d.full.contains(&id) {
+                self.patch_instance(id, HashSet::new(), series).await?;
+            }
+        }
         Ok(())
     }
 
@@ -480,7 +641,7 @@ impl Filter {
                 tokio::select! {
                     () = CHANGED.notified() => {
                         tokio::time::sleep(REBUILD_DELAY).await;
-                        if let Err(e) = me.rebuild().await {
+                        if let Err(e) = me.rebuild_dirty().await {
                             tracing::warn!(error = %e, "rebuilding the release filter failed");
                         }
                     }
@@ -688,6 +849,83 @@ struct DayRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn episode(series: i64, ep: i64, profile: i64) -> ItemRow {
+        ItemRow {
+            kind: "episode".into(),
+            arr_id: series * 100 + ep,
+            series_arr_id: Some(series),
+            season: Some(1),
+            episode: Some(ep),
+            title: format!("Show {series}"),
+            episode_title: None,
+            year: None,
+            quality_profile_id: Some(profile),
+            original_lang_raw: None,
+            file_json: None,
+        }
+    }
+
+    fn series_media(series: i64) -> MediaRow {
+        MediaRow {
+            id: series,
+            kind: "series".into(),
+            arr_id: series,
+            tvdb_id: Some(1000 + series),
+            tmdb_id: None,
+            imdb_id: None,
+            title: format!("Show {series}"),
+            year: None,
+        }
+    }
+
+    /// The ids of the profiles that judge an episode search of `series`.
+    fn judges(inst: &Inst, series: i64) -> Vec<i64> {
+        let pairs: Vec<(String, String)> =
+            [("t", "tvsearch"), ("tvdbid", &(1000 + series).to_string()), ("season", "1")]
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+        let q = Query::parse(&pairs).unwrap();
+        inst.subject(&q).0.profiles.iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn a_patch_reads_only_the_refetched_series_and_matches_a_full_build() {
+        let profiles: Vec<QualityProfile> = (1..=3)
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({ "id": id, "name": format!("P{id}"), "items": [] })).unwrap()
+            })
+            .collect();
+        let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
+        let build =
+            |items, media| Inst::build(ArrKind::Sonarr, &s, profiles.clone(), &[], items, media, HashMap::new());
+        let old = build(
+            vec![episode(10, 1, 1), episode(10, 2, 1), episode(11, 1, 2)],
+            vec![series_media(10), series_media(11)],
+        );
+        assert_eq!((judges(&old, 10), judges(&old, 11), old.in_use.clone()), (vec![1], vec![2], vec![1, 2]));
+
+        // Series 10 moved to profile 3, series 11 was deleted, series 12 is new.
+        let changed: HashSet<i64> = [10, 11, 12].into();
+        let patched = old.patched(
+            &HashSet::new(),
+            &changed,
+            vec![episode(10, 1, 3), episode(12, 1, 1)],
+            vec![series_media(10), series_media(12)],
+        );
+        let fresh = build(vec![episode(10, 1, 3), episode(12, 1, 1)], vec![series_media(10), series_media(12)]);
+        for (inst, what) in [(&patched, "patched"), (&fresh, "fresh")] {
+            assert_eq!(judges(inst, 10), vec![3], "{what}");
+            assert_eq!(judges(inst, 12), vec![1], "{what}");
+            // Unknown to the library: every profile in use judges.
+            assert_eq!(judges(inst, 11), vec![1, 3], "{what}");
+            assert_eq!(inst.in_use, vec![1, 3], "{what}");
+            assert_eq!(inst.series_at.len(), 2, "{what}");
+        }
+        // The snapshot it was made from is left alone.
+        assert_eq!(judges(&old, 10), vec![1]);
+    }
 
     #[test]
     fn multi_language_settings_by_proxied_entry() {

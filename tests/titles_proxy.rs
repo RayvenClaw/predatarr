@@ -330,3 +330,38 @@ async fn blocking_an_alias_stops_the_renaming_and_the_text_search() {
     assert_eq!(titles_of(&r), vec!["Der.Pate.1972.German.DL.1080p-GRP"]);
     assert!(text_searches(&s.upstream).await.is_empty());
 }
+
+#[tokio::test]
+async fn the_rename_log_keeps_only_the_newest_rows_per_instance() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[]).await;
+    answer(&s.upstream, "q", "Der Pate", &[item(&h, "g2", "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "The Godfather", &[]).await;
+    enable(&s, TitleRewrite::Log, &[godfather()]).await;
+    for i in 0..250 {
+        sqlx::query(
+            "INSERT INTO title_rename_log (instance_id, media_id, at, applied, original, renamed)
+             VALUES (?, NULL, 1, 0, ?, 'x')",
+        )
+        .bind(s.instance)
+        .bind(format!("old {i}"))
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+    s.api(GODFATHER_SEARCH).await;
+    s.app.state.titles.flush().await;
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT original FROM title_rename_log WHERE instance_id = ? ORDER BY id DESC")
+            .bind(s.instance)
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 200);
+    assert_eq!(rows[0], "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP", "the new row is kept");
+    assert_eq!(rows[199], "old 51", "the oldest go first");
+    let (would,): (i64,) =
+        sqlx::query_as("SELECT would_rename FROM title_stat").fetch_one(&s.app.state.db).await.unwrap();
+    assert_eq!(would, 1, "the counters went out in the same flush");
+}

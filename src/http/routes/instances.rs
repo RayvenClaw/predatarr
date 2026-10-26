@@ -312,7 +312,7 @@ pub async fn create_instance(
     audit(&st, &principal, "instance_created", id, json!({ "kind": req.kind, "name": name })).await?;
     st.hunt.start(id);
     crate::titles::changed();
-    crate::filter::changed();
+    crate::filter::instance_changed(id);
     let row = load(&st, id).await?;
     Ok((StatusCode::CREATED, Json(to_out(&st, row).await?)))
 }
@@ -378,9 +378,13 @@ pub async fn update_instance(
         row.enabled = enabled;
         changed.push("enabled");
     }
-    let settings_changed = req.settings.is_some();
+    // Evaluation reads only these two settings; re-evaluating a large library on any other
+    // change read and diffed every item and finding for seconds inside the request.
+    let mut policy_changed = false;
     if let Some(patch) = &req.settings {
-        let next = InstanceSettings::from_db(&row.settings_json).patched(patch).map_err(ApiError::invalid)?;
+        let prev = InstanceSettings::from_db(&row.settings_json);
+        let next = prev.patched(patch).map_err(ApiError::invalid)?;
+        policy_changed = (prev.monitored_only, prev.skip_unreleased) != (next.monitored_only, next.skip_unreleased);
         require_bazarr(&st, Some(row.id), &next).await?;
         row.settings_json = serde_json::to_string(&next).map_err(ApiError::internal)?;
         changed.push("settings");
@@ -390,12 +394,11 @@ pub async fn update_instance(
     }
     audit(&st, &principal, "instance_updated", row.id, json!({ "fields": changed })).await?;
     crate::titles::changed();
-    crate::filter::changed();
+    crate::filter::instance_changed(row.id);
     st.hunt.start(row.id);
     st.hunt.send(row.id, Control::Reload);
-    if settings_changed {
-        // monitored_only / skip_unreleased change statuses.
-        st.hunt.evaluate(row.id).await.map_err(ApiError::internal)?;
+    if policy_changed {
+        st.hunt.evaluate_soon(vec![row.id]).await.map_err(ApiError::internal)?;
     }
     let row = load(&st, id).await?;
     Ok(Json(to_out(&st, row).await?))
@@ -417,7 +420,7 @@ pub async fn delete_instance(
     db::delete_instance(&st.db, row.id).await?;
     audit(&st, &principal, "instance_deleted", row.id, json!({ "name": row.name })).await?;
     crate::titles::changed();
-    crate::filter::changed();
+    crate::filter::instance_changed(row.id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -663,7 +666,7 @@ pub async fn put_assignments(
     rows.push(AssignmentRow { arr_tag_id: None, target_id: req.default_target_id });
     db::set_assignments(&st.db, row.id, &rows).await?;
     audit(&st, &principal, "assignments_updated", row.id, json!({ "overrides": req.overrides.len() })).await?;
-    st.hunt.evaluate(row.id).await.map_err(ApiError::internal)?;
+    st.hunt.evaluate_soon(vec![row.id]).await.map_err(ApiError::internal)?;
     // External subtitles are only fetched for items whose target can use them;
     // a newly assigned target may need them now, not at the next full sync.
     if Resolver::load(&st.db, row.id).await?.targets().any(|t| t.wants_external_subs()) {

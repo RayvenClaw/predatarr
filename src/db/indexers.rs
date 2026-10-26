@@ -465,7 +465,8 @@ pub struct CacheRow {
 
 pub async fn cache_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<CacheRow>, sqlx::Error> {
     let row: Option<CacheRow> = sqlx::query_as(
-        "SELECT body, empty, created_at, fresh_until, stale_until FROM cache_entry WHERE key = ? AND stale_until > ?",
+        "SELECT b.body, c.empty, c.created_at, c.fresh_until, c.stale_until FROM cache_entry c
+         JOIN cache_body b ON b.key = c.key WHERE c.key = ? AND c.stale_until > ?",
     )
     .bind(key)
     .bind(now)
@@ -536,19 +537,20 @@ pub struct CachePut<'a> {
     pub terms: &'a str,
 }
 
+/// The entry and its body in one transaction, so a reader never finds one without the other.
 pub async fn cache_put(db: &SqlitePool, p: &CachePut<'_>, now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
     sqlx::query(
-        "INSERT INTO cache_entry (key, indexer_id, kind, body, bytes, empty, created_at, fresh_until, stale_until,
+        "INSERT INTO cache_entry (key, indexer_id, kind, bytes, empty, created_at, fresh_until, stale_until,
             last_hit_at, hits, terms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-         ON CONFLICT (key) DO UPDATE SET body = excluded.body, bytes = excluded.bytes, empty = excluded.empty,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+         ON CONFLICT (key) DO UPDATE SET bytes = excluded.bytes, empty = excluded.empty,
            created_at = excluded.created_at, fresh_until = excluded.fresh_until, stale_until = excluded.stale_until,
            last_hit_at = excluded.last_hit_at, terms = excluded.terms",
     )
     .bind(p.key)
     .bind(p.indexer_id)
     .bind(p.kind)
-    .bind(p.body)
     .bind(p.body.len() as i64)
     .bind(p.empty)
     .bind(now)
@@ -556,9 +558,16 @@ pub async fn cache_put(db: &SqlitePool, p: &CachePut<'_>, now: i64) -> Result<()
     .bind(p.stale_until)
     .bind(now)
     .bind(p.terms)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    sqlx::query(
+        "INSERT INTO cache_body (key, body) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET body = excluded.body",
+    )
+    .bind(p.key)
+    .bind(p.body)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }
 
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
@@ -784,43 +793,34 @@ pub struct UsageRow {
     pub errors: i64,
 }
 
-async fn ensure_day(db: &SqlitePool, id: i64, day: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT OR IGNORE INTO indexer_usage (indexer_id, day) VALUES (?, ?)")
-        .bind(id)
-        .bind(day)
-        .execute(db)
-        .await?;
-    Ok(())
+/// Count one `column` (`queries` or `grabs`) for the day, unless it has reached `limit`. One
+/// upsert: a separate `INSERT OR IGNORE` of the day row took the write lock a second time on
+/// every upstream call. `false` = no budget left.
+async fn take(db: &SqlitePool, id: i64, day: i64, column: &str, limit: Option<i64>) -> Result<bool, sqlx::Error> {
+    let col = match column {
+        "queries" | "grabs" => column,
+        _ => return Ok(false),
+    };
+    let r = sqlx::query(&format!(
+        "INSERT INTO indexer_usage (indexer_id, day, {col}) SELECT ?1, ?2, 1 WHERE ?3 IS NULL OR ?3 > 0
+         ON CONFLICT (indexer_id, day) DO UPDATE SET {col} = {col} + 1 WHERE ?3 IS NULL OR {col} < ?3"
+    ))
+    .bind(id)
+    .bind(day)
+    .bind(limit)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 /// Count one upstream query, unless the day's limit is spent. `false` = no budget left.
 pub async fn take_query(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
-    ensure_day(db, id, day).await?;
-    let r = sqlx::query(
-        "UPDATE indexer_usage SET queries = queries + 1 WHERE indexer_id = ? AND day = ? AND (? IS NULL OR queries < ?)",
-    )
-    .bind(id)
-    .bind(day)
-    .bind(limit)
-    .bind(limit)
-    .execute(db)
-    .await?;
-    Ok(r.rows_affected() > 0)
+    take(db, id, day, "queries", limit).await
 }
 
 /// Count one grab (a release file fetched from the indexer), unless the day's limit is spent.
 pub async fn take_grab(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
-    ensure_day(db, id, day).await?;
-    let r = sqlx::query(
-        "UPDATE indexer_usage SET grabs = grabs + 1 WHERE indexer_id = ? AND day = ? AND (? IS NULL OR grabs < ?)",
-    )
-    .bind(id)
-    .bind(day)
-    .bind(limit)
-    .bind(limit)
-    .execute(db)
-    .await?;
-    Ok(r.rows_affected() > 0)
+    take(db, id, day, "grabs", limit).await
 }
 
 /// Add to one of the informational counters (`cache_hits`, `stale_served`, `errors`).
@@ -829,12 +829,14 @@ pub async fn bump(db: &SqlitePool, id: i64, day: i64, column: &str) -> Result<()
         "cache_hits" | "stale_served" | "errors" => column,
         _ => return Ok(()),
     };
-    ensure_day(db, id, day).await?;
-    sqlx::query(&format!("UPDATE indexer_usage SET {col} = {col} + 1 WHERE indexer_id = ? AND day = ?"))
-        .bind(id)
-        .bind(day)
-        .execute(db)
-        .await?;
+    sqlx::query(&format!(
+        "INSERT INTO indexer_usage (indexer_id, day, {col}) VALUES (?, ?, 1)
+         ON CONFLICT (indexer_id, day) DO UPDATE SET {col} = {col} + 1"
+    ))
+    .bind(id)
+    .bind(day)
+    .execute(db)
+    .await?;
     Ok(())
 }
 

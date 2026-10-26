@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, mpsc};
+use tracing::Instrument;
 use utoipa::ToSchema;
 
 use crate::BoxError;
@@ -151,6 +152,8 @@ const HINT_IDS_PER_MINUTE: usize = 500;
 const HINT_FULL_SYNC_GAP: i64 = 3600;
 /// Nudge passes per instance are at least this far apart, so a burst of calls is one pass.
 const NUDGE_GAP: Duration = Duration::from_secs(2);
+/// How long a settings save waits for the re-evaluation it causes ([`Supervisor::evaluate_soon`]).
+pub const EVALUATE_WAIT: Duration = Duration::from_secs(10);
 
 /// Live events for the GUI (served over SSE).
 #[derive(Debug, Clone, Serialize)]
@@ -464,6 +467,34 @@ impl Supervisor {
         let n = evaluate::instance(&self.deps, id).await?;
         self.emit(Event::ItemsUpdated { instance_id: id });
         Ok(n)
+    }
+
+    /// Re-evaluate `ids` after a settings save, waiting at most [`EVALUATE_WAIT`] for it; past that
+    /// it finishes in the background and reaches the GUI as `item.updated`. Awaited inline, a save
+    /// waited for the instance lock a full sync holds for minutes, ran into the request timeout
+    /// (a 504 although the save was stored), and the timeout cancelled the evaluation.
+    pub async fn evaluate_soon(self: &Arc<Self>, ids: Vec<i64>) -> Result<(), BoxError> {
+        let me = self.clone();
+        let task = tokio::spawn(
+            async move {
+                for id in ids {
+                    if let Err(e) = me.evaluate(id).await {
+                        tracing::error!(instance = id, error = %e, "re-evaluating after a change failed");
+                        return Err(e);
+                    }
+                }
+                Ok(())
+            }
+            .in_current_span(),
+        );
+        match tokio::time::timeout(EVALUATE_WAIT, task).await {
+            Ok(Ok(done)) => done,
+            Ok(Err(join)) => Err(join.into()),
+            Err(_) => {
+                tracing::info!("re-evaluation continues in the background");
+                Ok(())
+            }
+        }
     }
 
     /// Full sync, then evaluation. Records the outcome; pauses on auth failure.

@@ -60,7 +60,7 @@ New for this API:
 |---|---|
 | `/overview` | One call to start from: version, uptime, `problems` (see below), runtime config, instances with settings and sync/hunt state, findings per instance, indexers, discovery, the last 50 warnings. |
 | `/config` | The environment configuration: bind address, data dir, auth mode, trusted proxies, public origin, base path, TLS mode and hosts, plain-http rules, log filter, whether the admin password, contact and extra CA are set. |
-| `/database` | SQLite size, free pages and bytes, `auto_vacuum` mode, journal mode, rows per table, applied migrations. |
+| `/database` | SQLite size, free pages and bytes, `auto_vacuum` mode, journal mode, rows and bytes (table and indexes) per table, applied migrations. |
 | `/openapi.json` | The OpenAPI document (the same as `/api/v1/openapi.json`, which an AI key cannot open). |
 | `/logs` | The in-memory log ring (10 000 entries since the last start), filtered by `level`, `q`, `after`, `limit`. |
 

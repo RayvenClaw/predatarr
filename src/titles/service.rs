@@ -288,14 +288,38 @@ impl Titles {
         Self::applies(query) && query.kind() == Kind::Search
     }
 
-    /// Write the counted numbers and the rename log out.
+    /// Write the counted numbers and the rename log out, in one transaction: a statement per row
+    /// took the write lock dozens of times every two seconds. What fails to be written is kept for
+    /// the next flush.
     pub async fn flush(&self) {
         let (counts, log) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             (std::mem::take(&mut p.counts), std::mem::take(&mut p.log))
         };
-        for ((instance, indexer, day), c) in counts {
-            let res = sqlx::query(
+        if counts.is_empty() && log.is_empty() {
+            return;
+        }
+        if let Err(e) = self.write(&counts, &log).await {
+            tracing::debug!(error = %e, "writing title counters failed");
+            let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            for (k, c) in counts {
+                let e = p.counts.entry(k).or_default();
+                e.expanded += c.expanded;
+                e.extra_queries += c.extra_queries;
+                e.renamed += c.renamed;
+                e.would_rename += c.would_rename;
+                e.ambiguous += c.ambiguous;
+            }
+            let room = LOG_PENDING_MAX.saturating_sub(p.log.len());
+            let newer = std::mem::take(&mut p.log);
+            p.log = log.into_iter().take(room).chain(newer).collect();
+        }
+    }
+
+    async fn write(&self, counts: &HashMap<(i64, i64, i64), Counts>, log: &[LogRow]) -> Result<(), sqlx::Error> {
+        let mut tx = crate::db::begin_write(&self.db).await?;
+        for (&(instance, indexer, day), c) in counts {
+            sqlx::query(
                 "INSERT INTO title_stat (instance_id, indexer_id, day, expanded, extra_queries, renamed, would_rename, ambiguous)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT (instance_id, indexer_id, day) DO UPDATE SET
@@ -311,16 +335,13 @@ impl Titles {
             .bind(c.renamed as i64)
             .bind(c.would_rename as i64)
             .bind(c.ambiguous as i64)
-            .execute(&self.db)
-            .await;
-            if let Err(e) = res {
-                tracing::debug!(error = %e, "writing title counters failed");
-            }
+            .execute(&mut *tx)
+            .await?;
         }
         let now = crate::now();
         let mut touched: Vec<i64> = Vec::new();
         for r in log {
-            let res = sqlx::query(
+            sqlx::query(
                 "INSERT INTO title_rename_log (instance_id, media_id, at, applied, original, renamed) VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(r.instance_id)
@@ -329,23 +350,25 @@ impl Titles {
             .bind(r.applied)
             .bind(r.original.chars().take(300).collect::<String>())
             .bind(r.renamed.chars().take(300).collect::<String>())
-            .execute(&self.db)
-            .await;
-            if res.is_ok() && !touched.contains(&r.instance_id) {
+            .execute(&mut *tx)
+            .await?;
+            if !touched.contains(&r.instance_id) {
                 touched.push(r.instance_id);
             }
         }
+        // Keep the newest LOG_KEEP rows: everything at or below the first one past them goes. A
+        // seek on (instance_id, id), where `NOT IN (… LIMIT)` compared every row of the instance.
         for instance in touched {
-            let _ = sqlx::query(
-                "DELETE FROM title_rename_log WHERE instance_id = ? AND id NOT IN
-                   (SELECT id FROM title_rename_log WHERE instance_id = ? ORDER BY id DESC LIMIT ?)",
+            sqlx::query(
+                "DELETE FROM title_rename_log WHERE instance_id = ?1 AND id <=
+                   (SELECT id FROM title_rename_log WHERE instance_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
             )
             .bind(instance)
-            .bind(instance)
             .bind(LOG_KEEP)
-            .execute(&self.db)
-            .await;
+            .execute(&mut *tx)
+            .await?;
         }
+        tx.commit().await
     }
 }
 

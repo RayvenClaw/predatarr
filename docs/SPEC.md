@@ -421,6 +421,14 @@ Dockerfile  compose.yaml  compose.test.yaml
 Every foreign key has an index that starts with its child columns (a partial index does not
 count), so deleting a parent row never scans a child table per row; `tests/db_writes.rs` checks it.
 
+**Free space** goes back to the filesystem: the file is `auto_vacuum = INCREMENTAL`, and every
+10 min `db::reclaim` releases free pages beyond a reserve (4 MiB, or 5 % of the file) in 1 MiB
+steps, so the write lock is never held long. A file from before (in `NONE` mode, where deleted rows
+and replaced cache bodies only ever became free pages, which can reach more than half of the
+file) is rewritten once at start with `VACUUM INTO` beside it, which needs free space for the copy
+but no temporary files (the root filesystem is read-only); if that fails it is used as it is.
+`tests/db_storage.rs` checks both.
+
 **Retention** (`retention_settings`, `GET, PUT /retention`, Settings → Data retention): how many
 days each kind of record is kept, or `null` for forever. A job deletes older records every 5 min
 and when the settings are saved. Defaults (what was fixed before): indexer request log 30 (1–365,

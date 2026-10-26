@@ -360,3 +360,28 @@ async fn link_tags_are_validated_and_sorted() {
         assert_eq!(put(json!({ "tags": bad.clone() })).await.status, StatusCode::BAD_REQUEST, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn each_counter_is_one_upsert_that_honours_its_limit() {
+    use predatarr::db::indexers as idx;
+    let s = setup().await;
+    let db = &s.app.state.db;
+    let today = idx::day_of(predatarr::now());
+    // A zero limit refuses even before the day has a row.
+    assert!(!idx::take_query(db, s.indexer, today + 1, Some(0)).await.unwrap());
+    assert_eq!(idx::usage_day(db, s.indexer, today + 1).await.unwrap().queries, 0);
+    // No limit always counts; a limit counts up to itself.
+    assert!(idx::take_query(db, s.indexer, today + 1, None).await.unwrap());
+    assert!(idx::take_query(db, s.indexer, today + 1, Some(2)).await.unwrap());
+    assert!(!idx::take_query(db, s.indexer, today + 1, Some(2)).await.unwrap());
+    assert!(idx::take_grab(db, s.indexer, today + 1, Some(1)).await.unwrap());
+    assert!(!idx::take_grab(db, s.indexer, today + 1, Some(1)).await.unwrap());
+    idx::bump(db, s.indexer, today + 1, "cache_hits").await.unwrap();
+    idx::bump(db, s.indexer, today + 1, "errors").await.unwrap();
+    idx::bump(db, s.indexer, today + 1, "not_a_column").await.unwrap();
+    idx::bump(db, s.indexer, today + 2, "stale_served").await.unwrap();
+    let u = idx::usage_day(db, s.indexer, today + 1).await.unwrap();
+    assert_eq!((u.queries, u.grabs, u.cache_hits, u.errors, u.stale_served), (2, 1, 1, 1, 0));
+    let next = idx::usage_day(db, s.indexer, today + 2).await.unwrap();
+    assert_eq!((next.queries, next.stale_served), (0, 1));
+}

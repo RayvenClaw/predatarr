@@ -1,0 +1,127 @@
+//! How much room the database takes: freed pages go back to the filesystem (`auto_vacuum =
+//! INCREMENTAL`, `db::reclaim`), and a file from before that is rewritten once. (How cached indexer
+//! answers are stored compressed is tested in `indexers::service`.)
+
+use std::path::Path;
+use std::time::Instant;
+
+use predatarr::db;
+use sqlx::{ConnectOptions, Connection, SqlitePool};
+
+async fn pragma(pool: &SqlitePool, name: &str) -> i64 {
+    sqlx::query_scalar(&format!("PRAGMA {name}")).fetch_one(pool).await.unwrap()
+}
+
+fn file_len(dir: &Path) -> u64 {
+    std::fs::metadata(dir.join(db::DB_FILE)).unwrap().len()
+}
+
+/// Pseudo-random bytes: they don't compress, so they keep their room on disk.
+fn noise(n: usize, mut seed: u64) -> Vec<u8> {
+    (0..n)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 56) as u8
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_new_database_gives_free_pages_back() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    assert_eq!(pragma(&pool, "auto_vacuum").await, 2, "INCREMENTAL");
+    let journal: String = sqlx::query_scalar("PRAGMA journal_mode").fetch_one(&pool).await.unwrap();
+    assert_eq!(journal, "wal");
+}
+
+/// A database from before (auto_vacuum NONE, in WAL mode, with most of its pages free) is
+/// rewritten when it is opened: the same rows, the new mode, and the free pages gone.
+#[tokio::test]
+async fn an_old_database_is_rewritten_once_without_its_free_pages() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    // The schema first, then the old mode back (as every older file was made).
+    db::open(dir.path()).await.unwrap().close().await;
+    let path = dir.path().join(db::DB_FILE);
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query("PRAGMA auto_vacuum = NONE").execute(&mut conn).await.unwrap();
+    sqlx::query("VACUUM").execute(&mut conn).await.unwrap();
+    sqlx::query("CREATE TABLE junk (n INTEGER PRIMARY KEY, b BLOB NOT NULL) STRICT").execute(&mut conn).await.unwrap();
+    for n in 0..2000 {
+        sqlx::query("INSERT INTO junk (n, b) VALUES (?, ?)")
+            .bind(n)
+            .bind(noise(4000, n as u64 + 1))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    sqlx::query("DELETE FROM junk WHERE n >= 100").execute(&mut conn).await.unwrap();
+    let mode: i64 = sqlx::query_scalar("PRAGMA auto_vacuum").fetch_one(&mut conn).await.unwrap();
+    let free: i64 = sqlx::query_scalar("PRAGMA freelist_count").fetch_one(&mut conn).await.unwrap();
+    assert_eq!(mode, 0);
+    assert!(free > 1800, "{free} free pages");
+    conn.close().await.unwrap();
+    let before = file_len(dir.path());
+
+    let started = Instant::now();
+    let pool = db::open(dir.path()).await.unwrap();
+    println!("rewrote {before} bytes in {:?}", started.elapsed());
+    assert_eq!(pragma(&pool, "auto_vacuum").await, 2);
+    assert_eq!(pragma(&pool, "freelist_count").await, 0);
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as("SELECT n, b FROM junk ORDER BY n").fetch_all(&pool).await.unwrap();
+    assert_eq!(rows.len(), 100);
+    assert!(rows.iter().all(|(n, b)| *b == noise(4000, *n as u64 + 1)), "the rows survived as they were");
+    let integrity: String = sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&pool).await.unwrap();
+    assert_eq!(integrity, "ok");
+    let after = file_len(dir.path());
+    assert!(after * 4 < before, "{before} → {after} bytes");
+    assert!(!dir.path().join("predatarr.db.compact").exists(), "no copy is left behind");
+    pool.close().await;
+
+    // Opened again, it is left alone.
+    let pool = db::open(dir.path()).await.unwrap();
+    assert_eq!(pragma(&pool, "auto_vacuum").await, 2);
+    assert_eq!(file_len(dir.path()), after);
+}
+
+/// Pages freed by deletes go back to the filesystem, all but a small reserve for the next inserts.
+#[tokio::test]
+async fn reclaim_gives_free_pages_back() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    sqlx::query("CREATE TABLE junk (n INTEGER PRIMARY KEY, b BLOB NOT NULL) STRICT").execute(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    for n in 0..5000 {
+        sqlx::query("INSERT INTO junk (n, b) VALUES (?, ?)")
+            .bind(n)
+            .bind(noise(4000, n as u64 + 1))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    sqlx::query("DELETE FROM junk WHERE n >= 500").execute(&pool).await.unwrap();
+    let (pages, free) = (pragma(&pool, "page_count").await, pragma(&pool, "freelist_count").await);
+    assert!(free > 4000, "{free} free pages");
+
+    let started = Instant::now();
+    let released = db::reclaim(&pool).await.unwrap();
+    println!("gave back {released} pages in {:?}", started.elapsed());
+    let (pages_after, free_after) = (pragma(&pool, "page_count").await, pragma(&pool, "freelist_count").await);
+    assert_eq!(free - free_after, released);
+    assert_eq!(free_after, 1024, "the reserve stays");
+    // The pointer-map pages that tracked the released ones go too.
+    assert!(pages - pages_after >= released, "{pages} → {pages_after} pages");
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&pool).await.unwrap();
+    assert!(file_len(dir.path()) <= (pages_after * 4096) as u64, "the file shrank");
+    assert_eq!(db::reclaim(&pool).await.unwrap(), 0, "nothing more to give back");
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM junk").fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 500);
+}

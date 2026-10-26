@@ -84,7 +84,7 @@ async fn write(client: &ArrClient, method: Method, path: &str, body: &Value) -> 
 async fn refresh(deps: &Deps, inst: &InstanceRow, client: &ArrClient) -> Result<(), Error> {
     let meta = crate::hunt::sync::fetch_meta(client, crate::now()).await?;
     lib::put_cache(&deps.db, inst.id, &meta).await?;
-    crate::filter::changed();
+    crate::filter::instance_changed(inst.id);
     crate::hunt::evaluate::instance(deps, inst.id).await.map_err(|e| {
         tracing::error!(instance = inst.id, error = %e, "evaluating after an *arr settings change failed");
         Error::Internal

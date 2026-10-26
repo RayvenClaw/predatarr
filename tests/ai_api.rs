@@ -252,6 +252,9 @@ async fn overview_reports_problems_config_and_database() {
     assert_eq!(d.status, StatusCode::OK, "{}", d.raw);
     let tables = d.body["tables"].as_array().unwrap();
     assert!(tables.iter().any(|t| t["table"] == "ai_key" && t["rows"] == 1));
+    let item = tables.iter().find(|t| t["table"] == "item").unwrap();
+    assert!(item["bytes"].as_i64().unwrap() >= 4096 && item["index_bytes"].as_i64().unwrap() >= 4096, "{item}");
+    assert_eq!(d.body["auto_vacuum"], "incremental");
     assert!(d.body["migrations"].as_array().unwrap().iter().all(|m| m["success"] == true));
     assert!(d.body["size_bytes"].as_i64().unwrap() > 0);
 }

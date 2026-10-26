@@ -11,6 +11,7 @@ use axum::http::{Extensions, HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use subtle::ConstantTimeEq;
+use tracing::Instrument;
 
 use crate::config::{AuthMode, Config, canonical_ip};
 use crate::db::auth as db;
@@ -26,6 +27,39 @@ pub const SESSION_ABSOLUTE_SECS: i64 = 30 * 86_400;
 /// `last_seen_at` is written at most this often per session.
 const SESSION_TOUCH_SECS: i64 = 60;
 const PROXY_USER_MAX: usize = 256;
+/// An API or AI key's `last_used_at` is written at most this often.
+const KEY_TOUCH_SECS: i64 = 60;
+/// A peer that sends the proxy user header without being a trusted proxy is audited at most this
+/// often (the warning is logged every time).
+const PROXY_REJECT_AUDIT_SECS: i64 = 600;
+/// Entries [`Recent`] keeps before it starts over.
+const RECENT_MAX: usize = 10_000;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Noted {
+    ApiKey(i64),
+    AiKey(i64),
+    ProxyReject(IpAddr),
+}
+
+/// When each of a few things last caused a write, so a busy client causes at most one per period.
+#[derive(Default)]
+pub struct Recent(Mutex<HashMap<Noted, i64>>);
+
+impl Recent {
+    /// Whether `what` is due a write now (and if so, notes it as written).
+    fn due(&self, what: Noted, every: i64, now: i64) -> bool {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if m.get(&what).is_some_and(|&last| now - last < every) {
+            return false;
+        }
+        if m.len() >= RECENT_MAX {
+            m.clear();
+        }
+        m.insert(what, now);
+        true
+    }
+}
 
 /// Who made the request. Every principal is an admin in v1.
 #[derive(Debug, Clone)]
@@ -149,7 +183,14 @@ async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Princip
     let Some((id, name)) = verify_api_key(st, value).await? else {
         return Err(ApiError::UNAUTHORIZED);
     };
-    db::touch_api_key(&st.db, id, crate::now()).await?;
+    let now = crate::now();
+    // Best effort, at most once a minute: a polling client wrote on every request, and a busy
+    // write lock then failed its reads.
+    if st.recent.due(Noted::ApiKey(id), KEY_TOUCH_SECS, now)
+        && let Err(e) = db::touch_api_key(&st.db, id, now).await
+    {
+        tracing::warn!(error = %e, "recording API key use failed");
+    }
     Ok(Principal::ApiKey { id, name })
 }
 
@@ -200,9 +241,14 @@ pub async fn require_ai_key(State(st): State<AppState>, mut req: Request, next: 
     if !bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) {
         return Err(ApiError::UNAUTHORIZED);
     }
-    db::touch_ai_key(&st.db, id, crate::now()).await?;
     if !matches!(*req.method(), Method::GET | Method::HEAD) {
         return Err(ApiError::METHOD_NOT_ALLOWED);
+    }
+    let now = crate::now();
+    if st.recent.due(Noted::AiKey(id), KEY_TOUCH_SECS, now)
+        && let Err(e) = db::touch_ai_key(&st.db, id, now).await
+    {
+        tracing::warn!(error = %e, "recording AI key use failed");
     }
     req.extensions_mut().insert(Principal::Ai { id, name });
     Ok(next.run(req).await)
@@ -219,8 +265,13 @@ async fn proxy_principal(st: &AppState, value: &HeaderValue, peer: Option<IpAddr
     if !trusted {
         let ip = peer.map(|ip| ip.to_string()).unwrap_or_default();
         tracing::warn!(peer = %ip, "proxy user header from an untrusted peer");
-        db::audit(&st.db, crate::now(), "anonymous", "proxy_header_rejected", None, serde_json::json!({ "ip": ip }))
-            .await?;
+        // Anyone who reaches the port can send the header: one audit row per peer and period, so
+        // they can't grow the audit log (kept forever by default) or queue up writes.
+        let now = crate::now();
+        let peer_key = peer.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        if st.recent.due(Noted::ProxyReject(peer_key), PROXY_REJECT_AUDIT_SECS, now) {
+            db::audit(&st.db, now, "anonymous", "proxy_header_rejected", None, serde_json::json!({ "ip": ip })).await?;
+        }
         return Err(ApiError::UNAUTHORIZED);
     }
     match value.to_str() {
@@ -252,11 +303,18 @@ async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principa
         return Ok(None);
     }
     // Best effort: a missed touch only lets the session go idle sooner, which
-    // is no reason to fail the request.
-    if now - session.last_seen_at >= SESSION_TOUCH_SECS
-        && let Err(e) = db::touch_session(&st.db, session.id, now).await
-    {
-        tracing::warn!(error = %e, "recording session activity failed");
+    // is no reason to fail the request, nor to hold it up while another writer
+    // has the lock.
+    if now - session.last_seen_at >= SESSION_TOUCH_SECS {
+        let (db, id) = (st.db.clone(), session.id);
+        tokio::spawn(
+            async move {
+                if let Err(e) = db::touch_session(&db, id, now).await {
+                    tracing::warn!(error = %e, "recording session activity failed");
+                }
+            }
+            .in_current_span(),
+        );
     }
     Ok(Some(Principal::User { id: session.user_id, username: session.username, session_id: session.id }))
 }
@@ -389,6 +447,11 @@ impl LoginThrottle {
 
     pub fn clear(&self, username: &str, ip: IpAddr) {
         self.lock().remove(&(username.to_ascii_lowercase(), ip));
+    }
+
+    /// How many (name, IP) pairs have failures or a lockout on record.
+    pub fn tracked(&self) -> usize {
+        self.lock().len()
     }
 }
 
