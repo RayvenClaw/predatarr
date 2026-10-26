@@ -1613,6 +1613,10 @@ pub struct RequestsQuery {
     pub source: Option<String>,
     /// `hit`, `miss`, `coalesced`, `stale` or `error`.
     pub origin: Option<String>,
+    /// Only answers that brought a release with this text in its title, as the indexer named it or
+    /// as the *arr got it (1–200 characters). Searches what each *arr request got (§8.6), which is
+    /// kept for the newest 3 000 requests of the last 7 days.
+    pub release: Option<String>,
     /// Only requests older than this id: pass the last page's `next_before`.
     pub before: Option<i64>,
     /// 1–500, default 100.
@@ -1651,6 +1655,31 @@ pub struct RequestOut {
     /// Releases the release filter removed, and extra title searches made.
     pub filtered: i64,
     pub extras: i64,
+    /// The *arr request this answer was part of, while what it got is kept
+    /// (`GET /indexers/requests/arr/{id}`).
+    pub arr_request_id: Option<i64>,
+}
+
+fn request_out(r: db::RequestRow) -> RequestOut {
+    RequestOut {
+        id: r.id,
+        at: r.at,
+        instance_id: r.instance_id,
+        instance_name: r.instance_name,
+        indexer_id: r.indexer_id,
+        indexer_name: r.indexer_name,
+        kind: r.kind,
+        source: r.source,
+        query: r.query,
+        title: r.title,
+        origin: r.origin,
+        error: r.error,
+        ms: r.ms,
+        releases: r.releases,
+        filtered: r.filtered,
+        extras: r.extras,
+        arr_request_id: r.arr_request_id,
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1697,35 +1726,173 @@ pub async fn indexer_requests(
         kind: one_of(&q.kind, &["caps", "rss", "search", "grab"], "kind must be caps, rss, search or grab.")?,
         source: one_of(&q.source, &["arr", "prefetch"], "source must be arr or prefetch.")?,
         origin: one_of(&q.origin, &stats::ORIGINS, "origin must be hit, miss, coalesced, stale or error.")?,
+        release: match q.release.as_deref() {
+            Some(t) if t.trim().is_empty() || t.chars().count() > 200 || t.chars().any(char::is_control) => {
+                return Err(ApiError::invalid("release must be 1–200 characters of text."));
+            }
+            other => other.map(str::trim),
+        },
         before: positive(q.before, "before must be an id.")?,
     };
     st.indexers.flush().await;
     let rows = db::requests_list(&st.db, &filter, limit + 1).await?;
     let more = rows.len() as i64 > limit;
-    let requests: Vec<RequestOut> = rows
-        .into_iter()
-        .take(limit as usize)
-        .map(|r| RequestOut {
-            id: r.id,
-            at: r.at,
-            instance_id: r.instance_id,
-            instance_name: r.instance_name,
-            indexer_id: r.indexer_id,
-            indexer_name: r.indexer_name,
-            kind: r.kind,
-            source: r.source,
-            query: r.query,
-            title: r.title,
-            origin: r.origin,
-            error: r.error,
-            ms: r.ms,
-            releases: r.releases,
-            filtered: r.filtered,
-            extras: r.extras,
-        })
-        .collect();
+    let requests: Vec<RequestOut> = rows.into_iter().take(limit as usize).map(request_out).collect();
     let next_before = if more { requests.last().map(|r| r.id) } else { None };
     Ok(Json(RequestsOut { requests, next_before }))
+}
+
+/// An indexer behind a combined entry that was not asked.
+#[derive(Serialize, ToSchema)]
+pub struct SkippedOut {
+    pub indexer_id: i64,
+    /// `null` once the indexer is deleted.
+    pub indexer_name: Option<String>,
+    /// `rss_off` (the link's RSS is off), `search_off` (its searches are off), `categories` (the
+    /// link has none of the categories asked for), `unsupported` (the indexer offers no such search),
+    /// `no_title` (it cannot search by the ids sent and the item is not in the library).
+    pub reason: String,
+}
+
+/// One release an indexer brought, and what predatarr did with it.
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseOut {
+    pub indexer_id: i64,
+    pub indexer_name: Option<String>,
+    /// The title as the indexer named it.
+    pub title: String,
+    /// The title the *arr got, when predatarr renamed it (language titles).
+    pub sent_title: Option<String>,
+    /// The title predatarr would give it, when the instance only logs renames.
+    pub would_title: Option<String>,
+    /// The title fits several library items, so it was left alone.
+    pub title_ambiguous: bool,
+    pub size: i64,
+    pub seeders: Option<i64>,
+    /// `sent`, or why not: `filtered` (the release filter), `min_seeders` (below the link's
+    /// minimum), `no_link` (no download link could be made).
+    pub decision: String,
+    /// The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,
+    /// `not_an_upgrade`.
+    pub rule: Option<String>,
+    /// The quality profile the rule was judged with.
+    pub profile_id: Option<i64>,
+    pub profile_name: Option<String>,
+    /// On a sent release: `would_filter` (the filter only logs), `kept_guard` (the RSS guard kept
+    /// it), `unsure` (a rule could not be decided), `filter_failed` (the filter could not judge).
+    pub note: Option<String>,
+}
+
+/// What one *arr request got (spec §8.6).
+#[derive(Serialize, ToSchema)]
+pub struct ArrRequestOut {
+    pub id: i64,
+    pub at: i64,
+    pub instance_id: i64,
+    pub instance_name: String,
+    /// `torrent` or `usenet` (the combined entries), or the id of the indexer whose own entry it was.
+    pub entry: String,
+    pub entry_name: String,
+    /// `caps`, `rss` or `search`.
+    pub kind: String,
+    /// The request as the *arr sent it, validated (`t=movie&cat=2000&imdbid=…`); never a key.
+    pub query: String,
+    pub ms: i64,
+    /// Why nothing was asked: `later_page` (a search comes whole on its first page).
+    pub note: Option<String>,
+    pub received: i64,
+    pub sent: i64,
+    pub filtered: i64,
+    pub renamed: i64,
+    /// Below a seeder minimum, or without a download link.
+    pub dropped: i64,
+    pub skipped: Vec<SkippedOut>,
+    /// What each indexer asked answered (the request log rows).
+    pub answers: Vec<RequestOut>,
+    /// Every release, in the order the indexers brought them; at most 500.
+    pub releases: Vec<ReleaseOut>,
+    /// More releases came back than are kept; the counts cover all of them.
+    pub truncated: bool,
+}
+
+/// What one *arr request got (spec §8.6): the request, each indexer's answer, the indexers left
+/// out and why, and every release with what predatarr did to it (sent, renamed, filtered out and
+/// by which rule). Kept for the newest 3 000 requests of the last 7 days.
+#[utoipa::path(
+    get, path = "/api/v1/indexers/requests/arr/{id}", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = ArrRequestOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn arr_request(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ArrRequestOut>, ApiError> {
+    if id < 1 {
+        return Err(ApiError::NOT_FOUND);
+    }
+    st.indexers.flush().await;
+    let Some(a) = db::arr_request_get(&st.db, id).await? else { return Err(ApiError::NOT_FOUND) };
+    let answers: Vec<RequestOut> = db::arr_request_legs(&st.db, id).await?.into_iter().map(request_out).collect();
+    let releases = db::arr_request_releases(&st.db, id).await?;
+    let names: HashMap<i64, String> = db::list(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let cache = crate::db::library::get_cache(&st.db, a.instance_id).await?;
+    let profiles: HashMap<i64, String> =
+        crate::hunt::sync::Meta::from_cache(cache.as_ref()).profiles.into_iter().map(|p| (p.id, p.name)).collect();
+    let entry_name = match a.entry.as_str() {
+        crate::indexers::sync::TORRENT => "Torrent indexers".to_owned(),
+        crate::indexers::sync::USENET => "Usenet indexers".to_owned(),
+        other => other.parse::<i64>().ok().and_then(|i| names.get(&i).cloned()).unwrap_or_else(|| other.to_owned()),
+    };
+    let skipped: Vec<serde_json::Value> = serde_json::from_str(&a.skipped).unwrap_or_default();
+    let skipped = skipped
+        .iter()
+        .filter_map(|v| {
+            let indexer_id = v.get("indexer_id")?.as_i64()?;
+            Some(SkippedOut {
+                indexer_id,
+                indexer_name: names.get(&indexer_id).cloned(),
+                reason: v.get("reason")?.as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    Ok(Json(ArrRequestOut {
+        id: a.id,
+        at: a.at,
+        instance_id: a.instance_id,
+        instance_name: a.instance_name,
+        entry: a.entry,
+        entry_name,
+        kind: a.kind,
+        query: a.query,
+        ms: a.ms,
+        note: a.note,
+        received: a.received,
+        sent: a.sent,
+        filtered: a.filtered,
+        renamed: a.renamed,
+        dropped: a.dropped,
+        skipped,
+        answers,
+        releases: releases
+            .into_iter()
+            .map(|r| ReleaseOut {
+                indexer_id: r.indexer_id,
+                indexer_name: r.indexer_name,
+                title: r.title,
+                sent_title: r.sent_title,
+                would_title: r.would_title,
+                title_ambiguous: r.title_ambiguous,
+                size: r.size,
+                seeders: r.seeders,
+                decision: r.decision,
+                rule: r.rule,
+                profile_name: r.profile_id.and_then(|p| profiles.get(&p).cloned()),
+                profile_id: r.profile_id,
+                note: r.note,
+            })
+            .collect(),
+        truncated: a.truncated,
+    }))
 }
 
 // ---- cache ---------------------------------------------------------------------------------

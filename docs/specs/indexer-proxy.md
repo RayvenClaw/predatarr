@@ -515,6 +515,48 @@ RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance.
 page's `next_before`. The AI API serves the same. The GUI's **Request log** page
 (`/indexers/requests`, reached from the indexer list) shows it with the filters in the URL.
 
+### 8.6 What each *arr request got **[built]**
+
+§8.5 keeps one row per indexer answer with counts. For diagnosis ("why did Sonarr not get this
+release?") predatarr also keeps, per request an *arr made (`arr_request`, migration `0035`):
+
+- the request as the *arr sent it (canonical, §7.1), the entry it asked (`torrent`/`usenet` for the
+  combined entries of §5.6, or an indexer id), the time, and why nothing was asked when nothing was
+  (`later_page`: a search comes whole on its first page);
+- the §8.5 rows of the indexers asked (`indexer_request.arr_request_id`), and the indexers behind a
+  combined entry that were **not** asked, with the reason: `rss_off`, `search_off`, `categories`
+  (the link has none of the categories asked for), `unsupported` (no such search), `no_title` (no id
+  search, and the item is not in the library to search by title);
+- every release each indexer brought (`arr_request_release`), in order: the title as the indexer
+  named it, the title the *arr got when language titles renamed it (`sent_title`) or would rename it
+  in log mode (`would_title`), whether the title fitted several items and was left alone, size and
+  seeders, and the decision: `sent`, `filtered` (with the rule, `quality_not_allowed`,
+  `below_min_format_score` or `not_an_upgrade`, and the quality profile it was judged by),
+  `min_seeders` (below the link's minimum behind a combined entry) or `no_link` (no download link
+  could be made). A sent release can carry a note: `would_filter` (the filter only logs, with the
+  rule), `kept_guard` (the RSS guard kept it), `unsure` (a rule could not be decided) or
+  `filter_failed` (the filter could not judge the page);
+- totals over all releases (received, sent, filtered, renamed, dropped), also when more than the 500
+  kept per request came back (`truncated`).
+
+The filter reports a verdict per release (`filter::service::Mark`) and the title rewrite marks each
+release in attributes the answer never carries (`predatarr_would_title`, `predatarr_title_ambiguous`;
+`predatarr_original_title` goes to the *arr as before). Requests are queued with the §8.5 rows, in
+arrival order, and written by the same 2 s flush in one transaction; at most 200 000 releases wait,
+and a request beyond that is dropped and counted like a log row. The janitor keeps the newest 3 000
+requests of the last 7 days; their releases go with them, and log rows keep their counts without the
+link. Grabs and prefetches have no *arr request.
+
+`GET /indexers/requests/arr/{id}` returns one request with its answers, skipped indexers and
+releases (with the profile's name from the instance's cached profiles); `GET /indexers/requests`
+gains `release=<text>` (1–200 characters, matched as text against both titles) to find the answers
+that brought a release, and each row its `arr_request_id`. The AI API serves both. On the Request
+log page a search field finds answers by release title, and each answer of an *arr request opens
+its detail (`/indexers/requests/arr/<id>`): the totals, the indexers asked and how each answered,
+the indexers left out and why, and every release with what happened to it and why (the filter rule
+and profile, the seeder minimum, the title it was renamed from or would be renamed to), filterable
+by sent, not sent and renamed.
+
 ## 9. Outbound requests
 
 ### 9.1 Client

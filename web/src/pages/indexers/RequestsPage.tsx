@@ -18,6 +18,7 @@ import {
   ui,
   type Tone,
 } from "../../components/ui";
+import { SearchBox } from "../../components/SearchBox";
 import { formatCount, formatDateTime, formatMs } from "../../lib/format";
 import { INDEXER_ERROR, useIndexers } from "./queries";
 import s from "./Requests.module.css";
@@ -128,9 +129,21 @@ export interface RequestFilters {
   kind: string;
   origin: string;
   source: string;
+  /** Text in a release title: only answers that brought such a release. */
+  release: string;
 }
 
-const NONE: RequestFilters = { indexer: null, instance: null, kind: "", origin: "", source: "" };
+const NONE: RequestFilters = {
+  indexer: null,
+  instance: null,
+  kind: "",
+  origin: "",
+  source: "",
+  release: "",
+};
+
+/** The API's limit for `release`. */
+const RELEASE_MAX = 200;
 
 const id = (v: string | null) => {
   const n = Number(v);
@@ -146,12 +159,13 @@ export function parseRequests(sp: URLSearchParams): RequestFilters {
     kind: oneOf(sp.get("kind"), KINDS),
     origin: oneOf(sp.get("origin"), ORIGINS),
     source: oneOf(sp.get("source"), SOURCES),
+    release: (sp.get("release") ?? "").trim().slice(0, RELEASE_MAX),
   };
 }
 
 export function writeRequests(f: RequestFilters, base: URLSearchParams): URLSearchParams {
   const sp = new URLSearchParams(base);
-  for (const k of ["indexer", "instance", "kind", "origin", "source"] as const) {
+  for (const k of ["indexer", "instance", "kind", "origin", "source", "release"] as const) {
     const v = f[k];
     if (v === null || v === "") sp.delete(k);
     else sp.set(k, String(v));
@@ -213,6 +227,11 @@ function RequestRow({ r }: { r: LoggedRequest }) {
           </div>
         )}
       </dl>
+      {r.arr_request_id !== null && r.arr_request_id !== undefined && (
+        <Link className={s.detail} to={`/indexers/requests/arr/${r.arr_request_id}`}>
+          What {r.instance_name ?? "the instance"} got, release by release
+        </Link>
+      )}
     </li>
   );
 }
@@ -232,6 +251,7 @@ export function RequestsPage() {
       ...(filters.kind && { kind: filters.kind }),
       ...(filters.origin && { origin: filters.origin }),
       ...(filters.source && { source: filters.source }),
+      ...(filters.release && { release: filters.release }),
     }),
     [filters],
   );
@@ -278,9 +298,18 @@ export function RequestsPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Request log"
-        description="Every search, RSS poll and download Radarr and Sonarr sent through predatarr, and every RSS prefetch, newest first: where the answer came from and how long it took."
+        description="Every search, RSS poll and download Radarr and Sonarr sent through predatarr, and every RSS prefetch, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <SearchBox
+          id="request-release"
+          label="Release title"
+          placeholder="Release title contains…"
+          value={filters.release}
+          onChange={(release) =>
+            update({ ...filters, release: release.trim().slice(0, RELEASE_MAX) })
+          }
+        />
         {select(
           "Indexer",
           filters.indexer === null ? "" : String(filters.indexer),

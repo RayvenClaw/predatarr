@@ -80,6 +80,13 @@ fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
+/// Release attributes the title rewrite leaves (language-titles spec §6). The original title goes to
+/// the *arr too, which ignores it; the other two are only for the request detail (indexer-proxy
+/// spec §8.6) and never leave predatarr.
+pub const ORIGINAL_TITLE: &str = "predatarr_original_title";
+pub const WOULD_TITLE: &str = "predatarr_would_title";
+pub const AMBIGUOUS_TITLE: &str = "predatarr_title_ambiguous";
+
 /// Whether the proxy passes a release attribute of this (lowercase) name on to the *arr.
 pub fn kept_attr(name: &str) -> bool {
     KEPT_ATTRS.contains(&name)
@@ -551,7 +558,7 @@ pub fn page_xml(page: &Page, torrent: bool, link_for: impl Fn(&Release) -> Strin
             s.push_str(&format!("<{ns}:attr name=\"category\" value=\"{c}\"/>"));
         }
         for (k, v) in &r.attrs {
-            if k == "size" {
+            if k == "size" || k == WOULD_TITLE || k == AMBIGUOUS_TITLE {
                 continue;
             }
             s.push_str(&format!("<{ns}:attr name=\"{}\" value=\"{}\"/>", esc(k), esc(v)));

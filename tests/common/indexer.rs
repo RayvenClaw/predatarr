@@ -104,6 +104,27 @@ impl Setup {
     pub async fn api(&self, query: &str) -> Resp {
         self.app.send(get(&self.url(query))).await
     }
+
+    /// What the latest *arr request got (indexer-proxy spec §8.6), through the API.
+    pub async fn last_arr_request(&self) -> serde_json::Value {
+        let list = self.app.send(get("/api/v1/indexers/requests?limit=1").cookie(&self.cookie)).await;
+        assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+        let id = list.body["requests"][0]["arr_request_id"].as_i64().unwrap_or_else(|| panic!("{}", list.raw));
+        let r = self.app.send(get(&format!("/api/v1/indexers/requests/arr/{id}")).cookie(&self.cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body
+    }
+}
+
+/// `(title, decision, rule, note)` of each release of an *arr request's detail.
+pub fn decisions(detail: &serde_json::Value) -> Vec<(String, String, Option<String>, Option<String>)> {
+    let s = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+    detail["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (s(&r["title"]).unwrap(), s(&r["decision"]).unwrap(), s(&r["rule"]), s(&r["note"])))
+        .collect()
 }
 
 pub async fn setup() -> Setup {

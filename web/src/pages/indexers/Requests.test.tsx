@@ -31,6 +31,7 @@ function request(id: number, over: Partial<LoggedRequest> = {}): LoggedRequest {
     releases: 12,
     filtered: 0,
     extras: 0,
+    arr_request_id: null,
     ...over,
   };
 }
@@ -66,7 +67,17 @@ describe("request log helpers", () => {
     const f = parseRequests(
       new URLSearchParams("indexer=2&instance=-1&kind=grab&origin=bogus&source=prefetch"),
     );
-    expect(f).toEqual({ indexer: 2, instance: null, kind: "grab", origin: "", source: "prefetch" });
+    expect(f).toEqual({
+      indexer: 2,
+      instance: null,
+      kind: "grab",
+      origin: "",
+      source: "prefetch",
+      release: "",
+    });
+    expect(parseRequests(new URLSearchParams(`release=${"x".repeat(250)}`)).release).toHaveLength(
+      200,
+    );
     const sp = writeRequests({ ...f, kind: "" }, new URLSearchParams("tab=x&kind=grab"));
     expect(sp.toString()).toBe("tab=x&indexer=2&source=prefetch");
   });
@@ -95,7 +106,7 @@ describe("request log page", () => {
           origin: "miss",
         }),
         request(2, { origin: "error", error: "indexer_backing_off", releases: 0 }),
-        request(1, { filtered: 5, extras: 2 }),
+        request(1, { filtered: 5, extras: 2, arr_request_id: 77 }),
       ]),
     });
     renderRequests();
@@ -132,6 +143,33 @@ describe("request log page", () => {
     expect(within(hit).getByText("12")).toBeTruthy();
     expect(within(hit).getByText("5")).toBeTruthy();
     expect(within(hit).getByText("2")).toBeTruthy();
+    expect(
+      within(hit)
+        .getByRole("link", { name: "What Radarr got, release by release" })
+        .getAttribute("href"),
+    ).toBe("/indexers/requests/arr/77");
+    expect(within(failed).queryByRole("link", { name: /release by release/ })).toBeNull();
+  });
+
+  it("finds the answers that brought a release by its title", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "GET /instances": { status: 200, body: [] },
+      "GET /indexers/requests": page([]),
+    });
+    renderRequests();
+    await screen.findByText("No requests yet");
+    fireEvent.change(screen.getByLabelText("Release title"), {
+      target: { value: "  Dune.Part.Two " },
+    });
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/requests?release=Dune.Part.Two"));
+    await waitFor(() =>
+      expect(
+        api
+          .find("GET", "/indexers/requests")
+          .some((c) => c.url.searchParams.get("release") === "Dune.Part.Two"),
+      ).toBe(true),
+    );
   });
 
   it("keeps the filters in the URL and sends them", async () => {

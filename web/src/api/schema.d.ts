@@ -530,6 +530,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/requests/arr/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one *arr request got (spec §8.6): the request, each indexer's answer, the indexers left
+         *     out and why, and every release with what predatarr did to it (sent, renamed, filtered out and
+         *     by which rule). Kept for the newest 3 000 requests of the last 7 days.
+         */
+        get: operations["arr_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/stats": {
         parameters: {
             query?: never;
@@ -1885,6 +1906,47 @@ export interface components {
         };
         /** @enum {string} */
         ArrKind: "radarr" | "sonarr";
+        /** @description What one *arr request got (spec §8.6). */
+        ArrRequestOut: {
+            /** @description What each indexer asked answered (the request log rows). */
+            answers: components["schemas"]["RequestOut"][];
+            /** Format: int64 */
+            at: number;
+            /**
+             * Format: int64
+             * @description Below a seeder minimum, or without a download link.
+             */
+            dropped: number;
+            /** @description `torrent` or `usenet` (the combined entries), or the id of the indexer whose own entry it was. */
+            entry: string;
+            entry_name: string;
+            /** Format: int64 */
+            filtered: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description `caps`, `rss` or `search`. */
+            kind: string;
+            /** Format: int64 */
+            ms: number;
+            /** @description Why nothing was asked: `later_page` (a search comes whole on its first page). */
+            note?: string | null;
+            /** @description The request as the *arr sent it, validated (`t=movie&cat=2000&imdbid=…`); never a key. */
+            query: string;
+            /** Format: int64 */
+            received: number;
+            /** @description Every release, in the order the indexers brought them; at most 500. */
+            releases: components["schemas"]["ReleaseOut"][];
+            /** Format: int64 */
+            renamed: number;
+            /** Format: int64 */
+            sent: number;
+            skipped: components["schemas"]["SkippedOut"][];
+            /** @description More releases came back than are kept; the counts cover all of them. */
+            truncated: boolean;
+        };
         /**
          * @description Whether predatarr manages a setting in the *arr (docs/specs/arr-settings.md §2).
          * @enum {string}
@@ -4168,6 +4230,45 @@ export interface components {
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
         };
+        /** @description One release an indexer brought, and what predatarr did with it. */
+        ReleaseOut: {
+            /**
+             * @description `sent`, or why not: `filtered` (the release filter), `min_seeders` (below the link's
+             *     minimum), `no_link` (no download link could be made).
+             */
+            decision: string;
+            /** Format: int64 */
+            indexer_id: number;
+            indexer_name?: string | null;
+            /**
+             * @description On a sent release: `would_filter` (the filter only logs), `kept_guard` (the RSS guard kept
+             *     it), `unsure` (a rule could not be decided), `filter_failed` (the filter could not judge).
+             */
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description The quality profile the rule was judged with.
+             */
+            profile_id?: number | null;
+            profile_name?: string | null;
+            /**
+             * @description The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,
+             *     `not_an_upgrade`.
+             */
+            rule?: string | null;
+            /** Format: int64 */
+            seeders?: number | null;
+            /** @description The title the *arr got, when predatarr renamed it (language titles). */
+            sent_title?: string | null;
+            /** Format: int64 */
+            size: number;
+            /** @description The title as the indexer named it. */
+            title: string;
+            /** @description The title fits several library items, so it was left alone. */
+            title_ambiguous: boolean;
+            /** @description The title predatarr would give it, when the instance only logs renames. */
+            would_title?: string | null;
+        };
         /** @description One removal, for the report (spec §7). `would`: counted in `log` mode, not removed. */
         Removal: {
             /** Format: int64 */
@@ -4194,6 +4295,12 @@ export interface components {
         };
         /** @description One request predatarr answered on its Torznab endpoint, or one RSS prefetch it made. */
         RequestOut: {
+            /**
+             * Format: int64
+             * @description The *arr request this answer was part of, while what it got is kept
+             *     (`GET /indexers/requests/arr/{id}`).
+             */
+            arr_request_id?: number | null;
             /**
              * Format: int64
              * @description Unix seconds.
@@ -4386,6 +4493,19 @@ export interface components {
             /** Format: int64 */
             last_seen_at: number;
             username: string;
+        };
+        /** @description An indexer behind a combined entry that was not asked. */
+        SkippedOut: {
+            /** Format: int64 */
+            indexer_id: number;
+            /** @description `null` once the indexer is deleted. */
+            indexer_name?: string | null;
+            /**
+             * @description `rss_off` (the link's RSS is off), `search_off` (its searches are off), `categories` (the
+             *     link has none of the categories asked for), `unsupported` (the indexer offers no such search),
+             *     `no_title` (it cannot search by the ids sent and the item is not in the library).
+             */
+            reason: string;
         };
         SonarrDest: {
             /** Format: int64 */
@@ -6088,6 +6208,12 @@ export interface operations {
                 source?: string;
                 /** @description `hit`, `miss`, `coalesced`, `stale` or `error`. */
                 origin?: string;
+                /**
+                 * @description Only answers that brought a release with this text in its title, as the indexer named it or
+                 *     as the *arr got it (1–200 characters). Searches what each *arr request got (§8.6), which is
+                 *     kept for the newest 3 000 requests of the last 7 days.
+                 */
+                release?: string;
                 /** @description Only requests older than this id: pass the last page's `next_before`. */
                 before?: number;
                 /** @description 1–500, default 100. */
@@ -6108,6 +6234,35 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    arr_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArrRequestOut"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

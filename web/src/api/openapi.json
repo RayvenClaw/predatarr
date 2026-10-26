@@ -1544,6 +1544,15 @@
             }
           },
           {
+            "name": "release",
+            "in": "query",
+            "description": "Only answers that brought a release with this text in its title, as the indexer named it or\nas the *arr got it (1–200 characters). Searches what each *arr request got (§8.6), which is\nkept for the newest 3 000 requests of the last 7 days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "description": "Only requests older than this id: pass the last page's `next_before`.",
@@ -1575,6 +1584,46 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/indexers/requests/arr/{id}": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "What one *arr request got (spec §8.6): the request, each indexer's answer, the indexers left\nout and why, and every release with what predatarr did to it (sent, renamed, filtered out and\nby which rule). Kept for the newest 3 000 requests of the last 7 days.",
+        "operationId": "arr_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrRequestOut"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6378,6 +6427,118 @@
           "radarr",
           "sonarr"
         ]
+      },
+      "ArrRequestOut": {
+        "type": "object",
+        "description": "What one *arr request got (spec §8.6).",
+        "required": [
+          "id",
+          "at",
+          "instance_id",
+          "instance_name",
+          "entry",
+          "entry_name",
+          "kind",
+          "query",
+          "ms",
+          "received",
+          "sent",
+          "filtered",
+          "renamed",
+          "dropped",
+          "skipped",
+          "answers",
+          "releases",
+          "truncated"
+        ],
+        "properties": {
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestOut"
+            },
+            "description": "What each indexer asked answered (the request log rows)."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Below a seeder minimum, or without a download link."
+          },
+          "entry": {
+            "type": "string",
+            "description": "`torrent` or `usenet` (the combined entries), or the id of the indexer whose own entry it was."
+          },
+          "entry_name": {
+            "type": "string"
+          },
+          "filtered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`caps`, `rss` or `search`."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing was asked: `later_page` (a search comes whole on its first page)."
+          },
+          "query": {
+            "type": "string",
+            "description": "The request as the *arr sent it, validated (`t=movie&cat=2000&imdbid=…`); never a key."
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseOut"
+            },
+            "description": "Every release, in the order the indexers brought them; at most 500."
+          },
+          "renamed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedOut"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More releases came back than are kept; the counts cover all of them."
+          }
+        }
       },
       "ArrWriteMode": {
         "type": "string",
@@ -12363,6 +12524,94 @@
           }
         }
       },
+      "ReleaseOut": {
+        "type": "object",
+        "description": "One release an indexer brought, and what predatarr did with it.",
+        "required": [
+          "indexer_id",
+          "title",
+          "title_ambiguous",
+          "size",
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`sent`, or why not: `filtered` (the release filter), `min_seeders` (below the link's\nminimum), `no_link` (no download link could be made)."
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a sent release: `would_filter` (the filter only logs), `kept_guard` (the RSS guard kept\nit), `unsure` (a rule could not be decided), `filter_failed` (the filter could not judge)."
+          },
+          "profile_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The quality profile the rule was judged with."
+          },
+          "profile_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,\n`not_an_upgrade`."
+          },
+          "seeders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "sent_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title the *arr got, when predatarr renamed it (language titles)."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string",
+            "description": "The title as the indexer named it."
+          },
+          "title_ambiguous": {
+            "type": "boolean",
+            "description": "The title fits several library items, so it was left alone."
+          },
+          "would_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title predatarr would give it, when the instance only logs renames."
+          }
+        }
+      },
       "Removal": {
         "type": "object",
         "description": "One removal, for the report (spec §7). `would`: counted in `log` mode, not removed.",
@@ -12452,6 +12701,14 @@
           "extras"
         ],
         "properties": {
+          "arr_request_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr request this answer was part of, while what it got is kept\n(`GET /indexers/requests/arr/{id}`)."
+          },
           "at": {
             "type": "integer",
             "format": "int64",
@@ -12970,6 +13227,31 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "SkippedOut": {
+        "type": "object",
+        "description": "An indexer behind a combined entry that was not asked.",
+        "required": [
+          "indexer_id",
+          "reason"
+        ],
+        "properties": {
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` once the indexer is deleted."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`rss_off` (the link's RSS is off), `search_off` (its searches are off), `categories` (the\nlink has none of the categories asked for), `unsupported` (the indexer offers no such search),\n`no_title` (it cannot search by the ids sent and the item is not in the library)."
           }
         }
       },

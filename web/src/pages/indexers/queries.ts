@@ -185,6 +185,18 @@ export const INDEXER_ERROR: Record<string, string> = {
   indexer_invalid_response: "The answer was not a Newznab/Torznab document.",
 };
 
+/** The release filter's rules (docs/specs/release-filter.md §5). */
+export const RULES = {
+  quality_not_allowed: "Quality not allowed",
+  below_min_format_score: "Custom-format score too low",
+  not_an_upgrade: "No upgrade of the file",
+} as const;
+
+/** The wording of a rule, or its code for one this page does not know yet. */
+export function ruleText(rule: string): string {
+  return (RULES as Record<string, string | undefined>)[rule] ?? rule;
+}
+
 /** Why upstream calls failed, as the statistics page names them. */
 export const FAILURE_TEXT: Record<string, string> = {
   timeout: "Timed out",

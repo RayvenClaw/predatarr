@@ -201,6 +201,12 @@ async fn log_counts_what_it_would_remove_and_changes_nothing() {
     let recent = s.app.state.filter.recent(s.instance);
     assert_eq!(recent.len(), 3);
     assert!(recent.iter().all(|r| r.would && r.profile_id == 1));
+    // The request detail (indexer-proxy spec §8.6): all five sent, three marked as would-be removals.
+    let d = s.last_arr_request().await;
+    assert_eq!((d["received"].clone(), d["sent"].clone(), d["filtered"].clone()), (json!(5), json!(5), json!(0)));
+    let would: Vec<_> = decisions(&d).into_iter().filter(|r| r.3.as_deref() == Some("would_filter")).collect();
+    assert_eq!(would.len(), 3, "{d}");
+    assert!(would.iter().all(|r| r.1 == "sent" && r.2.is_some()));
 }
 
 #[tokio::test]
@@ -216,6 +222,18 @@ async fn on_removes_what_the_instance_would_reject_and_keeps_the_rest() {
         "720p (not allowed), the LQ group (score), WEB-DL (below the file) go; the upgrade and the unknown stay"
     );
     assert!(r.raw.contains("/dl/") && !r.raw.contains(UPSTREAM_KEY));
+    // What the *arr got, release by release, with the rule and profile behind each removal.
+    let d = s.last_arr_request().await;
+    assert_eq!((d["received"].clone(), d["sent"].clone(), d["filtered"].clone()), (json!(5), json!(2), json!(3)));
+    let got = decisions(&d);
+    let rule_of = |t: &str| got.iter().find(|r| r.0 == t).map(|r| (r.1.clone(), r.2.clone())).unwrap();
+    assert_eq!(rule_of(ALL_FIVE[0]), ("filtered".into(), Some("quality_not_allowed".into())));
+    assert_eq!(rule_of(ALL_FIVE[1]), ("filtered".into(), Some("below_min_format_score".into())));
+    assert_eq!(rule_of(ALL_FIVE[2]), ("filtered".into(), Some("not_an_upgrade".into())));
+    assert_eq!(rule_of(ALL_FIVE[3]).0, "sent");
+    assert!(
+        d["releases"].as_array().unwrap().iter().filter(|r| r["decision"] == "filtered").all(|r| r["profile_id"] == 1)
+    );
     let recent = s.app.state.filter.recent(s.instance);
     let mut rules: Vec<&str> = recent.iter().map(|r| r.rule.as_str()).collect();
     rules.sort_unstable();

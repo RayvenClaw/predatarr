@@ -138,6 +138,8 @@ async fn an_indexer_without_id_search_is_asked_by_the_library_title() {
     // Not in the library: the text-only indexer cannot tell which movie, so it is not asked.
     t.api(SEARCH).await;
     assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 0));
+    let d = t.s.last_arr_request().await;
+    assert_eq!(d["skipped"][0]["reason"], json!("no_title"), "{d}");
 
     sqlx::query(
         "INSERT INTO media_title (instance_id, kind, arr_id, tmdb_id, imdb_id, title, year, synced_at)
@@ -170,6 +172,40 @@ async fn a_links_own_settings_still_apply_behind_the_shared_entry() {
     let r = t.api(SEARCH).await;
     assert_eq!(searches(&t.upstream2).await, 1);
     assert_eq!(guids(&r.raw), ["mock-0", "mock-1"], "{}", r.raw);
+
+    // What the *arr got (spec §8.6): one request through the shared entry, both indexers' answers,
+    // and the second indexer's releases left out for their seeders.
+    let d = t.s.last_arr_request().await;
+    assert_eq!((d["entry"].clone(), d["entry_name"].clone()), (json!("torrent"), json!("Torrent indexers")));
+    assert_eq!(d["answers"].as_array().unwrap().len(), 2);
+    assert_eq!((d["received"].clone(), d["sent"].clone(), d["dropped"].clone()), (json!(4), json!(2), json!(2)));
+    let second = t.second;
+    for r in d["releases"].as_array().unwrap() {
+        let want = if r["indexer_id"] == second { "min_seeders" } else { "sent" };
+        assert_eq!((r["decision"].as_str(), r["seeders"].clone()), (Some(want), json!(12)), "{r}");
+    }
+    // The RSS poll before it left the second indexer out, and says why.
+    let list = t.s.app.send(get("/api/v1/indexers/requests?kind=rss").cookie(&t.s.cookie)).await;
+    let rss = list.body["requests"][0]["arr_request_id"].as_i64().unwrap();
+    let rss = t.s.app.send(get(&format!("/api/v1/indexers/requests/arr/{rss}")).cookie(&t.s.cookie)).await;
+    assert_eq!(rss.body["skipped"], json!([{ "indexer_id": second, "indexer_name": "second", "reason": "rss_off" }]));
+
+    // A release can be looked for by its title: which answers brought it?
+    let found = t.s.app.send(get("/api/v1/indexers/requests?release=GRP1").cookie(&t.s.cookie)).await;
+    let ids: Vec<i64> =
+        found.body["requests"].as_array().unwrap().iter().map(|r| r["indexer_id"].as_i64().unwrap()).collect();
+    assert_eq!(
+        ids.len(),
+        3,
+        "the RSS poll and the search from the first indexer, the search from the second: {}",
+        found.raw
+    );
+    let none = t.s.app.send(get("/api/v1/indexers/requests?release=no%25such_thing").cookie(&t.s.cookie)).await;
+    assert!(none.body["requests"].as_array().unwrap().is_empty(), "% and _ are matched as text");
+    for bad in ["release=", &format!("release={}", "x".repeat(201))] {
+        let r = t.s.app.send(get(&format!("/api/v1/indexers/requests?{bad}")).cookie(&t.s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 #[tokio::test]
@@ -213,6 +249,19 @@ async fn the_shared_entry_takes_the_instances_key_only() {
     let r = t.s.app.send(get(&u)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert!(guids(&r.raw).is_empty() && r.raw.contains("newznab:response"));
+}
+
+#[tokio::test]
+async fn the_request_detail_needs_a_session_and_an_existing_request() {
+    let t = two(None, json!({})).await;
+    t.api(SEARCH).await;
+    let id = t.s.last_arr_request().await["id"].as_i64().unwrap();
+    let anon = t.s.app.send(get(&format!("/api/v1/indexers/requests/arr/{id}"))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    for missing in [id + 1000, 0, -1] {
+        let r = t.s.app.send(get(&format!("/api/v1/indexers/requests/arr/{missing}")).cookie(&t.s.cookie)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{missing}");
+    }
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ use predatarr::db::titles::{self as tdb, FoundAlias};
 use predatarr::settings::{InstanceSettings, TitleRewrite};
 use predatarr::titles::index::MediaKind;
 use predatarr::titles::library::LibraryTitle;
+use serde_json::json;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -136,6 +137,16 @@ async fn an_id_search_also_searches_by_the_german_title_and_renames_what_it_find
     assert!(r.raw.contains("/dl/") && !r.raw.contains(UPSTREAM_KEY), "links are still rewritten");
     assert_eq!(text_searches(&s.upstream).await, vec!["Der Pate", "The Godfather"]);
     assert_eq!(searches(&s.upstream).await, 3, "the *arr's search and two text searches");
+    // The request detail (indexer-proxy spec §8.6) names both titles.
+    let d = s.last_arr_request().await;
+    let german = d["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["title"] == "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP");
+    let german = german.unwrap_or_else(|| panic!("{d}"));
+    assert_eq!(german["sent_title"], json!("The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP"));
+    assert_eq!((german["decision"].clone(), d["renamed"].clone()), (json!("sent"), json!(1)));
 
     // The same search again costs the indexer nothing: every part is a cache hit.
     let again = s.api(GODFATHER_SEARCH).await;
@@ -154,7 +165,11 @@ async fn log_mode_counts_what_it_would_rename_and_changes_nothing() {
 
     let r = s.api(GODFATHER_SEARCH).await;
     assert_eq!(titles_of(&r), vec!["Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP"], "still the original name");
-    assert!(!r.raw.contains("predatarr_original_title"));
+    assert!(!r.raw.contains("predatarr_original_title") && !r.raw.contains("predatarr_would_title"));
+    let d = s.last_arr_request().await;
+    let r0 = &d["releases"][0];
+    assert_eq!((r0["sent_title"].clone(), d["renamed"].clone()), (json!(null), json!(0)));
+    assert_eq!(r0["would_title"], json!("The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP"));
     s.app.state.titles.flush().await;
     let (would, renamed): (i64, i64) =
         sqlx::query_as("SELECT would_rename, renamed FROM title_stat").fetch_one(&s.app.state.db).await.unwrap();

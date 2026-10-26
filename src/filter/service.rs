@@ -113,6 +113,20 @@ impl Counts {
     }
 }
 
+/// What the filter did with one release of a page, in page order (for the request detail, §8.6 of
+/// the indexer-proxy spec).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Kept. `unsure`: a rule could not be decided.
+    Keep { unsure: bool },
+    /// Removed from the page.
+    Removed { rule: Rule, profile: i64 },
+    /// Would have been removed; the instance only logs (`log` mode).
+    Would { rule: Rule, profile: i64 },
+    /// Would have been removed, but the RSS guard kept it.
+    Guarded { rule: Rule, profile: i64 },
+}
+
 /// One removal, for the report (spec §7). `would`: counted in `log` mode, not removed.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Removal {
@@ -488,9 +502,9 @@ impl Filter {
         query: &Query,
         page: &mut Page,
         feed: Feed<'_>,
-    ) -> usize {
+    ) -> Vec<Mark> {
         if page.releases.is_empty() {
-            return 0;
+            return Vec::new();
         }
         let (subject, searched) = inst.subject(query);
         let multi = inst.multi_of(indexer_id, feed.torrent);
@@ -542,7 +556,14 @@ impl Filter {
         let now = crate::now();
         let would = inst.mode != FilterMode::On;
         let mut removals = Vec::new();
+        let mut marks = Vec::with_capacity(verdicts.len());
         for ((v, r), rel) in verdicts.iter().zip(&remove).zip(&page.releases) {
+            marks.push(match *v {
+                Verdict::Remove { rule, profile } if *r && would => Mark::Would { rule, profile },
+                Verdict::Remove { rule, profile } if *r => Mark::Removed { rule, profile },
+                Verdict::Remove { rule, profile } => Mark::Guarded { rule, profile },
+                Verdict::Keep { unsure } => Mark::Keep { unsure },
+            });
             match v {
                 Verdict::Remove { rule, profile } if *r => {
                     c.removed += 1;
@@ -561,12 +582,11 @@ impl Filter {
             }
         }
         self.count(instance_id, now, &c, removals);
-        if would {
-            return 0;
+        if !would {
+            let mut it = remove.iter();
+            page.releases.retain(|_| !it.next().copied().unwrap_or(false));
         }
-        let mut it = remove.iter();
-        page.releases.retain(|_| !it.next().copied().unwrap_or(false));
-        c.removed as usize
+        marks
     }
 
     fn count(&self, instance_id: i64, now: i64, c: &Counts, removals: Vec<Removal>) {

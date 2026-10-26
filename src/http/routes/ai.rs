@@ -88,8 +88,13 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     (
         "/indexers/requests",
-        "indexer, instance, kind, source, origin, before, limit=1-500",
-        "The request log: each query, grab and RSS prefetch, newest first, with its answer's origin and time.",
+        "indexer, instance, kind, source, origin, release=<title text>, before, limit=1-500",
+        "The request log: each query, grab and RSS prefetch, newest first, with its answer's origin and time; arr_request_id links to what the *arr got.",
+    ),
+    (
+        "/indexers/requests/arr/{id}",
+        "",
+        "What one *arr request got: each indexer's answer, indexers left out and why, every release (sent, renamed, filtered out by which rule and profile).",
     ),
     ("/cache", "", "Search cache statistics."),
     (
@@ -150,6 +155,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers/stats"), get(indexers::indexer_stats))
         .route(&format!("{BASE}/indexers/answers"), get(indexers::indexer_answers))
         .route(&format!("{BASE}/indexers/requests"), get(indexers::indexer_requests))
+        .route(&format!("{BASE}/indexers/requests/arr/{{id}}"), get(indexers::arr_request))
         .route(&format!("{BASE}/indexers/{{id}}"), get(indexers::get_indexer))
         .route(&format!("{BASE}/indexers/{{id}}/usage"), get(indexers::indexer_usage))
         .route(&format!("{BASE}/cache"), get(indexers::cache_stats))

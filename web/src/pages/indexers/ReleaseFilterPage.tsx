@@ -20,22 +20,12 @@ import {
 } from "../../components/ui";
 import { formatCount, formatShare, plural } from "../../lib/format";
 import s from "./Indexers.module.css";
+import { RULES, ruleText } from "./queries";
 
 type Report = Schemas["FilterReport"];
 type Day = Schemas["FilterDay"] & { date: string };
 
 const RANGES = [7, 30, 90] as const;
-
-const RULES = {
-  quality_not_allowed: "Quality not allowed",
-  below_min_format_score: "Custom-format score too low",
-  not_an_upgrade: "No upgrade of the file",
-} as const;
-
-/** The wording of a rule, or its code for one this page does not know yet. */
-function ruleText(rule: string): string {
-  return (RULES as Record<string, string | undefined>)[rule] ?? rule;
-}
 
 const MODES: Record<Report["mode"], { label: string; tone: "ok" | "warn" | "outline" }> = {
   off: { label: "Off", tone: "outline" },

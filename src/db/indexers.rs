@@ -1203,33 +1203,43 @@ pub struct RequestAdd {
 pub async fn requests_add_many(db: &SqlitePool, rows: &[RequestAdd]) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
     for r in rows {
-        sqlx::query(
-            "INSERT INTO indexer_request (at, instance_id, indexer_id, kind, source, query, title, origin, error, ms,
-               releases, filtered, extras)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-             WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?)
-               AND (? IS NULL OR EXISTS (SELECT 1 FROM instance WHERE id = ?))",
-        )
-        .bind(r.at)
-        .bind(r.instance_id)
-        .bind(r.indexer_id)
-        .bind(r.kind)
-        .bind(r.source)
-        .bind(&r.query)
-        .bind(&r.title)
-        .bind(r.origin)
-        .bind(r.error)
-        .bind(r.ms)
-        .bind(r.releases)
-        .bind(r.filtered)
-        .bind(r.extras)
-        .bind(r.indexer_id)
-        .bind(r.instance_id)
-        .bind(r.instance_id)
-        .execute(&mut *tx)
-        .await?;
+        insert_request(&mut tx, r, None).await?;
     }
     tx.commit().await
+}
+
+async fn insert_request(
+    conn: &mut sqlx::SqliteConnection,
+    r: &RequestAdd,
+    arr_request: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO indexer_request (at, instance_id, indexer_id, kind, source, query, title, origin, error, ms,
+           releases, filtered, extras, arr_request_id)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?)
+           AND (? IS NULL OR EXISTS (SELECT 1 FROM instance WHERE id = ?))",
+    )
+    .bind(r.at)
+    .bind(r.instance_id)
+    .bind(r.indexer_id)
+    .bind(r.kind)
+    .bind(r.source)
+    .bind(&r.query)
+    .bind(&r.title)
+    .bind(r.origin)
+    .bind(r.error)
+    .bind(r.ms)
+    .bind(r.releases)
+    .bind(r.filtered)
+    .bind(r.extras)
+    .bind(arr_request)
+    .bind(r.indexer_id)
+    .bind(r.instance_id)
+    .bind(r.instance_id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -1250,6 +1260,8 @@ pub struct RequestRow {
     pub releases: i64,
     pub filtered: i64,
     pub extras: i64,
+    /// The *arr request this answer was part of (§8.6), while it is kept.
+    pub arr_request_id: Option<i64>,
 }
 
 /// Which logged requests to list; every field narrows.
@@ -1260,18 +1272,28 @@ pub struct RequestFilter<'a> {
     pub kind: Option<&'a str>,
     pub source: Option<&'a str>,
     pub origin: Option<&'a str>,
+    /// Only answers whose *arr request brought a release with this text in its title (§8.6).
+    pub release: Option<&'a str>,
     /// Only rows with a smaller id (the page before).
     pub before: Option<i64>,
+}
+
+/// `%text%` for `LIKE … ESCAPE '\'`.
+fn contains_pattern(text: &str) -> String {
+    format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
 /// Logged requests, newest first.
 pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id, x.name AS indexer_name, r.kind,
-           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras
+           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras, r.arr_request_id
          FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
          WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
            AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
+           AND (? IS NULL OR r.arr_request_id IN (SELECT request_id FROM arr_request_release
+                  WHERE indexer_id = r.indexer_id
+                    AND (title LIKE ? ESCAPE '\\' OR sent_title LIKE ? ESCAPE '\\')))
          ORDER BY r.id DESC LIMIT ?",
     )
     .bind(f.indexer)
@@ -1286,6 +1308,9 @@ pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -
     .bind(f.origin)
     .bind(f.before)
     .bind(f.before)
+    .bind(f.release)
+    .bind(f.release.map(contains_pattern))
+    .bind(f.release.map(contains_pattern))
     .bind(limit)
     .fetch_all(db)
     .await
@@ -1296,6 +1321,216 @@ pub async fn requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64
     let old = sqlx::query("DELETE FROM indexer_request WHERE at < ?").bind(since).execute(db).await?.rows_affected();
     let over = sqlx::query(
         "DELETE FROM indexer_request WHERE id <= (SELECT id FROM indexer_request ORDER BY id DESC LIMIT 1 OFFSET ?)",
+    )
+    .bind(keep)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(old + over)
+}
+
+// ---- what each *arr request got (spec §8.6) ------------------------------------------------------
+
+/// One release of an *arr request and what predatarr did with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseAdd {
+    pub indexer_id: i64,
+    pub title: String,
+    pub sent_title: Option<String>,
+    pub would_title: Option<String>,
+    pub title_ambiguous: bool,
+    pub size: i64,
+    pub seeders: Option<i64>,
+    pub decision: &'static str,
+    pub rule: Option<&'static str>,
+    pub profile_id: Option<i64>,
+    pub note: Option<&'static str>,
+}
+
+/// An *arr request with its indexers' answers (the request log rows, §8.5) and its releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrRequestAdd {
+    pub at: i64,
+    pub instance_id: i64,
+    pub entry: String,
+    pub kind: &'static str,
+    pub query: String,
+    pub ms: i64,
+    pub note: Option<&'static str>,
+    /// Indexers behind the entry that were not asked, and why.
+    pub skipped: Vec<(i64, &'static str)>,
+    pub legs: Vec<RequestAdd>,
+    pub releases: Vec<ReleaseAdd>,
+}
+
+/// Most releases kept per *arr request; the counts still cover every release.
+pub const ARR_REQUEST_RELEASES_MAX: usize = 500;
+
+/// A log row on its own (a grab, a prefetch) or an *arr request with its rows, in arrival order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Logged {
+    Request(RequestAdd),
+    Arr(ArrRequestAdd),
+}
+
+/// Write what was logged in one transaction, in order, so ids follow arrival. A row for an instance
+/// or indexer deleted since is dropped.
+pub async fn log_add_many(db: &SqlitePool, rows: &[Logged]) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    for row in rows {
+        match row {
+            Logged::Request(r) => insert_request(&mut tx, r, None).await?,
+            Logged::Arr(a) => insert_arr_request(&mut tx, a).await?,
+        }
+    }
+    tx.commit().await
+}
+
+/// An *arr request, its log rows and its releases.
+async fn insert_arr_request(conn: &mut sqlx::SqliteConnection, r: &ArrRequestAdd) -> Result<(), sqlx::Error> {
+    {
+        let count = |d: &str| r.releases.iter().filter(|x| x.decision == d).count() as i64;
+        let skipped = serde_json::to_string(
+            &r.skipped
+                .iter()
+                .map(|(ix, why)| serde_json::json!({ "indexer_id": ix, "reason": why }))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".to_owned());
+        let id: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO arr_request (at, instance_id, entry, kind, query, ms, note, received, sent, filtered, renamed,
+               dropped, skipped, truncated)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM instance WHERE id = ?)
+             RETURNING id",
+        )
+        .bind(r.at)
+        .bind(r.instance_id)
+        .bind(&r.entry)
+        .bind(r.kind)
+        .bind(&r.query)
+        .bind(r.ms)
+        .bind(r.note)
+        .bind(r.releases.len() as i64)
+        .bind(count("sent"))
+        .bind(count("filtered"))
+        .bind(r.releases.iter().filter(|x| x.sent_title.is_some()).count() as i64)
+        .bind(count("min_seeders") + count("no_link"))
+        .bind(skipped)
+        .bind(r.releases.len() > ARR_REQUEST_RELEASES_MAX)
+        .bind(r.instance_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(id) = id else { return Ok(()) };
+        for l in &r.legs {
+            insert_request(&mut *conn, l, Some(id)).await?;
+        }
+        // Several rows per statement: a search can bring hundreds.
+        let kept = &r.releases[..r.releases.len().min(ARR_REQUEST_RELEASES_MAX)];
+        for (chunk_no, chunk) in kept.chunks(50).enumerate() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO arr_request_release (request_id, pos, indexer_id, title, sent_title, would_title,
+                   title_ambiguous, size, seeders, decision, rule, profile_id, note) ",
+            );
+            qb.push_values(chunk.iter().enumerate(), |mut b, (i, x)| {
+                b.push_bind(id)
+                    .push_bind((chunk_no * 50 + i) as i64)
+                    .push_bind(x.indexer_id)
+                    .push_bind(&x.title)
+                    .push_bind(&x.sent_title)
+                    .push_bind(&x.would_title)
+                    .push_bind(x.title_ambiguous)
+                    .push_bind(x.size)
+                    .push_bind(x.seeders)
+                    .push_bind(x.decision)
+                    .push_bind(x.rule)
+                    .push_bind(x.profile_id)
+                    .push_bind(x.note);
+            });
+            qb.build().execute(&mut *conn).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ArrRequestRow {
+    pub id: i64,
+    pub at: i64,
+    pub instance_id: i64,
+    pub instance_name: String,
+    pub entry: String,
+    pub kind: String,
+    pub query: String,
+    pub ms: i64,
+    pub note: Option<String>,
+    pub received: i64,
+    pub sent: i64,
+    pub filtered: i64,
+    pub renamed: i64,
+    pub dropped: i64,
+    pub skipped: String,
+    pub truncated: bool,
+}
+
+pub async fn arr_request_get(db: &SqlitePool, id: i64) -> Result<Option<ArrRequestRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT a.id, a.at, a.instance_id, i.name AS instance_name, a.entry, a.kind, a.query, a.ms, a.note, a.received,
+           a.sent, a.filtered, a.renamed, a.dropped, a.skipped, a.truncated
+         FROM arr_request a JOIN instance i ON i.id = a.instance_id WHERE a.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+/// The request log rows of an *arr request, in the order they were written.
+pub async fn arr_request_legs(db: &SqlitePool, id: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id, x.name AS indexer_name, r.kind,
+           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras, r.arr_request_id
+         FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
+         WHERE r.arr_request_id = ? ORDER BY r.id",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ReleaseRow {
+    pub pos: i64,
+    pub indexer_id: i64,
+    pub indexer_name: Option<String>,
+    pub title: String,
+    pub sent_title: Option<String>,
+    pub would_title: Option<String>,
+    pub title_ambiguous: bool,
+    pub size: i64,
+    pub seeders: Option<i64>,
+    pub decision: String,
+    pub rule: Option<String>,
+    pub profile_id: Option<i64>,
+    pub note: Option<String>,
+}
+
+pub async fn arr_request_releases(db: &SqlitePool, id: i64) -> Result<Vec<ReleaseRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.pos, r.indexer_id, x.name AS indexer_name, r.title, r.sent_title, r.would_title, r.title_ambiguous,
+           r.size, r.seeders, r.decision, r.rule, r.profile_id, r.note
+         FROM arr_request_release r LEFT JOIN indexer x ON x.id = r.indexer_id
+         WHERE r.request_id = ? ORDER BY r.pos",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+}
+
+/// Keep the newest `keep` *arr requests from `since` on; their releases go with them, and log rows
+/// that pointed at them stay without the link.
+pub async fn arr_requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {
+    let old = sqlx::query("DELETE FROM arr_request WHERE at < ?").bind(since).execute(db).await?.rows_affected();
+    let over = sqlx::query(
+        "DELETE FROM arr_request WHERE id <= (SELECT id FROM arr_request ORDER BY id DESC LIMIT 1 OFFSET ?)",
     )
     .bind(keep)
     .execute(db)

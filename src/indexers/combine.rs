@@ -167,18 +167,25 @@ pub fn merge(pages: Vec<(i64, Page)>) -> Page {
 
 /// Drop torrent releases with fewer seeders than the link asks for. The combined entry carries the
 /// lowest minimum of its links, so the stricter ones are enforced here. A release that does not
-/// say is kept, as the *arr would.
-pub fn enforce_seeders(page: &mut Page, min_seeders: i64) {
+/// say is kept, as the *arr would. Returns the guids of the releases dropped.
+pub fn enforce_seeders(page: &mut Page, min_seeders: i64) -> Vec<String> {
+    let mut dropped = Vec::new();
     if min_seeders <= 0 {
-        return;
+        return dropped;
     }
     page.releases.retain(|r| {
-        r.attrs
+        let keep = r
+            .attrs
             .iter()
             .find(|(k, _)| k == "seeders")
             .and_then(|(_, v)| v.parse::<i64>().ok())
-            .is_none_or(|s| s >= min_seeders)
+            .is_none_or(|s| s >= min_seeders);
+        if !keep {
+            dropped.push(r.guid.clone());
+        }
+        keep
     });
+    dropped
 }
 
 #[cfg(test)]
@@ -288,7 +295,7 @@ mod tests {
             }
             p.releases.push(r);
         }
-        enforce_seeders(&mut p, 3);
+        assert_eq!(enforce_seeders(&mut p, 3), ["a"]);
         assert_eq!(p.releases.iter().map(|r| r.guid.as_str()).collect::<Vec<_>>(), ["b", "c"]);
     }
 }

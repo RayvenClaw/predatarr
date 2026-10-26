@@ -207,7 +207,12 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
     and download Radarr and Sonarr sent through predatarr, and every prefetch, newest first: which instance
     asked, the request (never a key), whether the cache, the indexer or an older copy answered, how long it
     took, the release a download fetched, and why a request failed. It keeps the newest 100 000 requests
-    of the last 30 days.
+    of the last 30 days. Each search or RSS poll opens to **what the instance got**, release by release:
+    sent, filtered out (by which rule and quality profile), below a seeder minimum, renamed (from which
+    title) or would be renamed, and the indexers that were not asked and why. A search field finds the
+    answers that brought a release by its title ("why did Sonarr not get this one?"). This detail is kept
+    for the newest 3 000 requests of the last 7 days, and the AI API serves it too
+    (`/api/v1/ai/indexers/requests/arr/{id}`).
 
 There is no FlareSolverr support: solving Cloudflare challenges needs a real browser, which does not belong
 in predatarr's small, read-only image, and the Newznab/Torznab APIs predatarr talks to are not behind such

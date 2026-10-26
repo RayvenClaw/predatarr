@@ -17,7 +17,7 @@ use super::stats;
 use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
 use crate::arr::{HttpClient, validate_base_url};
-use crate::db::indexers::{self as db, CachePut, IndexerRow, RequestAdd};
+use crate::db::indexers::{self as db, ArrRequestAdd, CachePut, IndexerRow, Logged, RequestAdd};
 use crate::hex;
 use crate::secrets::{SecretKey, SecretString};
 
@@ -193,10 +193,12 @@ struct Pending {
     usage: HashMap<(i64, i64, &'static str), i64>,
     calls: HashMap<db::CallKey, db::CallAdd>,
     answers: HashMap<db::AnswerKey, db::AnswerAdd>,
-    /// The request log (spec §8.5), oldest first.
-    requests: Vec<RequestAdd>,
+    /// The request log (spec §8.5) and what each *arr request got (§8.6), oldest first.
+    requests: Vec<Logged>,
     /// Requests dropped because the log could not be written fast enough.
     requests_dropped: u64,
+    /// Releases the waiting *arr requests hold together.
+    arr_releases: usize,
     /// RSS feeds the *arr polled: key → (indexer, canonical query, when).
     feeds: HashMap<[u8; 32], (i64, String, i64)>,
 }
@@ -206,6 +208,12 @@ const REQUESTS_PENDING_MAX: usize = 20_000;
 /// The request log keeps this many rows, and none older than `REQUEST_KEEP_SECS`.
 pub const REQUEST_KEEP_ROWS: i64 = 100_000;
 pub const REQUEST_KEEP_SECS: i64 = 30 * 86_400;
+/// Releases of *arr requests waiting for `flush`; a request that would pass it is dropped (counted
+/// with the log's) rather than held.
+const ARR_RELEASES_PENDING_MAX: usize = 200_000;
+/// What *arr requests got is kept for this many requests, and none older than `ARR_REQUEST_KEEP_SECS`.
+pub const ARR_REQUEST_KEEP_ROWS: i64 = 3_000;
+pub const ARR_REQUEST_KEEP_SECS: i64 = 7 * 86_400;
 
 /// A feed counts as polled for this long after the *arr last asked for it: Radarr and Sonarr poll
 /// RSS at most every 2 hours (spec §7.6).
@@ -363,6 +371,10 @@ impl Indexers {
                 let _ = db::feeds_trim(&me.db, now - FEED_KEEP_SECS).await;
                 if let Err(e) = db::requests_trim(&me.db, REQUEST_KEEP_ROWS, now - REQUEST_KEEP_SECS).await {
                     tracing::warn!(error = %e, "trimming the indexer request log failed");
+                }
+                if let Err(e) = db::arr_requests_trim(&me.db, ARR_REQUEST_KEEP_ROWS, now - ARR_REQUEST_KEEP_SECS).await
+                {
+                    tracing::warn!(error = %e, "trimming what the *arr requests got failed");
                 }
             }
         });
@@ -755,7 +767,20 @@ impl Indexers {
         if p.requests.len() >= REQUESTS_PENDING_MAX {
             p.requests_dropped += 1;
         } else {
-            p.requests.push(r);
+            p.requests.push(Logged::Request(r));
+        }
+    }
+
+    /// Log what one *arr request got (spec §8.6): its indexers' log rows and its releases. Written by
+    /// `flush`, and dropped like a log row when the log falls far behind.
+    pub fn log_arr_request(&self, r: ArrRequestAdd) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let releases = r.releases.len().min(db::ARR_REQUEST_RELEASES_MAX);
+        if p.requests.len() >= REQUESTS_PENDING_MAX || p.arr_releases + releases > ARR_RELEASES_PENDING_MAX {
+            p.requests_dropped += 1 + r.legs.len() as u64;
+        } else {
+            p.arr_releases += releases;
+            p.requests.push(Logged::Arr(r));
         }
     }
 
@@ -873,6 +898,7 @@ impl Indexers {
     pub async fn flush(&self) {
         let (hits, usage, calls, answers, requests, dropped, feeds) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            p.arr_releases = 0;
             (
                 std::mem::take(&mut p.hits),
                 std::mem::take(&mut p.usage),
@@ -887,7 +913,7 @@ impl Indexers {
             tracing::warn!(dropped, "the indexer request log fell behind; some requests were not logged");
         }
         if !requests.is_empty()
-            && let Err(e) = db::requests_add_many(&self.db, &requests).await
+            && let Err(e) = db::log_add_many(&self.db, &requests).await
         {
             tracing::warn!(error = %e, "writing the indexer request log failed");
         }

@@ -13,8 +13,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use subtle::ConstantTimeEq;
 
-use crate::db::indexers::{self as db, IndexerRow, LinkRow, RequestAdd};
-use crate::filter::service::Feed;
+use crate::db::indexers::{self as db, ArrRequestAdd, IndexerRow, LinkRow, ReleaseAdd, RequestAdd};
+use crate::filter::service::{Feed, Mark};
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
@@ -236,15 +236,93 @@ struct OneAnswer {
     page: Page,
     /// `None`: the indexer could not answer (the page is empty).
     origin: Option<Origin>,
+    /// The request log row of this answer (spec §8.5).
+    leg: RequestAdd,
+    /// Every release the indexer brought, with what happened to it (spec §8.6), and the guid each
+    /// had in `page` (for the decisions made after this answer).
+    releases: Vec<(String, ReleaseAdd)>,
+}
+
+/// The first release attribute of this name.
+fn attr<'a>(r: &'a xml::Release, name: &str) -> Option<&'a str> {
+    r.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+/// How a release looked once the titles had their turn, before the filter decides: it is sent
+/// until something says otherwise.
+fn release_entry(indexer_id: i64, r: &xml::Release) -> (String, ReleaseAdd) {
+    let original = attr(r, xml::ORIGINAL_TITLE);
+    let entry = ReleaseAdd {
+        indexer_id,
+        title: original.unwrap_or(&r.title).to_owned(),
+        sent_title: original.map(|_| r.title.clone()),
+        would_title: attr(r, xml::WOULD_TITLE).map(str::to_owned),
+        title_ambiguous: attr(r, xml::AMBIGUOUS_TITLE).is_some(),
+        size: i64::try_from(r.size).unwrap_or(i64::MAX),
+        seeders: attr(r, "seeders").and_then(|v| v.parse().ok()),
+        decision: "sent",
+        rule: None,
+        profile_id: None,
+        note: None,
+    };
+    (r.guid.clone(), entry)
+}
+
+/// Write the filter's verdict on each release into its entry.
+fn apply_marks(entries: &mut [(String, ReleaseAdd)], marks: &[Mark]) {
+    for ((_, e), m) in entries.iter_mut().zip(marks) {
+        let (decision, rule, profile, note) = match *m {
+            Mark::Keep { unsure: false } => continue,
+            Mark::Keep { unsure: true } => ("sent", None, None, Some("unsure")),
+            Mark::Removed { rule, profile } => ("filtered", Some(rule), Some(profile), None),
+            Mark::Would { rule, profile } => ("sent", Some(rule), Some(profile), Some("would_filter")),
+            Mark::Guarded { rule, profile } => ("sent", Some(rule), Some(profile), Some("kept_guard")),
+        };
+        e.decision = decision;
+        e.rule = rule.map(|r| r.as_str());
+        e.profile_id = profile;
+        e.note = note;
+    }
+}
+
+/// What one *arr request got, for `Ctx::record`.
+#[derive(Default)]
+struct Got {
+    note: Option<&'static str>,
+    skipped: Vec<(i64, &'static str)>,
+    legs: Vec<RequestAdd>,
+    releases: Vec<ReleaseAdd>,
 }
 
 impl Ctx<'_> {
+    /// Log what the *arr's request got (spec §8.6), with the log rows of the indexers asked.
+    fn record(&self, entry: String, query: &Query, got: Got) {
+        let kind = match query.kind() {
+            Kind::Caps => "caps",
+            Kind::Rss => "rss",
+            Kind::Search => "search",
+        };
+        self.st.indexers.log_arr_request(ArrRequestAdd {
+            at: crate::now(),
+            instance_id: self.instance_id,
+            entry,
+            kind,
+            query: query.canonical(),
+            ms: stats::millis(self.started.elapsed()),
+            note: got.note,
+            skipped: got.skipped,
+            legs: got.legs,
+            releases: got.releases,
+        });
+    }
+
     fn base(&self, indexer_id: i64) -> String {
         format!("{}/torznab/{}/{indexer_id}", self.origin, self.instance_id)
     }
 
     /// Answer `query` from one indexer: its categories, language titles, the page walk, the
     /// release filter, download links. `None` when the link's categories leave nothing to ask.
+    /// Statistics are counted here; the log row and the releases go back with the answer.
     async fn answer(&self, ix: &IndexerRow, link: &LinkRow, query: &Query, walk: bool) -> Option<OneAnswer> {
         let st = self.st;
         let instance_id = self.instance_id;
@@ -278,19 +356,19 @@ impl Ctx<'_> {
             }
             _ => Vec::new(),
         };
-        // Smart indexing statistics (spec §8.4) and the request log (§8.5): what predatarr answered,
-        // timed from arrival to reply, per indexer asked.
+        // Smart indexing statistics (spec §8.4) and the request log row (§8.5): what predatarr
+        // answered, timed from arrival to reply, per indexer asked.
         let finish = |a: &Answered, query: &Query, error: Option<&ProxyError>| {
             st.indexers.record_answer(a);
-            st.indexers.log_request(logged(a, query, error));
+            logged(a, query, error)
         };
         st.indexers.note_feed(ix, &query);
         let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(ix, &query, extras).await {
             Ok(p) => p,
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; it adds an empty page");
-                finish(&answered(None, 0, 0, 0), &query, Some(&e));
-                return Some(OneAnswer { page: Page::default(), origin: None });
+                let leg = finish(&answered(None, 0, 0, 0), &query, Some(&e));
+                return Some(OneAnswer { page: Page::default(), origin: None, leg, releases: Vec::new() });
             }
         };
         if walk {
@@ -303,6 +381,7 @@ impl Ctx<'_> {
             st.titles.rewrite_page(titles, instance_id, ix.id, item, &mut page);
         }
         let before_filter = page.releases.len();
+        let mut releases: Vec<(String, ReleaseAdd)> = page.releases.iter().map(|r| release_entry(ix.id, r)).collect();
         if let Some(f) = &self.filter {
             // The library item a release names, for the facts that need it (release-filter §6.5):
             // only a release that carries the *arr's own title of exactly one item.
@@ -319,21 +398,35 @@ impl Ctx<'_> {
             let judged = crate::panics::catch(|| {
                 st.filter.apply(f, instance_id, ix.id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
             });
-            if judged.is_none() {
-                tracing::warn!(indexer = ix.id, "the release filter failed on a page; it is served unjudged");
+            match judged {
+                Some(marks) => apply_marks(&mut releases, &marks),
+                None => {
+                    tracing::warn!(indexer = ix.id, "the release filter failed on a page; it is served unjudged");
+                    releases.iter_mut().for_each(|(_, e)| e.note = Some("filter_failed"));
+                }
             }
         }
         let filtered = before_filter - page.releases.len();
         let base = self.base(ix.id);
-        page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title) {
-            Some(token) => {
-                r.link = format!("{base}/dl/{token}");
-                true
+        // The releases still on the page are the entries the filter kept, in the same order.
+        let mut kept = releases.iter_mut().filter(|(_, e)| e.decision == "sent");
+        page.releases.retain_mut(|r| {
+            let entry = kept.next();
+            match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title) {
+                Some(token) => {
+                    r.link = format!("{base}/dl/{token}");
+                    true
+                }
+                None => {
+                    if let Some((_, e)) = entry {
+                        e.decision = "no_link";
+                    }
+                    false
+                }
             }
-            None => false,
         });
-        finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
-        Some(OneAnswer { page, origin: Some(origin) })
+        let leg = finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
+        Some(OneAnswer { page, origin: Some(origin), leg, releases })
     }
 }
 
@@ -415,22 +508,29 @@ async fn one(ctx: &Ctx<'_>, ix: &IndexerRow, link: &LinkRow, query: Query) -> Re
             extras: 0,
         };
         st.indexers.record_answer(&a);
-        st.indexers.log_request(logged(&a, &query, error.as_ref()));
+        let leg = logged(&a, &query, error.as_ref());
+        ctx.record(ix.id.to_string(), &query, Got { legs: vec![leg], ..Got::default() });
         return resp;
     }
     // Release filter (docs/specs/release-filter.md §3.2): in `on` mode a search answers every page
     // at once, filtered, so the *arr's paging cannot stop early on a short page.
     let walk = ctx.filter.as_ref().is_some_and(|f| f.mode == FilterMode::On) && query.kind() == Kind::Search;
     if walk && query.offset > 0 {
+        ctx.record(ix.id.to_string(), &query, Got { note: Some("later_page"), ..Got::default() });
         return empty_page(torrent);
     }
-    match ctx.answer(ix, link, &query, walk).await {
-        None => empty_page(torrent),
-        Some(OneAnswer { page, origin: Some(origin) }) => {
-            reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
-        }
-        Some(OneAnswer { origin: None, .. }) => unavailable(torrent),
-    }
+    let Some(a) = ctx.answer(ix, link, &query, walk).await else {
+        let got = Got { skipped: vec![(ix.id, "categories")], ..Got::default() };
+        ctx.record(ix.id.to_string(), &query, got);
+        return empty_page(torrent);
+    };
+    let resp = match a.origin {
+        Some(origin) => reply(StatusCode::OK, xml::page_xml(&a.page, torrent, |r| r.link.clone()), &[x_cache(origin)]),
+        None => unavailable(torrent),
+    };
+    let got = Got { legs: vec![a.leg], releases: a.releases.into_iter().map(|(_, e)| e).collect(), ..Got::default() };
+    ctx.record(ix.id.to_string(), &query, got);
+    resp
 }
 
 fn empty_page(torrent: bool) -> Response {
@@ -441,6 +541,7 @@ fn empty_page(torrent: bool) -> Response {
 /// with the request fitted to what it can take, and the answers are merged into one.
 async fn combined(ctx: &Ctx<'_>, torrent: bool, links: &[(IndexerRow, LinkRow)], query: Query) -> Response {
     let st = ctx.st;
+    let entry = if torrent { sync::TORRENT } else { sync::USENET };
     if query.mode == Mode::Caps {
         let all = futures_util::future::join_all(links.iter().map(|(ix, _)| indexer_caps(st, ix))).await;
         // A link without categories gives every category, so the entry lists them all.
@@ -455,18 +556,28 @@ async fn combined(ctx: &Ctx<'_>, torrent: bool, links: &[(IndexerRow, LinkRow)],
         }
         allowed.sort_unstable();
         allowed.dedup();
+        ctx.record(entry.to_owned(), &query, Got::default());
         return reply(StatusCode::OK, xml::caps_xml(&combine::unite(&all), &allowed), &[]);
     }
     let kind = query.kind();
     // Every page of a search at once: the *arr pages the combined entry as one indexer, and a page
     // made of several indexers' first pages says nothing about any one of them.
     if kind == Kind::Search && query.offset > 0 {
+        ctx.record(entry.to_owned(), &query, Got { note: Some("later_page"), ..Got::default() });
         return empty_page(torrent);
     }
-    let asked: Vec<&(IndexerRow, LinkRow)> = links
-        .iter()
-        .filter(|(_, l)| if kind == Kind::Rss { l.enable_rss } else { l.enable_auto || l.enable_interactive })
-        .collect();
+    let mut got = Got::default();
+    let mut asked: Vec<&(IndexerRow, LinkRow)> = Vec::new();
+    for pair in links {
+        let link = &pair.1;
+        if kind == Kind::Rss && !link.enable_rss {
+            got.skipped.push((pair.0.id, "rss_off"));
+        } else if kind == Kind::Search && !(link.enable_auto || link.enable_interactive) {
+            got.skipped.push((pair.0.id, "search_off"));
+        } else {
+            asked.push(pair);
+        }
+    }
     // Each indexer's caps decide how it is asked, so they are read through its cache (a hit after the
     // first time): the *arr may never ask the combined entry for caps, as it keeps its own copy for days.
     let caps = futures_util::future::join_all(asked.iter().map(|(ix, _)| indexer_caps(st, ix))).await;
@@ -477,23 +588,39 @@ async fn combined(ctx: &Ctx<'_>, torrent: bool, links: &[(IndexerRow, LinkRow)],
     }
     let mut work = Vec::new();
     for ((ix, link), caps) in asked.into_iter().zip(&caps) {
-        if let Some(q) = combine::fit(&query, caps.as_ref(), title.as_deref()) {
-            work.push(async move { (ix, link, ctx.answer(ix, link, &q, kind == Kind::Search).await) });
+        match combine::fit(&query, caps.as_ref(), title.as_deref()) {
+            Some(q) => work.push(async move { (ix, link, ctx.answer(ix, link, &q, kind == Kind::Search).await) }),
+            // A title would have done: the item is not in the library.
+            None if title.is_none() && combine::fit(&query, caps.as_ref(), Some("t")).is_some() => {
+                got.skipped.push((ix.id, "no_title"));
+            }
+            None => got.skipped.push((ix.id, "unsupported")),
         }
     }
     let answers = futures_util::future::join_all(work).await;
     let mut any_answered = answers.is_empty();
     let mut pages = Vec::new();
     for (ix, link, answer) in answers {
-        let Some(mut a) = answer else { continue };
+        let Some(mut a) = answer else {
+            got.skipped.push((ix.id, "categories"));
+            continue;
+        };
         any_answered |= a.origin.is_some();
         if torrent {
-            combine::enforce_seeders(&mut a.page, link.min_seeders);
+            let dropped = combine::enforce_seeders(&mut a.page, link.min_seeders);
+            for (guid, e) in &mut a.releases {
+                if e.decision == "sent" && dropped.contains(guid) {
+                    e.decision = "min_seeders";
+                }
+            }
         }
+        got.legs.push(a.leg);
+        got.releases.extend(a.releases.into_iter().map(|(_, e)| e));
         pages.push((ix.id, a.page));
     }
     let mut page = combine::merge(pages);
     page.offset = u64::from(query.offset);
+    ctx.record(entry.to_owned(), &query, got);
     let extra = if any_answered { Vec::new() } else { vec![stand_in()] };
     reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &extra)
 }

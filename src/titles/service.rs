@@ -17,7 +17,7 @@ use crate::arr::HttpClient;
 use crate::db::library as lib_db;
 use crate::db::titles as db;
 use crate::indexers::params::{Kind, Mode, Query};
-use crate::indexers::xml::Page;
+use crate::indexers::xml::{AMBIGUOUS_TITLE, ORIGINAL_TITLE, Page, WOULD_TITLE};
 use crate::settings::{InstanceSettings, TitleRewrite};
 
 static CHANGED: Notify = Notify::const_new();
@@ -215,6 +215,9 @@ impl Titles {
 
     /// Rename the releases of `page` that carry an alias of a library item (spec §6). Returns how
     /// many were renamed (or, in `log` mode, would be).
+    /// Rename the releases of `page` that carry a local title of a library item. Each release keeps
+    /// what happened in an attribute (`ORIGINAL_TITLE`, `WOULD_TITLE`, `AMBIGUOUS_TITLE`), for the
+    /// request detail (indexer-proxy spec §8.6).
     pub fn rewrite_page(
         &self,
         state: &State,
@@ -248,13 +251,17 @@ impl Titles {
                     }
                     if apply {
                         let original = std::mem::replace(&mut r.title, new);
-                        r.attrs.push(("predatarr_original_title".into(), original));
+                        r.attrs.push((ORIGINAL_TITLE.into(), original));
                         renamed += 1;
                     } else {
+                        r.attrs.push((WOULD_TITLE.into(), new));
                         would += 1;
                     }
                 }
-                Verdict::Skip { why: Why::Ambiguous, .. } => ambiguous += 1,
+                Verdict::Skip { why: Why::Ambiguous, .. } => {
+                    r.attrs.push((AMBIGUOUS_TITLE.into(), String::new()));
+                    ambiguous += 1;
+                }
                 _ => {}
             }
         }

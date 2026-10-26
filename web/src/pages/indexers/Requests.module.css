@@ -68,3 +68,58 @@
   justify-content: center;
   padding: var(--sp-4) 0;
 }
+
+.detail {
+  font-size: var(--fs-sm);
+  justify-self: start;
+}
+
+.summary {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-6);
+}
+
+.summary div {
+  display: grid;
+}
+
+.summary dt {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.summary dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.section {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+/* Release titles are single long words: break them anywhere, keep the table inside the page. */
+.releases {
+  overflow-x: auto;
+}
+
+.title {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  min-width: 16rem;
+}
+
+.was {
+  display: block;
+  color: var(--text-muted);
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
