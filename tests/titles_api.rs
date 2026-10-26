@@ -306,6 +306,31 @@ async fn the_matcher_explains_itself() {
 }
 
 #[tokio::test]
+async fn the_ai_api_runs_the_same_matcher() {
+    let f = fx(true).await;
+    let created = f.post("/api/v1/ai-keys", json!({ "name": "debugger" })).await;
+    let key = created.body["key"].as_str().unwrap().to_owned();
+    let ask = |query: String| {
+        let key = key.clone();
+        let app = &f.app;
+        async move {
+            app.send(get(&format!("/api/v1/ai/titles/match?{query}")).header("authorization", &format!("Bearer {key}")))
+                .await
+        }
+    };
+    let gui = f.matches("Der.Pate.1972.German.DL.1080p-GRP").await;
+    let ai = ask(format!("instance={}&release=Der.Pate.1972.German.DL.1080p-GRP", f.instance)).await;
+    assert_eq!(ai.status, StatusCode::OK, "{}", ai.raw);
+    assert_eq!(ai.body["result"], "rename");
+    assert_eq!(ai.body, gui.body);
+    let other = ask(format!("instance={}&release=Der.Pate.1972.German&media_id={}", f.instance, f.matrix)).await;
+    assert_eq!(other.body["reason"], "other_item");
+    for bad in [format!("instance={}&release=", f.instance), format!("instance={}", f.instance), "release=x".into()] {
+        assert_eq!(ask(bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
 async fn an_instance_with_titles_off_cannot_be_asked() {
     let f = fx(false).await;
     let r = f.matches("Der.Pate.1972.German").await;

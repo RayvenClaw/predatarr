@@ -148,15 +148,20 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
     assert_eq!(index.status, StatusCode::OK);
     assert_eq!(index.body["read_only"], true);
     let endpoints = index.body["endpoints"].as_array().unwrap();
-    assert!(endpoints.len() >= 40);
+    assert!(endpoints.len() >= 50);
+    // Live reads the mock *arr has no routes for, and endpoints that need a query parameter, a
+    // Sonarr instance (instance 1 is a Radarr) or a proxy address (the sync preview).
+    let live = ["/preflight", "/tags", "/delay", "/extra-files", "/webhook/preview"];
+    let needs_more = ["/tvdb-suggestions", "/titles/match", "/discovery/sonarr/1/options", "/indexer-sync/preview"];
     for e in endpoints {
         let path = e["path"].as_str().unwrap().replace("{id}", "1");
         let r = app.send(bearer(&path, &key)).await;
-        // Missing records are 404, and the two live reads can't reach the mock's missing routes.
+        // Missing records are 404.
         assert!(
             r.status == StatusCode::OK
                 || r.status == StatusCode::NOT_FOUND
-                || (r.status == StatusCode::BAD_GATEWAY && (path.ends_with("/preflight") || path.ends_with("/tags"))),
+                || (r.status == StatusCode::BAD_GATEWAY && live.iter().any(|l| path.ends_with(l)))
+                || (r.status == StatusCode::BAD_REQUEST && needs_more.iter().any(|l| path.ends_with(l))),
             "{path}: {} {}",
             r.status,
             r.raw
@@ -165,8 +170,33 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
             assert!(!r.raw.contains(secret), "{path} leaks {secret}: {}", r.raw);
         }
     }
-    for path in ["/api/v1/ai/instances/1", "/api/v1/ai/indexers/1", "/api/v1/ai/targets"] {
+    for path in [
+        "/api/v1/ai/instances/1",
+        "/api/v1/ai/indexers/1",
+        "/api/v1/ai/targets",
+        "/api/v1/ai/languages",
+        "/api/v1/ai/titles/languages",
+    ] {
         assert_eq!(app.send(bearer(path, &key)).await.status, StatusCode::OK, "{path}");
+    }
+
+    // The GUI's dry runs, for stored definitions; bad parameters are refused.
+    let preview = app.send(bearer("/api/v1/ai/targets/1/preview?instance=1", &key)).await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.raw);
+    assert!(preview.body.is_object());
+    for (path, status) in [
+        ("/api/v1/ai/targets/99/preview", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/targets/1/preview?instance=99", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/targets/1/preview?instance=x", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/targets/1/preview?other=1", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/discovery/rules/1/preview", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/discovery/sonarr/1/options", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/discovery/candidates/1/tvdb-suggestions?instance_id=1", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/titles/match?instance=1&release=x", StatusCode::CONFLICT),
+        ("/api/v1/ai/titles/match?instance=1", StatusCode::BAD_REQUEST),
+    ] {
+        let r = app.send(bearer(path, &key)).await;
+        assert_eq!(r.status, status, "{path}: {}", r.raw);
     }
 
     // The release filter report, with what it cannot judge (engine), as the GUI shows it.
@@ -224,4 +254,85 @@ async fn overview_reports_problems_config_and_database() {
     assert!(tables.iter().any(|t| t["table"] == "ai_key" && t["rows"] == 1));
     assert!(d.body["migrations"].as_array().unwrap().iter().all(|m| m["success"] == true));
     assert!(d.body["size_bytes"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn overview_reports_queue_discovery_and_title_source_problems() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (_, key) = ai_key(&app, &cookie).await;
+    let server = common::arr::radarr().await;
+    let instance = common::arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let db = &app.state.db;
+    let now = predatarr::now();
+    sqlx::query(
+        "INSERT INTO queue_action (instance_id, group_key, queue_ids_json, title, action, reason, state, trigger,
+                                   created_at, updated_at)
+         VALUES (?, 'd:1', '[1]', 'Movie.2020', 'remove', 'failed', 'proposed', 'auto', ?, ?)",
+    )
+    .bind(instance)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    for (id, class, blocked) in
+        [(1, "failed", None), (2, "import_wait", Some(now - 30 * 86_400)), (3, "import_wait", Some(now))]
+    {
+        sqlx::query(
+            "INSERT INTO queue_seen (instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
+                                     last_progress_at, class, blocked_since)
+             VALUES (?, ?, 'g', 't', 'completed', ?, ?, ?, ?, ?)",
+        )
+        .bind(instance)
+        .bind(id)
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .bind(class)
+        .bind(blocked)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO discovery_run (started_at, finished_at, source, outcome, report_json) VALUES (?, ?, 'anilist', 'failed', ?)",
+    )
+    .bind(now - 60)
+    .bind(now)
+    .bind(json!({ "errors": ["anilist:rate_limited"] }).to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO title_source_state (source, last_pass_at, status, last_error) VALUES ('imdb', ?, 'error', 'http_503')")
+        .bind(now)
+        .execute(db)
+        .await
+        .unwrap();
+
+    let o = app.send(bearer("/api/v1/ai/overview", &key)).await;
+    assert_eq!(o.status, StatusCode::OK, "{}", o.raw);
+    let messages: Vec<(String, String)> = o.body["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["message"].as_str().unwrap().to_owned(), p["see"].as_str().unwrap().to_owned()))
+        .collect();
+    let has = |m: &str, see: &str| messages.iter().any(|(a, b)| a == m && b == see);
+    let queue = format!("/api/v1/ai/queue/entries?instance={instance}");
+    assert!(has("Downloads: 1 failed, 1 waiting for an import too long.", &queue), "{messages:?}");
+    let actions = format!("/api/v1/ai/queue/actions?instance={instance}&state=proposed");
+    assert!(has("1 queue action(s) wait for approval.", &actions), "{messages:?}");
+    let enabled = app.state.discover.settings().await.unwrap().discovery_enabled;
+    assert_eq!(
+        has("The last run failed: anilist:rate_limited", "/api/v1/ai/discovery/status"),
+        enabled,
+        "{messages:?}"
+    );
+    assert!(has("The last pass failed: http_503", "/api/v1/ai/titles/sources"), "{messages:?}");
+
+    // The schema document an AI key can read.
+    let doc = app.send(bearer("/api/v1/ai/openapi.json", &key)).await;
+    assert_eq!(doc.status, StatusCode::OK);
+    assert!(doc.body["paths"]["/api/v1/queue/entries"].is_object());
 }

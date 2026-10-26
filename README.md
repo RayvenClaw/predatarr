@@ -361,7 +361,8 @@ a read-only key (shown once, revocable); the agent sends it as `Authorization: B
 `GET /api/v1/ai`, which lists everything it can read: an overview with the problems predatarr can
 see itself, the runtime configuration, instances and their settings and sync and hunt state,
 indexers and their errors, queue decisions, items, history, logs, the audit log and the database
-layout. The key opens nothing else, changes nothing, and never sees a stored API key or password
+layout, plus the GUI's dry runs (delay profile, extra-file, indexer and webhook sync plans, target
+and discovery rule previews, the title matcher). The key opens nothing else, changes nothing, and never sees a stored API key or password
 (the *arr, Bazarr and indexer keys are only reported as set or not; anything credential-shaped in
 a log line is replaced by `[redacted]`). Details: [docs/specs/ai-api.md](docs/specs/ai-api.md).
 

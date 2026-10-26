@@ -29,8 +29,11 @@ snapshot like `api_key`). Creating and revoking one is an audit event (`ai_key_c
 
 `/api/v1/ai` is a router of its own, behind its own authentication layer (`require_ai_key`), with
 `GET` routes only: any other method answers 405 to a valid key and 401 to anyone else. There is
-no event stream. Two endpoints read live from the *arr with the stored key (`preflight`, `tags`);
-neither writes there.
+no event stream. Some endpoints read live from the *arr with the stored key (`preflight`, `tags`,
+`formats`, `health`, `delay`, `extra-files`, `indexer-sync/preview`, `webhook/preview`, the
+discovery Sonarr options and TVDB suggestions); none writes there. The GUI's dry runs that are
+`POST`s there (target and discovery rule previews, the title matcher) are `GET`s here that run on
+stored definitions or query parameters and apply nothing.
 
 ## 4. No secrets, twice
 
@@ -57,21 +60,40 @@ New for this API:
 |---|---|
 | `/overview` | One call to start from: version, uptime, `problems` (see below), runtime config, instances with settings and sync/hunt state, findings per instance, indexers, discovery, the last 50 warnings. |
 | `/config` | The environment configuration: bind address, data dir, auth mode, trusted proxies, public origin, base path, TLS mode and hosts, plain-http rules, log filter, whether the admin password, contact and extra CA are set. |
-| `/database` | SQLite size, free pages, journal mode, rows per table, applied migrations. |
+| `/database` | SQLite size, free pages and bytes, `auto_vacuum` mode, journal mode, rows per table, applied migrations. |
+| `/openapi.json` | The OpenAPI document (the same as `/api/v1/openapi.json`, which an AI key cannot open). |
 | `/logs` | The in-memory log ring (10 000 entries since the last start), filtered by `level`, `q`, `after`, `limit`. |
 
 `problems` are derived: a paused or never-synced instance, a failed last sync, hunt cycles
 failing in a row (with the error code), a closed schedule window, a hunt past the import timeout,
-an indexer that is degraded or disabled (with its last error) or out of daily budget, and indexer
-links whose sync to the *arr failed. Each has a `severity`, a `scope`, a `message` and `see`, the
+an indexer that is degraded or disabled (with its last error) or out of daily budget, indexer
+links whose sync to the *arr failed, a Bazarr error, failed or stalled downloads and finished ones
+waiting for an import past `queue_blocked_after`, queue actions waiting for approval, a failed (or
+erroring) last discovery run, a title source whose last pass failed, and a database file that is
+mostly free pages (over 256 MB and half the file). Each has a `severity`, a `scope`, a `message` and `see`, the
 endpoint to read next.
 
-The rest mirrors the GUI: instances (with `preflight`, `tags`, `assignments`, `bazarr`, `indexers`,
-`indexer-sync`, `proxy-key`, `release-filter`), targets, indexers (with `usage`, `stats`, `cache`), items (with
+Dry runs, as `GET`s of the GUI's previews:
+
+| Endpoint | Gives |
+|---|---|
+| `/targets/{id}/preview[?instance=]` | `POST /targets/preview` for the stored target. |
+| `/discovery/rules/{id}/preview` | `POST /discovery/rules/preview` for the stored rule. |
+| `/titles/match?instance=&release=[&media_id=]` | `POST /titles/match`: what the proxy does with one release title. |
+
+The rest mirrors the GUI's read endpoints one to one: instances (with `preflight`, `tags`,
+`assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,
+`formats`, `health`, `delay`, `extra-files`, `proxy-key`, `release-filter`), targets and
+`languages`, indexers (with `usage`, `stats`, `answers`, `requests`, `cache`), items (with
 `facets`), stats, history, outcomes, hunts, queue actions and entries, discovery (settings, status,
-rules, candidates), titles (with sources, stats, renames), the audit log, API and AI key lists
-(names and last use only), sessions and system status. Query parameters and response shapes are
-those of the regular endpoints (`/api/v1/openapi.json`).
+rules, candidates and their TVDB suggestions, Sonarr options), titles (with languages, sources,
+stats, renames), the audit log, API and AI key lists (names and last use only), sessions and
+system status. Query parameters and response shapes are those of the regular endpoints
+(`/api/v1/ai/openapi.json`).
+
+Left out on purpose: the event stream (`/events`), posters and covers (images), the backups
+(`/backup/config` holds the whole setup and `/backup/database` the raw file), `/auth/me`, and the
+Prowlarr import inventory (it needs a Prowlarr key in the request).
 
 ## 6. Using it
 

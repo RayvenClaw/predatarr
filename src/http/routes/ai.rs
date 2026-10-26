@@ -9,23 +9,24 @@
 //! by any handler: only `api_key_set`-style flags).
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::get;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::hunts::LogQuery;
 use super::{discover, history, hunts, indexers, instances, items, keys, outcomes, queue, system, targets, titles};
 use crate::config::{AuthMode, Config, LogFormat, SecretSource, TlsMode};
 use crate::http::auth::{Principal, require_ai_key};
-use crate::http::{ApiError, AppState};
+use crate::http::{ApiError, ApiJson, AppState};
 use crate::logs::{LogBuffer, parse_level};
 
 const BASE: &str = "/api/v1/ai";
@@ -33,12 +34,15 @@ const REDACTED: &str = "[redacted]";
 /// The largest answer that is rewritten; the handlers' own limits keep real ones far below.
 const SCRUB_MAX_BYTES: usize = 32 * 1024 * 1024;
 const RECENT_PROBLEM_LOGS: usize = 50;
+/// Free pages worth a problem: over this, and over half the file.
+const DB_FREE_WARN_BYTES: i64 = 256 << 20;
 
 /// Every endpoint, for `GET /api/v1/ai`. The tests fetch each one, so this list can't rot.
 const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/overview", "", "Start here: health summary, detected problems, config, instances, indexers, recent warnings."),
     ("/config", "", "Runtime configuration (environment) with every secret left out."),
-    ("/database", "", "SQLite size, row count per table, applied migrations."),
+    ("/openapi.json", "", "The OpenAPI document: the full schema of every shared endpoint's answer."),
+    ("/database", "", "SQLite size and free space, row count per table, applied migrations."),
     (
         "/logs",
         "level=error|warn|info|debug|trace, q=<text>, after=<seq>, limit=1-1000",
@@ -71,8 +75,34 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "days=1-90",
         "Release filter: removed and unsure counts per day, recent removals, conditions it cannot judge, broken formats.",
     ),
+    (
+        "/instances/{id}/delay",
+        "",
+        "Delay profiles: the plan, read live from the *arr (tags covered, changes it would make); nothing is written.",
+    ),
+    (
+        "/instances/{id}/extra-files",
+        "",
+        "Radarr's extra-file import settings, read live, and the fix predatarr proposes.",
+    ),
+    (
+        "/instances/{id}/indexer-sync/preview",
+        "",
+        "What an indexer sync would create, update or delete in the *arr (live read; nothing is written).",
+    ),
+    (
+        "/instances/{id}/webhook/preview",
+        "",
+        "What a webhook sync would do to the *arr's connections (live read; nothing is written).",
+    ),
     ("/targets", "", "Language targets (what a good release means)."),
     ("/targets/{id}", "", "One target."),
+    (
+        "/targets/{id}/preview",
+        "instance=<id>",
+        "What the stored target finds in the library: counts per outcome and sample items.",
+    ),
+    ("/languages", "", "Languages a target can ask for."),
     ("/indexers", "", "Indexers behind the proxy: state, errors, budgets, capabilities, links."),
     ("/indexers/{id}", "", "One indexer."),
     ("/indexers/{id}/usage", "days=<n>", "Queries and grabs per day."),
@@ -114,10 +144,27 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/discovery/status", "", "Discovery run state, source health, counters."),
     ("/discovery/rules", "", "Discovery rules."),
     ("/discovery/rules/{id}", "", "One rule."),
+    (
+        "/discovery/rules/{id}/preview",
+        "",
+        "What the stored rule matches among current candidates: counts per result and samples.",
+    ),
     ("/discovery/candidates", "see /api/v1/openapi.json", "Discovered candidates and decisions."),
     ("/discovery/candidates/{id}", "", "One candidate."),
+    (
+        "/discovery/candidates/{id}/tvdb-suggestions",
+        "instance_id=<Sonarr instance id> (required)",
+        "TVDB series the Sonarr lookup suggests for a candidate (live read, one lookup per second).",
+    ),
+    ("/discovery/sonarr/{id}/options", "", "A Sonarr instance's root folders, quality profiles and tags (live read)."),
     ("/titles", "see /api/v1/openapi.json", "Local language titles (aliases)."),
     ("/titles/{id}", "", "One title with its aliases."),
+    (
+        "/titles/match",
+        "instance=<id> (required), release=<release title> (required), media_id=<item>",
+        "Dry run of the proxy's title matching for one release title: own, rename (to what), skipped (why) or none.",
+    ),
+    ("/titles/languages", "", "Languages titles can be kept in."),
     ("/titles/sources", "", "Title sources and their state."),
     ("/titles/stats", "see /api/v1/openapi.json", "Release-title matching statistics."),
     ("/titles/renames", "see /api/v1/openapi.json", "Release renames the proxy did or would do."),
@@ -127,11 +174,17 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn router(state: AppState) -> Router<AppState> {
+    // The same document as `/api/v1/openapi.json`, which an AI key cannot open.
+    let doc: Arc<str> = crate::http::openapi().to_json().expect("the OpenAPI document serializes").into();
     let r = Router::new()
         .route(BASE, get(index))
         .route(&format!("{BASE}/"), get(index))
         .route(&format!("{BASE}/overview"), get(overview))
         .route(&format!("{BASE}/config"), get(config_view))
+        .route(
+            &format!("{BASE}/openapi.json"),
+            get(move || async move { ([(CONTENT_TYPE, "application/json")], doc.to_string()) }),
+        )
         .route(&format!("{BASE}/database"), get(database))
         .route(&format!("{BASE}/logs"), get(logs))
         .route(&format!("{BASE}/audit"), get(keys::list_audit))
@@ -149,8 +202,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/health"), get(super::health::instance_health))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
+        .route(&format!("{BASE}/instances/{{id}}/delay"), get(super::delay::get_delay))
+        .route(&format!("{BASE}/instances/{{id}}/extra-files"), get(super::extra_files::get_extra_files))
+        .route(&format!("{BASE}/instances/{{id}}/indexer-sync/preview"), get(indexers::sync_preview))
+        .route(&format!("{BASE}/instances/{{id}}/webhook/preview"), get(super::webhook::webhook_preview))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))
         .route(&format!("{BASE}/targets/{{id}}"), get(targets::get_target))
+        .route(&format!("{BASE}/targets/{{id}}/preview"), get(target_preview))
+        .route(&format!("{BASE}/languages"), get(targets::languages))
         .route(&format!("{BASE}/indexers"), get(indexers::list_indexers))
         .route(&format!("{BASE}/indexers/stats"), get(indexers::indexer_stats))
         .route(&format!("{BASE}/indexers/answers"), get(indexers::indexer_answers))
@@ -172,9 +231,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/discovery/status"), get(discover::status))
         .route(&format!("{BASE}/discovery/rules"), get(discover::list_rules))
         .route(&format!("{BASE}/discovery/rules/{{id}}"), get(discover::get_rule))
+        .route(&format!("{BASE}/discovery/rules/{{id}}/preview"), get(rule_preview))
         .route(&format!("{BASE}/discovery/candidates"), get(discover::list_candidates))
         .route(&format!("{BASE}/discovery/candidates/{{id}}"), get(discover::get_candidate))
+        .route(&format!("{BASE}/discovery/candidates/{{id}}/tvdb-suggestions"), get(discover::tvdb_suggestions))
+        .route(&format!("{BASE}/discovery/sonarr/{{id}}/options"), get(discover::sonarr_options))
         .route(&format!("{BASE}/titles"), get(titles::list_titles))
+        .route(&format!("{BASE}/titles/match"), get(title_match))
+        .route(&format!("{BASE}/titles/languages"), get(titles::title_languages))
         .route(&format!("{BASE}/titles/sources"), get(titles::title_sources))
         .route(&format!("{BASE}/titles/stats"), get(titles::title_stats))
         .route(&format!("{BASE}/titles/renames"), get(titles::title_renames))
@@ -320,6 +384,10 @@ fn scrub_value(v: &mut Value) {
             for (k, v) in o.iter_mut() {
                 match v {
                     Value::String(_) if secret_field(k) => *v = Value::String(REDACTED.to_owned()),
+                    // A plan hash (`plan_hash`) is 32 hex digits like an *arr key, and the GUI
+                    // needs it as it is to apply the plan it describes.
+                    Value::String(s)
+                        if k.ends_with("_hash") && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {}
                     _ => scrub_value(v),
                 }
             }
@@ -366,11 +434,12 @@ async fn index(principal: Principal) -> Json<Value> {
         "key": key,
         "auth": "Authorization: Bearer <ai key>  (or X-Api-Key: <ai key>). Create keys in Settings, AI keys.",
         "notes": [
-            "Every endpoint is GET. Nothing here changes state, except that /instances/{id}/preflight and /tags read live from the *arr.",
+            "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options and /discovery/candidates/{id}/tvdb-suggestions.",
+            "Previews (/targets/{id}/preview, /discovery/rules/{id}/preview, /titles/match) run the GUI's dry runs against stored definitions; they never apply anything.",
             "Stored credentials (*arr, Bazarr and indexer API keys, outbound proxy URLs, passwords, session tokens) are never returned; only `*_set` flags. Anything that looks like a credential in a log line or error text is replaced by [redacted].",
             "Timestamps are Unix seconds, except log `ts` (Unix milliseconds).",
             "Logs live in memory (10 000 entries, lost on restart); successful requests are not logged.",
-            "Full schemas of the shared endpoints: GET /api/v1/openapi.json with a regular credential, or the GUI's types.",
+            "Full schemas of the shared endpoints: GET /api/v1/ai/openapi.json (the same document as /api/v1/openapi.json).",
         ],
         "endpoints": endpoints,
     }))
@@ -402,7 +471,8 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
     let ixs = indexers::list_indexers(State(st.clone()), principal.clone()).await?.0;
     let stats = items::stats(State(st.clone()), principal.clone()).await?.0;
     let discovery = discover::status(State(st.clone()), principal.clone()).await?.0;
-    let discovery_settings = discover::get_settings(State(st.clone()), principal).await?.0;
+    let discovery_settings = discover::get_settings(State(st.clone()), principal.clone()).await?.0;
+    let principal_for_titles = principal;
 
     let mut problems = Vec::new();
     for i in &insts {
@@ -449,6 +519,17 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                 ));
             }
         }
+        if i.bazarr.configured
+            && let Some(err) = &i.bazarr.last_error
+        {
+            problems.push(problem(
+                "error",
+                scope.clone(),
+                format!("Bazarr: {err}"),
+                format!("{BASE}/instances/{}/bazarr", i.id),
+            ));
+        }
+        problems.extend(queue_problems(&st, i, &scope, now).await?);
         let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), i.id).await.map_err(|_| ApiError::INTERNAL)?;
         for c in checks.iter().filter(|c| c.kind != "notice") {
             let sev = if c.kind == "error" { "error" } else { "warn" };
@@ -502,6 +583,54 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             }
         }
     }
+    let discovery_json = as_json(&discovery)?;
+    if discovery_settings.discovery_enabled
+        && let Some(run) = discovery_json.get("last_run").filter(|r| !r.is_null())
+    {
+        let errors: Vec<&str> =
+            run["report"]["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let see = format!("{BASE}/discovery/status");
+        if run["outcome"] == "failed" {
+            let why = if errors.is_empty() { "no error recorded".to_owned() } else { errors.join(", ") };
+            problems.push(problem("error", "discovery".into(), format!("The last run failed: {why}"), see));
+        } else if !errors.is_empty() {
+            problems.push(problem(
+                "warn",
+                "discovery".into(),
+                format!("The last run met errors: {}", errors.join(", ")),
+                see,
+            ));
+        }
+    }
+    let titles = titles::title_sources(State(st.clone()), principal_for_titles).await?.0;
+    for s in titles.sources.iter().filter(|s| s.status == "error") {
+        let why = s.last_error.as_deref().unwrap_or("no error recorded");
+        problems.push(problem(
+            "warn",
+            format!("title source {}", s.source),
+            format!("The last pass failed: {why}"),
+            format!("{BASE}/titles/sources"),
+        ));
+    }
+    let (pages, page_size, free): (i64, i64, i64) = sqlx::query_as(
+        "SELECT page_count, page_size, freelist_count FROM pragma_page_count(), pragma_page_size(), pragma_freelist_count()",
+    )
+            .fetch_one(&st.db)
+            .await?;
+    let free_bytes = free * page_size;
+    if free_bytes > DB_FREE_WARN_BYTES && free * 2 > pages {
+        problems.push(problem(
+            "warn",
+            "database".into(),
+            format!(
+                "{} MB of the {} MB database file is free pages: SQLite reuses them, but only a VACUUM \
+                 (with predatarr stopped) gives the space back.",
+                free_bytes >> 20,
+                status.db_size_bytes >> 20
+            ),
+            format!("{BASE}/database"),
+        ));
+    }
     let warnings = LogBuffer::global().query(tracing::Level::WARN, None, None, RECENT_PROBLEM_LOGS);
     Ok(Json(json!({
         "generated_at": now,
@@ -513,9 +642,55 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
         "instances": as_json(&insts)?,
         "stats": as_json(&stats)?,
         "indexers": as_json(&ixs)?,
-        "discovery": { "settings": as_json(&discovery_settings)?, "status": as_json(&discovery)? },
+        "discovery": { "settings": as_json(&discovery_settings)?, "status": discovery_json },
         "recent_warnings": as_json(&warnings)?,
     })))
+}
+
+/// Downloads that need a look, and queue actions that wait for the admin's approval.
+async fn queue_problems(
+    st: &AppState,
+    i: &instances::InstanceOut,
+    scope: &str,
+    now: i64,
+) -> Result<Vec<Problem>, ApiError> {
+    let mut out = Vec::new();
+    let (mut failed, mut stalled, mut blocked) = (0, 0, 0);
+    for r in crate::db::queue::load_seen(&st.db, i.id).await? {
+        match r.class.as_str() {
+            "failed" => failed += 1,
+            "stalled" => stalled += 1,
+            "import_wait" if r.blocked_since.is_some_and(|t| now - t > i64::from(i.settings.queue_blocked_after)) => {
+                blocked += 1;
+            }
+            _ => {}
+        }
+    }
+    let parts: Vec<String> = [(failed, "failed"), (stalled, "stalled"), (blocked, "waiting for an import too long")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+    if !parts.is_empty() {
+        out.push(problem(
+            "warn",
+            scope.to_owned(),
+            format!("Downloads: {}.", parts.join(", ")),
+            format!("{BASE}/queue/entries?instance={}", i.id),
+        ));
+    }
+    let proposed = crate::db::queue::list_actions(&st.db, Some(i.id), &[crate::db::queue::state::PROPOSED], None, 1000)
+        .await?
+        .len();
+    if proposed > 0 {
+        out.push(problem(
+            "warn",
+            scope.to_owned(),
+            format!("{proposed} queue action(s) wait for approval."),
+            format!("{BASE}/queue/actions?instance={}&state=proposed", i.id),
+        ));
+    }
+    Ok(out)
 }
 
 #[derive(Serialize)]
@@ -634,14 +809,64 @@ async fn database(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
             installed_on,
         })
         .collect();
+    let auto_vacuum: i64 = sqlx::query_scalar("SELECT auto_vacuum FROM pragma_auto_vacuum()").fetch_one(&st.db).await?;
     Ok(Json(json!({
         "size_bytes": pages * page_size,
         "page_size": page_size,
         "free_pages": free,
+        // Pages SQLite keeps for reuse; only a VACUUM returns them to the disk.
+        "free_bytes": free * page_size,
+        "auto_vacuum": match auto_vacuum { 1 => "full", 2 => "incremental", _ => "none" },
         "journal_mode": journal,
         "tables": as_json(&tables)?,
         "migrations": as_json(&migrations)?,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstanceFilter {
+    instance: Option<i64>,
+}
+
+/// The GUI's target preview (`POST /targets/preview`) for a stored target.
+async fn target_preview(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<InstanceFilter>,
+) -> Result<Json<targets::PreviewOut>, ApiError> {
+    let target = targets::get_target(State(st.clone()), principal.clone(), Path(id)).await?.0;
+    let req = targets::PreviewRequest { definition: target.definition, instance_id: q.instance };
+    targets::preview_target(State(st), principal, ApiJson(req)).await
+}
+
+/// The GUI's rule preview (`POST /discovery/rules/preview`) for a stored rule.
+async fn rule_preview(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<discover::RulePreview>, ApiError> {
+    let rule = discover::get_rule(State(st.clone()), principal.clone(), Path(id)).await?.0;
+    discover::preview_rule(State(st), principal, ApiJson(discover::RulePreviewIn { definition: rule.definition })).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchQuery {
+    instance: i64,
+    release: String,
+    media_id: Option<i64>,
+}
+
+/// The GUI's title match test (`POST /titles/match`); it only reads the in-memory title index.
+async fn title_match(
+    State(st): State<AppState>,
+    principal: Principal,
+    Query(q): Query<MatchQuery>,
+) -> Result<Json<titles::MatchOut>, ApiError> {
+    let req = titles::MatchIn { instance_id: q.instance, release_title: q.release, media_id: q.media_id };
+    titles::match_release(State(st), principal, ApiJson(req)).await
 }
 
 /// The log ring like `/api/v1/logs`; the scrubbing layer cleans the entries on the way out.
@@ -693,6 +918,10 @@ mod tests {
 
     #[test]
     fn scrub_value_replaces_secret_fields_and_walks_nested_values() {
+        let hex = "0123456789abcdef0123456789abcdef";
+        let mut h = json!({ "plan_hash": hex, "note": hex, "file_hash": format!("apikey={hex}") });
+        scrub_value(&mut h);
+        assert_eq!(h, json!({ "plan_hash": hex, "note": REDACTED, "file_hash": "apikey=[redacted]" }), "a hash stays");
         let mut v = json!({ "api_key_set": true, "api_key": "x", "n": [{ "msg": "see ?apikey=zz" }], "name": "ok" });
         scrub_value(&mut v);
         assert_eq!(v["api_key_set"], true);
