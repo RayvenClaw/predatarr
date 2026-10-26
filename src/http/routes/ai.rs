@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::hunts::LogQuery;
-use super::{discover, history, hunts, indexers, instances, items, keys, outcomes, queue, system, targets, titles};
+use super::{
+    discover, history, hunts, indexers, instances, items, keys, outcomes, queue, retention, system, targets, titles,
+};
 use crate::config::{AuthMode, Config, LogFormat, SecretSource, TlsMode};
 use crate::http::auth::{Principal, require_ai_key};
 use crate::http::{ApiError, ApiJson, AppState};
@@ -127,6 +129,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "What one *arr request got: each indexer's answer, indexers left out and why, every release (sent, renamed, filtered out by which rule and profile).",
     ),
     ("/cache", "", "Search cache statistics."),
+    ("/retention", "", "How many days each kind of record (logs, statistics, history) is kept; null = forever."),
     (
         "/items",
         "instance, status, kind, media, quality, audio_has, ..., limit, cursor (see /api/v1/openapi.json)",
@@ -218,6 +221,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers/{{id}}"), get(indexers::get_indexer))
         .route(&format!("{BASE}/indexers/{{id}}/usage"), get(indexers::indexer_usage))
         .route(&format!("{BASE}/cache"), get(indexers::cache_stats))
+        .route(&format!("{BASE}/retention"), get(retention::get_retention))
         .route(&format!("{BASE}/items"), get(items::list_items))
         .route(&format!("{BASE}/items/facets"), get(items::item_facets))
         .route(&format!("{BASE}/items/{{id}}"), get(items::get_item))

@@ -613,12 +613,7 @@ pub async fn cache_purge_terms(db: &SqlitePool, indexer_ids: &[i64], terms: &[St
 /// Housekeeping: drop expired entries, then least recently hit ones until under `max_bytes`.
 /// Both steps delete in batches through `Bulk`, so the other writers keep getting the lock.
 pub async fn cache_trim(db: &SqlitePool, max_bytes: i64, now: i64) -> Result<u64, sqlx::Error> {
-    let mut removed = super::delete_batched(
-        db,
-        "DELETE FROM cache_entry WHERE key IN (SELECT key FROM cache_entry WHERE stale_until <= ? LIMIT ?)",
-        |q| q.bind(now),
-    )
-    .await?;
+    let mut removed = cache_expire(db, now).await?;
     let stats = cache_stats(db).await?;
     if stats.bytes > max_bytes {
         let target = max_bytes / 10 * 9;
@@ -636,6 +631,50 @@ pub async fn cache_trim(db: &SqlitePool, max_bytes: i64, now: i64) -> Result<u64
         }
         bulk.commit().await?;
     }
+    Ok(removed)
+}
+
+/// Drop the entries past their stale-if-error window, in batches.
+pub async fn cache_expire(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
+    super::delete_batched(
+        db,
+        "DELETE FROM cache_entry WHERE key IN (SELECT key FROM cache_entry WHERE stale_until <= ? LIMIT ?)",
+        |q| q.bind(now),
+    )
+    .await
+}
+
+/// The longest a cached answer is kept, in seconds; `None` = only each kind's own freshness.
+pub async fn cache_max_age(db: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
+    let v: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT max_age_secs FROM cache_settings WHERE id = 1").fetch_optional(db).await?;
+    Ok(v.flatten())
+}
+
+/// Store the maximum age and cut the existing entries down to it, so entries older than it are
+/// gone at once and the others expire when they reach it. Raising it later does not lengthen the
+/// entries already cut; they are fetched again when they expire.
+pub async fn set_cache_max_age(db: &SqlitePool, max_age: Option<i64>, now: i64) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO cache_settings (id, max_age_secs) VALUES (1, ?)
+         ON CONFLICT (id) DO UPDATE SET max_age_secs = excluded.max_age_secs",
+    )
+    .bind(max_age)
+    .execute(db)
+    .await?;
+    let Some(age) = max_age else {
+        return Ok(0);
+    };
+    sqlx::query(
+        "UPDATE cache_entry SET fresh_until = MIN(fresh_until, created_at + ?1),
+           stale_until = MIN(stale_until, created_at + ?1)
+         WHERE stale_until > created_at + ?1",
+    )
+    .bind(age)
+    .execute(db)
+    .await?;
+    let removed = cache_expire(db, now).await?;
+    crate::indexers::service::cache_changed();
     Ok(removed)
 }
 
@@ -1318,15 +1357,32 @@ pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -
 
 /// Keep the request log to its newest `keep` rows and to rows from `since` on.
 pub async fn requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {
-    let old = sqlx::query("DELETE FROM indexer_request WHERE at < ?").bind(since).execute(db).await?.rows_affected();
-    let over = sqlx::query(
-        "DELETE FROM indexer_request WHERE id <= (SELECT id FROM indexer_request ORDER BY id DESC LIMIT 1 OFFSET ?)",
-    )
-    .bind(keep)
-    .execute(db)
-    .await?
-    .rows_affected();
-    Ok(old + over)
+    ring_trim(db, "indexer_request", 200, keep, since).await
+}
+
+/// Delete the rows of `table` (an `id` key and an indexed `at`) older than `since`, and all but the
+/// newest `keep`, `batch` rows per statement through [`super::delete_batched_by`]. One statement
+/// each held the write lock for seconds once a few thousand rows (with their cascades) were due.
+async fn ring_trim(
+    db: &SqlitePool,
+    table: &'static str,
+    batch: i64,
+    keep: i64,
+    since: i64,
+) -> Result<u64, sqlx::Error> {
+    let newest_gone: Option<i64> =
+        sqlx::query_scalar(&format!("SELECT id FROM {table} ORDER BY id DESC LIMIT 1 OFFSET ?"))
+            .bind(keep)
+            .fetch_optional(db)
+            .await?;
+    let old = format!("DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE at < ? ORDER BY id LIMIT ?)");
+    let mut n = super::delete_batched_by(db, &old, batch, |q| q.bind(since)).await?;
+    if let Some(last) = newest_gone {
+        let over =
+            format!("DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE id <= ? ORDER BY id LIMIT ?)");
+        n += super::delete_batched_by(db, &over, batch, |q| q.bind(last)).await?;
+    }
+    Ok(n)
 }
 
 // ---- what each *arr request got (spec §8.6) ------------------------------------------------------
@@ -1528,13 +1584,7 @@ pub async fn arr_request_releases(db: &SqlitePool, id: i64) -> Result<Vec<Releas
 /// Keep the newest `keep` *arr requests from `since` on; their releases go with them, and log rows
 /// that pointed at them stay without the link.
 pub async fn arr_requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {
-    let old = sqlx::query("DELETE FROM arr_request WHERE at < ?").bind(since).execute(db).await?.rows_affected();
-    let over = sqlx::query(
-        "DELETE FROM arr_request WHERE id <= (SELECT id FROM arr_request ORDER BY id DESC LIMIT 1 OFFSET ?)",
-    )
-    .bind(keep)
-    .execute(db)
-    .await?
-    .rows_affected();
-    Ok(old + over)
+    // Each request takes up to ARR_REQUEST_RELEASES_MAX release rows and unlinks its log rows with
+    // it: a few per statement.
+    ring_trim(db, "arr_request", 10, keep, since).await
 }

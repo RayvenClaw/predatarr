@@ -177,6 +177,8 @@ async fn snapshot_records_one_row_per_day_and_drops_old_ones() {
     snap(&app, a, now / DAY_SECS - 800, 1, 1).await;
     history::snapshot(&app.state.db, a, now).await.unwrap();
     history::snapshot(&app.state.db, a, now + 5).await.unwrap();
+    // The retention job drops snapshots older than its `history_days` (730 by default).
+    predatarr::retention::apply(&app.state.db, &Default::default(), now).await.unwrap();
     let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT day, taken_at FROM stats_snapshot WHERE instance_id = ?")
         .bind(a)
         .fetch_all(&app.state.db)

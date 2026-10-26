@@ -508,6 +508,44 @@
         }
       }
     },
+    "/api/v1/cache/settings": {
+      "put": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "put_cache_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheSettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/actions": {
       "post": {
         "tags": [
@@ -4978,6 +5016,62 @@
         }
       }
     },
+    "/api/v1/retention": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "get_retention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Replace the settings (a field left out takes its default) and delete what they no longer keep.",
+        "operationId": "put_retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Retention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions": {
       "get": {
         "tags": [
@@ -7104,9 +7198,52 @@
             "format": "int64",
             "description": "Times a cached answer was served, over the entries that exist now."
           },
+          "max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cached answers older than this are deleted; `null` = each kind's own freshness only."
+          },
           "max_bytes": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CacheSettingsIn": {
+        "type": "object",
+        "properties": {
+          "max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1–43200 minutes, or `null` for no maximum age."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CacheSettingsOut": {
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cached answers deleted because they were already older than the new maximum age.",
+            "minimum": 0
           }
         }
       },
@@ -12912,6 +13049,112 @@
             "type": "integer",
             "description": "Those whose item is not in the library here (sync the instance, then restore again).",
             "minimum": 0
+          }
+        }
+      },
+      "Retention": {
+        "type": "object",
+        "description": "Days each kind of record is kept; `null` keeps it forever. The defaults are what predatarr\nkept before this was a setting.",
+        "properties": {
+          "arr_request_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What each *arr request got (1–90 days; at most 3,000 requests).",
+            "default": 7
+          },
+          "audit_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Audit log (30–3650 days).",
+            "default": null
+          },
+          "filter_stats_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Daily release filter counts (30–3650 days).",
+            "default": 365
+          },
+          "history_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Daily finding counts of the History page (30–3650 days).",
+            "default": 730
+          },
+          "hunt_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Finished hunts (30–3650 days). Running ones are always kept.",
+            "default": null
+          },
+          "indexer_stats_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Daily indexer usage and call statistics (30–3650 days).",
+            "default": 365
+          },
+          "outcome_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Closed outcomes and finished grabs (30–3650 days).",
+            "default": 730
+          },
+          "queue_action_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Finished download actions (7–3650 days). Open ones are always kept.",
+            "default": null
+          },
+          "request_log_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Indexer request log (1–365 days; at most 100,000 requests).",
+            "default": 30
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetentionOut": {
+        "type": "object",
+        "required": [
+          "settings",
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Records deleted at once because the new settings no longer keep them.",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Retention"
           }
         }
       },

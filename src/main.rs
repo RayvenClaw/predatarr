@@ -288,6 +288,7 @@ async fn serve() -> Result<()> {
     state.hunt.start_all().await.context("starting instance workers")?;
     state.discover.start();
     state.indexers.start_janitor();
+    predatarr::retention::start(state.db.clone());
     state.titles.start();
     state.filter.start();
     state.indexers.start_sync_loop();

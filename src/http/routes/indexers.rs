@@ -1904,13 +1904,68 @@ pub struct CacheOut {
     pub max_bytes: i64,
     /// Times a cached answer was served, over the entries that exist now.
     pub hits: i64,
+    /// Cached answers older than this are deleted; `null` = each kind's own freshness only.
+    pub max_age_minutes: Option<i64>,
 }
 
 #[utoipa::path(get, path = "/api/v1/cache", tag = "indexers", responses((status = 200, body = CacheOut)))]
 pub async fn cache_stats(State(st): State<AppState>, _: Principal) -> Result<Json<CacheOut>, ApiError> {
     st.indexers.flush().await;
     let s = db::cache_stats(&st.db).await?;
-    Ok(Json(CacheOut { entries: s.entries, bytes: s.bytes, max_bytes: MAX_CACHE_BYTES, hits: s.hits }))
+    let max_age = db::cache_max_age(&st.db).await?;
+    Ok(Json(CacheOut {
+        entries: s.entries,
+        bytes: s.bytes,
+        max_bytes: MAX_CACHE_BYTES,
+        hits: s.hits,
+        max_age_minutes: max_age.map(|s| s / 60),
+    }))
+}
+
+/// Maximum cache ages the API accepts, in minutes: one minute to 30 days.
+pub const CACHE_MAX_AGE_MINUTES: std::ops::RangeInclusive<i64> = 1..=30 * 24 * 60;
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CacheSettingsIn {
+    /// 1–43200 minutes, or `null` for no maximum age.
+    pub max_age_minutes: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CacheSettingsOut {
+    pub max_age_minutes: Option<i64>,
+    /// Cached answers deleted because they were already older than the new maximum age.
+    pub removed: u64,
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/cache/settings", tag = "indexers", request_body = CacheSettingsIn,
+    responses((status = 200, body = CacheSettingsOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn put_cache_settings(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<CacheSettingsIn>,
+) -> Result<Json<CacheSettingsOut>, ApiError> {
+    if let Some(m) = req.max_age_minutes
+        && !CACHE_MAX_AGE_MINUTES.contains(&m)
+    {
+        return Err(ApiError::invalid("The maximum cache age must be 1 to 43200 minutes (30 days)."));
+    }
+    let max_age = req.max_age_minutes.map(|m| m * 60);
+    let removed = db::set_cache_max_age(&st.db, max_age, crate::now()).await?;
+    st.indexers.set_max_age(max_age);
+    crate::db::auth::audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "cache_settings_changed",
+        None,
+        json!({ "max_age_minutes": req.max_age_minutes, "removed": removed }),
+    )
+    .await?;
+    Ok(Json(CacheSettingsOut { max_age_minutes: req.max_age_minutes, removed }))
 }
 
 #[derive(Deserialize, ToSchema)]

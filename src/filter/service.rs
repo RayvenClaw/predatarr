@@ -466,8 +466,6 @@ impl Filter {
             instances.insert(row.id, Arc::new(built));
         }
         *self.state.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(State { instances });
-        let cutoff = day_of(crate::now()) - 365;
-        sqlx::query("DELETE FROM filter_day WHERE day < ?").bind(cutoff).execute(&self.db).await?;
         Ok(())
     }
 

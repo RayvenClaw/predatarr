@@ -111,12 +111,23 @@ pub async fn delete_batched<'q>(
     sql: &'q str,
     bind: impl Fn(Query<'q, Sqlite, SqliteArguments<'q>>) -> Query<'q, Sqlite, SqliteArguments<'q>>,
 ) -> Result<u64, sqlx::Error> {
+    delete_batched_by(db, sql, DELETE_BATCH, bind).await
+}
+
+/// [`delete_batched`] with `batch` rows per statement: smaller for rows whose cascades are large.
+/// Counts only the rows `sql` names, not their cascades.
+pub async fn delete_batched_by<'q>(
+    db: &SqlitePool,
+    sql: &'q str,
+    batch: i64,
+    bind: impl Fn(Query<'q, Sqlite, SqliteArguments<'q>>) -> Query<'q, Sqlite, SqliteArguments<'q>>,
+) -> Result<u64, sqlx::Error> {
     let mut bulk = Bulk::new(db);
     let mut deleted = 0;
     loop {
-        let n = bind(sqlx::query(sql)).bind(DELETE_BATCH).execute(bulk.conn().await?).await?.rows_affected();
+        let n = bind(sqlx::query(sql)).bind(batch).execute(bulk.conn().await?).await?.rows_affected();
         deleted += n;
-        if n < DELETE_BATCH as u64 {
+        if n < batch as u64 {
             break;
         }
     }

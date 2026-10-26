@@ -230,6 +230,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cache/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_cache_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/actions": {
         parameters: {
             query?: never;
@@ -1414,6 +1430,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_retention"];
+        /** Replace the settings (a field left out takes its default) and delete what they no longer keep. */
+        put: operations["put_retention"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -2115,8 +2148,29 @@ export interface components {
              * @description Times a cached answer was served, over the entries that exist now.
              */
             hits: number;
+            /**
+             * Format: int64
+             * @description Cached answers older than this are deleted; `null` = each kind's own freshness only.
+             */
+            max_age_minutes?: number | null;
             /** Format: int64 */
             max_bytes: number;
+        };
+        CacheSettingsIn: {
+            /**
+             * Format: int64
+             * @description 1–43200 minutes, or `null` for no maximum age.
+             */
+            max_age_minutes?: number | null;
+        };
+        CacheSettingsOut: {
+            /** Format: int64 */
+            max_age_minutes?: number | null;
+            /**
+             * Format: int64
+             * @description Cached answers deleted because they were already older than the new maximum age.
+             */
+            removed: number;
         };
         CandidateDetail: components["schemas"]["CandidateOut"] & {
             evidence: components["schemas"]["Evidence"];
@@ -4393,6 +4447,74 @@ export interface components {
             /** @description Those whose item is not in the library here (sync the instance, then restore again). */
             title_aliases_skipped: number;
         };
+        /**
+         * @description Days each kind of record is kept; `null` keeps it forever. The defaults are what predatarr
+         *     kept before this was a setting.
+         */
+        Retention: {
+            /**
+             * Format: int64
+             * @description What each *arr request got (1–90 days; at most 3,000 requests).
+             * @default 7
+             */
+            arr_request_days: number | null;
+            /**
+             * Format: int64
+             * @description Audit log (30–3650 days).
+             * @default null
+             */
+            audit_days: number | null;
+            /**
+             * Format: int64
+             * @description Daily release filter counts (30–3650 days).
+             * @default 365
+             */
+            filter_stats_days: number | null;
+            /**
+             * Format: int64
+             * @description Daily finding counts of the History page (30–3650 days).
+             * @default 730
+             */
+            history_days: number | null;
+            /**
+             * Format: int64
+             * @description Finished hunts (30–3650 days). Running ones are always kept.
+             * @default null
+             */
+            hunt_days: number | null;
+            /**
+             * Format: int64
+             * @description Daily indexer usage and call statistics (30–3650 days).
+             * @default 365
+             */
+            indexer_stats_days: number | null;
+            /**
+             * Format: int64
+             * @description Closed outcomes and finished grabs (30–3650 days).
+             * @default 730
+             */
+            outcome_days: number | null;
+            /**
+             * Format: int64
+             * @description Finished download actions (7–3650 days). Open ones are always kept.
+             * @default null
+             */
+            queue_action_days: number | null;
+            /**
+             * Format: int64
+             * @description Indexer request log (1–365 days; at most 100,000 requests).
+             * @default 30
+             */
+            request_log_days: number | null;
+        };
+        RetentionOut: {
+            /**
+             * Format: int64
+             * @description Records deleted at once because the new settings no longer keep them.
+             */
+            removed: number;
+            settings: components["schemas"]["Retention"];
+        };
         /** @description A stored rule's definition (everything but id and position). */
         RuleDef: {
             action?: components["schemas"]["Action"];
@@ -5464,6 +5586,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PurgeOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_cache_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CacheSettingsIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CacheSettingsOut"];
                 };
             };
             400: {
@@ -8593,6 +8746,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+        };
+    };
+    get_retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Retention"];
+                };
+            };
+        };
+    };
+    put_retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Retention"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

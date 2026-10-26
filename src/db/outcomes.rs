@@ -7,8 +7,6 @@ use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 use crate::rules::kinds;
 
-/// Closed outcomes and finished grabs older than this many days are dropped.
-const KEEP_DAYS: i64 = 730;
 /// An import or a Bazarr download is attributed to predatarr when the finding
 /// closed no longer than this many seconds before the attribution.
 const LABEL_WINDOW: i64 = 900;
@@ -51,15 +49,6 @@ pub async fn sync_outcomes(tx: &mut SqliteConnection, instance_id: i64, now: i64
     .bind(instance_id)
     .execute(&mut *tx)
     .await?;
-    let cutoff = now - KEEP_DAYS * 86_400;
-    sqlx::query("DELETE FROM item_outcome WHERE closed_at IS NOT NULL AND closed_at < ?")
-        .bind(cutoff)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM grab WHERE finished_at IS NOT NULL AND finished_at < ?")
-        .bind(cutoff)
-        .execute(&mut *tx)
-        .await?;
     Ok(())
 }
 

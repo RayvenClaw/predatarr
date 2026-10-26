@@ -1586,6 +1586,42 @@ describe("cache page", () => {
     expect(api.find("POST", "/cache/purge")[0]?.body).toEqual({ indexer_id: 2, kind: "search" });
   });
 
+  it("sets the maximum age of cached answers", async () => {
+    const api = mockApi({
+      "GET /cache": {
+        status: 200,
+        body: { entries: 12, bytes: 2048, max_bytes: 1073741824, hits: 40, max_age_minutes: null },
+      },
+      "GET /indexers": { status: 200, body: [] },
+      "PUT /cache/settings": { status: 200, body: { max_age_minutes: 360, removed: 5 } },
+    });
+    renderPage(<CachePage />);
+    const age = (await screen.findByLabelText(
+      "Delete cached answers older than",
+    )) as HTMLSelectElement;
+    expect(age.value).toBe("");
+    fireEvent.change(age, { target: { value: "360" } });
+    expect(age.selectedOptions[0]?.textContent).toBe("6 h");
+    fireEvent.click(screen.getByRole("button", { name: "Save maximum age" }));
+    expect(await screen.findByText("Saved · removed 5")).toBeTruthy();
+    expect(api.find("PUT", "/cache/settings")[0]?.body).toEqual({ max_age_minutes: 360 });
+  });
+
+  it("shows a maximum age the list does not offer", async () => {
+    mockApi({
+      "GET /cache": {
+        status: 200,
+        body: { entries: 0, bytes: 0, max_bytes: 1, hits: 0, max_age_minutes: 90 },
+      },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<CachePage />);
+    const age = (await screen.findByLabelText(
+      "Delete cached answers older than",
+    )) as HTMLSelectElement;
+    expect(age.selectedOptions[0]?.textContent).toBe("1 h 30 min");
+  });
+
   it("names the scope before emptying, and announces what went", async () => {
     const api = mockApi({
       "GET /cache": {

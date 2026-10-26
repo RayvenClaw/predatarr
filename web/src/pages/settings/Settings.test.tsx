@@ -70,6 +70,18 @@ function captureDownloads() {
   return { saved, revoke };
 }
 
+const RETENTION = {
+  request_log_days: 30,
+  arr_request_days: 7,
+  indexer_stats_days: 365,
+  filter_stats_days: 365,
+  history_days: 730,
+  outcome_days: 730,
+  hunt_days: null,
+  queue_action_days: null,
+  audit_days: null,
+};
+
 function server(extra = {}) {
   return mockApi({
     "GET /auth/me": { status: 200, body: ME },
@@ -82,6 +94,7 @@ function server(extra = {}) {
     },
     "GET /api-keys": { status: 200, body: [] },
     "GET /ai-keys": { status: 200, body: [] },
+    "GET /retention": { status: 200, body: RETENTION },
     "GET /audit": (c) => ({
       status: 200,
       body: c.url.searchParams.get("before")
@@ -509,6 +522,43 @@ describe("settings page", () => {
     // Session 2 is gone on the server, so the list must not keep showing it.
     expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
     expect(api.find("GET", "/sessions").length).toBeGreaterThan(loads);
+  });
+
+  it("shows how long each kind of record is kept and saves a change", async () => {
+    const api = server({
+      "PUT /retention": (c: Call) => ({
+        status: 200,
+        body: { settings: c.body, removed: 1234 },
+      }),
+    });
+    renderPage(<SettingsPage />);
+    const form = await screen.findByRole("form", { name: "Data retention" });
+    const hunts = within(form).getByLabelText("Hunts (days)") as HTMLInputElement;
+    expect(hunts.value).toBe("");
+    expect(hunts.placeholder).toBe("Forever");
+    expect(
+      (within(form).getByLabelText("Indexer request log (days)") as HTMLInputElement).value,
+    ).toBe("30");
+
+    // Out of range: nothing is sent, and the field says why.
+    fireEvent.change(hunts, { target: { value: "5" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save retention" }));
+    expect(await within(form).findByText("Use 30–3650 days, or leave empty.")).toBeTruthy();
+    expect(api.find("PUT", "/retention")).toHaveLength(0);
+
+    fireEvent.change(hunts, { target: { value: "90" } });
+    fireEvent.change(within(form).getByLabelText("Audit log (days)"), { target: { value: "365" } });
+    fireEvent.change(within(form).getByLabelText("Indexer statistics (days)"), {
+      target: { value: "" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save retention" }));
+    expect(await within(form).findByText("Saved · deleted 1,234 old records")).toBeTruthy();
+    expect(api.find("PUT", "/retention")[0]?.body).toEqual({
+      ...RETENTION,
+      hunt_days: 90,
+      audit_days: 365,
+      indexer_stats_days: null,
+    });
   });
 
   it("marks the current session and pages the audit log with before=", async () => {

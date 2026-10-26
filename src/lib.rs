@@ -16,6 +16,7 @@ pub mod listener;
 pub mod logs;
 pub mod panics;
 pub mod queue;
+pub mod retention;
 pub mod rules;
 pub mod secrets;
 pub mod settings;

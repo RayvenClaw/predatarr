@@ -2,7 +2,7 @@
 //! breaker and download links (spec §5, §7, §8.2). The HTTP layer lives in `http::routes::torznab`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -171,6 +171,8 @@ pub struct Indexers {
     feed_noted: Mutex<HashMap<[u8; 32], i64>>,
     /// When the prefetch last tried each feed, so a failing one is not retried every tick.
     prefetch_tried: Mutex<HashMap<[u8; 32], i64>>,
+    /// The cache's maximum age in seconds (`cache_settings`), 0 = none. The janitor reloads it.
+    max_age: AtomicI64,
 }
 
 type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
@@ -205,15 +207,9 @@ struct Pending {
 
 /// Most logged requests waiting for `flush`; more are dropped (and counted) rather than held.
 const REQUESTS_PENDING_MAX: usize = 20_000;
-/// The request log keeps this many rows, and none older than `REQUEST_KEEP_SECS`.
-pub const REQUEST_KEEP_ROWS: i64 = 100_000;
-pub const REQUEST_KEEP_SECS: i64 = 30 * 86_400;
 /// Releases of *arr requests waiting for `flush`; a request that would pass it is dropped (counted
 /// with the log's) rather than held.
 const ARR_RELEASES_PENDING_MAX: usize = 200_000;
-/// What *arr requests got is kept for this many requests, and none older than `ARR_REQUEST_KEEP_SECS`.
-pub const ARR_REQUEST_KEEP_ROWS: i64 = 3_000;
-pub const ARR_REQUEST_KEEP_SECS: i64 = 7 * 86_400;
 
 /// A feed counts as polled for this long after the *arr last asked for it: Radarr and Sonarr poll
 /// RSS at most every 2 hours (spec §7.6).
@@ -311,7 +307,22 @@ impl Indexers {
             l1: std::sync::RwLock::default(),
             feed_noted: Mutex::new(HashMap::new()),
             prefetch_tried: Mutex::new(HashMap::new()),
+            max_age: AtomicI64::new(0),
         })
+    }
+
+    /// Use a new maximum cache age (seconds) for the answers stored from now on.
+    pub fn set_max_age(&self, max_age: Option<i64>) {
+        self.max_age.store(max_age.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// `ttl`, cut to the maximum cache age.
+    fn ttl(&self, ix: &IndexerRow, kind: Kind, empty: bool) -> (i64, i64) {
+        let (fresh, stale) = ttl(ix, kind, empty);
+        match self.max_age.load(Ordering::Relaxed) {
+            0 => (fresh, stale),
+            max => (fresh.min(max), stale.min(max)),
+        }
     }
 
     fn l1_get(&self, key: &[u8; 32], now: i64) -> Option<Arc<Stored>> {
@@ -360,22 +371,17 @@ impl Indexers {
             loop {
                 tick.tick().await;
                 let now = crate::now();
+                match db::cache_max_age(&me.db).await {
+                    Ok(age) => me.set_max_age(age),
+                    Err(e) => tracing::warn!(error = %e, "reading the cache's maximum age failed"),
+                }
                 if let Err(e) = db::cache_trim(&me.db, MAX_CACHE_BYTES, now).await {
                     tracing::warn!(error = %e, "trimming the indexer cache failed");
                 }
                 let _ = db::file_trim(&me.db, now).await;
-                let _ = db::usage_trim(&me.db, db::day_of(now) - 365).await;
-                let _ = db::calls_trim(&me.db, db::day_of(now) - 365).await;
                 let _ = db::hourly_trim(&me.db, db::hour_of(now) - db::HOURLY_KEEP).await;
                 let _ = db::answers_trim(&me.db, db::hour_of(now) - ANSWER_KEEP_HOURS).await;
                 let _ = db::feeds_trim(&me.db, now - FEED_KEEP_SECS).await;
-                if let Err(e) = db::requests_trim(&me.db, REQUEST_KEEP_ROWS, now - REQUEST_KEEP_SECS).await {
-                    tracing::warn!(error = %e, "trimming the indexer request log failed");
-                }
-                if let Err(e) = db::arr_requests_trim(&me.db, ARR_REQUEST_KEEP_ROWS, now - ARR_REQUEST_KEEP_SECS).await
-                {
-                    tracing::warn!(error = %e, "trimming what the *arr requests got failed");
-                }
             }
         });
         let me = self.clone();
@@ -607,7 +613,7 @@ impl Indexers {
                     Ok(()) => {
                         let empty = matches!(&stored, Stored::Page(p) if p.releases.is_empty());
                         let shared = Arc::new(stored);
-                        self.l1_put(key, shared.clone(), crate::now() + ttl(&job.ix, job.kind, empty).0, epoch);
+                        self.l1_put(key, shared.clone(), crate::now() + self.ttl(&job.ix, job.kind, empty).0, epoch);
                         Ok(shared)
                     }
                     Err(e) => {
@@ -634,7 +640,7 @@ impl Indexers {
         }
         let empty = matches!(stored, Stored::Page(p) if p.releases.is_empty());
         let now = crate::now();
-        let (fresh, stale) = ttl(&job.ix, job.kind, empty);
+        let (fresh, stale) = self.ttl(&job.ix, job.kind, empty);
         let terms = job.query.terms();
         db::cache_put(
             &self.db,

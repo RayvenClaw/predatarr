@@ -40,6 +40,7 @@ async fn every_indexer_route_needs_a_session() {
         post(&format!("/api/v1/instances/{n}/proxy-key/rotate"), json!({})),
         get("/api/v1/cache"),
         post("/api/v1/cache/purge", json!({})),
+        put("/api/v1/cache/settings", json!({ "max_age_minutes": 60 })),
     ] {
         let resp = s.app.send(r).await;
         assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "{}", resp.raw);
@@ -452,6 +453,68 @@ async fn the_cache_can_be_inspected_and_purged() {
         .await
         .unwrap();
     assert_eq!(n, 0);
+}
+
+/// The longest (stale_until - created_at) of the cached answers of `kind`.
+async fn longest_life(s: &Setup, kind: &str) -> i64 {
+    sqlx::query_scalar("SELECT MAX(stale_until - created_at) FROM cache_entry WHERE kind = ?")
+        .bind(kind)
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_maximum_cache_age_deletes_older_answers_and_caps_new_ones() {
+    let s = setup().await;
+    let stats = s.app.send(get("/api/v1/cache").cookie(&s.cookie)).await;
+    assert_eq!(stats.body["max_age_minutes"], Value::Null, "no maximum age by default");
+    for bad in [json!(0), json!(43_201), json!(-5), json!("60")] {
+        let r = s.app.send(put("/api/v1/cache/settings", json!({ "max_age_minutes": bad })).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+
+    s.api("t=caps").await;
+    s.api("t=movie&cat=2000&tmdbid=603").await;
+    // The search was cached two hours ago.
+    sqlx::query(
+        "UPDATE cache_entry SET created_at = created_at - 7200, fresh_until = fresh_until - 7200,
+           stale_until = stale_until - 7200 WHERE kind = 'search'",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(longest_life(&s, "caps").await, 7 * 86_400);
+
+    let r = s.app.send(put("/api/v1/cache/settings", json!({ "max_age_minutes": 60 })).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body, json!({ "max_age_minutes": 60, "removed": 1 }), "the two-hour-old search is gone");
+    let stats = s.app.send(get("/api/v1/cache").cookie(&s.cookie)).await;
+    assert_eq!(stats.body["max_age_minutes"], json!(60));
+    assert_eq!(stats.body["entries"], json!(1));
+    assert_eq!(longest_life(&s, "caps").await, 3600, "the kept answer expires at the maximum age");
+
+    // A new answer is stored for at most the maximum age, and is fetched again after it.
+    let first = s.api("t=movie&cat=2000&tmdbid=603").await;
+    assert_eq!(first.headers.get("x-predatarr-cache").and_then(|v| v.to_str().ok()), Some("miss"));
+    assert_eq!(longest_life(&s, "search").await, 3600);
+    sqlx::query("UPDATE cache_entry SET fresh_until = fresh_until - 3600, stale_until = stale_until - 3600")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    predatarr::indexers::service::cache_changed();
+    let again = s.api("t=movie&cat=2000&tmdbid=603").await;
+    assert_eq!(
+        again.headers.get("x-predatarr-cache").and_then(|v| v.to_str().ok()),
+        Some("miss"),
+        "an expired answer is not served"
+    );
+
+    let r = s.app.send(put("/api/v1/cache/settings", json!({ "max_age_minutes": null })).cookie(&s.cookie)).await;
+    assert_eq!(r.body, json!({ "max_age_minutes": null, "removed": 0 }));
+    s.app.send(post("/api/v1/cache/purge", json!({})).cookie(&s.cookie)).await;
+    s.api("t=movie&cat=2000&tmdbid=603").await;
+    assert_eq!(longest_life(&s, "search").await, 24 * 3600, "without a maximum the kind's own window applies");
 }
 
 #[tokio::test]

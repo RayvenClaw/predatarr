@@ -421,6 +421,15 @@ Dockerfile  compose.yaml  compose.test.yaml
 Every foreign key has an index that starts with its child columns (a partial index does not
 count), so deleting a parent row never scans a child table per row; `tests/db_writes.rs` checks it.
 
+**Retention** (`retention_settings`, `GET, PUT /retention`, Settings → Data retention): how many
+days each kind of record is kept, or `null` for forever. A job deletes older records every 5 min
+and when the settings are saved. Defaults (what was fixed before): indexer request log 30 (1–365,
+also at most 100,000 rows), what *arr requests got 7 (1–90, at most 3,000), daily indexer and
+release filter statistics 365, finding history and closed outcomes/finished grabs 730 (30–3650),
+finished hunts, finished download actions (7–3650) and the audit log forever (30–3650). Running
+hunts, open actions and open outcomes are never deleted. Hourly statistics keep their fixed windows
+(the pages that read them reach back no further).
+
 ### 7.4 Configuration (env; everything else is in the UI and stored in SQLite)
 
 | Variable | Default | Rule |
@@ -466,6 +475,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /events` | SSE: `item.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and `ping` (`{}`): first, then every 15 s whatever else is sent, so a client can tell a dead stream from a quiet one by 45 s without any event. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
+| `GET, PUT /retention` | How many days each kind of record is kept (§7.3). |
 | `GET, POST, DELETE /ai-keys` · `GET /ai/…` | Read-only keys for AI agents and the read-only API they open (own credentials, GET only). See [specs/ai-api.md](specs/ai-api.md). |
 | `GET /openapi.json` | |
 
@@ -507,8 +517,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 Findings exist only as their current state, so their trend is recorded as it happens:
 `stats_snapshot` (migration 0008) holds one row per instance per UTC day with the dashboard's
 counts (status, kind, blocked). The last snapshot of a day wins; one is written after every
-evaluation (sync, target or assignment change) and every hunt cycle, and rows older than 730 days
-are dropped. History starts when predatarr first ran: there is no backfill.
+evaluation (sync, target or assignment change) and every hunt cycle, and rows older than the
+retention (§7.3, 730 days by default) are dropped. History starts when predatarr first ran: there is no backfill.
 
 Hunts and queue actions are charted from their own tables, so those series reach back as far as
 those rows do.
@@ -542,7 +552,7 @@ What hunts achieved cannot be read from current state, so it is recorded as it h
   history event, closed as `fixed` (imported and the item then met its target), `no_fix`
   (imported, still violating), `failed` or `stalled`. One pending grab per item.
 
-Closed outcomes and finished grabs older than 730 days are dropped.
+Closed outcomes and finished grabs older than the retention (§7.3, 730 days by default) are dropped.
 
 `GET /stats/outcomes?days=&instance=` (1–365 days ending now, default 30) returns:
 

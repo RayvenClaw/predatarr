@@ -19,7 +19,7 @@ import {
   ui,
   cx,
 } from "../../components/ui";
-import { formatBytes, formatCount, plural } from "../../lib/format";
+import { formatBytes, formatCount, formatDuration, plural } from "../../lib/format";
 import { HealthChip, HealthProblem, usageText } from "./Health";
 import { indexerKeys, useCacheStats, useIndexers } from "./queries";
 import s from "./Indexers.module.css";
@@ -30,6 +30,81 @@ const KINDS = [
   { value: "search", label: "Searches", what: "cached searches" },
   { value: "caps", label: "Capabilities", what: "cached capabilities" },
 ] as const;
+
+/** Maximum ages offered, in minutes ("" = no maximum). */
+const AGES = [
+  { value: "", label: "No maximum (each kind's own freshness)" },
+  ...[15, 30, 60, 3 * 60, 6 * 60, 12 * 60, 24 * 60, 3 * 1440, 7 * 1440, 30 * 1440].map((m) => ({
+    value: String(m),
+    label: formatDuration(m * 60),
+  })),
+];
+
+function MaxAge({ current }: { current: number | null }) {
+  const qc = useQueryClient();
+  const [age, setAge] = useState(current === null ? "" : String(current));
+  const save = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.PUT("/api/v1/cache/settings", {
+          body: { max_age_minutes: age ? Number(age) : null },
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.cache }),
+  });
+  // A value set through the API that the list does not offer still shows.
+  const options =
+    age && !AGES.some((a) => a.value === age)
+      ? [...AGES, { value: age, label: formatDuration(Number(age) * 60) }]
+      : AGES;
+  return (
+    <Card aria-label="Maximum age">
+      <form
+        className={s.stack}
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <h2 className={cx(ui.cardTitle, ui.flush)}>Maximum age</h2>
+        <Field
+          label="Delete cached answers older than"
+          hint="Older answers are deleted and asked again from the indexer. Saving deletes the ones already older."
+        >
+          {(p) => (
+            <Select
+              {...p}
+              value={age}
+              onChange={(e) => {
+                setAge(e.target.value);
+                save.reset();
+              }}
+            >
+              {options.map((a) => (
+                <option key={a.value} value={a.value}>
+                  {a.label}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <div className={s.actions}>
+          <Button type="submit" variant="primary" busy={save.isPending}>
+            Save maximum age
+          </Button>
+          <span role="status">
+            {save.data && (
+              <Chip tone="ok" icon="✓">
+                Saved · removed {formatCount(save.data.removed)}
+              </Chip>
+            )}
+          </span>
+        </div>
+        <ErrorText error={save.error} />
+      </form>
+    </Card>
+  );
+}
 
 export function CachePage() {
   const qc = useQueryClient();
@@ -74,6 +149,7 @@ export function CachePage() {
           <Tile label="Served from the cache" value={formatCount(d.hits)} note="times so far" />
         </Tiles>
       )}
+      {d && <MaxAge current={d.max_age_minutes ?? null} />}
       <Card aria-label="Empty the cache">
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Empty the cache</h2>

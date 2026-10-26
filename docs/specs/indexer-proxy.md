@@ -338,6 +338,10 @@ queries naturally differ). Pagination (`offset`) is part of the key.
 `ttl_*` overrides are bounded (30 s – 7 d) and validated. Because the *arr's save/test search is
 the same request as its RSS poll (§12.5), it shares the `rss` entry.
 
+A global **maximum age** (`PUT /api/v1/cache/settings`, 1 min – 30 d, off by default) caps both
+windows of every entry: no answer is served or kept past that age. Setting it cuts the existing
+entries to it and deletes the ones already older.
+
 ### 7.3 Behaviour
 
 - **Single flight.** Concurrent identical misses wait for one upstream call (a per-key

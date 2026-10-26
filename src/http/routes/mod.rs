@@ -18,6 +18,7 @@ pub mod keys;
 pub mod outcomes;
 pub mod prowlarr;
 pub mod queue;
+pub mod retention;
 pub mod system;
 pub mod targets;
 pub mod titles;

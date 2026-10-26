@@ -24,8 +24,6 @@ pub fn last_hours(now: i64, hours: i64) -> (i64, i64) {
     let last = now.div_euclid(HOUR_SECS);
     (last - hours + 1, last)
 }
-/// Snapshots older than this many days are dropped.
-const KEEP_DAYS: i64 = 730;
 /// Hourly snapshots older than this many hours are dropped.
 const KEEP_HOURS: i64 = 14 * 24;
 
@@ -92,12 +90,11 @@ pub async fn current_counts(db: &SqlitePool, instance_id: i64, now: i64) -> Resu
 }
 
 /// Record the instance's counts for today and this hour (the last one of each wins) and drop
-/// snapshots past the retention.
+/// hourly snapshots past `KEEP_HOURS` (daily ones: `retention`).
 pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
     let c = current_counts(db, instance_id, now).await?;
     let day = now / DAY_SECS;
     write_snapshot(db, DAILY, instance_id, day, now, &c).await?;
-    sqlx::query("DELETE FROM stats_snapshot WHERE day < ?").bind(day - KEEP_DAYS).execute(db).await?;
     let hour = now / HOUR_SECS;
     write_snapshot(db, HOURLY, instance_id, hour, now, &c).await?;
     sqlx::query("DELETE FROM stats_snapshot_hour WHERE hour < ?").bind(hour - KEEP_HOURS).execute(db).await?;
