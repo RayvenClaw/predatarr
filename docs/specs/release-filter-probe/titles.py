@@ -187,6 +187,15 @@ TAGS = [
     "SDTV.x264-NOGRP",
     "BR-DISK-NOGRP",
     "Raw-HD-NOGRP",
+    # No source at all: the *arr falls back to the resolution.
+    "1080p.HEVC.x265-MeGusta",
+    "720p.x264-NOGRP",
+    "2160p.x265-NOGRP",
+    "480p.x264-NOGRP",
+    "1080p.AV1.Opus-NOGRP",
+    "[1080p]",
+    "(1080p) [A1B2C3D4]",
+    "1080p.HEVC.10bit.AAC.Dual.Audio-NOGRP",
 ]
 
 ANIME = [
@@ -197,6 +206,67 @@ ANIME = [
     "[EMBER] Frieren (2023) (Season 1) [BDRip] [1080p Dual Audio HEVC 10 bits]",
 ]
 
+
+# Anime release shapes, where most Sonarr titles parsed as unknown
+# quality. `{n}` is the name with spaces, `{d}` the dotted name.
+ANIME_NAMES = ["Frieren", "Glass Moth", "Black Clover", "Grey Gardener to Aruiteiru"]
+ANIME_SHAPES = [
+    "[SubsPlease] {n} - 05 (1080p) [F1C617EA]",
+    "[SubsPlease] {n} - 05 (720p) [F1C617EA]",
+    "[SubsPlease] {n} - 05 (480p) [F1C617EA]",
+    "[SubsPlease] {n} - 05v2 (1080p) [F1C617EA]",
+    "[Erai-raws] {n} - 03 [1080p CR WEB-DL AVC AAC][MultiSub][931FDBC6]",
+    "[Erai-raws] {n} - 03 [1080p][Multiple Subtitle][0B64C3F4]",
+    "[Erai-raws] {n} - 04 (REPACK) [1080p CR WEBRip HEVC AAC][MultiSub][7A59FC3F]",
+    "[Anime Time] {n} - 09 [1080p][HEVC 10bit x265][AAC][Eng Sub]",
+    "[Golumpa] {n} - 09 [English Dub] [FuniDub 1080p x264 AAC] [MKV]",
+    "[Nokou] {n} - 01 1080p english dual dubbed",
+    "{n} - 04 [English Dub] [WEB 1080p x264 AAC]",
+    "[Retr0] {n} - 03 - (1080p AV1 10bit BD Opus) [Tri Audio] [Multi Subs]",
+    "[Dae-P9] {n} - S01E09 (BDRip 1080p HEVC FLAC AAC) [549B8AA5]",
+    "[Judas] {n} [Season 01-02] [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]",
+    "[Anime Time] {n} (Season 01) [BD] [Dual Audio][1080p][HEVC 10bit x265][AAC][Eng Sub]",
+    "[Sav1or].{d}-S02E06-The.Title.[BD][1080p][AV1][AAC][Dual.Audio]",
+    "{d}.EP.52.Borrowed.Daylight.BD.AVC.1080p.FLAC.[Dual.Audio].[3B2A0AFB]",
+    "[Buzz-Subs] {n} (2017) S02E04 (1080p CR WEB-DL AAC H.264) [Eng-Subs]",
+    "[ASW] {n} - 04 [1080p HEVC x265 10Bit][AAC]",
+    "[ASW] {n} - 04 [720p HEVC x265 10Bit][AAC]",
+    "SubsPlease-{n}-03-1080p-ABCD1234",
+    "ASW-{n}-04-1080p HEVC-x265",
+    "LoliHouse-{n}-04-WebRip 1080p HEVC-10bit AAC ASSx2",
+    "ANi-{n}-04-1080P-Baha-WEB-DL-AAC AVC-CHT",
+    "AsukaRaws-{n}-04 Uncensored-WEB-DL 1280x720 x264 AAC",
+    "Greek-Nakama-{n} S3-12-1080p-D9DD9B40",
+    "[ToonsHub] {n} S01E12 1080p CR WEB-DL AAC2.0 H.264 (Dual-Audio)",
+    "[Yameii] {n} - S01E12 [English Dub] [CR WEB-DL 1080p] [ABCD1234]",
+    "[Ember] {n} - 12 [1080p] [HEVC WEBRip DDP]",
+    "[DKB] {n} - S01E12 [1080p][HEVC x265 10bit][Multi-Subs]",
+    "[Tsundere-Raws] {n} - 12 [WEB 1080p x264 AAC]",
+    "[HorribleSubs] {n} - 12 [1080p]",
+    "[Erai-raws] {n} - 01 ~ 12 [1080p][Multiple Subtitle]",
+    "[Judas] {n} (Season 1) [1080p][HEVC x265 10bit][Multi-Subs] (Batch)",
+    "{n} S01 1080p Dual Audio BDRip 10 bits DD x265-EMBER",
+    "{d}.S01E12.1080p.HEVC.x265-MeGusta",
+    "{d}.S01E12.720p.HEVC.x265-MeGusta",
+    "{d}.S01E12.480p.x264-mSD",
+    "{d}.S01E12.XviD-AFG",
+    "{d}.S01E12.WEB.x264-ANiURL",
+    "{d}.S01E12.1080p.WEB.x264-ANiURL",
+    "{d}-S02E07 [WEB 1080p HEVC AAC] [Vodes]",
+    "{n} - 06 [WEB] [1080p] [MX-ES-EN-PT]",
+    "{d}.S02E07.VOSTFR.1080p.WEBRiP.x265-KAF",
+    "{d}.S01E12.1080p.BluRay.x265.10bit.FLAC.2.0-ADE",
+    "{d}.S01E12.1080p.NF.WEB-DL.DDP2.0.H.264-KQRM",
+    "{d}.S01E12.1080p.CR.WEB-DL.DUAL.AAC2.0.H.264.MSubs-ToonsHub",
+    "{d}.S01.1080p.BD.MULTi.Opus.2.0.AV1-Fuechslein",
+    "{d}.S01E12.German.Subbed.ANiME.AAC.1080p.CR.WEB.H264-DRiFTKiNG",
+    "{d}.S01E12.German.DL.ANiME.1080p.BluRay.x264-STARS",
+    "{n} - 12 [1080p]",
+    "{n} - 12 (1080p HEVC)",
+    "{n} - 12 [1080p AV1]",
+    "{n} - 12 [2160p]",
+]
+ANIME += [s.format(n=n, d=n.replace(" ", ".")) for n in ANIME_NAMES for s in ANIME_SHAPES]
 
 def join(name, tag):
     return f"{name}.{tag}" if "." in name else f"{name} {tag}"

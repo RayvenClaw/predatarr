@@ -49,6 +49,8 @@ impl Quality {
             (WebRip, 720, _) => "WEBRip-720p",
             (WebRip, 1080, _) => "WEBRip-1080p",
             (WebRip, _, _) => "WEBRip-2160p",
+            // Only a title without any source falls back to it (`480p.x264`).
+            (Hdtv, 480, _) => "SDTV",
             (Hdtv, 720, _) => "HDTV-720p",
             (Hdtv, 1080, _) => "HDTV-1080p",
             (Hdtv, _, _) => "HDTV-2160p",
@@ -157,7 +159,6 @@ const UNSURE: &[&str] = &[
     "360p",
     "540p",
     "1920x1080",
-    "1280x720",
     "3840x2160",
     "640x480",
     "848x480",
@@ -238,6 +239,7 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
         }
     };
     let mut resolutions: Vec<u32> = Vec::new();
+    let mut bare_web = false;
     for (i, x) in t.iter().enumerate() {
         match x.text.as_str() {
             "remux" => add(Source::Remux),
@@ -254,6 +256,7 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
                 let codec = at(i + 1).is_some_and(|n| WEB_CODECS.contains(&n))
                     || (at(i + 1) == Some("h") && matches!(at(i + 2), Some("264" | "265")));
                 if prev_res || next_res || (dotted && codec) {
+                    bare_web = true;
                     add(Source::WebDl);
                 } else {
                     return None;
@@ -263,6 +266,13 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
             "hdtv" => add(Source::Hdtv),
             "cam" | "hdcam" | "camrip" => add(Source::Cam),
             "ts" | "telesync" | "hdts" => add(Source::Telesync),
+            // Sonarr reads it as 720p (`AsukaRaws … WEB-DL 1280x720`); Radarr was not probed.
+            "1280x720" if kind == ArrKind::Sonarr => {
+                if !resolutions.contains(&720) {
+                    resolutions.push(720);
+                }
+            }
+            "1280x720" => return None,
             "4k" => {
                 if at(i + 1) != Some("uhd") {
                     return None;
@@ -281,14 +291,35 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
     if sources.contains(&Source::Remux) {
         sources.retain(|s| *s != Source::Bluray);
     }
-    let [source] = sources[..] else { return None };
     let has_4k = t.iter().any(|x| x.text == "4k");
+    // Sonarr's anime rule reads a lone `BD` as Blu-ray, whatever the codec.
+    let bd = t.iter().any(|x| x.text == "bd");
+    if sources.is_empty() {
+        // No source marker: the *arr falls back to the resolution alone (`1080p.x264` and
+        // `[Group] Show - 12 (1080p)` are HDTV-1080p, `480p` SDTV), in Radarr and Sonarr alike.
+        let ([r], false) = (&resolutions[..], has_4k) else { return None };
+        return match (*r, bd, kind) {
+            (1080, true, ArrKind::Sonarr) => Some(Quality { source: Source::Bluray, resolution: 1080 }),
+            (_, true, _) => None,
+            (480 | 720 | 1080 | 2160, false, _) => Some(Quality { source: Source::Hdtv, resolution: *r }),
+            _ => None,
+        };
+    }
+    let [source] = sources[..] else { return None };
+    if bd && source != Source::Bluray {
+        return None;
+    }
     let resolution = match (&resolutions[..], has_4k) {
         ([], true) => Some(2160),
         ([r], false) => Some(*r),
         ([2160], true) => Some(2160),
         ([], false) => None,
         _ => return None,
+    };
+    // `WEB-DL.x264` names no resolution: WEBDL-480p in both *arrs, a bare `WEB.x264` in Sonarr.
+    let resolution = match resolution {
+        None if source == Source::WebDl && (!bare_web || kind == ArrKind::Sonarr) => Some(480),
+        r => r,
     };
     let encoded = t.iter().any(|x| ENCODES.contains(&x.text.as_str()))
         || t.windows(2).any(|w| w[0].text == "h" && matches!(w[1].text.as_str(), "264" | "265"));
@@ -389,8 +420,6 @@ mod tests {
     #[test]
     fn unsure_titles_are_unknown() {
         for title in [
-            "Movie.2020.1080p.x264-GRP",                 // no source
-            "Movie.2020.WEB-DL.x264-GRP",                // no resolution
             "Movie.2020.720p.WEB-Rip.x264-GRP",          // Radarr WEBRip, Sonarr WEBDL
             "Movie.2020.1080p.BluRay.AVC.DTS-HD.MA-GRP", // maybe a disk
             "Movie.2020.COMPLETE.UHD.BLURAY-GRP",
@@ -402,15 +431,41 @@ mod tests {
             "Movie.2020.R5.LiNE.XviD-GRP",
             "Movie.2020.DVDRip.XviD-GRP",
             "Movie.2020.1080p.HDCAM.x264-GRP",
-            "Movie.2020.WEB.x264-GRP",
             "Movie_2020_1080p_BluRay_x264-GRP",
-            "[SubsPlease] Show - 12 (1080p) [A1B2C3D4]",
+            "Movie.2020.4K.x265-GRP", // no source, no plain resolution
+            "Show.S01E01.576p.x264-GRP",
         ] {
             assert_eq!(parse(title, ArrKind::Radarr).quality, None, "{title}");
             assert_eq!(parse(title, ArrKind::Sonarr).quality, None, "{title}");
         }
         assert_eq!(parse(&"a".repeat(MAX_TITLE + 1), ArrKind::Radarr), Parsed::default());
         assert_eq!(parse("Movie.2020.1080p.BluRay.x264\n-GRP", ArrKind::Radarr), Parsed::default());
+    }
+
+    #[test]
+    fn without_a_source_the_resolution_decides() {
+        // Real Radarr 6.4 and Sonarr 4.0 (corpus): every such title falls back to the resolution.
+        for kind in [ArrKind::Radarr, ArrKind::Sonarr] {
+            let q = |t: &str| parse(t, kind).quality.map(|q| q.name(kind));
+            assert_eq!(q("Movie.2020.1080p.x264-GRP"), Some("HDTV-1080p"));
+            assert_eq!(q("Movie.2020.720p.HEVC.x265-MeGusta"), Some("HDTV-720p"));
+            assert_eq!(q("Movie.2020.2160p.x265-GRP"), Some("HDTV-2160p"));
+            assert_eq!(q("Movie.2020.480p.x264-mSD"), Some("SDTV"));
+            assert_eq!(q("[SubsPlease] Show - 12 (1080p) [A1B2C3D4]"), Some("HDTV-1080p"));
+        }
+        // Radarr reads a bare WEB without a resolution differently (not probed).
+        assert_eq!(parse("Movie.2020.WEB.x264-GRP", ArrKind::Radarr).quality, None);
+        let web = |t: &str, k| parse(t, k).quality.map(|q| q.name(k));
+        assert_eq!(web("Movie.2020.WEB-DL.x264-GRP", ArrKind::Radarr), Some("WEBDL-480p"));
+        assert_eq!(web("Show.S01E12.WEB.x264-ANiURL", ArrKind::Sonarr), Some("WEBDL-480p"));
+        assert_eq!(web("AsukaRaws-Show-04 Uncensored-WEB-DL 1280x720 x264 AAC", ArrKind::Sonarr), Some("WEBDL-720p"));
+        assert_eq!(web("Movie.2020.WEB-DL.1280x720.x264-GRP", ArrKind::Radarr), None);
+        // Sonarr's anime rule: a lone BD is Blu-ray, without the codec a Blu-ray encode needs.
+        let bd = "[Retr0] Show - 03 - (1080p AV1 10bit BD Opus) [Tri Audio]";
+        assert_eq!(parse(bd, ArrKind::Sonarr).quality.map(|q| q.name(ArrKind::Sonarr)), Some("Bluray-1080p"));
+        assert_eq!(parse(bd, ArrKind::Radarr).quality, None, "not probed in Radarr");
+        assert_eq!(parse("[Show] - 03 [BD 720p]", ArrKind::Sonarr).quality, None, "only 1080p was probed");
+        assert_eq!(parse("Show.S01E01.BD.1080p.WEB-DL.x264-GRP", ArrKind::Sonarr).quality, None, "BD beside WEB-DL");
     }
 
     #[test]

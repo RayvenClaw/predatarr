@@ -150,6 +150,13 @@ order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecu
 | `HDTV` | HDTV | 720p, 1080p, 2160p | `HDTV-<res>` | `HDTV-<res>` |
 | `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* (Sonarr reads these as `SDTV` or `Unknown`) |
 | `TS`, `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown* |
+| no source marker at all | HDTV | 480p, 720p, 1080p, 2160p | `SDTV` (480p), `HDTV-<res>` | `SDTV` (480p), `HDTV-<res>` |
+| a lone `BD` token, no other source (Sonarr's anime rule, any codec) | Bluray | 1080p | *unknown* | `Bluray-1080p` |
+
+`WEB-DL`/`WEBDL` with no resolution is `WEBDL-480p` in both; a bare `WEB` with no resolution (`WEB.x264`)
+only in Sonarr (Radarr: *unknown*). `1280x720` is 720p in Sonarr (Radarr: *unknown*). These rows were added
+because most of Sonarr's judged releases were kept as *unknown*, anime above all (`[SubsPlease] Show - 05 (1080p)`, `[ASW] Show - 04 [1080p HEVC]`, `… BD …`),
+and the probe's 216 new anime titles gave the same answer for every one.
 
 Resolution markers: `480p`, `576p`, `720p`, `1080p`, `2160p`, and `4K` with `UHD` when no other
 resolution is given (`1080p.UHD.BluRay` is `Bluray-1080p` in both). Conflict markers that make the result
@@ -157,9 +164,8 @@ resolution is given (`1080p.UHD.BluRay` is `Bluray-1080p` in both). Conflict mar
 `COMPLETE`, `BD25`, `BD50`; Radarr calls them `BR-DISK`, Sonarr `Bluray-<res>`), a Blu-ray release
 without one of the codecs above (`1080p.BluRay.AVC.DTS-HD` may be a disk), `Raw-HD`, `1080i`, `DVD`,
 `SCR`/`SCREENER`, `R5`/`REGIONAL`, `WORKPRINT`, `TELECINE`, `HDRip`, `3D`, `WEB-Rip` (Radarr reads it as
-WEBRip, Sonarr as WEBDL), a resolution the table does not pair with the source, and no source at all
-(`1080p.x264` is `Bluray-1080p` or `HDTV-1080p` depending on the name, and an anime
-`[Group] Show - 12 (1080p)` is `HDTV-1080p` in Sonarr). Every row is a claim checked by the corpus test
+WEBRip, Sonarr as WEBDL), a resolution the table does not pair with the source, a `4K` without another
+resolution and without a source, and `BD` beside another source. Every row is a claim checked by the corpus test
 (§11): a title for which predatarr returns a quality must get the **same** quality name from the real
 *arr. Rows that fail are removed from the table, not patched with guesses.
 
@@ -300,8 +306,11 @@ memory only (they hold public release names, but nothing needs them after a rest
 | Endpoint | |
 |---|---|
 | `GET /api/v1/instances/{id}/release-filter?days=1–90` | mode, the per-day counters, the recent removals, and the engine state: profiles known, formats known, specifications *unknown* by implementation, patterns that failed to compile (names only) |
+| `GET /api/v1/instances/{id}/release-filter/rules` | the quality profiles (with `minFormatScore`, cutoffs, format scores) and custom formats (with specifications) the filter judges with, as read at the last sync, and the profiles in use; 404 while the filter is off |
+| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer) |
 
-Session cookie or API key, read permission like the other instance reads. No writes besides the settings
+Session cookie or API key, read permission like the other instance reads; the AI API (`/api/v1/ai`)
+mirrors all three, so a running server's judgements can be checked against the real profiles. No writes besides the settings
 (the existing `PATCH /instances/{id}` with `settings`). The answer also carries the server's UTC day (`today`), so the page fills the days without reading the clock.
 
 - **Instance settings:** a "Release filter" section (its switch turns the mode to `log`) with the mode and the upgrade switch, explaining that

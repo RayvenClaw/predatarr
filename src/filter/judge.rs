@@ -1,9 +1,12 @@
 //! The rules of docs/specs/release-filter.md §4: is predatarr sure the instance would reject this
 //! release? Pure: everything it needs is passed in.
 
+use serde::Serialize;
+use utoipa::ToSchema;
+
 use crate::arr::ArrKind;
 use crate::arr::models::{ProfileItem, QualityProfile};
-use crate::rules::FileEvidence;
+use crate::rules::{FileEvidence, Tri};
 
 use super::formats::{self, Formats, Release};
 use super::quality::Parsed;
@@ -40,7 +43,7 @@ pub enum Verdict {
 
 /// What the upgrade rule needs of an item's file. Only made when the *arr reported its score and
 /// cutoff state, so a missing value never reads as "cutoff met".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FileFacts {
     pub quality: String,
     pub cf_score: i64,
@@ -136,6 +139,45 @@ fn not_an_upgrade(
     } else {
         None
     }
+}
+
+/// Where a release's quality stands in a profile, for the explain view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    Allowed,
+    NotAllowed,
+    /// The profile does not list the parsed quality (judged unknown).
+    NotListed,
+    /// predatarr could not parse the quality for sure.
+    Unknown,
+}
+
+/// How a profile treats `parsed`'s quality.
+pub fn placement(kind: ArrKind, profile: &QualityProfile, parsed: &Parsed) -> Placement {
+    match parsed.quality.map(|q| rank(profile, q.name(kind))) {
+        None => Placement::Unknown,
+        Some(None) => Placement::NotListed,
+        Some(Some((_, true))) => Placement::NotAllowed,
+        Some(Some((_, false))) => Placement::Allowed,
+    }
+}
+
+/// A profile with its score interval for a release and its answer: `Ok` the rule that rejects
+/// for sure, `Err(unsure)` kept.
+pub type Answer<'p> = (&'p QualityProfile, (i64, i64), Result<Rule, bool>);
+
+/// Every judging profile's answer, in `subject` order. `judge` stops at the first keep; this asks
+/// them all.
+pub fn each<'p>(subject: &Subject<'p>, matches: &[(i64, Tri)], parsed: &Parsed) -> Vec<Answer<'p>> {
+    subject
+        .profiles
+        .iter()
+        .map(|p| {
+            let score = formats::score(p, matches);
+            (*p, score, one(subject, p, parsed, score))
+        })
+        .collect()
 }
 
 /// Judge one release for `subject`.

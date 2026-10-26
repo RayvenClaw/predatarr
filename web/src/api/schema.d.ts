@@ -1075,6 +1075,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/release-filter/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["filter_explain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/release-filter/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["filter_rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/resume": {
         parameters: {
             query?: never;
@@ -2510,6 +2542,35 @@ export interface components {
             manual?: components["schemas"]["Answer"] | null;
             prequel?: components["schemas"]["PrequelAnswer"] | null;
         };
+        /** @description How the filter judges one release, and why (spec §8). */
+        Explanation: {
+            edition?: string | null;
+            file?: components["schemas"]["FileFacts"] | null;
+            group?: string | null;
+            /** Format: int64 */
+            instance_id: number;
+            /** @description The library item it was judged against (its title), if any. */
+            item?: string | null;
+            /** @description The languages the *arr will decide on, `None` when not sure. */
+            languages?: string[] | null;
+            original_language?: string | null;
+            /** Format: int64 */
+            profile_id?: number | null;
+            profiles: components["schemas"]["ProfileAnswer"][];
+            /** @description The parsed quality, `None` when predatarr is not sure of it. */
+            quality?: string | null;
+            /**
+             * Format: int64
+             * @description Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
+             */
+            release_type?: number | null;
+            revised: boolean;
+            rule?: string | null;
+            /** @description `remove`, `keep` or `keep_unsure`. */
+            verdict: string;
+            /** Format: int32 */
+            year?: number | null;
+        };
         /** @description An external subtitle file's language and flags. */
         ExternalSub: {
             forced: boolean;
@@ -2585,6 +2646,16 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        /**
+         * @description What the upgrade rule needs of an item's file. Only made when the *arr reported its score and
+         *     cutoff state, so a missing value never reads as "cutoff met".
+         */
+        FileFacts: {
+            /** Format: int64 */
+            cf_score: number;
+            cutoff_not_met: boolean;
+            quality: string;
+        };
         FilterDay: {
             /** Format: int64 */
             below_min_format_score: number;
@@ -2653,6 +2724,20 @@ export interface components {
             today: number;
             upgrades: boolean;
         };
+        /**
+         * @description What the filter judges with (the *arr's profiles and custom formats as predatarr read them at
+         *     the last sync), so a judgement can be checked by hand.
+         */
+        FilterRules: {
+            /** @description The *arr's custom formats with their specifications. */
+            formats: Record<string, never>[];
+            /** @description Profiles used by an item: they judge RSS and searches for unknown items. */
+            in_use: number[];
+            /** Format: int64 */
+            instance_id: number;
+            /** @description The *arr's quality profiles. */
+            profiles: Record<string, never>[];
+        };
         /** @description Item counts at the end of a day, as on the dashboard. */
         FindingCounts: {
             /**
@@ -2688,6 +2773,15 @@ export interface components {
          * @enum {string}
          */
         Format: "TV" | "TV_SHORT" | "ONA" | "OVA" | "SPECIAL" | "MOVIE" | "MUSIC" | "OTHER";
+        /** @description A custom format's answer for the release, with its score in one profile. */
+        FormatAnswer: {
+            /** Format: int64 */
+            id: number;
+            matched: components["schemas"]["Tri"];
+            name: string;
+            /** Format: int64 */
+            score: number;
+        };
         FormatChange: {
             /** @description `create` or `delete`. */
             action: string;
@@ -4048,6 +4142,11 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        /**
+         * @description Where a release's quality stands in a profile, for the explain view.
+         * @enum {string}
+         */
+        Placement: "allowed" | "not_allowed" | "not_listed" | "unknown";
         Plan: {
             /** @enum {string} */
             kind: "add_series";
@@ -4156,6 +4255,33 @@ export interface components {
         };
         /** @enum {string} */
         PrincipalKind: "user" | "api_key" | "proxy";
+        /** @description One judging profile's answer. */
+        ProfileAnswer: {
+            /** Format: int64 */
+            cutoff_format_score: number;
+            /** @description The formats this profile scores (non-zero), with their answer. */
+            formats: components["schemas"]["FormatAnswer"][];
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            min_format_score: number;
+            /** Format: int64 */
+            min_upgrade_format_score: number;
+            name: string;
+            quality: components["schemas"]["Placement"];
+            /** @description The rule that rejects the release for sure, if one does. */
+            rule?: string | null;
+            /** Format: int64 */
+            score_high: number;
+            /**
+             * Format: int64
+             * @description The custom-format score lies in `[score_low, score_high]`.
+             */
+            score_low: number;
+            /** @description Kept, and some rule could not be decided. */
+            unsure: boolean;
+            upgrade_allowed: boolean;
+        };
         ProfileChange: {
             /** @description What changes, e.g. `German Audio (predatarr): 0 → 1000`, `cutoffFormatScore: 0 → 1000`. */
             changes: string[];
@@ -7939,6 +8065,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    filter_explain: {
+        parameters: {
+            query: {
+                /** @description The release title as the *arr would receive it (after a rename), at most 512 bytes. */
+                title: string;
+                /** @description Size in bytes (0 or absent: unknown). */
+                size?: number | null;
+                /** @description The predatarr indexer it came from, for its protocol and multi-language setting. */
+                indexer?: number | null;
+                /**
+                 * @description The Torznab query the *arr sent (as the request log shows it, e.g.
+                 *     `t=tvsearch&tvdbid=1&season=1&ep=2`); absent: an RSS poll.
+                 */
+                query?: string | null;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Explanation"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    filter_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilterRules"];
                 };
             };
             404: {

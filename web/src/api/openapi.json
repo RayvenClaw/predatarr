@@ -3696,6 +3696,141 @@
         }
       }
     },
+    "/api/v1/instances/{id}/release-filter/explain": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "filter_explain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "description": "The release title as the *arr would receive it (after a rename), at most 512 bytes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "Size in bytes (0 or absent: unknown).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "indexer",
+            "in": "query",
+            "description": "The predatarr indexer it came from, for its protocol and multi-language setting.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "The Torznab query the *arr sent (as the request log shows it, e.g.\n`t=tvsearch&tvdbid=1&season=1&ep=2`); absent: an RSS poll.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Explanation"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/release-filter/rules": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "operationId": "filter_rules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterRules"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/resume": {
       "post": {
         "tags": [
@@ -8317,6 +8452,116 @@
           }
         }
       },
+      "Explanation": {
+        "type": "object",
+        "description": "How the filter judges one release, and why (spec §8).",
+        "required": [
+          "instance_id",
+          "verdict",
+          "revised",
+          "profiles"
+        ],
+        "properties": {
+          "edition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FileFacts",
+                "description": "The item's file, when the upgrade rule applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library item it was judged against (its title), if any."
+          },
+          "languages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The languages the *arr will decide on, `None` when not sure."
+          },
+          "original_language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileAnswer"
+            }
+          },
+          "quality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parsed quality, `None` when predatarr is not sure of it."
+          },
+          "release_type": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown."
+          },
+          "revised": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`remove`, `keep` or `keep_unsure`."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ExternalSub": {
         "type": "object",
         "description": "An external subtitle file's language and flags.",
@@ -8562,6 +8807,27 @@
           }
         }
       },
+      "FileFacts": {
+        "type": "object",
+        "description": "What the upgrade rule needs of an item's file. Only made when the *arr reported its score and\ncutoff state, so a missing value never reads as \"cutoff met\".",
+        "required": [
+          "quality",
+          "cf_score",
+          "cutoff_not_met"
+        ],
+        "properties": {
+          "cf_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cutoff_not_met": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": "string"
+          }
+        }
+      },
       "FilterDay": {
         "type": "object",
         "required": [
@@ -8722,6 +8988,44 @@
           }
         }
       },
+      "FilterRules": {
+        "type": "object",
+        "description": "What the filter judges with (the *arr's profiles and custom formats as predatarr read them at\nthe last sync), so a judgement can be checked by hand.",
+        "required": [
+          "instance_id",
+          "in_use",
+          "profiles",
+          "formats"
+        ],
+        "properties": {
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The *arr's custom formats with their specifications."
+          },
+          "in_use": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Profiles used by an item: they judge RSS and searches for unknown items."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The *arr's quality profiles."
+          }
+        }
+      },
       "FindingCounts": {
         "type": "object",
         "description": "Item counts at the end of a day, as on the dashboard.",
@@ -8807,6 +9111,32 @@
           "MUSIC",
           "OTHER"
         ]
+      },
+      "FormatAnswer": {
+        "type": "object",
+        "description": "A custom format's answer for the release, with its score in one profile.",
+        "required": [
+          "id",
+          "name",
+          "score",
+          "matched"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "matched": {
+            "$ref": "#/components/schemas/Tri"
+          },
+          "name": {
+            "type": "string"
+          },
+          "score": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "FormatChange": {
         "type": "object",
@@ -11931,6 +12261,16 @@
         },
         "additionalProperties": false
       },
+      "Placement": {
+        "type": "string",
+        "description": "Where a release's quality stands in a profile, for the explain view.",
+        "enum": [
+          "allowed",
+          "not_allowed",
+          "not_listed",
+          "unknown"
+        ]
+      },
       "Plan": {
         "oneOf": [
           {
@@ -12285,6 +12625,77 @@
           "api_key",
           "proxy"
         ]
+      },
+      "ProfileAnswer": {
+        "type": "object",
+        "description": "One judging profile's answer.",
+        "required": [
+          "id",
+          "name",
+          "quality",
+          "upgrade_allowed",
+          "min_format_score",
+          "cutoff_format_score",
+          "min_upgrade_format_score",
+          "score_low",
+          "score_high",
+          "formats",
+          "unsure"
+        ],
+        "properties": {
+          "cutoff_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatAnswer"
+            },
+            "description": "The formats this profile scores (non-zero), with their answer."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_upgrade_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Placement"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that rejects the release for sure, if one does."
+          },
+          "score_high": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "score_low": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The custom-format score lies in `[score_low, score_high]`."
+          },
+          "unsure": {
+            "type": "boolean",
+            "description": "Kept, and some rule could not be decided."
+          },
+          "upgrade_allowed": {
+            "type": "boolean"
+          }
+        }
       },
       "ProfileChange": {
         "type": "object",

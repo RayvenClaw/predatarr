@@ -12,8 +12,8 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
-use super::facts::{EpisodeTitle, Source};
-use super::formats::{Formats, Release};
+use super::facts::{EpisodeTitle, Facts, Source};
+use super::formats::{Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
 use super::quality;
@@ -113,6 +113,8 @@ pub struct Inst {
     pub mode: FilterMode,
     pub upgrades: bool,
     pub formats: Arc<Formats>,
+    /// The *arr's custom formats as read, for their names and the rules view.
+    pub custom_formats: Arc<[CustomFormat]>,
     pub profiles: HashMap<i64, QualityProfile>,
     /// Profiles used by at least one item, in id order: the judges of RSS and unresolved searches.
     pub in_use: Vec<i64>,
@@ -129,6 +131,20 @@ pub struct Inst {
     series_at: HashMap<i64, usize>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
+}
+
+/// One release in detail (`Inst::explain`).
+pub struct Explained<'a> {
+    pub parsed: quality::Parsed,
+    pub facts: Facts,
+    /// The library item it was judged against, if any.
+    pub item: Option<&'a MediaFacts>,
+    /// The item's file, when the upgrade rule applied.
+    pub file: Option<&'a FileFacts>,
+    pub matches: Matches,
+    /// Every judging profile with its score interval and answer (`judge::each`).
+    pub profiles: Vec<judge::Answer<'a>>,
+    pub verdict: Verdict,
 }
 
 #[derive(Clone, Default)]
@@ -284,7 +300,7 @@ impl Inst {
         kind: ArrKind,
         s: &InstanceSettings,
         profiles: Vec<QualityProfile>,
-        formats: &[CustomFormat],
+        custom_formats: Vec<CustomFormat>,
         items: Vec<ItemRow>,
         media: Vec<MediaRow>,
         multi: HashMap<Proxied, Option<Vec<Lang>>>,
@@ -293,7 +309,8 @@ impl Inst {
             kind,
             mode: s.filter_mode,
             upgrades: s.filter_upgrades,
-            formats: Arc::new(Formats::build(kind, formats)),
+            formats: Arc::new(Formats::build(kind, &custom_formats)),
+            custom_formats: custom_formats.into(),
             profiles: profiles.into_iter().map(|p| (p.id, p)).collect(),
             in_use: Vec::new(),
             movies: Vec::new(),
@@ -430,6 +447,54 @@ impl Inst {
         }
     }
 
+    /// What predatarr reads of a release: its quality, group and revision, and the facts its
+    /// formats need.
+    fn read(
+        &self,
+        item: Option<Item<'_>>,
+        multi: Option<&[Lang]>,
+        torrent: bool,
+        title: &str,
+        attrs: &[(String, String)],
+    ) -> (quality::Parsed, Facts) {
+        let parsed = quality::parse(title, self.kind);
+        let titles = item.and_then(|i| i.titles);
+        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
+        let facts = self.formats.facts(&Source {
+            kind: self.kind,
+            title,
+            parsed: &parsed,
+            attrs,
+            torrent,
+            media: item.map(|i| i.media),
+            episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+            multi,
+        });
+        (parsed, facts)
+    }
+
+    /// One release judged as `apply` would judge it in an answer to `query` from `indexer_id`
+    /// (0: none), with every profile's answer kept (the explain view, spec §8). The feed's
+    /// attributes are not known here: none are assumed.
+    pub fn explain(
+        &self,
+        query: &Query,
+        indexer_id: i64,
+        torrent: bool,
+        title: &str,
+        size: u64,
+        media_of: &mut dyn FnMut(&str) -> Option<i64>,
+    ) -> Explained<'_> {
+        let (subject, searched) = self.subject(query);
+        let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
+        let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
+        let release = Release { title, size, parsed: &parsed, facts: &facts };
+        let matches = self.formats.evaluate(&release);
+        let verdict = judge::judge(&subject, &self.formats, &release);
+        let profiles = judge::each(&subject, &matches, &parsed);
+        Explained { item: item.map(|i| i.media), file: subject.file, matches, profiles, verdict, parsed, facts }
+    }
+
     /// The library item of a title-index media id.
     fn item_by_media(&self, media_id: i64) -> Option<Item<'_>> {
         let &at = self.by_media.get(&media_id)?;
@@ -528,7 +593,7 @@ impl Filter {
             let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
             let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
             let multi = multi_languages(kind, row.id, &cache.indexers_json);
-            Inst::build(kind, &s, profiles, &formats, items, media, multi)
+            Inst::build(kind, &s, profiles, formats, items, media, multi)
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -671,21 +736,9 @@ impl Filter {
             .releases
             .iter()
             .map(|r| {
-                let parsed = quality::parse(&r.title, inst.kind);
                 // A search names its item; an RSS release names one by its title, if any.
                 let item = searched.or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
-                let titles = item.and_then(|i| i.titles);
-                let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
-                let facts = inst.formats.facts(&Source {
-                    kind: inst.kind,
-                    title: &r.title,
-                    parsed: &parsed,
-                    attrs: &r.attrs,
-                    torrent: feed.torrent,
-                    media: item.map(|i| i.media),
-                    episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
-                    multi,
-                });
+                let (parsed, facts) = inst.read(item, multi, feed.torrent, &r.title, &r.attrs);
                 let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
                 judge::judge(&subject, &inst.formats, &release)
             })
@@ -899,7 +952,7 @@ mod tests {
             .collect();
         let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
         let build =
-            |items, media| Inst::build(ArrKind::Sonarr, &s, profiles.clone(), &[], items, media, HashMap::new());
+            |items, media| Inst::build(ArrKind::Sonarr, &s, profiles.clone(), Vec::new(), items, media, HashMap::new());
         let old = build(
             vec![episode(10, 1, 1), episode(10, 2, 1), episode(11, 1, 2)],
             vec![series_media(10), series_media(11)],

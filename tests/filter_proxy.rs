@@ -471,3 +471,74 @@ async fn multi_releases_through_the_combined_entry_follow_its_setting() {
     let r = s.app.send(get(&url)).await;
     assert_eq!(titles_of(&r), &LANGUAGE_MIX[1..3]);
 }
+
+#[tokio::test]
+async fn rules_and_explain_show_how_a_release_is_judged() {
+    let s = setup().await;
+    let base = format!("/api/v1/instances/{}/release-filter", s.instance);
+    let anon = s.app.send(get(&format!("{base}/rules"))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    // Off: nothing is built, so there is nothing to show.
+    let off = s.app.send(get(&format!("{base}/rules")).cookie(&s.cookie)).await;
+    assert_eq!(off.status, StatusCode::NOT_FOUND, "{}", off.raw);
+    enable(&s, FilterMode::On, true).await;
+
+    let rules = s.app.send(get(&format!("{base}/rules")).cookie(&s.cookie)).await;
+    assert_eq!(rules.status, StatusCode::OK, "{}", rules.raw);
+    assert_eq!(rules.body["in_use"], json!([1]));
+    assert_eq!(rules.body["profiles"][0]["name"], "HD-1080p");
+    assert_eq!(rules.body["profiles"][0]["formatItems"][0]["score"], -100);
+    assert_eq!(rules.body["formats"][0]["name"], "LQ");
+    assert_eq!(rules.body["formats"][0]["specifications"][0]["implementation"], "ReleaseGroupSpecification");
+
+    let explain = |title: &str, query: Option<&str>| {
+        let mut url = format!("{base}/explain?title={}", urlencode(title));
+        if let Some(q) = query {
+            url.push_str(&format!("&indexer={}&query={}", s.indexer, urlencode(q)));
+        }
+        s.app.send(get(&url).cookie(&s.cookie))
+    };
+    // RSS: every profile in use judges; 720p is not allowed.
+    let e = explain("The.Godfather.1972.720p.BluRay.x264-GRP", None).await;
+    assert_eq!(e.status, StatusCode::OK, "{}", e.raw);
+    assert_eq!((e.body["verdict"].as_str(), e.body["rule"].as_str()), (Some("remove"), Some("quality_not_allowed")));
+    assert_eq!(e.body["quality"], "Bluray-720p");
+    assert_eq!(e.body["group"], "GRP");
+    assert_eq!(e.body["profiles"][0]["quality"], "not_allowed");
+    assert!(e.body["file"].is_null(), "RSS has no upgrade rule");
+
+    // The format the profile scores, with its answer and the score interval: below the minimum.
+    let e = explain("The.Godfather.1972.1080p.WEB-DL.x264-LQ", None).await;
+    assert_eq!(e.body["rule"], "below_min_format_score", "{}", e.raw);
+    let p = &e.body["profiles"][0];
+    assert_eq!(p["formats"], json!([{ "id": 1, "name": "LQ", "score": -100, "matched": "pass" }]));
+    assert_eq!((p["score_low"].as_i64(), p["score_high"].as_i64()), (Some(-100), Some(-100)));
+    assert_eq!(p["quality"], "allowed");
+
+    // A search for the movie: its file is the upgrade rule's yardstick.
+    let e = explain("The.Godfather.1972.1080p.BluRay.x264-GRP", Some(SEARCH)).await;
+    assert_eq!(e.status, StatusCode::OK, "{}", e.raw);
+    assert_eq!(e.body["rule"], "not_an_upgrade", "{}", e.raw);
+    assert_eq!(e.body["item"], "The Godfather");
+    assert_eq!(e.body["file"]["quality"], "Bluray-1080p");
+
+    // Nothing to go by: kept, unsure.
+    let e = explain("Some.Thing", None).await;
+    assert_eq!(e.body["verdict"], "keep_unsure", "{}", e.raw);
+    assert!(e.body["quality"].is_null());
+    assert_eq!(e.body["profiles"][0]["quality"], "unknown");
+
+    let long = "x".repeat(513);
+    for bad in [format!("{base}/explain?title="), format!("{base}/explain?title={long}"), format!("{base}/explain")] {
+        let r = s.app.send(get(&bad).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    let r = s.app.send(get(&format!("{base}/explain?title=a&query=t%3Dnope")).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = s.app.send(get(&format!("{base}/explain?title=a&indexer=9999")).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}

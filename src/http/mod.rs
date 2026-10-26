@@ -209,6 +209,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::instances::test_draft))
         .routes(routes!(routes::instances::test_instance))
         .routes(routes!(routes::filter::filter_report))
+        .routes(routes!(routes::filter::filter_rules))
+        .routes(routes!(routes::filter::filter_explain))
         .routes(routes!(routes::instances::sync_instance))
         .routes(routes!(routes::instances::hunt_instance))
         .routes(routes!(routes::instances::pause_instance))

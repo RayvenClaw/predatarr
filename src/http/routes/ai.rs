@@ -78,6 +78,16 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Release filter: removed and unsure counts per day, recent removals, conditions it cannot judge, broken formats.",
     ),
     (
+        "/instances/{id}/release-filter/rules",
+        "",
+        "The quality profiles and custom formats (with specifications) the release filter judges with.",
+    ),
+    (
+        "/instances/{id}/release-filter/explain",
+        "title=<release>, size=<bytes>, indexer=<id>, query=<the *arr's Torznab query, urlencoded; absent: RSS>",
+        "How the filter judges one release: parsed quality, languages, each profile's score interval and format answers.",
+    ),
+    (
         "/instances/{id}/delay",
         "",
         "Delay profiles: the plan, read live from the *arr (tags covered, changes it would make); nothing is written.",
@@ -205,6 +215,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/health"), get(super::health::instance_health))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
+        .route(&format!("{BASE}/instances/{{id}}/release-filter/rules"), get(super::filter::filter_rules))
+        .route(&format!("{BASE}/instances/{{id}}/release-filter/explain"), get(super::filter::filter_explain))
         .route(&format!("{BASE}/instances/{{id}}/delay"), get(super::delay::get_delay))
         .route(&format!("{BASE}/instances/{{id}}/extra-files"), get(super::extra_files::get_extra_files))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync/preview"), get(indexers::sync_preview))

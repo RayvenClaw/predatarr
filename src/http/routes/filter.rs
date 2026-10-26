@@ -1,5 +1,6 @@
-//! `/instances/{id}/release-filter`: what the release filter did for an instance, and what it
-//! could not judge (docs/specs/release-filter.md §8).
+//! `/instances/{id}/release-filter`: what the release filter did for an instance, what it could
+//! not judge, what it judges with, and why it judges one release as it does
+//! (docs/specs/release-filter.md §8).
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -7,11 +8,19 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::valid_id;
+use crate::arr::ArrKind;
+use crate::db::indexers as idx_db;
 use crate::db::library as lib_db;
+use crate::filter::judge::{self, FileFacts, Placement, Verdict};
 use crate::filter::service::Removal;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
+use crate::indexers::params::Query as TorznabQuery;
+use crate::rules::Tri;
 use crate::settings::{FilterMode, InstanceSettings};
+use crate::titles::Titles;
+use crate::titles::index::{Ctx as TitleCtx, Verdict as TitleVerdict};
+use crate::titles::normalize::Scratch;
 
 #[derive(Deserialize, IntoParams)]
 pub struct ReportQuery {
@@ -124,5 +133,216 @@ pub async fn filter_report(
             .collect(),
         recent: if settings.filter_mode == FilterMode::Off { Vec::new() } else { st.filter.recent(inst.id) },
         engine,
+    }))
+}
+
+/// What the filter judges with (the *arr's profiles and custom formats as predatarr read them at
+/// the last sync), so a judgement can be checked by hand.
+#[derive(Serialize, ToSchema)]
+pub struct FilterRules {
+    pub instance_id: i64,
+    /// Profiles used by an item: they judge RSS and searches for unknown items.
+    pub in_use: Vec<i64>,
+    /// The *arr's quality profiles.
+    #[schema(value_type = Vec<Object>)]
+    pub profiles: Vec<serde_json::Value>,
+    /// The *arr's custom formats with their specifications.
+    #[schema(value_type = Vec<Object>)]
+    pub formats: Vec<serde_json::Value>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/release-filter/rules", tag = "instances",
+    params(("id" = i64, Path)),
+    responses((status = 200, body = FilterRules), (status = 404, body = ErrorBody)),
+)]
+pub async fn filter_rules(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<FilterRules>, ApiError> {
+    let id = valid_id(id)?;
+    let f = st.filter.instance(id).ok_or(ApiError::NOT_FOUND)?;
+    let mut profiles: Vec<_> = f.profiles.values().collect();
+    profiles.sort_by_key(|p| p.id);
+    Ok(Json(FilterRules {
+        instance_id: id,
+        in_use: f.in_use.clone(),
+        profiles: profiles.into_iter().map(|p| serde_json::to_value(p).unwrap_or_default()).collect(),
+        formats: f.custom_formats.iter().map(|c| serde_json::to_value(c).unwrap_or_default()).collect(),
+    }))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ExplainQuery {
+    /// The release title as the *arr would receive it (after a rename), at most 512 bytes.
+    pub title: String,
+    /// Size in bytes (0 or absent: unknown).
+    pub size: Option<u64>,
+    /// The predatarr indexer it came from, for its protocol and multi-language setting.
+    pub indexer: Option<i64>,
+    /// The Torznab query the *arr sent (as the request log shows it, e.g.
+    /// `t=tvsearch&tvdbid=1&season=1&ep=2`); absent: an RSS poll.
+    pub query: Option<String>,
+}
+
+/// A custom format's answer for the release, with its score in one profile.
+#[derive(Serialize, ToSchema)]
+pub struct FormatAnswer {
+    pub id: i64,
+    pub name: String,
+    pub score: i64,
+    pub matched: Tri,
+}
+
+/// One judging profile's answer.
+#[derive(Serialize, ToSchema)]
+pub struct ProfileAnswer {
+    pub id: i64,
+    pub name: String,
+    pub quality: Placement,
+    pub upgrade_allowed: bool,
+    pub min_format_score: i64,
+    pub cutoff_format_score: i64,
+    pub min_upgrade_format_score: i64,
+    /// The custom-format score lies in `[score_low, score_high]`.
+    pub score_low: i64,
+    pub score_high: i64,
+    /// The formats this profile scores (non-zero), with their answer.
+    pub formats: Vec<FormatAnswer>,
+    /// The rule that rejects the release for sure, if one does.
+    pub rule: Option<String>,
+    /// Kept, and some rule could not be decided.
+    pub unsure: bool,
+}
+
+/// How the filter judges one release, and why (spec §8).
+#[derive(Serialize, ToSchema)]
+pub struct Explanation {
+    pub instance_id: i64,
+    /// `remove`, `keep` or `keep_unsure`.
+    pub verdict: String,
+    pub rule: Option<String>,
+    pub profile_id: Option<i64>,
+    /// The parsed quality, `None` when predatarr is not sure of it.
+    pub quality: Option<String>,
+    pub revised: bool,
+    pub group: Option<String>,
+    /// The languages the *arr will decide on, `None` when not sure.
+    pub languages: Option<Vec<String>>,
+    pub original_language: Option<String>,
+    /// Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
+    pub release_type: Option<i64>,
+    pub edition: Option<String>,
+    pub year: Option<i32>,
+    /// The library item it was judged against (its title), if any.
+    pub item: Option<String>,
+    /// The item's file, when the upgrade rule applied.
+    pub file: Option<FileFacts>,
+    pub profiles: Vec<ProfileAnswer>,
+}
+
+/// Longest Torznab query accepted for an explanation.
+const MAX_EXPLAIN_QUERY: usize = 2048;
+
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/release-filter/explain", tag = "instances",
+    params(("id" = i64, Path), ExplainQuery),
+    responses((status = 200, body = Explanation), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn filter_explain(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<ExplainQuery>,
+) -> Result<Json<Explanation>, ApiError> {
+    let id = valid_id(id)?;
+    if q.title.trim().is_empty() || q.title.len() > 512 {
+        return Err(ApiError::invalid("The title must be 1 – 512 bytes."));
+    }
+    let raw = q.query.as_deref().unwrap_or("");
+    if raw.len() > MAX_EXPLAIN_QUERY {
+        return Err(ApiError::invalid("The query is too long."));
+    }
+    let f = st.filter.instance(id).ok_or(ApiError::NOT_FOUND)?;
+    let (indexer_id, torrent) = match q.indexer {
+        Some(ix) => {
+            let row = idx_db::get(&st.db, valid_id(ix)?).await?.ok_or(ApiError::NOT_FOUND)?;
+            (row.id, row.protocol == "torrent")
+        }
+        None => (0, true),
+    };
+    let rss = if f.kind == ArrKind::Radarr { "t=movie" } else { "t=tvsearch" };
+    let raw = if raw.trim().is_empty() { rss } else { raw };
+    let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes()).into_owned().collect();
+    let query =
+        TorznabQuery::parse(&pairs).map_err(|_| ApiError::invalid("The query is not a valid Torznab search."))?;
+    // An RSS or text-search release names its item by the *arr's own title, as in the proxy.
+    let titles = st.titles.snapshot();
+    let local = titles.instances.contains_key(&id) && Titles::applies(&query);
+    let searched =
+        (local && Titles::expands(&query)).then(|| titles.resolve(id, &query, &mut Scratch::default())).flatten();
+    let mut sc = Scratch::default();
+    let mut media_of = |title: &str| {
+        if !local {
+            return None;
+        }
+        match titles.index.find(id, title, TitleCtx { searched }, &mut sc) {
+            TitleVerdict::Own { item } => Some(titles.index.item(item).media_id),
+            _ => None,
+        }
+    };
+    let e = f.explain(&query, indexer_id, torrent, &q.title, q.size.unwrap_or(0), &mut media_of);
+    let name_of = |fid: i64| f.custom_formats.iter().find(|c| c.id == fid).map(|c| c.name.clone()).unwrap_or_default();
+    let profiles = e
+        .profiles
+        .iter()
+        .map(|(p, (low, high), answer)| ProfileAnswer {
+            id: p.id,
+            name: p.name.clone(),
+            quality: judge::placement(f.kind, p, &e.parsed),
+            upgrade_allowed: p.upgrade_allowed,
+            min_format_score: p.min_format_score,
+            cutoff_format_score: p.cutoff_format_score,
+            min_upgrade_format_score: p.min_upgrade_format_score,
+            score_low: *low,
+            score_high: *high,
+            formats: p
+                .format_items
+                .iter()
+                .filter(|i| i.score != 0)
+                .map(|i| FormatAnswer {
+                    id: i.format,
+                    name: name_of(i.format),
+                    score: i.score,
+                    matched: e.matches.iter().find(|(fid, _)| *fid == i.format).map_or(Tri::Unknown, |(_, t)| *t),
+                })
+                .collect(),
+            rule: answer.as_ref().ok().map(|r| r.as_str().to_owned()),
+            unsure: answer.as_ref().err().copied().unwrap_or(false),
+        })
+        .collect();
+    let (verdict, rule, profile_id) = match e.verdict {
+        Verdict::Remove { rule, profile } => ("remove", Some(rule.as_str().to_owned()), Some(profile)),
+        Verdict::Keep { unsure: true } => ("keep_unsure", None, None),
+        Verdict::Keep { unsure: false } => ("keep", None, None),
+    };
+    let lang = |l: &str| l.to_owned();
+    Ok(Json(Explanation {
+        instance_id: id,
+        verdict: verdict.to_owned(),
+        rule,
+        profile_id,
+        quality: e.parsed.quality.map(|q| q.name(f.kind).to_owned()),
+        revised: e.parsed.revised,
+        group: e.parsed.group.clone(),
+        languages: e.facts.languages.as_ref().map(|l| l.iter().map(|x| lang(x)).collect()),
+        original_language: e.facts.original.map(lang),
+        release_type: e.facts.release_type,
+        edition: e.facts.edition.clone(),
+        year: e.facts.year,
+        item: e.item.map(|m| m.title.clone()),
+        file: e.file.cloned(),
+        profiles,
     }))
 }

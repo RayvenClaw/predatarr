@@ -152,7 +152,8 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
     // Live reads the mock *arr has no routes for, and endpoints that need a query parameter, a
     // Sonarr instance (instance 1 is a Radarr) or a proxy address (the sync preview).
     let live = ["/preflight", "/tags", "/delay", "/extra-files", "/webhook/preview"];
-    let needs_more = ["/tvdb-suggestions", "/titles/match", "/discovery/sonarr/1/options", "/indexer-sync/preview"];
+    let needs_more =
+        ["/tvdb-suggestions", "/titles/match", "/discovery/sonarr/1/options", "/indexer-sync/preview", "/explain"];
     for e in endpoints {
         let path = e["path"].as_str().unwrap().replace("{id}", "1");
         let r = app.send(bearer(&path, &key)).await;
