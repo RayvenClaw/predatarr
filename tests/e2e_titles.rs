@@ -155,7 +155,13 @@ async fn radarr_finds_and_accepts_a_release_named_by_its_german_title() {
 
     let interactive = || async {
         let found = radarr.ok(GET, &format!("/api/v3/release?movieId={movie_id}"), None).await;
-        found.as_array().unwrap().iter().filter(|r| r["indexer"] == "german (predatarr)").cloned().collect::<Vec<_>>()
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["indexer"] == "Torrent indexers (predatarr)")
+            .cloned()
+            .collect::<Vec<_>>()
     };
 
     // Control: titles off. The indexer ignores ids, so the *arr's search yields only unrelated releases.

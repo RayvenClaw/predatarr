@@ -90,7 +90,7 @@ struct Gathered {
     level: Level,
     prefix: String,
     desired: Vec<(Spec, String)>,
-    pushed: HashMap<i64, String>,
+    pushed: HashMap<String, String>,
     actual: Vec<Existing>,
     /// The instance's tags: label → id.
     tags: HashMap<String, i64>,
@@ -118,17 +118,26 @@ impl Indexers {
         let proxy_url =
             settings.and_then(|s| s.proxy_url).and_then(|u| valid_proxy_url(&u)).ok_or(SyncError::ProxyUrl)?;
         let prefix = format!("{proxy_url}/torznab/{instance_id}");
-        let mut desired = Vec::new();
-        let mut pushed = HashMap::new();
+        let (mut torrent, mut usenet) = (Vec::new(), Vec::new());
         for link in db::links_for_instance(&self.db, instance_id).await? {
-            if let Some(h) = &link.desired_hash {
-                pushed.insert(link.indexer_id, h.clone());
-            }
             if !link.enabled {
                 continue;
             }
             let Some(ix) = db::get(&self.db, link.indexer_id).await?.filter(|i| i.enabled) else { continue };
-            desired.push((sync::spec_for(kind, &ix, &link, &prefix), key_version.to_owned()));
+            if ix.protocol == "torrent" { torrent.push((ix, link)) } else { usenet.push((ix, link)) }
+        }
+        let mut desired = Vec::new();
+        let mut pushed = HashMap::new();
+        for (is_torrent, pairs) in [(true, &torrent), (false, &usenet)] {
+            let Some(spec) = sync::combined_spec(kind, is_torrent, pairs, &prefix) else { continue };
+            // Every link of the entry was stamped with the same hash; one that differs (a link
+            // added since) makes the entry look stale, which pushes it again.
+            let hashes: std::collections::BTreeSet<Option<&String>> =
+                pairs.iter().map(|(_, l)| l.desired_hash.as_ref()).collect();
+            if let [Some(h)] = hashes.into_iter().collect::<Vec<_>>()[..] {
+                pushed.insert(spec.key.clone(), h.clone());
+            }
+            desired.push((spec, key_version.to_owned()));
         }
         let client = arr_client(self, &inst)?;
         let raw: Vec<Value> = client.get("/api/v3/indexer", &[]).await?;
@@ -190,8 +199,8 @@ impl Indexers {
         let plan = sync::plan(g.level, &g.desired, &g.actual, &g.prefix, &g.pushed);
 
         let managed = g.actual.len() - plan.unmanaged.len();
-        if plan.deletes() > 3.max(managed / 2) && !confirm_deletes {
-            return Err(SyncError::ConfirmRequired { deletes: plan.deletes() });
+        if plan.guarded_deletes() > 3.max(managed / 2) && !confirm_deletes {
+            return Err(SyncError::ConfirmRequired { deletes: plan.guarded_deletes() });
         }
         let schema: Vec<Value> = if plan.actions.iter().any(|a| matches!(a, Action::Create { .. })) {
             g.client.get("/api/v3/indexer/schema", &[]).await?
@@ -201,9 +210,27 @@ impl Indexers {
         let now = crate::now();
         let mut out = SyncResult::default();
         let mut tag_ids = g.tags.clone();
+        // Combined entries whose save failed: the old per-indexer entries they replace stay, so the
+        // instance never loses its indexers to a save the *arr refused.
+        let mut not_saved: std::collections::HashSet<String> = std::collections::HashSet::new();
         for action in &plan.actions {
+            if let Action::Delete { replaced_by: Some(key), name, .. } = action
+                && not_saved.contains(key)
+            {
+                out.entries.push(EntryResult {
+                    name: name.clone(),
+                    action: "delete",
+                    ok: false,
+                    error: Some("kept_until_replaced".to_owned()),
+                });
+                out.failed += 1;
+                continue;
+            }
             let entry =
                 self.run_action(&g, action, &schema, &proxy_key.key, &proxy_key.version, &mut tag_ids, now).await;
+            if let (Action::Create { spec } | Action::Update { spec, .. }, false) = (action, entry.ok) {
+                not_saved.insert(spec.key.clone());
+            }
             match (entry.action, entry.ok) {
                 ("create", true) => out.created += 1,
                 ("update", true) => out.updated += 1,
@@ -212,13 +239,19 @@ impl Indexers {
             }
             out.entries.push(entry);
         }
-        // Entries that were already as wanted: remember the *arr's id for them.
+        // Entries that were already as wanted: remember the *arr's id for their links.
         for (spec, _) in &g.desired {
-            if !plan.actions.iter().any(|a| matches!(a, Action::Create { spec: s } | Action::Update { spec: s, .. } if s.indexer_id == spec.indexer_id))
-                && let Some(e) = g.actual.iter().find(|e| e.base_url.trim_end_matches('/') == spec.base_url && e.name == spec.name)
+            if !plan
+                .actions
+                .iter()
+                .any(|a| matches!(a, Action::Create { spec: s } | Action::Update { spec: s, .. } if s.key == spec.key))
+                && let Some(e) =
+                    g.actual.iter().find(|e| e.base_url.trim_end_matches('/') == spec.base_url && e.name == spec.name)
             {
-                let hash = g.pushed.get(&spec.indexer_id).map(String::as_str);
-                db::record_sync(&self.db, spec.indexer_id, instance_id, Some(e.id), hash, None, now).await?;
+                let hash = g.pushed.get(&spec.key).map(String::as_str);
+                for ix in &spec.indexer_ids {
+                    db::record_sync(&self.db, *ix, instance_id, Some(e.id), hash, None, now).await?;
+                }
             }
         }
         tracing::info!(
@@ -262,16 +295,7 @@ impl Indexers {
                         let id = serde_json::from_slice::<Value>(&bytes)
                             .ok()
                             .and_then(|v| v.get("id").and_then(Value::as_i64));
-                        let _ = db::record_sync(
-                            &self.db,
-                            spec.indexer_id,
-                            g.inst.id,
-                            id,
-                            Some(&spec.hash(key_version)),
-                            None,
-                            now,
-                        )
-                        .await;
+                        self.record_saved(g, spec, id, key_version, now).await;
                         EntryResult { name: spec.name.clone(), action: "create", ok: true, error: None }
                     }
                     Ok((_, bytes)) => self.fail(g, spec, "create", &rejection(&bytes), now).await,
@@ -285,27 +309,17 @@ impl Indexers {
                 let body = sync::resource(&existing.raw, spec, key, tag_ids);
                 match g.client.write(Method::PUT, &format!("/api/v3/indexer/{id}"), &body).await {
                     Ok((200..=299, _)) => {
-                        let _ = db::record_sync(
-                            &self.db,
-                            spec.indexer_id,
-                            g.inst.id,
-                            Some(*id),
-                            Some(&spec.hash(key_version)),
-                            None,
-                            now,
-                        )
-                        .await;
+                        self.record_saved(g, spec, Some(*id), key_version, now).await;
                         EntryResult { name: spec.name.clone(), action: "update", ok: true, error: None }
                     }
                     Ok((_, bytes)) => self.fail(g, spec, "update", &rejection(&bytes), now).await,
                     Err(e) => self.fail(g, spec, "update", e.code(), now).await,
                 }
             }
-            Action::Delete { id, name, indexer_id } => match g.client.delete_indexer(*id).await {
-                Ok(_) => {
-                    let _ = db::record_sync(&self.db, *indexer_id, g.inst.id, None, None, None, now).await;
-                    EntryResult { name: name.clone(), action: "delete", ok: true, error: None }
-                }
+            // The links of a removed entry are gone or now belong to the combined entry, whose own
+            // save recorded them.
+            Action::Delete { id, name, .. } => match g.client.delete_indexer(*id).await {
+                Ok(_) => EntryResult { name: name.clone(), action: "delete", ok: true, error: None },
                 Err(e) => {
                     EntryResult { name: name.clone(), action: "delete", ok: false, error: Some(e.code().to_owned()) }
                 }
@@ -313,18 +327,28 @@ impl Indexers {
         }
     }
 
+    /// Every link of a saved entry gets its *arr id and the hash just pushed.
+    async fn record_saved(&self, g: &Gathered, spec: &Spec, arr_id: Option<i64>, key_version: &str, now: i64) {
+        let hash = spec.hash(key_version);
+        for ix in &spec.indexer_ids {
+            let _ = db::record_sync(&self.db, *ix, g.inst.id, arr_id, Some(&hash), None, now).await;
+        }
+    }
+
     async fn fail(&self, g: &Gathered, spec: &Spec, action: &'static str, error: &str, now: i64) -> EntryResult {
-        let keep = db::get_link(&self.db, spec.indexer_id, g.inst.id).await.ok().flatten();
-        let _ = db::record_sync(
-            &self.db,
-            spec.indexer_id,
-            g.inst.id,
-            keep.as_ref().and_then(|l| l.arr_indexer_id),
-            keep.as_ref().and_then(|l| l.desired_hash.as_deref()),
-            Some(error),
-            now,
-        )
-        .await;
+        for ix in &spec.indexer_ids {
+            let keep = db::get_link(&self.db, *ix, g.inst.id).await.ok().flatten();
+            let _ = db::record_sync(
+                &self.db,
+                *ix,
+                g.inst.id,
+                keep.as_ref().and_then(|l| l.arr_indexer_id),
+                keep.as_ref().and_then(|l| l.desired_hash.as_deref()),
+                Some(error),
+                now,
+            )
+            .await;
+        }
         EntryResult { name: spec.name.clone(), action, ok: false, error: Some(error.to_owned()) }
     }
 

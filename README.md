@@ -172,10 +172,15 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    `{"level": "add_remove" | "full", "proxy_url": "http://predatarr:9797"}`, where `proxy_url` is the
    address the *arr reaches predatarr at. `GET …/indexer-sync/preview` shows the plan, `POST …/indexer-sync`
    applies it. Levels: `off` writes nothing; `add_remove` creates and deletes; `full` also repairs entries
-   that drifted. Entries are named `<indexer> (predatarr)`. predatarr changes or deletes an *arr entry
-   **only** if it has that name and points at its own proxy URL for this instance; everything else, such as
-   Prowlarr's entries, is listed as unmanaged and left alone. A sync that would delete most entries needs
-   `confirm_deletes`.
+   that drifted. The *arr gets **one entry per protocol**, `Torrent indexers (predatarr)` and
+   `Usenet indexers (predatarr)`, however many indexers are linked: a search is one request from the *arr,
+   and predatarr asks every linked indexer behind it, fitting the request to what each can take (an indexer
+   without id search is asked by the library's title) and merging the answers. Link settings the one entry
+   cannot hold (categories, minimum seeders, RSS on or off) are applied per indexer by predatarr. Entries
+   from older versions (`<indexer> (predatarr)`, one per indexer) are replaced once the shared entry is
+   saved. predatarr changes or deletes an *arr entry **only** if its name ends in ` (predatarr)` and it
+   points at its own proxy URL for this instance; everything else, such as Prowlarr's entries, is listed as
+   unmanaged and left alone. A sync that would delete most entries needs `confirm_deletes`.
 4. Changes sync by themselves a few seconds later, and a drift check runs every few hours.
 5. **Per indexer** (`POST/PUT /api/v1/indexers`): `queries_per_day`, `grabs_per_day`, `min_interval_ms`,
    `max_concurrent` and an optional `proxy_url` (http, https, socks5 or socks5h; encrypted, write-only).
@@ -183,7 +188,8 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    a limit is spent (cached answers keep being served, and the *arr is told when to come back), holds a
    hunt back while every linked indexer has used its day, and keeps a downloaded NZB for 10 minutes so a
    retried grab is not a second grab. `GET /api/v1/indexers/{id}/usage` has the numbers.
-6. **Tags**: a link can name tags; sync creates them in the instance and puts them on the entry.
+6. **Tags**: a link can name tags; sync creates them in the instance and puts them on the shared entry
+   (all links' tags together, or none if a link has none).
 7. **From Prowlarr**: the Indexers page's *Import from Prowlarr* button (`POST /api/v1/prowlarr/inventory`) reads Prowlarr's list
    and says which indexers are generic Newznab/Torznab (they can move; you enter their keys) and which are
    Cardigann or native (they cannot). Prowlarr's own entries in your instances are never touched.

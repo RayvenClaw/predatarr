@@ -152,7 +152,7 @@ async fn sync_creates_an_entry_that_points_back_at_predatarr() {
     assert_eq!(p.status, StatusCode::OK, "{}", p.raw);
     assert_eq!(
         p.body["actions"],
-        json!([{ "action": "create", "name": "mock (predatarr)", "indexer_id": s.indexer, "arr_id": null }])
+        json!([{ "action": "create", "name": "Torrent indexers (predatarr)", "entry": "torrent", "indexer_ids": [s.indexer], "arr_id": null }])
     );
     assert!(s.arr.writes().is_empty(), "a preview writes nothing");
 
@@ -163,9 +163,9 @@ async fn sync_creates_an_entry_that_points_back_at_predatarr() {
     let entries = s.arr.entries();
     assert_eq!(entries.len(), 1);
     let e = &entries[0];
-    assert_eq!(e["name"], json!("mock (predatarr)"));
+    assert_eq!(e["name"], json!("Torrent indexers (predatarr)"));
     assert_eq!(e["implementation"], json!("Torznab"));
-    assert_eq!(field(e, "baseUrl"), &json!(format!("{PROXY_URL}/torznab/{}/{}", s.instance, s.indexer)));
+    assert_eq!(field(e, "baseUrl"), &json!(format!("{PROXY_URL}/torznab/{}/torrent", s.instance)));
     assert_eq!(field(e, "apiPath"), &json!("/api"));
     assert_eq!(field(e, "categories"), &json!([2000, 2040]), "the movie categories of the indexer's own list");
     assert_eq!(
@@ -177,7 +177,7 @@ async fn sync_creates_an_entry_that_points_back_at_predatarr() {
     // The key it was given is the one the proxy accepts, and nothing else is.
     let key = field(e, "apiKey").as_str().unwrap().to_owned();
     assert_ne!(key, "********");
-    let path = format!("/torznab/{}/{}/api?t=caps&apikey={key}", s.instance, s.indexer);
+    let path = format!("/torznab/{}/torrent/api?t=caps&apikey={key}", s.instance);
     assert_eq!(s.app.send(get(&path)).await.status, StatusCode::OK);
 
     // The link remembers the *arr's id; a second sync is a no-op.
@@ -310,24 +310,81 @@ async fn a_key_rotated_while_a_sync_reads_the_arr_is_pushed_by_the_next_sync() {
 }
 
 #[tokio::test]
-async fn a_large_delete_needs_confirmation() {
+async fn every_linked_indexer_shares_one_entry() {
+    let s = setup("radarr").await;
+    let second = s.add_indexer("second").await;
+    s.link(second, json!({ "categories": [2045], "min_seeders": 5, "priority": 5 })).await;
+    s.settings("full").await;
+    let r = s.apply().await;
+    assert_eq!((r.body["created"].clone(), r.body["failed"].clone()), (json!(1), json!(0)), "{}", r.raw);
+    let entries = s.arr.entries();
+    assert_eq!(entries.len(), 1, "one entry, however many indexers");
+    let e = &entries[0];
+    assert_eq!(field(e, "categories"), &json!([2000, 2040, 2045]));
+    assert_eq!((e["priority"].clone(), field(e, "minimumSeeders").clone()), (json!(5), json!(1)));
+    let links = s.app.send(get(&format!("/api/v1/instances/{}/indexers", s.instance)).cookie(&s.cookie)).await;
+    for l in links.body.as_array().unwrap() {
+        assert_eq!(l["arr_indexer_id"], e["id"], "{l}");
+    }
+    // Unlinking one changes the entry; unlinking the last removes it.
+    s.app
+        .send(req(Method::DELETE, &format!("/api/v1/instances/{}/indexers/{second}", s.instance)).cookie(&s.cookie))
+        .await;
+    assert_eq!(s.apply().await.body["updated"], json!(1));
+    assert_eq!(field(&s.arr.entries()[0], "categories"), &json!([2000, 2040]));
+    s.app
+        .send(
+            req(Method::DELETE, &format!("/api/v1/instances/{}/indexers/{}", s.instance, s.indexer)).cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(s.apply().await.body["deleted"], json!(1));
+    assert!(s.arr.entries().is_empty());
+}
+
+#[tokio::test]
+async fn the_entries_of_one_indexer_each_give_way_to_the_shared_one() {
     let s = setup("radarr").await;
     let mut ids = vec![s.indexer];
     for i in 0..5 {
-        ids.push(s.add_indexer(&format!("extra{i}")).await);
+        let id = s.add_indexer(&format!("extra{i}")).await;
+        s.link(id, json!({})).await;
+        ids.push(id);
     }
-    for id in &ids[1..] {
-        s.link(*id, json!({})).await;
+    // What sync made before entries were shared: one per indexer, and a stranger's.
+    for id in &ids {
+        s.arr.add_foreign(&format!("ix{id} (predatarr)"), &format!("{PROXY_URL}/torznab/{}/{id}", s.instance));
+    }
+    s.arr.add_foreign("ok (Prowlarr)", "http://prowlarr:9696/1/");
+    s.settings("add_remove").await;
+
+    // The *arr refuses the shared entry: the old ones stay, so it never loses its indexers.
+    s.arr.set(|st| st.reject = Some("Query successful, but no results were returned".into()));
+    let r = s.apply().await;
+    assert_eq!((r.body["created"].clone(), r.body["deleted"].clone()), (json!(0), json!(0)), "{}", r.raw);
+    assert!(r.raw.contains("kept_until_replaced"), "{}", r.raw);
+    assert_eq!(s.arr.entries().len(), 7);
+
+    // Accepted: six old entries go without asking, as the shared entry replaces them.
+    s.arr.set(|st| st.reject = None);
+    let r = s.apply().await;
+    assert_eq!((r.body["created"].clone(), r.body["deleted"].clone()), (json!(1), json!(6)), "{}", r.raw);
+    let names: Vec<String> = s.arr.entries().iter().map(|e| e["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["ok (Prowlarr)", "Torrent indexers (predatarr)"]);
+}
+
+#[tokio::test]
+async fn a_large_delete_needs_confirmation() {
+    let s = setup("radarr").await;
+    for id in 1..=6 {
+        s.arr.add_foreign(&format!("ix{id} (predatarr)"), &format!("{PROXY_URL}/torznab/{}/{id}", s.instance));
     }
     s.settings("add_remove").await;
-    let r = s.apply().await;
-    assert_eq!(r.body["created"], json!(6), "{}", r.raw);
-    // Lose every link at once (a bad restore, say).
-    for id in &ids {
-        s.app
-            .send(req(Method::DELETE, &format!("/api/v1/instances/{}/indexers/{id}", s.instance)).cookie(&s.cookie))
-            .await;
-    }
+    // Lose every link at once (a bad restore, say): nothing replaces the old entries.
+    s.app
+        .send(
+            req(Method::DELETE, &format!("/api/v1/instances/{}/indexers/{}", s.instance, s.indexer)).cookie(&s.cookie),
+        )
+        .await;
     let refused = s.apply().await;
     assert_eq!((refused.status, refused.code()), (StatusCode::CONFLICT, "sync_confirm_required"));
     assert_eq!(s.arr.entries().len(), 6);
@@ -349,7 +406,7 @@ async fn a_rejected_save_is_reported_per_entry_without_the_key() {
     });
     let r = s.apply().await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!((r.body["created"].clone(), r.body["failed"].clone()), (json!(0), json!(2)));
+    assert_eq!((r.body["created"].clone(), r.body["failed"].clone()), (json!(0), json!(1)));
     assert!(!r.raw.contains("SECRETPROXYKEY"), "{}", r.raw);
     assert!(r.raw.contains("429:TooManyRequests"));
     let links = s.app.send(get(&format!("/api/v1/instances/{}/indexers", s.instance)).cookie(&s.cookie)).await;
@@ -360,7 +417,7 @@ async fn a_rejected_save_is_reported_per_entry_without_the_key() {
     assert!(!links.raw.contains("SECRETPROXYKEY"));
     // It works once the *arr accepts, and the error is cleared.
     s.arr.set(|st| st.reject = None);
-    assert_eq!(s.apply().await.body["created"], json!(2));
+    assert_eq!(s.apply().await.body["created"], json!(1));
     let links = s.app.send(get(&format!("/api/v1/instances/{}/indexers", s.instance)).cookie(&s.cookie)).await;
     assert!(links.body[0]["last_sync_error"].is_null());
 }

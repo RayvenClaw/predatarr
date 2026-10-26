@@ -190,6 +190,44 @@ RSS loses nothing, as the *arr keeps its last-seen release only from a non-empty
 back to it on the next one. An empty page carries no `<error>`, so the *arr neither backs off
 nor shows a health warning.
 
+### 5.6 One entry per protocol (the combined entry) **[built]**
+
+The *arr gets **one** indexer per protocol, not one per indexer: `/torznab/<instance>/torrent`
+(Torznab) and, if usenet indexers are linked, `/torznab/<instance>/usenet` (Newznab). An *arr
+indexer has one implementation, so torrent and usenet cannot share an entry. A search is then one
+request from the *arr, however many indexers sit behind it, and predatarr fans it out itself
+(`src/indexers/combine.rs`, `combined` in `http::routes::torznab`):
+
+- **Who is asked.** Every enabled link of the protocol whose indexer is enabled. RSS goes only to
+  links with `enable_rss`; a search to links with `enable_auto` or `enable_interactive` (the two
+  cannot be told apart, §12.5). The calls run at once, each through that indexer's cache, budgets,
+  breaker, language titles and release filter exactly as for its own entry, and an indexer that
+  fails adds nothing (§5.5).
+- **Fitting the request.** The combined caps offer what any linked indexer offers, so a request may
+  carry an id or a function one indexer lacks. Ids an indexer does not list for the mode are dropped;
+  a function it lacks becomes plain `search`, with the episode written into the text (`S01E02`), as the
+  *arr does itself. A search left with nothing to search by becomes a text search for the library's
+  title of the item (`media_title`, with the year for a movie); without one that indexer is not asked,
+  since an unrestricted search would bring the newest releases of anything. The text query keeps the
+  item's ids outside the cache key (`owner`), so a hunt still purges it (§7.5).
+- **Per-link settings** the one *arr entry cannot hold are applied here: categories are narrowed per
+  link (§6.3 unites them for the entry), and a torrent link's `min_seeders` drops its releases with
+  fewer seeders (the entry carries the lowest minimum). Link tags and priorities only shape the entry
+  (§6.3).
+- **Merging.** Releases are merged newest first. A guid another indexer already used gets
+  `#<indexer id>` appended (the *arr tells releases of one entry apart by guid). Download links stay
+  per indexer (`/torznab/<instance>/<indexer>/dl/<token>`), so a grab reaches the right indexer.
+- **Paging.** A search walks each indexer's pages at once (as the release filter's `on` mode does,
+  up to 1 000 results) and answers page 2 (`offset > 0`) empty, since a page made of several
+  indexers' first pages says nothing about any one of them. RSS passes `offset` to every indexer.
+- **Caps.** Every linked indexer's caps united (modes and parameters, categories), page size 100,
+  categories narrowed to the links' (a link without categories gives all). An indexer never reached
+  adds plain text search.
+- **Answer.** Always HTTP 200; `X-Predatarr-Cache: error` only when no indexer could answer. The
+  smart-indexing statistics (§8.4) still count one answer per indexer asked.
+- **Auth.** The instance's proxy key, as for a single indexer. The per-indexer endpoint
+  `/torznab/<instance>/<indexer>` stays for a hand-made entry and for downloads.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)
@@ -208,9 +246,12 @@ nor shows a health warning.
    (the field list differs between Radarr and Sonarr versions, so the resource is built from the
    schema, not hard-coded).
 3. Match managed entries **[built]**: an *arr entry is predatarr's if its name ends in ` (predatarr)`
-   **and** its `baseUrl` is exactly `<proxy_url>/torznab/<this instance id>/<indexer id>` (a trailing `/`
-   is ignored; Prowlarr's own entries end in `/`, §12.9). The indexer id is read from the URL, so an entry
-   whose link is gone (no stored id left) is still recognised and removed. An entry that fails either
+   **and** its `baseUrl` is exactly `<proxy_url>/torznab/<this instance id>/torrent` or `/usenet` (the
+   combined entries, §5.6), or `…/<indexer id>` (one indexer's entry, as sync made them before entries
+   were combined). A trailing `/` is ignored; Prowlarr's own entries end in `/`, §12.9. An old
+   per-indexer entry is deleted once the combined entry of its protocol (by implementation) is saved;
+   if that save fails, the old entries stay (`kept_until_replaced`), so an instance never loses its
+   indexers to a refused save. Those deletes do not count toward the guard of step 4. An entry that fails either
    test is unmanaged: never changed or deleted, and listed in the preview ("not managed by predatarr").
    The `proxy_url` is a per-instance setting: the origin (plus base path) the *arr uses to reach
    predatarr, which is not necessarily `PREDATARR_PUBLIC_ORIGIN` (Docker network names).
@@ -226,7 +267,9 @@ nor shows a health warning.
    with all three enable flags off skips validation, so a link without any search enabled always syncs. Errors are
    per entry: stored in `last_sync_error`, retried with backoff; one failing entry never blocks
    the others.
-6. Persist `arr_indexer_id`, `desired_hash`, `last_synced_at`.
+6. Persist `arr_indexer_id`, `desired_hash`, `last_synced_at` on every link the entry stands for
+   (they share the entry's id and hash; a link added since has another hash, which pushes the entry
+   again at `full`).
 
 Triggers: a change to an indexer or link (debounced 5 s), proxy key rotation, instance connected,
 the periodic drift check (default 6 h, only `full` writes), and the Sync button. The planner runs
@@ -235,18 +278,21 @@ limited by quiet hours (it sends no searches).
 
 ### 6.3 Desired resource
 
+One per protocol with enabled links (§5.6); the *arr's per-entry settings become what lets every
+link through, and the proxy narrows each request back down per link.
+
 | Field | Value |
 |---|---|
-| `name` | `<indexer name> (predatarr)` |
+| `name` | `Torrent indexers (predatarr)` / `Usenet indexers (predatarr)` |
 | `implementation` / `configContract` | `Torznab` / `TorznabSettings` or `Newznab` / `NewznabSettings` by protocol |
-| `fields.baseUrl`, `apiPath` | our proxy URL for (instance, indexer), `/api` |
+| `fields.baseUrl`, `apiPath` | `<proxy_url>/torznab/<instance>/torrent` or `…/usenet`, `/api` |
 | `fields.apiKey` | the instance's proxy key |
-| `fields.categories` | link categories. Default Radarr: upstream categories inside 2000–2999; Sonarr: 5000–5999 minus anime |
-| `fields.animeCategories` (Sonarr) | upstream categories inside 5070 and its children, if any |
-| `fields.minimumSeeders`, seed criteria | link values (torrent only) |
-| `enableRss`, `enableAutomaticSearch`, `enableInteractiveSearch` | link flags; defaults all on |
-| `priority` | link priority, else the indexer's |
-| `tags` **[built]** | link tags: labels (lowercase letters, digits, hyphens), created in the instance when missing. A link with no tags leaves the entry's own tags alone |
+| `fields.categories` | the links' categories united. A link without any gives its indexer's range (Radarr: categories inside 2000–2999; Sonarr: 5000–5999 minus anime) |
+| `fields.animeCategories` (Sonarr) | the links' categories inside 5070 and its children, united |
+| `fields.minimumSeeders` (torrent) | the lowest of the links (the proxy enforces each link's own, §5.6) |
+| `enableRss`, `enableAutomaticSearch`, `enableInteractiveSearch` | on if any link has it on |
+| `priority` | the best (lowest) of the links' priorities, else the indexers' |
+| `tags` **[built]** | the links' tags united, created in the instance when missing; when any link has none (it reaches every item), the entry's own tags are left alone |
 
 The resource is built from `GET /api/v3/indexer/schema`, never hard-coded. Probed field lists (§12.1):
 Radarr 6.4.4 has `categories`, `multiLanguages`, `failDownloads`, `removeYear`, `requiredFlags` and no
@@ -316,8 +362,8 @@ the same request as its RSS poll (§12.5), it shares the `rss` entry.
 ### 7.4 What the cache does *not* do
 
 It does not cache by *meaning* (a text search for "Dune 2021" and an `imdbid` search are separate
-entries) and does not merge results across indexers: each indexer is its own *arr indexer, as in
-Prowlarr's per-indexer proxy mode. Cross-indexer aggregation is a non-goal.
+entries) and does not cache merged answers: the combined entry (§5.6) merges each indexer's own
+cached answer per request, so entries stay per indexer and a hunt purge reaches every one.
 
 ### 7.5 Hunt-aware purge
 

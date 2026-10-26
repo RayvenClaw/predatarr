@@ -803,3 +803,30 @@ pub async fn put_manual(
     .await?;
     Ok(true)
 }
+
+/// The *arr's title and year of the library item with one of these ids (`kind`: `movie` or
+/// `series`), for a text search where an indexer takes no id search (indexer-proxy spec §5.6).
+pub async fn title_by_ids(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: &str,
+    tmdb: Option<i64>,
+    tvdb: Option<i64>,
+    imdb: Option<i64>,
+) -> Result<Option<(String, Option<i64>)>, sqlx::Error> {
+    if tmdb.is_none() && tvdb.is_none() && imdb.is_none() {
+        return Ok(None);
+    }
+    sqlx::query_as(
+        "SELECT title, year FROM media_title
+         WHERE instance_id = ? AND kind = ? AND (tmdb_id = ? OR tvdb_id = ? OR imdb_id = ?)
+         ORDER BY id LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(kind)
+    .bind(tmdb)
+    .bind(tvdb)
+    .bind(imdb)
+    .fetch_optional(db)
+    .await
+}

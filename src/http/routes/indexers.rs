@@ -106,7 +106,8 @@ pub struct LinkOut {
     pub last_synced_at: Option<i64>,
     /// Why the last sync of this link failed (the *arr's reason, without keys).
     pub last_sync_error: Option<String>,
-    /// Path of this link under predatarr's origin: the *arr's base URL (API path `/api`).
+    /// Path of this one indexer under predatarr's origin (API path `/api`). Sync gives the *arr the
+    /// combined entry of the indexer's protocol instead (`/torznab/<instance>/torrent` or `usenet`).
     pub proxy_path: String,
 }
 
@@ -934,7 +935,11 @@ pub struct PlannedAction {
     /// `create`, `update` or `delete`.
     pub action: String,
     pub name: String,
-    pub indexer_id: i64,
+    /// The protocol of the combined entry (`torrent` or `usenet`); empty for an old per-indexer
+    /// entry that a combined one replaces or that is no longer wanted.
+    pub entry: String,
+    /// The indexers the entry stands for (create, update).
+    pub indexer_ids: Vec<i64>,
     /// The *arr's id of the entry (update, delete).
     pub arr_id: Option<i64>,
 }
@@ -969,19 +974,22 @@ pub async fn sync_preview(
             Action::Create { spec } => PlannedAction {
                 action: "create".into(),
                 name: spec.name.clone(),
-                indexer_id: spec.indexer_id,
+                entry: spec.key.clone(),
+                indexer_ids: spec.indexer_ids.clone(),
                 arr_id: None,
             },
             Action::Update { id, spec } => PlannedAction {
                 action: "update".into(),
                 name: spec.name.clone(),
-                indexer_id: spec.indexer_id,
+                entry: spec.key.clone(),
+                indexer_ids: spec.indexer_ids.clone(),
                 arr_id: Some(*id),
             },
-            Action::Delete { id, name, indexer_id } => PlannedAction {
+            Action::Delete { id, name, .. } => PlannedAction {
                 action: "delete".into(),
                 name: name.clone(),
-                indexer_id: *indexer_id,
+                entry: String::new(),
+                indexer_ids: Vec::new(),
                 arr_id: Some(*id),
             },
         })

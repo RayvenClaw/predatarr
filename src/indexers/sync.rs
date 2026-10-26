@@ -1,10 +1,12 @@
-//! Index sync (docs/specs/indexer-proxy.md §6): make the *arr list the indexers predatarr
-//! proxies, as Torznab/Newznab entries that point back at predatarr.
+//! Index sync (docs/specs/indexer-proxy.md §6): give the *arr one entry per protocol that points
+//! back at predatarr, which fans each request out to every linked indexer itself (§5.6). The *arr
+//! then sends one request per search instead of one per indexer.
 //!
 //! `plan` is pure: desired entries and what the *arr has in, a list of actions out. `Syncer`
 //! applies a plan. The *arr's entries are only touched when they are provably predatarr's: the
-//! name ends in ` (predatarr)` **and** the base URL is exactly this instance's proxy URL for an
-//! indexer id. Everything else is reported as unmanaged and left alone.
+//! name ends in ` (predatarr)` **and** the base URL is exactly this instance's proxy URL for a
+//! protocol (or, from before entries were combined, for an indexer id). Everything else is
+//! reported as unmanaged and left alone.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -18,6 +20,10 @@ use crate::db::indexers::{IndexerRow, LinkRow};
 use crate::hex;
 
 pub const SUFFIX: &str = " (predatarr)";
+
+/// The combined entries' keys, which are also the last segment of their base URL.
+pub const TORRENT: &str = "torrent";
+pub const USENET: &str = "usenet";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,7 +54,10 @@ impl Level {
 /// What one *arr entry should look like (no secrets).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Spec {
-    pub indexer_id: i64,
+    /// `torrent` or `usenet`.
+    pub key: String,
+    /// The indexers whose links this entry stands for (sync state is kept on each link).
+    pub indexer_ids: Vec<i64>,
     pub name: String,
     pub torrent: bool,
     pub base_url: String,
@@ -146,24 +155,52 @@ impl Existing {
         self.tags = t;
     }
 
-    /// The indexer id in a base URL of the form `<prefix>/<id>` (prefix = `<proxy>/torznab/<instance>`).
-    fn managed_indexer(&self, prefix: &str) -> Option<i64> {
+    /// Which managed entry this is, from a base URL `<prefix>/torrent`, `<prefix>/usenet` or, for an
+    /// entry made before entries were combined, `<prefix>/<indexer id>` (prefix =
+    /// `<proxy>/torznab/<instance>`).
+    fn managed(&self, prefix: &str) -> Option<Managed> {
         if !self.name.ends_with(SUFFIX) {
             return None;
         }
         let rest = self.base_url.trim_end_matches('/').strip_prefix(prefix)?.strip_prefix('/')?;
+        if rest == TORRENT || rest == USENET {
+            return Some(Managed::Combined(rest.to_owned()));
+        }
         (!rest.is_empty() && rest.len() <= 18 && rest.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| rest.parse().ok())
+            .then(|| rest.parse().ok().map(Managed::PerIndexer))
             .flatten()
     }
+
+    /// The protocol an entry is for, by its implementation.
+    fn protocol_key(&self) -> &'static str {
+        if self.raw.get("implementation").and_then(Value::as_str) == Some("Newznab") { USENET } else { TORRENT }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Managed {
+    Combined(String),
+    /// One indexer's own entry, as sync made them before entries were combined.
+    PerIndexer(i64),
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
-    Create { spec: Spec },
-    Update { id: i64, spec: Spec },
-    Delete { id: i64, name: String, indexer_id: i64 },
+    Create {
+        spec: Spec,
+    },
+    Update {
+        id: i64,
+        spec: Spec,
+    },
+    /// `replaced_by`: the key of the combined entry that takes over from an old per-indexer entry.
+    /// Such a delete waits for that entry to be saved, and is not held back by the delete guard.
+    Delete {
+        id: i64,
+        name: String,
+        replaced_by: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -178,6 +215,11 @@ pub struct Plan {
 impl Plan {
     pub fn deletes(&self) -> usize {
         self.actions.iter().filter(|a| matches!(a, Action::Delete { .. })).count()
+    }
+
+    /// Deletes the guard against a mass removal counts: not old entries a combined one replaces.
+    pub fn guarded_deletes(&self) -> usize {
+        self.actions.iter().filter(|a| matches!(a, Action::Delete { replaced_by: None, .. })).count()
     }
 }
 
@@ -194,32 +236,34 @@ fn differs(e: &Existing, s: &Spec) -> bool {
         || (!s.tags.is_empty() && e.tags != s.tags)
 }
 
-/// `prefix`: `<proxy origin>/torznab/<instance id>`. `pushed`: indexer id → the hash last pushed.
+/// `prefix`: `<proxy origin>/torznab/<instance id>`. `pushed`: entry key → the hash last pushed.
 pub fn plan(
     level: Level,
     desired: &[(Spec, String)],
     actual: &[Existing],
     prefix: &str,
-    pushed: &HashMap<i64, String>,
+    pushed: &HashMap<String, String>,
 ) -> Plan {
     let mut plan = Plan::default();
-    let mut managed: HashMap<i64, Vec<&Existing>> = HashMap::new();
+    let mut managed: HashMap<String, Vec<&Existing>> = HashMap::new();
+    let mut per_indexer: Vec<&Existing> = Vec::new();
     for e in actual {
-        match e.managed_indexer(prefix) {
-            Some(ix) => managed.entry(ix).or_default().push(e),
+        match e.managed(prefix) {
+            Some(Managed::Combined(key)) => managed.entry(key).or_default().push(e),
+            Some(Managed::PerIndexer(_)) => per_indexer.push(e),
             None => plan.unmanaged.push(e.name.clone()),
         }
     }
-    let wanted: BTreeSet<i64> = desired.iter().map(|(s, _)| s.indexer_id).collect();
+    let wanted: BTreeSet<&str> = desired.iter().map(|(s, _)| s.key.as_str()).collect();
     for (spec, key_version) in desired {
-        let found = managed.get(&spec.indexer_id).map(Vec::as_slice).unwrap_or_default();
+        let found = managed.get(&spec.key).map(Vec::as_slice).unwrap_or_default();
         match found.split_first() {
             None => plan.actions.push(Action::Create { spec: spec.clone() }),
             Some((first, dupes)) => {
                 for d in dupes {
-                    plan.actions.push(Action::Delete { id: d.id, name: d.name.clone(), indexer_id: spec.indexer_id });
+                    plan.actions.push(Action::Delete { id: d.id, name: d.name.clone(), replaced_by: None });
                 }
-                let stale = pushed.get(&spec.indexer_id).is_none_or(|h| *h != spec.hash(key_version));
+                let stale = pushed.get(&spec.key).is_none_or(|h| *h != spec.hash(key_version));
                 if level == Level::Full && (differs(first, spec) || stale) {
                     plan.actions.push(Action::Update { id: first.id, spec: spec.clone() });
                 } else {
@@ -228,17 +272,26 @@ pub fn plan(
             }
         }
     }
-    for (ix, entries) in &managed {
-        if !wanted.contains(ix) {
+    for (key, entries) in &managed {
+        if !wanted.contains(key.as_str()) {
             for e in entries {
-                plan.actions.push(Action::Delete { id: e.id, name: e.name.clone(), indexer_id: *ix });
+                plan.actions.push(Action::Delete { id: e.id, name: e.name.clone(), replaced_by: None });
             }
         }
     }
-    plan.actions.sort_by_key(|a| match a {
-        Action::Create { spec } => (0, spec.indexer_id),
-        Action::Update { spec, .. } => (1, spec.indexer_id),
-        Action::Delete { indexer_id, .. } => (2, *indexer_id),
+    // Entries from before entries were combined: the combined entry of their protocol replaces them.
+    for e in per_indexer {
+        let key = e.protocol_key();
+        let replaced_by = wanted.contains(key).then(|| key.to_owned());
+        plan.actions.push(Action::Delete { id: e.id, name: e.name.clone(), replaced_by });
+    }
+    plan.actions.sort_by(|a, b| {
+        let rank = |a: &Action| match a {
+            Action::Create { spec } => (0, spec.key.clone(), 0),
+            Action::Update { spec, .. } => (1, spec.key.clone(), 0),
+            Action::Delete { id, name, .. } => (2, name.clone(), *id),
+        };
+        rank(a).cmp(&rank(b))
     });
     plan.unmanaged.sort();
     plan
@@ -260,38 +313,65 @@ pub fn default_categories(kind: ArrKind, caps: Option<&Caps>) -> (Vec<u32>, Vec<
     }
 }
 
-/// The desired entry for a link.
-pub fn spec_for(kind: ArrKind, ix: &IndexerRow, link: &LinkRow, prefix: &str) -> Spec {
+/// The categories a link gives its instance: the ones chosen, else the indexer's movie or TV range
+/// (Sonarr: the anime family split off).
+pub fn link_categories(kind: ArrKind, ix: &IndexerRow, link: &LinkRow) -> (Vec<u32>, Vec<u32>) {
     let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok());
     let chosen: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
-    let (mut categories, mut anime_categories) = default_categories(kind, caps.as_ref());
-    if !chosen.is_empty() {
-        let mut c = chosen.clone();
-        c.sort_unstable();
-        c.dedup();
-        if kind == ArrKind::Sonarr {
-            anime_categories = c.iter().copied().filter(|i| (5070..5080).contains(i)).collect();
-            categories = c.into_iter().filter(|i| !(5070..5080).contains(i)).collect();
-        } else {
-            categories = c;
-            anime_categories = Vec::new();
-        }
+    if chosen.is_empty() {
+        return default_categories(kind, caps.as_ref());
     }
-    Spec {
-        indexer_id: ix.id,
-        name: format!("{}{SUFFIX}", ix.name),
-        torrent: ix.protocol == "torrent",
-        base_url: format!("{prefix}/{}", ix.id),
+    let mut c = chosen;
+    c.sort_unstable();
+    c.dedup();
+    if kind == ArrKind::Sonarr {
+        let (anime, plain): (Vec<u32>, Vec<u32>) = c.into_iter().partition(|i| (5070..5080).contains(i));
+        (plain, anime)
+    } else {
+        (c, Vec::new())
+    }
+}
+
+/// The one entry for every enabled link of a protocol (`pairs`, all of that protocol), or `None`
+/// without any. The *arr's per-entry settings become what lets every link through: categories and
+/// tags united, a flag on if any link has it, the best priority, the lowest seeder minimum. The
+/// proxy narrows each request back down per link (§5.6).
+pub fn combined_spec(kind: ArrKind, torrent: bool, pairs: &[(IndexerRow, LinkRow)], prefix: &str) -> Option<Spec> {
+    if pairs.is_empty() {
+        return None;
+    }
+    let mut categories = BTreeSet::new();
+    let mut anime_categories = BTreeSet::new();
+    let mut tags = BTreeSet::new();
+    let mut untagged = false;
+    for (ix, link) in pairs {
+        let (c, a) = link_categories(kind, ix, link);
+        categories.extend(c);
+        anime_categories.extend(a);
+        let t: Vec<String> = serde_json::from_str(&link.tags_json).unwrap_or_default();
+        untagged |= t.is_empty();
+        tags.extend(t);
+    }
+    let key = if torrent { TORRENT } else { USENET };
+    let mut indexer_ids: Vec<i64> = pairs.iter().map(|(ix, _)| ix.id).collect();
+    indexer_ids.sort_unstable();
+    Some(Spec {
+        key: key.to_owned(),
+        indexer_ids,
+        name: format!("{}{SUFFIX}", if torrent { "Torrent indexers" } else { "Usenet indexers" }),
+        torrent,
+        base_url: format!("{prefix}/{key}"),
         api_path: "/api".to_owned(),
-        categories,
-        anime_categories,
-        enable_rss: link.enable_rss,
-        enable_auto: link.enable_auto,
-        enable_interactive: link.enable_interactive,
-        priority: link.priority.unwrap_or(ix.priority),
-        min_seeders: link.min_seeders,
-        tags: serde_json::from_str(&link.tags_json).unwrap_or_default(),
-    }
+        categories: categories.into_iter().collect(),
+        anime_categories: anime_categories.into_iter().collect(),
+        enable_rss: pairs.iter().any(|(_, l)| l.enable_rss),
+        enable_auto: pairs.iter().any(|(_, l)| l.enable_auto),
+        enable_interactive: pairs.iter().any(|(_, l)| l.enable_interactive),
+        priority: pairs.iter().map(|(ix, l)| l.priority.unwrap_or(ix.priority)).min().unwrap_or(25),
+        min_seeders: pairs.iter().map(|(_, l)| l.min_seeders).min().unwrap_or(1),
+        // A link without tags reaches every item, so the entry must too.
+        tags: if untagged { Vec::new() } else { tags.into_iter().collect() },
+    })
 }
 
 /// Build the resource to POST/PUT from a schema entry (create) or the existing entry (update),
@@ -355,12 +435,13 @@ mod tests {
 
     const PREFIX: &str = "https://predatarr:9797/torznab/7";
 
-    fn spec(ix: i64) -> Spec {
+    fn spec(key: &str) -> Spec {
         Spec {
-            indexer_id: ix,
-            name: format!("idx{ix}{SUFFIX}"),
-            torrent: true,
-            base_url: format!("{PREFIX}/{ix}"),
+            key: key.into(),
+            indexer_ids: vec![1, 2],
+            name: format!("{key}{SUFFIX}"),
+            torrent: key == TORRENT,
+            base_url: format!("{PREFIX}/{key}"),
             api_path: "/api".into(),
             categories: vec![2000, 2040],
             anime_categories: vec![],
@@ -373,9 +454,9 @@ mod tests {
         }
     }
 
-    fn existing(id: i64, name: &str, base: &str, cats: &[u32]) -> Existing {
+    fn existing_as(id: i64, name: &str, base: &str, cats: &[u32], implementation: &str) -> Existing {
         Existing::from_raw(json!({
-            "id": id, "name": name, "implementation": "Torznab", "enableRss": true, "enableAutomaticSearch": true,
+            "id": id, "name": name, "implementation": implementation, "enableRss": true, "enableAutomaticSearch": true,
             "enableInteractiveSearch": true, "priority": 25, "tags": [],
             "fields": [
                 {"name": "baseUrl", "value": base}, {"name": "apiPath", "value": "/api"},
@@ -386,38 +467,72 @@ mod tests {
         .unwrap()
     }
 
-    fn hashes(specs: &[&Spec], key: &str) -> HashMap<i64, String> {
-        specs.iter().map(|s| (s.indexer_id, s.hash(key))).collect()
+    fn existing(id: i64, name: &str, base: &str, cats: &[u32]) -> Existing {
+        existing_as(id, name, base, cats, "Torznab")
+    }
+
+    fn hashes(specs: &[&Spec], key: &str) -> HashMap<String, String> {
+        specs.iter().map(|s| (s.key.clone(), s.hash(key))).collect()
     }
 
     #[test]
     fn creates_what_is_missing_and_leaves_what_is_not_ours() {
         let theirs = existing(9, "ok (Prowlarr)", "http://prowlarr:9696/1/", &[2000]);
-        let lookalike = existing(10, "idx1", &format!("{PREFIX}/1"), &[2000]);
-        let other_instance = existing(11, "idx1 (predatarr)", "https://predatarr:9797/torznab/8/1", &[2000]);
-        let p =
-            plan(Level::Full, &[(spec(1), "1".into())], &[theirs, lookalike, other_instance], PREFIX, &HashMap::new());
+        let lookalike = existing(10, "torrent", &format!("{PREFIX}/torrent"), &[2000]);
+        let other_instance = existing(11, "torrent (predatarr)", "https://predatarr:9797/torznab/8/torrent", &[2000]);
+        let p = plan(
+            Level::Full,
+            &[(spec(TORRENT), "1".into())],
+            &[theirs, lookalike, other_instance],
+            PREFIX,
+            &HashMap::new(),
+        );
         assert_eq!(p.actions.len(), 1);
-        assert!(matches!(&p.actions[0], Action::Create { spec } if spec.indexer_id == 1));
-        assert_eq!(p.unmanaged, vec!["idx1", "idx1 (predatarr)", "ok (Prowlarr)"]);
+        assert!(matches!(&p.actions[0], Action::Create { spec } if spec.key == TORRENT));
+        assert_eq!(p.unmanaged, vec!["ok (Prowlarr)", "torrent", "torrent (predatarr)"]);
         assert_eq!(p.deletes(), 0, "nothing that is not provably ours is ever deleted");
     }
 
     #[test]
     fn deletes_only_managed_entries_that_are_no_longer_wanted() {
-        let s1 = spec(1);
-        let ours_gone = existing(5, "idx2 (predatarr)", &format!("{PREFIX}/2/"), &[2000]);
-        let ours_kept = existing(4, &s1.name, &s1.base_url, &[2000, 2040]);
-        let p =
-            plan(Level::AddRemove, &[(s1.clone(), "1".into())], &[ours_gone, ours_kept], PREFIX, &hashes(&[&s1], "1"));
-        assert_eq!(p.actions.len(), 1);
-        assert!(matches!(&p.actions[0], Action::Delete { id: 5, indexer_id: 2, .. }));
+        let t = spec(TORRENT);
+        let usenet_gone = existing_as(5, "usenet (predatarr)", &format!("{PREFIX}/usenet/"), &[2000], "Newznab");
+        let kept = existing(4, &t.name, &t.base_url, &[2000, 2040]);
+        let p = plan(Level::AddRemove, &[(t.clone(), "1".into())], &[usenet_gone, kept], PREFIX, &hashes(&[&t], "1"));
+        assert!(matches!(&p.actions[..], [Action::Delete { id: 5, replaced_by: None, .. }]));
+        assert_eq!(p.guarded_deletes(), 1);
         assert_eq!(p.in_sync, 1);
     }
 
     #[test]
+    fn the_combined_entry_replaces_the_old_per_indexer_entries_of_its_protocol() {
+        let t = spec(TORRENT);
+        let old_torrent = existing(4, "a (predatarr)", &format!("{PREFIX}/1"), &[2000]);
+        let old_torrent2 = existing(5, "b (predatarr)", &format!("{PREFIX}/2/"), &[2000]);
+        let old_usenet = existing_as(6, "c (predatarr)", &format!("{PREFIX}/3"), &[2000], "Newznab");
+        let p = plan(
+            Level::AddRemove,
+            &[(t.clone(), "1".into())],
+            &[old_torrent, old_torrent2, old_usenet],
+            PREFIX,
+            &HashMap::new(),
+        );
+        assert!(matches!(&p.actions[0], Action::Create { spec } if spec.key == TORRENT), "created first");
+        let deletes: Vec<(i64, Option<&str>)> = p
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Delete { id, replaced_by, .. } => Some((*id, replaced_by.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deletes, vec![(4, Some(TORRENT)), (5, Some(TORRENT)), (6, None)]);
+        assert_eq!(p.guarded_deletes(), 1, "replacing old entries is not a mass removal");
+    }
+
+    #[test]
     fn add_remove_never_edits_but_full_repairs_drift_and_key_rotation() {
-        let s = spec(1);
+        let s = spec(TORRENT);
         let drifted = existing(4, &s.name, &s.base_url, &[2000]);
         let p = plan(
             Level::AddRemove,
@@ -442,7 +557,7 @@ mod tests {
 
     #[test]
     fn duplicates_of_a_managed_entry_are_removed() {
-        let s = spec(1);
+        let s = spec(TORRENT);
         let a = existing(4, &s.name, &s.base_url, &[2000, 2040]);
         let b = existing(6, &s.name, &s.base_url, &[2000, 2040]);
         let p = plan(Level::AddRemove, &[(s.clone(), "1".into())], &[a, b], PREFIX, &hashes(&[&s], "1"));
@@ -451,28 +566,99 @@ mod tests {
 
     #[test]
     fn an_empty_desired_list_removes_every_managed_entry_and_nothing_else() {
-        let ours = existing(4, "a (predatarr)", &format!("{PREFIX}/1"), &[2000]);
-        let theirs = existing(5, "b (predatarr)", "https://elsewhere/torznab/7/2", &[2000]);
+        let ours = existing(4, "a (predatarr)", &format!("{PREFIX}/torrent"), &[2000]);
+        let theirs = existing(5, "b (predatarr)", "https://elsewhere/torznab/7/torrent", &[2000]);
         let p = plan(Level::AddRemove, &[], &[ours, theirs], PREFIX, &HashMap::new());
         assert_eq!(p.deletes(), 1);
         assert_eq!(p.unmanaged, vec!["b (predatarr)"]);
     }
 
     #[test]
-    fn a_base_url_must_be_exactly_prefix_and_number() {
-        for (base, ok) in [
-            (format!("{PREFIX}/12"), true),
-            (format!("{PREFIX}/12/"), true),
-            (format!("{PREFIX}/"), false),
-            (format!("{PREFIX}/12/api"), false),
-            (format!("{PREFIX}/x"), false),
-            (format!("{PREFIX}2/1"), false),
-            ("http://predatarr:9797/torznab/7/12".to_owned(), false),
+    fn a_base_url_must_be_exactly_prefix_and_entry() {
+        for (base, want) in [
+            (format!("{PREFIX}/torrent"), Some(Managed::Combined(TORRENT.into()))),
+            (format!("{PREFIX}/usenet/"), Some(Managed::Combined(USENET.into()))),
+            (format!("{PREFIX}/12"), Some(Managed::PerIndexer(12))),
+            (format!("{PREFIX}/12/"), Some(Managed::PerIndexer(12))),
+            (format!("{PREFIX}/"), None),
+            (format!("{PREFIX}/12/api"), None),
+            (format!("{PREFIX}/torrents"), None),
+            (format!("{PREFIX}2/1"), None),
+            ("http://predatarr:9797/torznab/7/12".to_owned(), None),
         ] {
             let e = existing(1, "n (predatarr)", &base, &[]);
-            assert_eq!(e.managed_indexer(PREFIX).is_some(), ok, "{base}");
+            assert_eq!(e.managed(PREFIX), want, "{base}");
         }
-        assert!(existing(1, "n", &format!("{PREFIX}/1"), &[]).managed_indexer(PREFIX).is_none());
+        assert!(existing(1, "n", &format!("{PREFIX}/torrent"), &[]).managed(PREFIX).is_none());
+    }
+
+    fn pair(
+        id: i64,
+        cats: &str,
+        tags: &str,
+        priority: Option<i64>,
+        min_seeders: i64,
+        rss: bool,
+    ) -> (IndexerRow, LinkRow) {
+        let ix = IndexerRow {
+            id,
+            name: format!("ix{id}"),
+            protocol: "torrent".into(),
+            base_url: "http://ix".into(),
+            api_path: "/api".into(),
+            api_key_enc: vec![],
+            allow_http: true,
+            enabled: true,
+            priority: 25,
+            timeout_s: 20,
+            caps_json: None,
+            caps_fetched_at: None,
+            state: "ok".into(),
+            failures: 0,
+            backoff_until: None,
+            last_error: None,
+            last_ok_at: None,
+            queries_per_day: None,
+            grabs_per_day: None,
+            min_interval_ms: 0,
+            max_concurrent: 2,
+            proxy_url_enc: None,
+            rss_prefetch_minutes: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let link = LinkRow {
+            indexer_id: id,
+            instance_id: 7,
+            enabled: true,
+            categories_json: cats.into(),
+            enable_rss: rss,
+            enable_auto: true,
+            enable_interactive: true,
+            min_seeders,
+            priority,
+            arr_indexer_id: None,
+            desired_hash: None,
+            last_synced_at: None,
+            last_sync_error: None,
+            tags_json: tags.into(),
+        };
+        (ix, link)
+    }
+
+    #[test]
+    fn the_combined_entry_lets_every_link_through() {
+        let pairs =
+            [pair(2, "[2000,2040]", r#"["fast"]"#, Some(10), 3, false), pair(1, "[2045]", r#"["x"]"#, None, 1, true)];
+        let s = combined_spec(ArrKind::Radarr, true, &pairs, PREFIX).unwrap();
+        assert_eq!((s.key.as_str(), s.base_url.as_str()), (TORRENT, format!("{PREFIX}/torrent").as_str()));
+        assert_eq!(s.indexer_ids, vec![1, 2]);
+        assert_eq!(s.categories, vec![2000, 2040, 2045]);
+        assert_eq!((s.priority, s.min_seeders, s.enable_rss), (10, 1, true));
+        assert_eq!(s.tags, vec!["fast", "x"]);
+        let with_untagged = [pairs[0].clone(), pair(3, "[]", "[]", None, 1, true)];
+        assert!(combined_spec(ArrKind::Radarr, true, &with_untagged, PREFIX).unwrap().tags.is_empty());
+        assert!(combined_spec(ArrKind::Radarr, true, &[], PREFIX).is_none());
     }
 
     #[test]
@@ -508,12 +694,12 @@ mod tests {
                 {"name": "minimumSeeders", "value": 1}, {"name": "multiLanguages", "value": [7]}
             ]
         });
-        let r = resource(&schema, &spec(3), "PROXYKEY", &HashMap::new());
-        assert_eq!(r["name"], json!("idx3 (predatarr)"));
+        let r = resource(&schema, &spec(TORRENT), "PROXYKEY", &HashMap::new());
+        assert_eq!(r["name"], json!("torrent (predatarr)"));
         assert_eq!(r["enableRss"], json!(true));
         assert_eq!(r["tags"], json!([3]), "tags are left as they are when the link names none");
         assert!(r.get("presets").is_none() && r.get("infoLink").is_none());
-        assert_eq!(field(&r, "baseUrl"), Some(&json!(format!("{PREFIX}/3"))));
+        assert_eq!(field(&r, "baseUrl"), Some(&json!(format!("{PREFIX}/torrent"))));
         assert_eq!(field(&r, "apiKey"), Some(&json!("PROXYKEY")));
         assert_eq!(field(&r, "categories"), Some(&json!([2000, 2040])));
         assert_eq!(field(&r, "animeCategories"), Some(&json!([])), "an empty list leaves the *arr default");
@@ -522,7 +708,7 @@ mod tests {
 
     #[test]
     fn tags_are_compared_and_pushed_only_when_the_link_names_some() {
-        let mut s = spec(1);
+        let mut s = spec(TORRENT);
         let mut e = existing(4, &s.name, &s.base_url, &[2000, 2040]);
         e.tag_ids = vec![7, 8];
         let labels: HashMap<i64, String> = [(7, "x".to_owned()), (8, "fast".to_owned())].into();
@@ -542,7 +728,7 @@ mod tests {
 
     #[test]
     fn spec_hash_covers_everything_pushed() {
-        let a = spec(1);
+        let a = spec(TORRENT);
         let mut b = a.clone();
         assert_eq!(a.hash("1"), b.hash("1"));
         assert_ne!(a.hash("1"), a.hash("2"));

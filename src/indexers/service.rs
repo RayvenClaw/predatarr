@@ -179,6 +179,8 @@ type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
 pub struct AuthEntry {
     pub key: zeroize::Zeroizing<Vec<u8>>,
     pub pair: Option<(IndexerRow, db::LinkRow)>,
+    /// For a combined entry: every enabled link of its protocol with its enabled indexer.
+    pub pairs: Vec<(IndexerRow, db::LinkRow)>,
 }
 
 const AUTH_TTL: Duration = Duration::from_secs(5);
@@ -939,7 +941,45 @@ impl Indexers {
                 _ => None,
             }
         };
-        let entry = Arc::new(AuthEntry { key, pair });
+        let entry = Arc::new(AuthEntry { key, pair, pairs: Vec::new() });
+        // Only real indexer ids are remembered: the slots below 1 belong to the combined entries.
+        if indexer_id < 1 {
+            return Ok(Some(entry));
+        }
+        let mut map = self.auth.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= AUTH_MAX {
+            map.clear();
+        }
+        map.insert(slot, (Instant::now(), entry.clone()));
+        Ok(Some(entry))
+    }
+
+    /// `proxy_auth` for an instance's combined entry of one protocol (spec §5.6): the key, and the
+    /// enabled links of enabled indexers it stands for, in indexer order.
+    pub async fn proxy_auth_combined(
+        &self,
+        instance_id: i64,
+        torrent: bool,
+    ) -> Result<Option<Arc<AuthEntry>>, sqlx::Error> {
+        // `proxy_auth` remembers positive indexer ids only, so these slots are the combined entries'.
+        let slot = (instance_id, if torrent { -1 } else { -2 });
+        if let Some((at, entry)) = self.auth.lock().unwrap_or_else(|e| e.into_inner()).get(&slot)
+            && at.elapsed() < AUTH_TTL
+        {
+            return Ok(Some(entry.clone()));
+        }
+        let Some(row) = db::get_proxy_key(&self.db, instance_id).await? else { return Ok(None) };
+        let Ok(key) = self.key.decrypt(&row.key_enc, &db::proxy_key_aad(instance_id)) else { return Ok(None) };
+        let protocol = if torrent { "torrent" } else { "usenet" };
+        let mut pairs = Vec::new();
+        for link in db::links_for_instance(&self.db, instance_id).await?.into_iter().filter(|l| l.enabled) {
+            if let Some(ix) = db::get(&self.db, link.indexer_id).await?.filter(|i| i.enabled && i.protocol == protocol)
+            {
+                pairs.push((ix, link));
+            }
+        }
+        pairs.sort_by_key(|(ix, _)| ix.id);
+        let entry = Arc::new(AuthEntry { key, pair: None, pairs });
         let mut map = self.auth.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= AUTH_MAX {
             map.clear();

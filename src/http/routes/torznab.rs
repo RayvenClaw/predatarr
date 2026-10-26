@@ -18,9 +18,11 @@ use crate::filter::service::Feed;
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
+use crate::indexers::combine;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
 use crate::indexers::service::Answered;
 use crate::indexers::stats;
+use crate::indexers::sync;
 use crate::indexers::upstream::{self, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
@@ -76,8 +78,7 @@ fn param_error(e: ParamError) -> Response {
 /// What the *arr gets when predatarr cannot answer from the indexer: a valid, empty page. An error
 /// would make the *arr mark the indexer failed and stop using it for minutes to hours (spec §12.4);
 /// predatarr keeps the indexer's health itself (backoff, stale answers, the hunt's indexer gate).
-fn unavailable(e: &ProxyError, ix: &IndexerRow, torrent: bool) -> Response {
-    tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; the *arr gets an empty page");
+fn unavailable(torrent: bool) -> Response {
     reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[stand_in()])
 }
 
@@ -116,6 +117,28 @@ fn key_matches(entry: Option<&crate::indexers::service::AuthEntry>, presented: &
     equal && entry.is_some()
 }
 
+/// Check the presented key against the instance's (throttled per IP): the refusal, if any.
+fn refuse_key(
+    st: &AppState,
+    instance_id: i64,
+    entry: Option<&crate::indexers::service::AuthEntry>,
+    presented: Option<&str>,
+    ip: IpAddr,
+) -> Option<Response> {
+    let user = format!("torznab:{instance_id}");
+    let now = crate::now();
+    if !key_matches(entry, presented.unwrap_or("")) {
+        let locked = st.throttle.is_locked(&user, ip, now);
+        st.throttle.record_failure(&user, ip, now);
+        return Some(if locked {
+            retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)
+        } else {
+            denied()
+        });
+    }
+    None
+}
+
 async fn authorize(
     st: &AppState,
     instance_id: i64,
@@ -123,25 +146,36 @@ async fn authorize(
     presented: Option<&str>,
     ip: IpAddr,
 ) -> Result<(IndexerRow, LinkRow), Response> {
-    let user = format!("torznab:{instance_id}");
-    let now = crate::now();
     let entry = match st.indexers.proxy_auth(instance_id, indexer_id).await {
         Ok(e) => e,
         Err(_) => return Err(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error")),
     };
-    if !key_matches(entry.as_deref(), presented.unwrap_or("")) {
-        let locked = st.throttle.is_locked(&user, ip, now);
-        st.throttle.record_failure(&user, ip, now);
-        return Err(if locked {
-            retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)
-        } else {
-            denied()
-        });
+    if let Some(refused) = refuse_key(st, instance_id, entry.as_deref(), presented, ip) {
+        return Err(refused);
     }
     let (ix, link) =
         entry.and_then(|e| e.pair.clone()).filter(|(ix, link)| ix.enabled && link.enabled).ok_or_else(denied)?;
-    st.indexers.touch_proxy_key(instance_id, now);
+    st.indexers.touch_proxy_key(instance_id, crate::now());
     Ok((ix, link))
+}
+
+/// The links an instance's combined entry stands for (spec §5.6); none is a valid answer too.
+async fn authorize_combined(
+    st: &AppState,
+    instance_id: i64,
+    torrent: bool,
+    presented: Option<&str>,
+    ip: IpAddr,
+) -> Result<Vec<(IndexerRow, LinkRow)>, Response> {
+    let entry = match st.indexers.proxy_auth_combined(instance_id, torrent).await {
+        Ok(e) => e,
+        Err(_) => return Err(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error")),
+    };
+    if let Some(refused) = refuse_key(st, instance_id, entry.as_deref(), presented, ip) {
+        return Err(refused);
+    }
+    st.indexers.touch_proxy_key(instance_id, crate::now());
+    Ok(entry.map(|e| e.pairs.clone()).unwrap_or_default())
 }
 
 async fn load_pair(st: &AppState, instance_id: i64, indexer_id: i64) -> Option<(IndexerRow, LinkRow)> {
@@ -166,9 +200,146 @@ fn x_cache(origin: Origin) -> (&'static str, String) {
     ("x-predatarr-cache", origin.as_str().to_owned())
 }
 
+/// What the last path segment names: one indexer's own entry, or an instance's combined entry
+/// of one protocol. Anything else is treated as an indexer nobody has, so it looks the same as one.
+enum Entry {
+    One(i64),
+    Combined { torrent: bool },
+}
+
+impl Entry {
+    fn parse(segment: &str) -> Self {
+        match segment {
+            sync::TORRENT => Self::Combined { torrent: true },
+            sync::USENET => Self::Combined { torrent: false },
+            s if !s.is_empty() && s.len() <= 18 && s.bytes().all(|b| b.is_ascii_digit()) => {
+                Self::One(s.parse().unwrap_or(0))
+            }
+            _ => Self::One(0),
+        }
+    }
+}
+
+/// What a request shares across the indexers it reaches.
+struct Ctx<'a> {
+    st: &'a AppState,
+    instance_id: i64,
+    started: std::time::Instant,
+    /// `scheme://host` plus base path, for download links.
+    origin: String,
+    titles: std::sync::Arc<crate::titles::service::State>,
+    filter: Option<std::sync::Arc<crate::filter::service::Inst>>,
+}
+
+/// One indexer's answer to a search or RSS request, with download links minted.
+struct OneAnswer {
+    page: Page,
+    /// `None`: the indexer could not answer (the page is empty).
+    origin: Option<Origin>,
+}
+
+impl Ctx<'_> {
+    fn base(&self, indexer_id: i64) -> String {
+        format!("{}/torznab/{}/{indexer_id}", self.origin, self.instance_id)
+    }
+
+    /// Answer `query` from one indexer: its categories, language titles, the page walk, the
+    /// release filter, download links. `None` when the link's categories leave nothing to ask.
+    async fn answer(&self, ix: &IndexerRow, link: &LinkRow, query: &Query, walk: bool) -> Option<OneAnswer> {
+        let st = self.st;
+        let instance_id = self.instance_id;
+        let mut query = query.clone();
+        let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
+        // Only categories this instance was not given: nothing to ask, nothing to cache.
+        query.restrict_categories(&allowed)?;
+        let torrent = ix.protocol == "torrent";
+        let kind = query.kind();
+        let answered = |origin: Option<Origin>, releases: usize, filtered: usize, extras: usize| Answered {
+            instance_id,
+            indexer_id: ix.id,
+            kind,
+            origin,
+            elapsed: self.started.elapsed(),
+            releases,
+            filtered,
+            extras,
+        };
+        // Language titles (docs/specs/language-titles.md): resolve the item, search by its other titles
+        // too, rename what comes back. Off for an instance that did not ask for it.
+        let titles = &self.titles;
+        let local = titles.instances.get(&instance_id).copied().filter(|_| crate::titles::Titles::applies(&query));
+        let item = local
+            .filter(|_| crate::titles::Titles::expands(&query))
+            .and_then(|_| titles.resolve(instance_id, &query, &mut Scratch::default()));
+        let extras = match (local, item) {
+            (Some(inst), Some(i)) if inst.expand => {
+                let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
+                plan::extra_queries(titles.index.item(i), &query, caps.as_ref(), inst.max_extra)
+            }
+            _ => Vec::new(),
+        };
+        // Smart indexing statistics (spec §8.4) and the request log (§8.5): what predatarr answered,
+        // timed from arrival to reply, per indexer asked.
+        let finish = |a: &Answered, query: &Query, error: Option<&ProxyError>| {
+            st.indexers.record_answer(a);
+            st.indexers.log_request(logged(a, query, error));
+        };
+        st.indexers.note_feed(ix, &query);
+        let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(ix, &query, extras).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; it adds an empty page");
+                finish(&answered(None, 0, 0, 0), &query, Some(&e));
+                return Some(OneAnswer { page: Page::default(), origin: None });
+            }
+        };
+        if walk {
+            walk_pages(st, ix, &query, base_len, &mut page).await;
+        }
+        if local.is_some() {
+            if ran > 0 {
+                st.titles.note_expansion(instance_id, ix.id, ran);
+            }
+            st.titles.rewrite_page(titles, instance_id, ix.id, item, &mut page);
+        }
+        let before_filter = page.releases.len();
+        if let Some(f) = &self.filter {
+            // The library item a release names, for the facts that need it (release-filter §6.5):
+            // only a release that carries the *arr's own title of exactly one item.
+            let mut sc = Scratch::default();
+            let mut media_of = |title: &str| {
+                local?;
+                match titles.index.find(instance_id, title, TitleCtx { searched: item }, &mut sc) {
+                    TitleVerdict::Own { item } => Some(titles.index.item(item).media_id),
+                    _ => None,
+                }
+            };
+            // A release title the filter cannot cope with lets the page through unjudged: a 500 would
+            // count against the indexer in the *arr (spec §5.5).
+            let judged = crate::panics::catch(|| {
+                st.filter.apply(f, instance_id, ix.id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
+            });
+            if judged.is_none() {
+                tracing::warn!(indexer = ix.id, "the release filter failed on a page; it is served unjudged");
+            }
+        }
+        let filtered = before_filter - page.releases.len();
+        let base = self.base(ix.id);
+        page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title) {
+            Some(token) => {
+                r.link = format!("{base}/dl/{token}");
+                true
+            }
+            None => false,
+        });
+        finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
+        Some(OneAnswer { page, origin: Some(origin) })
+    }
+}
+
 async fn api(
     State(st): State<AppState>,
-    Path((instance_id, indexer_id)): Path<(i64, i64)>,
+    Path((instance_id, segment)): Path<(i64, String)>,
     RawQuery(raw): RawQuery,
     PeerIp(ip): PeerIp,
     parts: axum::http::request::Parts,
@@ -182,126 +353,178 @@ async fn api(
     }
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes()).into_owned().collect();
     let presented = pairs.iter().find(|(k, _)| k == "apikey").map(|(_, v)| v.as_str());
-    let (ix, link) = match authorize(&st, instance_id, indexer_id, presented, ip).await {
-        Ok(p) => p,
-        Err(resp) => return resp,
+    let entry = Entry::parse(&segment);
+    let links = match entry {
+        Entry::One(indexer_id) => match authorize(&st, instance_id, indexer_id, presented, ip).await {
+            Ok(p) => vec![p],
+            Err(resp) => return resp,
+        },
+        Entry::Combined { torrent } => match authorize_combined(&st, instance_id, torrent, presented, ip).await {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        },
     };
-    let mut query = match Query::parse(&pairs) {
+    let query = match Query::parse(&pairs) {
         Ok(q) => q,
         Err(e) => return param_error(e),
     };
-    let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
-    // Smart indexing statistics (spec §8.4) and the request log (§8.5): what predatarr answered,
-    // timed from arrival to reply. Refused credentials and parameters are not counted: anyone can
-    // send those.
-    let kind = query.kind();
-    let answered = |origin: Option<Origin>, releases: usize, filtered: usize, extras: usize| Answered {
+    let Some(origin) = origin(&st, headers, clear) else {
+        return param_error(ParamError::Invalid);
+    };
+    let ctx = Ctx {
+        st: &st,
         instance_id,
-        indexer_id,
-        kind,
-        origin,
-        elapsed: started.elapsed(),
-        releases,
-        filtered,
-        extras,
+        started,
+        origin: format!("{origin}{}", st.cfg.base_path.trim_end_matches('/')),
+        titles: st.titles.snapshot(),
+        filter: st.filter.instance(instance_id),
     };
-    let finish = |a: &Answered, query: &Query, error: Option<&ProxyError>| {
-        st.indexers.record_answer(a);
-        st.indexers.log_request(logged(a, query, error));
-    };
+    match entry {
+        Entry::One(_) => {
+            let (ix, link) = &links[0];
+            one(&ctx, ix, link, query).await
+        }
+        Entry::Combined { torrent } => combined(&ctx, torrent, &links, query).await,
+    }
+}
 
+/// One indexer's own entry.
+async fn one(ctx: &Ctx<'_>, ix: &IndexerRow, link: &LinkRow, query: Query) -> Response {
+    let st = ctx.st;
+    let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
+    let torrent = ix.protocol == "torrent";
     if query.mode == Mode::Caps {
-        let (resp, origin, error) = match st.indexers.caps(&ix).await {
+        let (resp, origin, error) = match st.indexers.caps(ix).await {
             Ok((caps, origin)) => {
                 (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin), None)
             }
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not give its caps; the last known are served");
-                let resp = reply(StatusCode::OK, xml::caps_xml(&fallback_caps(&ix, &allowed), &allowed), &[stand_in()]);
+                let resp = reply(StatusCode::OK, xml::caps_xml(&fallback_caps(ix, &allowed), &allowed), &[stand_in()]);
                 (resp, None, Some(e))
             }
         };
-        finish(&answered(origin, 0, 0, 0), &query, error.as_ref());
+        let a = Answered {
+            instance_id: ctx.instance_id,
+            indexer_id: ix.id,
+            kind: Kind::Caps,
+            origin,
+            elapsed: ctx.started.elapsed(),
+            releases: 0,
+            filtered: 0,
+            extras: 0,
+        };
+        st.indexers.record_answer(&a);
+        st.indexers.log_request(logged(&a, &query, error.as_ref()));
         return resp;
     }
-    let torrent = ix.protocol == "torrent";
-    if query.restrict_categories(&allowed).is_none() {
-        // Only categories this instance was not given: nothing to ask, nothing to cache.
-        return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
-    }
-    // Language titles (docs/specs/language-titles.md): resolve the item, search by its other titles
-    // too, rename what comes back. Off for an instance that did not ask for it.
-    let titles = st.titles.snapshot();
-    let local = titles.instances.get(&instance_id).copied().filter(|_| crate::titles::Titles::applies(&query));
-    let item = local
-        .filter(|_| crate::titles::Titles::expands(&query))
-        .and_then(|_| titles.resolve(instance_id, &query, &mut Scratch::default()));
-    let extras = match (local, item) {
-        (Some(inst), Some(i)) if inst.expand => {
-            let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
-            plan::extra_queries(titles.index.item(i), &query, caps.as_ref(), inst.max_extra)
-        }
-        _ => Vec::new(),
-    };
     // Release filter (docs/specs/release-filter.md §3.2): in `on` mode a search answers every page
     // at once, filtered, so the *arr's paging cannot stop early on a short page.
-    let filter = st.filter.instance(instance_id);
-    let walk = filter.as_ref().is_some_and(|f| f.mode == FilterMode::On) && query.kind() == Kind::Search;
+    let walk = ctx.filter.as_ref().is_some_and(|f| f.mode == FilterMode::On) && query.kind() == Kind::Search;
     if walk && query.offset > 0 {
-        return reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[]);
+        return empty_page(torrent);
     }
-    st.indexers.note_feed(&ix, &query);
-    let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(&ix, &query, extras).await {
-        Ok(p) => p,
-        Err(e) => {
-            finish(&answered(None, 0, 0, 0), &query, Some(&e));
-            return unavailable(&e, &ix, torrent);
+    match ctx.answer(ix, link, &query, walk).await {
+        None => empty_page(torrent),
+        Some(OneAnswer { page, origin: Some(origin) }) => {
+            reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)])
         }
-    };
-    if walk {
-        walk_pages(&st, &ix, &query, base_len, &mut page).await;
+        Some(OneAnswer { origin: None, .. }) => unavailable(torrent),
     }
-    if local.is_some() {
-        if ran > 0 {
-            st.titles.note_expansion(instance_id, indexer_id, ran);
-        }
-        st.titles.rewrite_page(&titles, instance_id, indexer_id, item, &mut page);
-    }
-    let before_filter = page.releases.len();
-    if let Some(f) = &filter {
-        // The library item a release names, for the facts that need it (release-filter §6.5):
-        // only a release that carries the *arr's own title of exactly one item.
-        let mut sc = Scratch::default();
-        let mut media_of = |title: &str| {
-            local?;
-            match titles.index.find(instance_id, title, TitleCtx { searched: item }, &mut sc) {
-                TitleVerdict::Own { item } => Some(titles.index.item(item).media_id),
-                _ => None,
+}
+
+fn empty_page(torrent: bool) -> Response {
+    reply(StatusCode::OK, xml::page_xml(&Page::default(), torrent, |_| String::new()), &[])
+}
+
+/// An instance's combined entry (spec §5.6): every linked indexer of the protocol is asked, each
+/// with the request fitted to what it can take, and the answers are merged into one.
+async fn combined(ctx: &Ctx<'_>, torrent: bool, links: &[(IndexerRow, LinkRow)], query: Query) -> Response {
+    let st = ctx.st;
+    if query.mode == Mode::Caps {
+        let all = futures_util::future::join_all(links.iter().map(|(ix, _)| indexer_caps(st, ix))).await;
+        // A link without categories gives every category, so the entry lists them all.
+        let mut allowed: Vec<u32> = Vec::new();
+        for (_, link) in links {
+            let c: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
+            if c.is_empty() {
+                allowed.clear();
+                break;
             }
-        };
-        // A release title the filter cannot cope with lets the page through unjudged: a 500 would
-        // count against the indexer in the *arr (spec §5.5).
-        let judged = crate::panics::catch(|| {
-            st.filter.apply(f, instance_id, indexer_id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
-        });
-        if judged.is_none() {
-            tracing::warn!(indexer = indexer_id, "the release filter failed on a page; it is served unjudged");
+            allowed.extend(c);
+        }
+        allowed.sort_unstable();
+        allowed.dedup();
+        return reply(StatusCode::OK, xml::caps_xml(&combine::unite(&all), &allowed), &[]);
+    }
+    let kind = query.kind();
+    // Every page of a search at once: the *arr pages the combined entry as one indexer, and a page
+    // made of several indexers' first pages says nothing about any one of them.
+    if kind == Kind::Search && query.offset > 0 {
+        return empty_page(torrent);
+    }
+    let asked: Vec<&(IndexerRow, LinkRow)> = links
+        .iter()
+        .filter(|(_, l)| if kind == Kind::Rss { l.enable_rss } else { l.enable_auto || l.enable_interactive })
+        .collect();
+    // Each indexer's caps decide how it is asked, so they are read through its cache (a hit after the
+    // first time): the *arr may never ask the combined entry for caps, as it keeps its own copy for days.
+    let caps = futures_util::future::join_all(asked.iter().map(|(ix, _)| indexer_caps(st, ix))).await;
+    // The library's title, only when some indexer cannot search by the ids the *arr sent.
+    let mut title = None;
+    if kind == Kind::Search && caps.iter().any(|c| combine::fit(&query, c.as_ref(), None).is_none()) {
+        title = library_title(ctx, &query).await;
+    }
+    let mut work = Vec::new();
+    for ((ix, link), caps) in asked.into_iter().zip(&caps) {
+        if let Some(q) = combine::fit(&query, caps.as_ref(), title.as_deref()) {
+            work.push(async move { (ix, link, ctx.answer(ix, link, &q, kind == Kind::Search).await) });
         }
     }
-    let filtered = before_filter - page.releases.len();
-    let Some(base) = origin_base(&st, headers, clear, instance_id, indexer_id) else {
-        return param_error(ParamError::Invalid);
-    };
-    page.releases.retain_mut(|r| match st.indexers.mint_link(instance_id, indexer_id, &r.link, &r.title) {
-        Some(token) => {
-            r.link = format!("{base}/dl/{token}");
-            true
+    let answers = futures_util::future::join_all(work).await;
+    let mut any_answered = answers.is_empty();
+    let mut pages = Vec::new();
+    for (ix, link, answer) in answers {
+        let Some(mut a) = answer else { continue };
+        any_answered |= a.origin.is_some();
+        if torrent {
+            combine::enforce_seeders(&mut a.page, link.min_seeders);
         }
-        None => false,
-    });
-    let resp = reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(origin)]);
-    finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
-    resp
+        pages.push((ix.id, a.page));
+    }
+    let mut page = combine::merge(pages);
+    page.offset = u64::from(query.offset);
+    let extra = if any_answered { Vec::new() } else { vec![stand_in()] };
+    reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &extra)
+}
+
+/// An indexer's caps: from the cache or the indexer, else the last it gave, else unknown.
+async fn indexer_caps(st: &AppState, ix: &IndexerRow) -> Option<xml::Caps> {
+    match st.indexers.caps(ix).await {
+        Ok((caps, _)) => Some(caps),
+        Err(_) => ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok()),
+    }
+}
+
+/// The *arr's title of the item the search names, with the year for a movie.
+async fn library_title(ctx: &Ctx<'_>, query: &Query) -> Option<String> {
+    let id = |v: &Option<String>| v.as_deref().and_then(|s| s.parse::<i64>().ok());
+    let kind = if query.mode == Mode::TvSearch { "series" } else { "movie" };
+    let found = crate::db::titles::title_by_ids(
+        &ctx.st.db,
+        ctx.instance_id,
+        kind,
+        id(&query.tmdbid),
+        id(&query.tvdbid),
+        id(&query.imdbid),
+    )
+    .await
+    .ok()
+    .flatten()?;
+    Some(match (kind, found.1) {
+        ("movie", Some(year)) => format!("{} {year}", found.0),
+        _ => found.0,
+    })
 }
 
 /// The request log's row for an answer.
@@ -344,11 +567,6 @@ async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usi
         page.releases.extend(more.releases.into_iter().filter(|r| seen.insert(r.guid.clone())));
     }
     page.total = page.total.max(page.releases.len() as u64);
-}
-
-fn origin_base(st: &AppState, headers: &HeaderMap, clear: bool, instance_id: i64, indexer_id: i64) -> Option<String> {
-    let base_path = st.cfg.base_path.trim_end_matches('/');
-    Some(format!("{}{base_path}/torznab/{instance_id}/{indexer_id}", origin(st, headers, clear)?))
 }
 
 async fn download(

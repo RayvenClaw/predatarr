@@ -1,13 +1,17 @@
 //! End-to-end for the indexer proxy against real Radarr and Sonarr and a mock Torznab indexer
 //! (docs/specs/indexer-proxy.md): predatarr adds itself to the *arr as an indexer, the *arr's own
 //! save test and searches go through the proxy, repeated searches hit the cache, and sync removes
-//! only what it created. An indexer that goes down stays out of the *arr's own failure list.
+//! only what it created. Every linked indexer shares one entry per protocol, so one *arr search
+//! reaches all of them. An indexer that goes down stays out of the *arr's own failure list.
 //!
 //! Ignored by default; `docker compose -f compose.test.yaml run --rm e2e-indexers`.
 
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+/// The one entry each *arr gets for its torrent indexers.
+const ENTRY: &str = "Torrent indexers (predatarr)";
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set; run through compose.test.yaml"))
@@ -77,6 +81,17 @@ fn field(entry: &Value, name: &str) -> Value {
 fn client() -> reqwest::Client {
     predatarr::tls::install_provider();
     reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap()
+}
+
+/// What the mock indexer was asked by predatarr for the text-only indexer: `(path, query)`.
+async fn text_searches(http: &reqwest::Client) -> Vec<(String, Value)> {
+    let log: Value = http.get(format!("{}/_log", env("E2E_INDEXER"))).send().await.unwrap().json().await.unwrap();
+    log.as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["query"]["t"] != "caps" && e["query"]["apikey"] == "UPSTREAMKEY-e2e2")
+        .map(|e| (e["path"].as_str().unwrap().to_owned(), e["query"].clone()))
+        .collect()
 }
 
 /// A predatarr session for the admin the stack was set up with.
@@ -266,6 +281,25 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
     }
     assert!(!inv.to_string().contains("PROWLARR-HOLDS-THIS-KEY"), "Prowlarr's masked key is not passed on");
 
+    // A second indexer for Radarr that searches by text only: Radarr still has one entry, and predatarr
+    // asks this one by the library's title of the movie.
+    let text_ix = p
+        .ok(POST, "/api/v1/indexers", Some(json!({ "name": "e2e-text", "protocol": "torrent", "base_url": "http://indexer:8080/textonly", "allow_http": true, "api_key": "UPSTREAMKEY-e2e2" })))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    p.ok(PUT, &format!("/api/v1/instances/{}/indexers/{text_ix}", instances[0]), Some(json!({}))).await;
+    let started = predatarr::now();
+    p.ok(POST, &format!("/api/v1/instances/{}/sync", instances[0]), Some(json!({}))).await;
+    wait_for("predatarr to read Radarr's library", 120, || async {
+        let inst = p.ok(GET, &format!("/api/v1/instances/{}", instances[0]), None).await;
+        let done = inst["run"]["syncing"] == false
+            && inst["last_sync"]["ok"] == true
+            && inst["last_sync"]["at"].as_i64() >= Some(started);
+        done.then_some(())
+    })
+    .await;
+
     for id in &instances {
         p.ok(PUT, &format!("/api/v1/instances/{id}/indexers/{ix_id}"), Some(json!({}))).await;
         let s = p
@@ -294,14 +328,12 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
         assert_eq!((r["failed"].clone(), r["created"].clone()), (json!(0), json!(1)), "{name}: {r}");
     }
     let entries = radarr.ok(GET, "/api/v3/indexer", None).await;
-    let ours = entries
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["name"] == "e2e (predatarr)")
-        .expect("the entry exists in Radarr")
-        .clone();
-    assert_eq!(field(&ours, "baseUrl"), json!(format!("http://predatarr:9797/torznab/{}/{ix_id}", instances[0])));
+    let ours =
+        entries.as_array().unwrap().iter().find(|e| e["name"] == ENTRY).expect("the entry exists in Radarr").clone();
+    assert_eq!(field(&ours, "baseUrl"), json!(format!("http://predatarr:9797/torznab/{}/torrent", instances[0])));
+    let managed: Vec<&Value> =
+        entries.as_array().unwrap().iter().filter(|e| e["name"].as_str().unwrap().ends_with("(predatarr)")).collect();
+    assert_eq!(managed.len(), 1, "one entry for both indexers: {managed:?}");
     assert_eq!(field(&ours, "apiKey"), json!("********"));
     assert_eq!(ours["enableInteractiveSearch"], json!(true));
     assert!(entries.as_array().unwrap().iter().any(|e| e["id"] == manual_id), "the manual entry is untouched");
@@ -310,12 +342,7 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
         "Prowlarr's entry is untouched"
     );
     let s_entries = sonarr.ok(GET, "/api/v3/indexer", None).await;
-    let s_ours = s_entries
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["name"] == "e2e (predatarr)")
-        .expect("the entry exists in Sonarr");
+    let s_ours = s_entries.as_array().unwrap().iter().find(|e| e["name"] == ENTRY).expect("the entry exists in Sonarr");
     assert_eq!(s_ours["implementation"], json!("Torznab"));
 
     // A second sync has nothing to do.
@@ -326,14 +353,28 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
         "{again}"
     );
 
-    // Radarr's own interactive search goes through predatarr, and carries no upstream key.
+    // Radarr's own interactive search goes through predatarr, and carries no upstream key. It is one
+    // request to the one entry; predatarr asks both indexers, the text-only one by the movie's title.
     let before = indexer_searches(&http).await.len();
+    let text_before = text_searches(&http).await.len();
     let found = radarr.ok(GET, &format!("/api/v3/release?movieId={movie_id}"), None).await;
     let releases = found.as_array().unwrap();
-    assert!(releases.iter().any(|r| r["indexer"] == "e2e (predatarr)"), "{found}");
+    assert!(releases.iter().any(|r| r["indexer"] == ENTRY), "{found}");
     let text = found.to_string();
     assert!(!text.contains("UPSTREAMSECRET") && !text.contains("UPSTREAMKEY"), "an upstream key reached Radarr");
-    let download = releases.iter().find(|r| r["indexer"] == "e2e (predatarr)").unwrap()["downloadUrl"]
+    let asked = text_searches(&http).await;
+    assert_eq!(asked.len(), text_before + 1, "the text-only indexer was asked once");
+    let q = &asked.last().unwrap().1;
+    assert_eq!((q["q"].as_str(), q.get("tmdbid")), (Some("The Matrix 1999"), None), "{q}");
+    let suffix = format!("#{text_ix}");
+    assert!(
+        releases.iter().any(|r| r["indexer"] == ENTRY && r["guid"].as_str().unwrap().ends_with(&suffix)),
+        "the text-only indexer's releases came back through the same entry: {found}"
+    );
+    let download = releases
+        .iter()
+        .find(|r| r["indexer"] == ENTRY && !r["guid"].as_str().unwrap().contains('#'))
+        .unwrap()["downloadUrl"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -359,26 +400,22 @@ async fn predatarr_replaces_prowlarr_for_a_real_radarr_and_sonarr() {
     let cache = p.ok(GET, "/api/v1/cache", None).await;
     assert!(cache["entries"].as_i64().unwrap() >= 2 && cache["hits"].as_i64().unwrap() >= 1, "{cache}");
 
-    // Unlinking removes the entry predatarr made, and only that one.
+    // Unlinking one indexer changes the entry; unlinking the last removes it, and only it.
+    p.ok(DELETE, &format!("/api/v1/instances/{}/indexers/{text_ix}", instances[0]), None).await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{}/indexer-sync", instances[0]), Some(json!({}))).await;
+    assert_eq!((r["updated"].clone(), r["deleted"].clone()), (json!(1), json!(0)), "{r}");
     p.ok(DELETE, &format!("/api/v1/instances/{}/indexers/{ix_id}", instances[0]), None).await;
     let r = p.ok(POST, &format!("/api/v1/instances/{}/indexer-sync", instances[0]), Some(json!({}))).await;
     assert_eq!(r["deleted"], json!(1), "{r}");
+    p.ok(DELETE, &format!("/api/v1/indexers/{text_ix}"), None).await;
     wait_for("Radarr to drop the entry", 20, || async {
         let e = radarr.ok(GET, "/api/v3/indexer", None).await;
         let names: Vec<String> = e.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_owned()).collect();
-        (!names.contains(&"e2e (predatarr)".to_owned()) && names.contains(&"manual-entry".to_owned())).then_some(())
+        (!names.contains(&ENTRY.to_owned()) && names.contains(&"manual-entry".to_owned())).then_some(())
     })
     .await;
     // Sonarr keeps its own until its link goes.
-    assert!(
-        sonarr
-            .ok(GET, "/api/v3/indexer", None)
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["name"] == "e2e (predatarr)")
-    );
+    assert!(sonarr.ok(GET, "/api/v3/indexer", None).await.as_array().unwrap().iter().any(|e| e["name"] == ENTRY));
     let after = radarr.ok(GET, "/api/v3/indexer", None).await;
     assert!(
         after.as_array().unwrap().iter().any(|e| e["name"] == "prowlarr-torznab (Prowlarr)"),
@@ -469,7 +506,7 @@ async fn an_indexer_that_goes_down_never_shows_as_failed_in_radarr() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["name"] == "e2e-down (predatarr)")
+        .find(|e| e["name"] == ENTRY)
         .expect("the entry exists in Radarr")["id"]
         .as_i64()
         .unwrap();
@@ -519,7 +556,7 @@ async fn an_indexer_that_goes_down_never_shows_as_failed_in_radarr() {
         h.to_string().contains("direct-down").then_some(h)
     })
     .await;
-    assert!(!health.to_string().contains("e2e-down"), "Radarr saw predatarr's indexer fail: {health}");
+    assert!(!health.to_string().contains(ENTRY), "Radarr saw predatarr's entry fail: {health}");
     radarr.ok(DELETE, &format!("/api/v3/indexer/{direct_id}"), None).await;
 
     // Clean up: back up, unlinked, the entry gone from Radarr, the indexer deleted.

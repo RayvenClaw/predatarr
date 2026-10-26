@@ -424,3 +424,32 @@ async fn multi_releases_follow_the_indexers_multi_language_setting() {
     let r = s.api(SEARCH).await;
     assert_eq!(titles_of(&r), [LANGUAGE_MIX[1]], "MULTi is English here: below the minimum, like the plain one");
 }
+
+#[tokio::test]
+async fn multi_releases_through_the_combined_entry_follow_its_setting() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let items: Vec<String> = LANGUAGE_MIX[..3].iter().enumerate().map(|(i, t)| rel(&h, &format!("c{i}"), t)).collect();
+    answer(&s.upstream, &[("tmdbid", "238")], &items).await;
+    // One *arr entry for every torrent indexer (indexer-proxy §5.6); MULTi means English there.
+    let base = format!("https://predatarr.test/torznab/{}/torrent", s.instance);
+    enable_language(&s, json!([{ "base_url": base, "multi_languages": [1] }])).await;
+    let url = format!("/torznab/{}/torrent/api?{SEARCH}&apikey={}", s.instance, s.proxy_key);
+    let r = s.app.send(get(&url)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(titles_of(&r), [LANGUAGE_MIX[1]], "MULTi is English through the combined entry too");
+
+    // The indexer's own (older) entry says French: the request may have come through either, so
+    // MULTi is unknown again and stays.
+    let own = format!("https://predatarr.test/torznab/{}/{}", s.instance, s.indexer);
+    let both = json!([{ "base_url": base, "multi_languages": [1] }, { "base_url": own, "multi_languages": [2] }]);
+    sqlx::query("UPDATE arr_cache SET indexers_json = ? WHERE instance_id = ?")
+        .bind(both.to_string())
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    let r = s.app.send(get(&url)).await;
+    assert_eq!(titles_of(&r), &LANGUAGE_MIX[1..3]);
+}

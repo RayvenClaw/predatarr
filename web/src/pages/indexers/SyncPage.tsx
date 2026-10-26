@@ -245,6 +245,12 @@ function Plan({ preview }: { preview: SyncPreview }) {
   );
 }
 
+/** Entry outcomes that are not the *arr's own words. */
+const ENTRY_NOTE: Record<string, string> = {
+  kept_until_replaced:
+    "Kept until the shared entry is saved, so the instance does not lose its indexers meanwhile.",
+};
+
 function Result({ result }: { result: SyncResult }) {
   const failed = result.entries.filter((e) => !e.ok);
   return (
@@ -257,7 +263,7 @@ function Result({ result }: { result: SyncResult }) {
       {failed.map((e) => (
         <Alert key={`${e.action}-${e.name}`} tone="danger" icon="✕">
           <strong>{e.name}</strong>
-          <span>{e.error}</span>
+          <span>{(e.error && ENTRY_NOTE[e.error]) ?? e.error}</span>
         </Alert>
       ))}
     </div>
@@ -630,6 +636,10 @@ function InstanceSync({
           </>
         )}
         <h3 className={cx(ui.eyebrow, s.section)}>Linked indexers</h3>
+        <p className={ui.hint}>
+          {inst.name} gets one shared entry per protocol, and predatarr asks every linked indexer
+          behind it, so each search is one request from {inst.name}.
+        </p>
         {!indexers.data ? (
           indexers.isError ? (
             <ErrorState error={indexers.error} onRetry={() => void indexers.refetch()} />

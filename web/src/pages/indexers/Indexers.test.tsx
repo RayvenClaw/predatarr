@@ -818,8 +818,14 @@ describe("index sync page", () => {
           in_sync: 1,
           unmanaged: ["ok (Prowlarr)"],
           actions: [
-            { action: "create", name: "NZBs (predatarr)", indexer_id: 1, arr_id: null },
-            { action: "delete", name: "Old (predatarr)", indexer_id: 9, arr_id: 4 },
+            {
+              action: "create",
+              name: "Usenet indexers (predatarr)",
+              entry: "usenet",
+              indexer_ids: [1],
+              arr_id: null,
+            },
+            { action: "delete", name: "Old (predatarr)", entry: "", indexer_ids: [], arr_id: 4 },
           ],
         },
       },
@@ -832,12 +838,18 @@ describe("index sync page", () => {
           failed: 1,
           entries: [
             {
-              name: "NZBs (predatarr)",
+              name: "Usenet indexers (predatarr)",
               action: "create",
               ok: false,
               error: "Query successful, but no results in the configured categories",
             },
             { name: "Old (predatarr)", action: "delete", ok: true, error: null },
+            {
+              name: "Older (predatarr)",
+              action: "delete",
+              ok: false,
+              error: "kept_until_replaced",
+            },
           ],
         },
       },
@@ -845,7 +857,7 @@ describe("index sync page", () => {
     renderPage(<SyncPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Preview changes for Movies" }));
     const plan = await screen.findByRole("table", { name: "Planned changes" });
-    expect(within(plan).getByText("NZBs (predatarr)")).toBeTruthy();
+    expect(within(plan).getByText("Usenet indexers (predatarr)")).toBeTruthy();
     expect(within(plan).getByRole("columnheader", { name: "Entry" }).getAttribute("scope")).toBe(
       "col",
     );
@@ -858,6 +870,7 @@ describe("index sync page", () => {
     const result = await screen.findByText(/Added 0, updated 0, removed 1, 1 failed/);
     expect(result).toBeTruthy();
     expect(screen.getByText(/no results in the configured categories/)).toBeTruthy();
+    expect(screen.getByText(/Kept until the shared entry is saved/)).toBeTruthy();
     expect(api.find("POST", "/instances/1/indexer-sync")[0]?.body).toEqual({
       confirm_deletes: false,
     });
@@ -867,7 +880,7 @@ describe("index sync page", () => {
     level: "full",
     in_sync: 0,
     unmanaged: [],
-    actions: [{ action: "delete", name: "Old (predatarr)", indexer_id: 9, arr_id: 4 }],
+    actions: [{ action: "delete", name: "Old (predatarr)", entry: "", indexer_ids: [], arr_id: 4 }],
   };
 
   it("asks for a confirmation when a sync would remove most entries", async () => {

@@ -371,28 +371,30 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect(card.getByText("Saved")).toBeVisible();
   await card.getByRole("button", { name: "Preview changes for radarr" }).click();
   await expect(card.getByRole("table", { name: "Planned changes" })).toContainText(
-    "ui indexer (predatarr)",
+    "Torrent indexers (predatarr)",
   );
   await card.getByRole("button", { name: "Sync now for radarr" }).click();
   await expect(card.getByText(/Added \d/)).toBeVisible({ timeout: 60_000 });
   await expect(card.getByRole("table", { name: "Indexers linked to radarr" })).toContainText(
     /Entry #\d+/,
   );
-  await expect.poll(radarrEntries).toContain("ui indexer (predatarr)");
+  await expect.poll(radarrEntries).toContain("Torrent indexers (predatarr)");
 
   // The key is shown once, after a confirmation.
   await card.getByRole("button", { name: "Rotate key of radarr" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Rotate key" }).click();
   await expect(card.getByText("New key (shown once)")).toBeVisible();
 
-  // Cleaning up: deleting the indexer and syncing removes only its entry.
+  // Cleaning up: deleting the only linked indexer and syncing removes the shared entry.
   await nav(page).getByRole("link", { name: "Indexers", exact: true }).click();
   await page.getByRole("button", { name: "Delete ui indexer" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete indexer" }).click();
   await expect(page.getByRole("list", { name: "Indexer list" })).toHaveCount(0);
   await nav(page).getByRole("link", { name: "Index sync" }).click();
   await page.getByRole("button", { name: "Sync now for radarr" }).click();
-  await expect.poll(radarrEntries, { timeout: 60_000 }).not.toContain("ui indexer (predatarr)");
+  await expect
+    .poll(radarrEntries, { timeout: 60_000 })
+    .not.toContain("Torrent indexers (predatarr)");
 });
 
 test("sign out ends the session", async ({ page }) => {

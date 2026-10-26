@@ -3710,7 +3710,10 @@ export interface components {
              * @description Overrides the indexer's priority in this instance.
              */
             priority?: number | null;
-            /** @description Path of this link under predatarr's origin: the *arr's base URL (API path `/api`). */
+            /**
+             * @description Path of this one indexer under predatarr's origin (API path `/api`). Sync gives the *arr the
+             *     combined entry of the indexer's protocol instead (`/torznab/<instance>/torrent` or `usenet`).
+             */
             proxy_path: string;
             /** @description Tag labels the synced entry carries (created in the instance when missing). */
             tags: string[];
@@ -3953,8 +3956,13 @@ export interface components {
              * @description The *arr's id of the entry (update, delete).
              */
             arr_id?: number | null;
-            /** Format: int64 */
-            indexer_id: number;
+            /**
+             * @description The protocol of the combined entry (`torrent` or `usenet`); empty for an old per-indexer
+             *     entry that a combined one replaces or that is no longer wanted.
+             */
+            entry: string;
+            /** @description The indexers the entry stands for (create, update). */
+            indexer_ids: number[];
             name: string;
         };
         PreflightReport: {

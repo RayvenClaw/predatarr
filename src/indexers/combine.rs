@@ -1,0 +1,294 @@
+//! The combined entry (docs/specs/indexer-proxy.md §5.6): the *arr has one indexer per protocol
+//! and predatarr asks every linked indexer behind it. What is pure lives here: fitting the *arr's
+//! request to each indexer's caps, uniting their caps, and merging their answers.
+
+use std::collections::{BTreeMap, HashSet};
+
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc2822;
+
+use super::params::{Mode, Query};
+use super::xml::{Caps, Category, Mode as CapsMode, Page, Release, Sub};
+
+/// Results per page the combined entry announces (the *arr pages by it).
+pub const LIMIT: u32 = 100;
+
+fn caps_mode(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Movie => "movie-search",
+        Mode::TvSearch => "tv-search",
+        _ => "search",
+    }
+}
+
+fn takes(caps: &Caps, mode: Mode, param: &str) -> bool {
+    caps.mode(caps_mode(mode)).is_some_and(|m| m.params.iter().any(|p| p == param))
+}
+
+/// The *arr's request as one indexer can take it, or `None` when it cannot answer it at all.
+///
+/// The combined caps offer every search the linked indexers offer together, so a request may ask
+/// one indexer for an id or a function it lacks: ids it does not take are dropped, and a search
+/// left with nothing to search by becomes a text search for `title` (the library's title of the
+/// item, with the year for a movie), the way the *arr itself searches an indexer without id
+/// search. Unknown caps (never reached) take the request as it is.
+pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Query> {
+    let Some(caps) = caps else { return Some(query.clone()) };
+    let mut q = query.clone();
+    if matches!(q.mode, Mode::Caps) {
+        return Some(q);
+    }
+    if !caps.supports(caps_mode(q.mode)) {
+        if q.mode == Mode::Search || !caps.supports("search") {
+            return None;
+        }
+        q.mode = Mode::Search;
+        // Plain search knows no seasons; the *arr's own fallback puts them in the text too.
+        q.season = None;
+        q.ep = None;
+    }
+    let had_ids = [&q.imdbid, &q.tmdbid, &q.tvdbid, &q.tvmazeid, &q.rid].iter().any(|v| v.is_some());
+    for (param, v) in [
+        ("imdbid", &mut q.imdbid),
+        ("tmdbid", &mut q.tmdbid),
+        ("tvdbid", &mut q.tvdbid),
+        ("tvmazeid", &mut q.tvmazeid),
+        ("rid", &mut q.rid),
+    ] {
+        if v.is_some() && !takes(caps, q.mode, param) {
+            *v = None;
+        }
+    }
+    let has_ids = [&q.imdbid, &q.tmdbid, &q.tvdbid, &q.tvmazeid, &q.rid].iter().any(|v| v.is_some());
+    if had_ids && !has_ids && q.q.is_none() {
+        // Nothing left to say which item: search by its title, or not at all (an unrestricted
+        // search would bring the newest releases of anything).
+        let title = title.filter(|t| !t.is_empty())?;
+        if !takes(caps, q.mode, "q") {
+            return None;
+        }
+        q.q = Some(match (&query.season, &query.ep, q.mode) {
+            // Plain search after a TV search: the episode goes into the text, as the *arr does.
+            (Some(s), Some(e), Mode::Search) => format!("{title} S{:0>2}E{:0>2}", s, e),
+            (Some(s), None, Mode::Search) => format!("{title} S{:0>2}", s),
+            _ => title.to_owned(),
+        });
+        // A hunt purges the cache by the item's ids (§7.5): they ride along, outside the key.
+        q.owner = Some(query.terms()).filter(|t| !t.is_empty());
+    }
+    if q.q.is_some() && !takes(caps, q.mode, "q") && !has_ids {
+        return None;
+    }
+    Some(q)
+}
+
+/// What the combined entry announces: every search function and parameter any linked indexer
+/// offers, their categories united, one page size. `None` caps (never reached) add plain text
+/// search, which is what the *arr assumes of an indexer without caps.
+pub fn unite(all: &[Option<Caps>]) -> Caps {
+    let mut modes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut cats: BTreeMap<u32, (String, BTreeMap<u32, String>)> = BTreeMap::new();
+    let mut add_mode = |name: &str, params: &[String]| {
+        let e = modes.entry(name.to_owned()).or_default();
+        for p in params {
+            if !e.contains(p) {
+                e.push(p.clone());
+            }
+        }
+    };
+    for caps in all {
+        match caps {
+            Some(c) => {
+                for m in &c.modes {
+                    add_mode(&m.name, &m.params);
+                }
+                for c in &c.categories {
+                    let e = cats.entry(c.id).or_insert_with(|| (c.name.clone(), BTreeMap::new()));
+                    for s in &c.subs {
+                        e.1.entry(s.id).or_insert_with(|| s.name.clone());
+                    }
+                }
+            }
+            None => {
+                let q = ["q".to_owned()];
+                add_mode("search", &q);
+                add_mode("tv-search", &["q".to_owned(), "season".to_owned(), "ep".to_owned()]);
+                add_mode("movie-search", &q);
+            }
+        }
+    }
+    // A stable order the *arr reads the same way every time.
+    let order = ["search", "tv-search", "movie-search"];
+    let mut modes: Vec<CapsMode> = modes.into_iter().map(|(name, params)| CapsMode { name, params }).collect();
+    modes.sort_by_key(|m| order.iter().position(|o| *o == m.name).unwrap_or(order.len()));
+    Caps {
+        max: LIMIT,
+        default: LIMIT,
+        modes,
+        categories: cats
+            .into_iter()
+            .map(|(id, (name, subs))| Category {
+                id,
+                name,
+                subs: subs.into_iter().map(|(id, name)| Sub { id, name }).collect(),
+            })
+            .collect(),
+    }
+}
+
+fn published(r: &Release) -> i64 {
+    r.pub_date
+        .as_deref()
+        .and_then(|d| OffsetDateTime::parse(d, &Rfc2822).ok())
+        .map_or(0, OffsetDateTime::unix_timestamp)
+}
+
+/// One page from the indexers' answers (`(indexer id, page)`, in indexer order): newest first,
+/// as a feed is. A guid another indexer already used gets `#<indexer id>` appended, since the
+/// *arr tells releases of one entry apart by guid.
+pub fn merge(pages: Vec<(i64, Page)>) -> Page {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Page::default();
+    for (ix, page) in pages {
+        out.total += page.total.max(page.releases.len() as u64);
+        for mut r in page.releases {
+            if !seen.insert(r.guid.clone()) {
+                r.guid = format!("{}#{ix}", r.guid);
+                seen.insert(r.guid.clone());
+            }
+            out.releases.push(r);
+        }
+    }
+    // Stable: equal dates keep the indexers' order.
+    out.releases.sort_by_key(|r| std::cmp::Reverse(published(r)));
+    out.total = out.total.max(out.releases.len() as u64);
+    out
+}
+
+/// Drop torrent releases with fewer seeders than the link asks for. The combined entry carries the
+/// lowest minimum of its links, so the stricter ones are enforced here. A release that does not
+/// say is kept, as the *arr would.
+pub fn enforce_seeders(page: &mut Page, min_seeders: i64) {
+    if min_seeders <= 0 {
+        return;
+    }
+    page.releases.retain(|r| {
+        r.attrs
+            .iter()
+            .find(|(k, _)| k == "seeders")
+            .and_then(|(_, v)| v.parse::<i64>().ok())
+            .is_none_or(|s| s >= min_seeders)
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caps(modes: &[(&str, &[&str])]) -> Caps {
+        Caps {
+            max: 100,
+            default: 100,
+            modes: modes
+                .iter()
+                .map(|(n, p)| CapsMode { name: (*n).into(), params: p.iter().map(|s| (*s).into()).collect() })
+                .collect(),
+            categories: vec![],
+        }
+    }
+
+    fn query(s: &str) -> Query {
+        let pairs: Vec<(String, String)> = url::form_urlencoded::parse(s.as_bytes()).into_owned().collect();
+        Query::parse(&pairs).unwrap()
+    }
+
+    #[test]
+    fn ids_an_indexer_lacks_are_dropped_and_the_rest_kept() {
+        let c = caps(&[("movie-search", &["q", "imdbid"])]);
+        let q = fit(&query("t=movie&tmdbid=603&imdbid=0133093"), Some(&c), Some("The Matrix 1999")).unwrap();
+        assert_eq!((q.imdbid.as_deref(), q.tmdbid.as_deref(), q.q.as_deref()), (Some("0133093"), None, None));
+    }
+
+    #[test]
+    fn an_indexer_without_id_search_gets_the_title_as_text() {
+        let c = caps(&[("search", &["q"]), ("movie-search", &["q"])]);
+        let q = fit(&query("t=movie&tmdbid=603&imdbid=0133093"), Some(&c), Some("The Matrix 1999")).unwrap();
+        assert_eq!((q.mode, q.q.as_deref(), q.tmdbid.as_deref()), (Mode::Movie, Some("The Matrix 1999"), None));
+        assert_eq!(q.owner.as_deref(), Some("imdb:0133093 tmdb:603"), "a hunt can still purge it");
+        assert!(fit(&query("t=movie&tmdbid=603"), Some(&c), None).is_none(), "no title: not asked at all");
+    }
+
+    #[test]
+    fn a_missing_function_falls_back_to_plain_search_with_the_episode_in_the_text() {
+        let c = caps(&[("search", &["q"])]);
+        let q = fit(&query("t=tvsearch&tvdbid=81189&season=1&ep=2"), Some(&c), Some("Breaking Bad")).unwrap();
+        assert_eq!((q.mode, q.q.as_deref(), q.season.as_deref()), (Mode::Search, Some("Breaking Bad S01E02"), None));
+        assert!(fit(&query("t=movie&q=x"), Some(&caps(&[("tv-search", &["q"])])), None).is_none());
+    }
+
+    #[test]
+    fn rss_and_unknown_caps_pass_unchanged() {
+        let rss = query("t=movie&cat=2000");
+        let c = caps(&[("movie-search", &["q"])]);
+        assert_eq!(fit(&rss, Some(&c), None), Some(rss.clone()));
+        let s = query("t=movie&tmdbid=603");
+        assert_eq!(fit(&s, None, None), Some(s.clone()));
+    }
+
+    #[test]
+    fn united_caps_offer_what_any_indexer_offers() {
+        let mut a = caps(&[("search", &["q"]), ("movie-search", &["q", "imdbid"])]);
+        a.categories =
+            vec![Category { id: 2000, name: "Movies".into(), subs: vec![Sub { id: 2040, name: "HD".into() }] }];
+        let mut b = caps(&[("movie-search", &["q", "tmdbid"]), ("tv-search", &["q", "tvdbid"])]);
+        b.categories =
+            vec![Category { id: 2000, name: "Movies".into(), subs: vec![Sub { id: 2045, name: "UHD".into() }] }];
+        let u = unite(&[Some(a), Some(b)]);
+        let names: Vec<&str> = u.modes.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["search", "tv-search", "movie-search"]);
+        assert_eq!(u.mode("movie-search").unwrap().params, ["q", "imdbid", "tmdbid"]);
+        assert_eq!(u.categories[0].subs.iter().map(|s| s.id).collect::<Vec<_>>(), [2040, 2045]);
+        assert_eq!(unite(&[None]).mode("tv-search").unwrap().params, ["q", "season", "ep"]);
+    }
+
+    fn rel(guid: &str, date: &str) -> Release {
+        Release {
+            title: guid.into(),
+            guid: guid.into(),
+            link: String::new(),
+            pub_date: Some(date.into()),
+            size: 1,
+            categories: vec![],
+            comments: None,
+            attrs: vec![],
+        }
+    }
+
+    #[test]
+    fn merged_pages_are_newest_first_and_guids_stay_apart() {
+        let a = Page {
+            offset: 0,
+            total: 2,
+            releases: vec![rel("x", "Mon, 19 Oct 2026 10:00:00 +0000"), rel("y", "Mon, 19 Oct 2026 08:00:00 +0000")],
+        };
+        let b = Page { offset: 0, total: 1, releases: vec![rel("x", "Mon, 19 Oct 2026 09:00:00 +0000")] };
+        let m = merge(vec![(1, a), (2, b)]);
+        let guids: Vec<&str> = m.releases.iter().map(|r| r.guid.as_str()).collect();
+        assert_eq!(guids, ["x", "x#2", "y"]);
+        assert_eq!(m.total, 3);
+    }
+
+    #[test]
+    fn a_links_seeder_minimum_is_enforced() {
+        let mut p = Page::default();
+        for (g, s) in [("a", Some("0")), ("b", Some("5")), ("c", None)] {
+            let mut r = rel(g, "x");
+            if let Some(s) = s {
+                r.attrs.push(("seeders".into(), s.into()));
+            }
+            p.releases.push(r);
+        }
+        enforce_seeders(&mut p, 3);
+        assert_eq!(p.releases.iter().map(|r| r.guid.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+    }
+}

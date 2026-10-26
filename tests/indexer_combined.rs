@@ -1,0 +1,225 @@
+//! The combined entry (docs/specs/indexer-proxy.md §5.6): the *arr has one indexer per protocol,
+//! `/torznab/<instance>/torrent`, and predatarr asks every linked indexer behind it.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::indexer::*;
+use common::*;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093";
+const RSS: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100";
+
+/// Caps of an indexer that searches by text only.
+const TEXT_CAPS: &str = r#"<?xml version="1.0"?><caps><server title="text"/><limits max="100" default="100"/>
+<searching><search available="yes" supportedParams="q"/><movie-search available="yes" supportedParams="q"/></searching>
+<categories><category id="2000" name="Movies"><subcat id="2045" name="Movies/UHD"/></category></categories></caps>"#;
+
+struct Two {
+    s: Setup,
+    second: i64,
+    upstream2: MockServer,
+}
+
+impl Two {
+    fn url(&self, query: &str) -> String {
+        format!("/torznab/{}/torrent/api?{query}&apikey={}", self.s.instance, self.s.proxy_key)
+    }
+
+    async fn api(&self, query: &str) -> Resp {
+        self.s.app.send(get(&self.url(query))).await
+    }
+
+    async fn link_second(&self, body: Value) {
+        let r = self
+            .s
+            .app
+            .send(
+                req(Method::PUT, &format!("/api/v1/instances/{}/indexers/{}", self.s.instance, self.second))
+                    .body(body.to_string())
+                    .cookie(&self.s.cookie),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    }
+}
+
+/// The usual setup plus a second torrent indexer, on its own mock, linked to the same instance.
+async fn two(second_caps: Option<&str>, link: Value) -> Two {
+    let s = setup().await;
+    let upstream2 = MockServer::start().await;
+    match second_caps {
+        Some(caps) => {
+            Mock::given(method("GET"))
+                .and(path("/api"))
+                .and(query_param("t", "caps"))
+                .respond_with(xml(caps.to_owned()))
+                .with_priority(1)
+                .mount(&upstream2)
+                .await;
+            mount_ok(&upstream2).await;
+        }
+        None => mount_ok(&upstream2).await,
+    }
+    let created = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "second", "protocol": "torrent", "base_url": upstream2.uri(), "allow_http": true, "api_key": UPSTREAM_KEY }),
+            )
+            .cookie(&s.cookie),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.raw);
+    let t = Two { second: created.body["id"].as_i64().unwrap(), s, upstream2 };
+    t.link_second(link).await;
+    t
+}
+
+fn guids(raw: &str) -> Vec<String> {
+    raw.split("<guid isPermaLink=\"false\">").skip(1).map(|p| p[..p.find('<').unwrap()].to_owned()).collect()
+}
+
+async fn received(server: &MockServer) -> Vec<Vec<(String, String)>> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/api" && r.url.query_pairs().any(|(k, v)| k == "t" && v != "caps"))
+        .map(|r| r.url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect())
+        .collect()
+}
+
+fn param<'a>(q: &'a [(String, String)], k: &str) -> Option<&'a str> {
+    q.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+}
+
+#[tokio::test]
+async fn one_request_reaches_every_linked_indexer_and_one_answer_comes_back() {
+    let t = two(None, json!({})).await;
+    let r = t.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 1));
+    // Both answered mock-0 and mock-1: the second indexer's keep apart by their indexer.
+    let mut g = guids(&r.raw);
+    g.sort();
+    let second = t.second;
+    assert_eq!(g, ["mock-0", &format!("mock-0#{second}"), "mock-1", &format!("mock-1#{second}")]);
+    // Each release downloads through its own indexer, and no upstream key leaves predatarr.
+    let inst = t.s.instance;
+    for ix in [t.s.indexer, second] {
+        assert_eq!(r.raw.matches(&format!("/torznab/{inst}/{ix}/dl/")).count(), 4, "link and enclosure, twice");
+    }
+    assert!(!r.raw.contains(UPSTREAM_KEY));
+    // The same search again is answered from each indexer's cache.
+    t.api(SEARCH).await;
+    assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 1));
+}
+
+#[tokio::test]
+async fn caps_offer_what_any_linked_indexer_offers() {
+    let t = two(Some(TEXT_CAPS), json!({})).await;
+    let c = t.api("t=caps").await;
+    assert_eq!(c.status, StatusCode::OK, "{}", c.raw);
+    assert!(c.raw.contains(r#"<movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>"#), "{}", c.raw);
+    assert!(c.raw.contains(r#"id="2040""#) && c.raw.contains(r#"id="2045""#), "{}", c.raw);
+    assert!(!c.raw.contains("mock-indexer") && !c.raw.contains("title=\"text\""), "no upstream server details");
+}
+
+#[tokio::test]
+async fn an_indexer_without_id_search_is_asked_by_the_library_title() {
+    let t = two(Some(TEXT_CAPS), json!({})).await;
+    // No caps request first: the *arr keeps caps for days, so a search may come before any.
+    // Not in the library: the text-only indexer cannot tell which movie, so it is not asked.
+    t.api(SEARCH).await;
+    assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 0));
+
+    sqlx::query(
+        "INSERT INTO media_title (instance_id, kind, arr_id, tmdb_id, imdb_id, title, year, synced_at)
+         VALUES (?, 'movie', 1, 603, 133093, 'The Matrix', 1999, 1)",
+    )
+    .bind(t.s.instance)
+    .execute(&t.s.app.state.db)
+    .await
+    .unwrap();
+    t.api(&SEARCH.replace("603", "604").replace("0133093", "0133094")).await;
+    assert_eq!(searches(&t.upstream2).await, 0, "a movie the library does not have");
+    let r = t.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603").await;
+    assert_eq!(r.status, StatusCode::OK);
+    let asked = received(&t.upstream2).await;
+    let last = asked.last().expect("the text-only indexer was asked");
+    assert_eq!((param(last, "t"), param(last, "q")), (Some("movie"), Some("The Matrix 1999")), "{last:?}");
+    assert_eq!((param(last, "tmdbid"), param(last, "imdbid")), (None, None));
+    // The id indexer got the ids.
+    let first = received(&t.s.upstream).await;
+    assert_eq!(param(first.last().unwrap(), "tmdbid"), Some("603"));
+}
+
+#[tokio::test]
+async fn a_links_own_settings_still_apply_behind_the_shared_entry() {
+    let t = two(None, json!({ "enable_rss": false, "min_seeders": 20 })).await;
+    // RSS only from links that have it on.
+    t.api(RSS).await;
+    assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 0));
+    // A search reaches both, but the second link wants 20 seeders and its releases have 12.
+    let r = t.api(SEARCH).await;
+    assert_eq!(searches(&t.upstream2).await, 1);
+    assert_eq!(guids(&r.raw), ["mock-0", "mock-1"], "{}", r.raw);
+}
+
+#[tokio::test]
+async fn an_indexer_that_is_down_drops_out_and_the_arr_never_sees_it() {
+    let t = two(None, json!({})).await;
+    t.upstream2.reset().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).mount(&t.upstream2).await;
+    let r = t.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(guids(&r.raw), ["mock-0", "mock-1"]);
+    assert!(r.headers.get("x-predatarr-cache").is_none(), "an answer, not a stand-in");
+    // Every indexer down: still a valid empty page.
+    t.s.upstream.reset().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).mount(&t.s.upstream).await;
+    let r = t.api(&SEARCH.replace("603", "605")).await;
+    assert_eq!((r.status, r.headers["x-predatarr-cache"].to_str().unwrap()), (StatusCode::OK, "error"));
+    assert!(guids(&r.raw).is_empty() && !r.raw.contains("<error"));
+}
+
+#[tokio::test]
+async fn the_shared_entry_takes_the_instances_key_only() {
+    let t = two(None, json!({})).await;
+    let wrong = format!("/torznab/{}/torrent/api?t=caps&apikey=nope", t.s.instance);
+    assert_eq!(t.s.app.send(get(&wrong)).await.status, StatusCode::UNAUTHORIZED);
+    let other = format!("/torznab/{}/torrent/api?t=caps&apikey={}", t.s.instance + 1, t.s.proxy_key);
+    assert_eq!(t.s.app.send(get(&other)).await.status, StatusCode::UNAUTHORIZED);
+    for bad in ["torrents", "0", "-1", "99999999999999999999"] {
+        let u = format!("/torznab/{}/{bad}/api?t=caps&apikey={}", t.s.instance, t.s.proxy_key);
+        assert_eq!(t.s.app.send(get(&u)).await.status, StatusCode::UNAUTHORIZED, "{bad}");
+    }
+    // A request for an indexer nobody has (here without a key) never changes what the shared entry
+    // reaches.
+    t.s.app.state.indexers.invalidate_auth();
+    for bad in ["0", "garbage"] {
+        t.s.app.send(get(&format!("/torznab/{}/{bad}/api?t=caps", t.s.instance))).await;
+    }
+    let r = t.api(SEARCH).await;
+    assert_eq!(guids(&r.raw).len(), 4, "{}", r.raw);
+    // No usenet indexer is linked: the usenet entry answers, with nothing in it.
+    let u = format!("/torznab/{}/usenet/api?{SEARCH}&apikey={}", t.s.instance, t.s.proxy_key);
+    let r = t.s.app.send(get(&u)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(guids(&r.raw).is_empty() && r.raw.contains("newznab:response"));
+}
+
+#[tokio::test]
+async fn a_search_comes_back_whole_on_its_first_page() {
+    let t = two(None, json!({})).await;
+    let page2 = t.api(&SEARCH.replace("offset=0", "offset=100")).await;
+    assert_eq!(page2.status, StatusCode::OK);
+    assert!(guids(&page2.raw).is_empty());
+    assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (0, 0), "nothing asked for page 2");
+}

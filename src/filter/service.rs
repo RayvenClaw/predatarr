@@ -83,8 +83,8 @@ pub struct Inst {
     by_tvdb: HashMap<u64, usize>,
     /// media_title id → movie or series index.
     by_media: HashMap<i64, usize>,
-    /// The multi-language setting of each indexer's entry in the *arr, by predatarr indexer id.
-    multi: HashMap<i64, Vec<Lang>>,
+    /// The multi-language setting of each proxied entry in the *arr.
+    multi: HashMap<Proxied, Option<Vec<Lang>>>,
 }
 
 #[derive(Default)]
@@ -172,25 +172,37 @@ struct MediaRow {
     year: Option<i64>,
 }
 
-/// The predatarr indexer an *arr entry points at (`…/torznab/{instance}/{indexer}`), if the entry
-/// is this instance's.
-fn proxied_indexer(base_url: &str, instance_id: i64) -> Option<i64> {
-    let path = base_url.split(['?', '#']).next()?.trim_end_matches('/');
-    let mut seg = path.rsplit('/');
-    let indexer: i64 = seg.next()?.parse().ok()?;
-    let instance: i64 = seg.next()?.parse().ok()?;
-    (seg.next()? == "torznab" && instance == instance_id).then_some(indexer)
+/// What an *arr entry of this instance proxies: one predatarr indexer, or every indexer of a
+/// protocol (the combined entries, indexer-proxy spec §5.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Proxied {
+    Indexer(i64),
+    Combined { torrent: bool },
 }
 
-/// The multi-language setting of the *arr's entry for each predatarr indexer. An indexer with two
-/// entries that disagree, or a language id predatarr does not know, is left out (unknown).
-fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> HashMap<i64, Vec<Lang>> {
+/// What an *arr entry points at (`…/torznab/{instance}/{indexer|torrent|usenet}`), if the entry is
+/// this instance's.
+fn proxied(base_url: &str, instance_id: i64) -> Option<Proxied> {
+    let path = base_url.split(['?', '#']).next()?.trim_end_matches('/');
+    let mut seg = path.rsplit('/');
+    let target = match seg.next()? {
+        crate::indexers::sync::TORRENT => Proxied::Combined { torrent: true },
+        crate::indexers::sync::USENET => Proxied::Combined { torrent: false },
+        n => Proxied::Indexer(n.parse().ok()?),
+    };
+    let instance: i64 = seg.next()?.parse().ok()?;
+    (seg.next()? == "torznab" && instance == instance_id).then_some(target)
+}
+
+/// The multi-language setting of each of the instance's proxied *arr entries. `None` (unknown)
+/// for a target with two entries that disagree, or with a language id predatarr does not know.
+fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> HashMap<Proxied, Option<Vec<Lang>>> {
     let list: Vec<ArrIndexer> = serde_json::from_str(indexers_json).unwrap_or_default();
-    let mut out: HashMap<i64, Option<Vec<Lang>>> = HashMap::new();
+    let mut out: HashMap<Proxied, Option<Vec<Lang>>> = HashMap::new();
     for e in list {
-        let Some(ix) = proxied_indexer(&e.base_url, instance_id) else { continue };
+        let Some(target) = proxied(&e.base_url, instance_id) else { continue };
         let langs: Option<Vec<Lang>> = e.multi_languages.iter().map(|id| language::by_id(kind, *id)).collect();
-        match out.entry(ix) {
+        match out.entry(target) {
             Entry::Vacant(v) => {
                 v.insert(langs);
             }
@@ -198,7 +210,7 @@ fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> Hash
             Entry::Occupied(_) => {}
         }
     }
-    out.into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
+    out
 }
 
 fn facts(file_json: Option<&str>) -> Option<FileFacts> {
@@ -213,7 +225,7 @@ impl Inst {
         formats: &[CustomFormat],
         items: Vec<ItemRow>,
         media: Vec<MediaRow>,
-        multi: HashMap<i64, Vec<Lang>>,
+        multi: HashMap<Proxied, Option<Vec<Lang>>>,
     ) -> Self {
         let profiles: HashMap<i64, QualityProfile> = profiles.into_iter().map(|p| (p.id, p)).collect();
         let mut in_use: Vec<i64> =
@@ -313,6 +325,19 @@ impl Inst {
             }
         }
         inst
+    }
+
+    /// The multi-language setting a release of `indexer_id` gets in the *arr: that of the entry the
+    /// request came through, its own or its protocol's combined one. Unknown when both exist and
+    /// differ, as predatarr cannot tell which one asked.
+    fn multi_of(&self, indexer_id: i64, torrent: bool) -> Option<&[Lang]> {
+        let own = self.multi.get(&Proxied::Indexer(indexer_id));
+        let combined = self.multi.get(&Proxied::Combined { torrent });
+        match (own, combined) {
+            (Some(a), Some(b)) if a != b => None,
+            (Some(a), _) | (None, Some(a)) => a.as_deref(),
+            (None, None) => None,
+        }
     }
 
     /// The library item of a title-index media id.
@@ -468,7 +493,7 @@ impl Filter {
             return 0;
         }
         let (subject, searched) = inst.subject(query);
-        let multi = inst.multi.get(&indexer_id).map(Vec::as_slice);
+        let multi = inst.multi_of(indexer_id, feed.torrent);
         let verdicts: Vec<Verdict> = page
             .releases
             .iter()
@@ -647,11 +672,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn multi_language_settings_by_proxied_indexer() {
-        assert_eq!(proxied_indexer("https://predatarr:9797/torznab/7/3", 7), Some(3));
-        assert_eq!(proxied_indexer("https://predatarr:9797/base/torznab/7/3/", 7), Some(3));
-        assert_eq!(proxied_indexer("https://predatarr:9797/torznab/8/3", 7), None);
-        assert_eq!(proxied_indexer("https://indexer.example/api", 7), None);
+    fn multi_language_settings_by_proxied_entry() {
+        use Proxied::{Combined, Indexer};
+        assert_eq!(proxied("https://predatarr:9797/torznab/7/3", 7), Some(Indexer(3)));
+        assert_eq!(proxied("https://predatarr:9797/base/torznab/7/3/", 7), Some(Indexer(3)));
+        assert_eq!(proxied("https://predatarr:9797/torznab/7/torrent", 7), Some(Combined { torrent: true }));
+        assert_eq!(proxied("https://predatarr:9797/torznab/7/usenet/", 7), Some(Combined { torrent: false }));
+        assert_eq!(proxied("https://predatarr:9797/torznab/8/3", 7), None);
+        assert_eq!(proxied("https://predatarr:9797/torznab/7/torrents", 7), None);
+        assert_eq!(proxied("https://indexer.example/api", 7), None);
         let json = serde_json::json!([
             { "base_url": "https://p:9797/torznab/7/1", "multi_languages": [4, 2] },
             { "base_url": "https://p:9797/torznab/7/2", "multi_languages": [] },
@@ -660,11 +689,15 @@ mod tests {
             { "base_url": "https://p:9797/torznab/7/3/", "multi_languages": [1] },
             // a language id the table lacks: unknown
             { "base_url": "https://p:9797/torznab/7/4", "multi_languages": [999] },
+            { "base_url": "https://p:9797/torznab/7/usenet", "multi_languages": [4] },
         ])
         .to_string();
         let m = multi_languages(ArrKind::Sonarr, 7, &json);
-        assert_eq!(m.get(&1).map(Vec::as_slice), Some(&["German", "French"][..]));
-        assert_eq!(m.get(&2).map(Vec::as_slice), Some(&[][..]));
-        assert!(!m.contains_key(&3) && !m.contains_key(&4));
+        assert_eq!(m.get(&Indexer(1)), Some(&Some(vec!["German", "French"])));
+        assert_eq!(m.get(&Indexer(2)), Some(&Some(vec![])));
+        assert_eq!(m.get(&Indexer(3)), Some(&None));
+        assert_eq!(m.get(&Indexer(4)), Some(&None));
+        assert_eq!(m.get(&Combined { torrent: false }), Some(&Some(vec!["German"])));
+        assert!(!m.contains_key(&Combined { torrent: true }));
     }
 }

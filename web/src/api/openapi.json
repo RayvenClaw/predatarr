@@ -11160,7 +11160,7 @@
           },
           "proxy_path": {
             "type": "string",
-            "description": "Path of this link under predatarr's origin: the *arr's base URL (API path `/api`)."
+            "description": "Path of this one indexer under predatarr's origin (API path `/api`). Sync gives the *arr the\ncombined entry of the indexer's protocol instead (`/torznab/<instance>/torrent` or `usenet`)."
           },
           "tags": {
             "type": "array",
@@ -11711,7 +11711,8 @@
         "required": [
           "action",
           "name",
-          "indexer_id"
+          "entry",
+          "indexer_ids"
         ],
         "properties": {
           "action": {
@@ -11726,9 +11727,17 @@
             "format": "int64",
             "description": "The *arr's id of the entry (update, delete)."
           },
-          "indexer_id": {
-            "type": "integer",
-            "format": "int64"
+          "entry": {
+            "type": "string",
+            "description": "The protocol of the combined entry (`torrent` or `usenet`); empty for an old per-indexer\nentry that a combined one replaces or that is no longer wanted."
+          },
+          "indexer_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The indexers the entry stands for (create, update)."
           },
           "name": {
             "type": "string"

@@ -246,7 +246,10 @@ corpus (§11). Each fact is the *arr's value or *unknown*.
 2. A MULTi title (`[_. ]multi[_. ]`) with no feed languages: the languages of the *arr indexer entry's
    multi-language setting, when it has one (P7: `MULTi.FRENCH` on a German-multi indexer is German only).
    predatarr reads the setting of its proxied entries in the library sync (`arr_cache.indexers_json`: base
-   URL and setting, never a key); an entry not seen, or two that disagree, leave MULTi titles *unknown*.
+   URL and setting, never a key): an indexer's own entry (`/torznab/<inst>/<indexer>`) or its protocol's
+   combined entry (`/torznab/<inst>/torrent|usenet`, indexer-proxy §5.6). No entry, two entries for one
+   target that disagree, or an own and a combined entry that disagree (predatarr cannot tell which one
+   asked) leave MULTi titles *unknown*.
 3. Otherwise `LanguageParser.ParseLanguages` on the text the *arr parses: Sonarr's release tokens (after
    the last season/episode number), Radarr's simple title with the release group replaced by `RlsGrp`.
    predatarr reads every plausible cut (Sonarr: the whole title and the part after the episode number;
