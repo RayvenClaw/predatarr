@@ -75,6 +75,23 @@
   color: var(--accent-text);
 }
 
+.text {
+  display: grid;
+  min-width: 0;
+}
+
+.hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.current .hint {
+  color: inherit;
+}
+
 .label {
   min-width: 0;
   overflow: hidden;

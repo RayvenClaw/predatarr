@@ -294,7 +294,7 @@ function Editor({ target }: { target?: Target }) {
             <div className={s.cutoff}>
               <Checkbox
                 label="Use the *arr's cutoff"
-                hint="Violation when the *arr reports the quality cutoff as not met."
+                hint="Below target when the *arr reports the quality cutoff as not met."
                 checked={model.useArrCutoff}
                 onChange={(v) => update((m) => ({ ...m, useArrCutoff: v }))}
               />

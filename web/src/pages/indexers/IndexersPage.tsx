@@ -21,6 +21,7 @@ import { LinkDialog } from "./LinkDialog";
 import { HealthChip, HealthProblem, usageText } from "./Health";
 import { indexerKeys, useIndexers, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
+import { HELP } from "../../app/help";
 
 function IndexerRow({
   ix,
@@ -106,6 +107,7 @@ export function IndexersPage() {
     <>
       <PageHeader
         title="Indexers"
+        help={HELP.indexers}
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
           <>

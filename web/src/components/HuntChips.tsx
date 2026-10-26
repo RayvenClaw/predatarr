@@ -71,7 +71,7 @@ export function outcomeText(outcome: unknown): string {
   if (typeof o.items === "number")
     parts.push(`${o.items} ${o.items === 1 ? "item" : "items"} checked`);
   if (typeof o.still_violating === "number")
-    parts.push(o.still_violating === 0 ? "all fixed" : `${o.still_violating} still violating`);
+    parts.push(o.still_violating === 0 ? "all fixed" : `${o.still_violating} still below target`);
   if (typeof o.error === "string") {
     const text = SYNC_ERROR_LABEL[o.error] ?? HUNT_NOTE_LABEL[o.error];
     parts.push(text ? text.replace(/\.$/, "") : `error: ${o.error}`);

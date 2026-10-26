@@ -15,6 +15,7 @@ import {
 import type { TargetDef } from "./model";
 import { UsedBy } from "./UsedBy";
 import s from "./Targets.module.css";
+import { HELP } from "../../app/help";
 
 type Rule = { any_of?: string[] | null; all_of?: string[] | null };
 
@@ -69,6 +70,7 @@ export function TargetsPage() {
     <>
       <PageHeader
         title="Targets"
+        help={HELP.targets}
         description="What a file must have: audio and subtitle languages, and quality."
         actions={
           <Link className={buttonClass("primary")} to="/targets/new">

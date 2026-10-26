@@ -70,7 +70,7 @@ const link = (over = {}) => ({
 });
 
 describe("navigation", () => {
-  it("keeps hunting and indexer management in separate groups", async () => {
+  it("groups pages by task, setup last, smart indexing folded under the indexers", async () => {
     mockApi({
       "GET /auth/me": { status: 200, body: { kind: "user", name: "admin" } },
       "GET /instances": { status: 200, body: [] },
@@ -80,23 +80,32 @@ describe("navigation", () => {
     const hunting = await screen.findByRole("group", { name: "Hunting for upgrades" });
     const adding = screen.getByRole("group", { name: "Adding anime" });
     const indexers = screen.getByRole("group", { name: "Indexers" });
-    const system = screen.getByRole("group", { name: "System" });
+    const setup = screen.getByRole("group", { name: "Setup" });
     const names = (g: HTMLElement) =>
       within(g)
         .getAllByRole("link")
         .map((l) => l.textContent);
-    expect(names(hunting)).toEqual(["Dashboard", "Findings", "Targets", "Activity", "History"]);
+    expect(names(hunting)).toEqual(["Findings", "Activity", "History"]);
     expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
     expect(names(adding)).toEqual(["Upcoming anime", "Discovery"]);
     expect(names(indexers)).toEqual(["Indexers", "Index sync", "Indexer statistics"]);
-    expect(names(screen.getByRole("group", { name: "Smart indexing" }))).toEqual([
+    expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Logs"]);
+
+    // The smart indexing pages are folded under the indexers until opened.
+    const more = within(indexers).getByRole("button", { name: /Smart indexing/ });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(names(indexers)).toEqual([
+      "Indexers",
+      "Index sync",
+      "Indexer statistics",
       "Smart indexing flow",
       "Answer statistics",
       "Cache and health",
       "Release filter",
       "Language titles",
     ]);
-    expect(names(system)).toEqual(["Instances", "Logs", "Settings"]);
   });
 });
 

@@ -57,6 +57,8 @@ if (typeof window !== "undefined") {
 
 afterEach(() => {
   cleanup();
+  // Folded help, a hidden guide or "show all settings" must not carry into the next test.
+  globalThis.localStorage?.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

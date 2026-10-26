@@ -38,6 +38,7 @@ import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
 import { PreflightTab } from "./PreflightTab";
 import { SettingsTab } from "./SettingsTab";
+import { HELP } from "../../app/help";
 
 const TABS = ["overview", "assignments", "settings", "preflight"] as const;
 const CRUMBS: Crumb[] = [{ label: "Instances", to: "/instances" }];
@@ -283,6 +284,7 @@ export function InstanceDetailPage() {
       <PageHeader
         crumbs={CRUMBS}
         title={inst.name}
+        help={HELP.instance}
         description={`${inst.kind === "radarr" ? "Radarr" : "Sonarr"} · ${inst.base_url}`}
         actions={<InstanceState inst={inst} />}
       />

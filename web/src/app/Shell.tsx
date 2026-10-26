@@ -14,7 +14,7 @@ import { useLiveStatus } from "../lib/events";
 import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
 import { useLogout, type Me } from "./auth";
-import { NAV_GROUPS, type NavItem } from "./nav";
+import { NAV_GROUPS, type NavGroup, type NavItem } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
 import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut } from "./QuickJump";
 import qj from "./QuickJump.module.css";
@@ -86,37 +86,135 @@ function Badge({ to, counts }: { to: string; counts: NavCounts }) {
 /** A DOM id for a group heading; a space would split `aria-labelledby` into two references. */
 const navGroupId = (label: string) => `nav-${label.replace(/\s+/g, "-")}`;
 
-function Nav({ onNavigate }: { onNavigate?: () => void }) {
-  const counts = useNavCounts();
+const MORE_KEY = "predatarr.nav.open";
+
+/** Which folded sections the user opened, kept across visits. */
+function readOpen(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(MORE_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOpen(open: string[]) {
+  try {
+    localStorage.setItem(MORE_KEY, JSON.stringify(open));
+  } catch {
+    // Private mode or blocked storage: the section just starts folded next time.
+  }
+}
+
+function NavLinks({
+  items,
+  counts,
+  onNavigate,
+  id,
+  nested = false,
+}: {
+  items: NavItem[];
+  counts: NavCounts;
+  onNavigate?: () => void;
+  id?: string;
+  /** Folded pages under a group's "more" button, indented below it. */
+  nested?: boolean;
+}) {
   const { pathname } = useLocation();
   // On one of its `also` pages an `end` item matches below its path, so NavLink marks it current
   // (class and aria-current) as on its own page.
   const end = (n: NavItem) => n.end && !n.also?.some((p) => matchPath(p, pathname));
   return (
-    <nav aria-label="Main" className={s.groups}>
-      {NAV_GROUPS.map((g) => (
-        <div key={g.label} role="group" aria-labelledby={navGroupId(g.label)}>
-          <p id={navGroupId(g.label)} className={s.navGroup}>
-            {g.label}
-          </p>
-          <ul className={s.nav}>
-            {g.items.map((n) => (
-              <li key={n.to}>
-                <NavLink
-                  to={n.to}
-                  end={end(n)}
-                  onClick={onNavigate}
-                  className={({ isActive }) => cx(s.navLink, isActive && s.active)}
-                >
-                  <Icon d={n.icon} />
-                  {n.label}
-                  <Badge to={n.to} counts={counts} />
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </div>
+    <ul className={cx(s.nav, nested && s.nested)} id={id}>
+      {items.map((n) => (
+        <li key={n.to}>
+          <NavLink
+            to={n.to + (n.search ?? "")}
+            end={end(n)}
+            onClick={onNavigate}
+            className={({ isActive }) => cx(s.navLink, isActive && s.active)}
+          >
+            <Icon d={n.icon} />
+            {n.label}
+            <Badge to={n.to} counts={counts} />
+          </NavLink>
+        </li>
       ))}
+    </ul>
+  );
+}
+
+/** A group's rarely needed pages, behind one button; open while one of them is the current page. */
+function MoreLinks({
+  more,
+  counts,
+  onNavigate,
+}: {
+  more: NonNullable<NavGroup["more"]>;
+  counts: NavCounts;
+  onNavigate?: () => void;
+}) {
+  const { pathname } = useLocation();
+  const listId = useId();
+  const [opened, setOpened] = useState(() => readOpen().includes(more.label));
+  const here = more.items.some((n) => matchPath({ path: n.to, end: n.end }, pathname));
+  const open = opened || here;
+  const toggle = () => {
+    const next = !open;
+    setOpened(next);
+    const rest = readOpen().filter((l) => l !== more.label);
+    saveOpen(next ? [...rest, more.label] : rest);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={s.moreToggle}
+        aria-expanded={open}
+        aria-controls={listId}
+        // While a page in it is open, closing it would hide where you are.
+        disabled={here}
+        onClick={toggle}
+      >
+        <svg
+          className={cx(s.chevron, open && s.chevronOpen)}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+        {more.label}
+        {!open && <span className={s.moreCount}>{more.items.length}</span>}
+      </button>
+      {open && (
+        <NavLinks nested id={listId} items={more.items} counts={counts} onNavigate={onNavigate} />
+      )}
+    </>
+  );
+}
+
+function Nav({ onNavigate }: { onNavigate?: () => void }) {
+  const counts = useNavCounts();
+  return (
+    <nav aria-label="Main" className={s.groups}>
+      {NAV_GROUPS.map((g) =>
+        g.label ? (
+          <div key={g.label} role="group" aria-labelledby={navGroupId(g.label)}>
+            <p id={navGroupId(g.label)} className={s.navGroup}>
+              {g.label}
+            </p>
+            <NavLinks items={g.items} counts={counts} onNavigate={onNavigate} />
+            {g.more && <MoreLinks more={g.more} counts={counts} onNavigate={onNavigate} />}
+          </div>
+        ) : (
+          <NavLinks key="top" items={g.items} counts={counts} onNavigate={onNavigate} />
+        ),
+      )}
     </nav>
   );
 }

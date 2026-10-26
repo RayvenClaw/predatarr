@@ -267,3 +267,15 @@
 .sectionBody:disabled {
   opacity: 0.55;
 }
+
+/* Main settings only, or every one: the switch sits above the sections it changes. */
+.detailToggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}

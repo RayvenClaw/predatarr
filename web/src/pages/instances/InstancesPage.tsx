@@ -14,6 +14,7 @@ import {
 } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { InstanceForm } from "./InstanceForm";
+import { HELP } from "../../app/help";
 
 export function InstancesPage() {
   const instances = useInstances({ poll: true });
@@ -37,6 +38,7 @@ export function InstancesPage() {
     <>
       <PageHeader
         title="Instances"
+        help={HELP.instances}
         description="Radarr and Sonarr servers predatarr reads from."
         actions={
           <Button variant="primary" onClick={() => setOpen(true)}>

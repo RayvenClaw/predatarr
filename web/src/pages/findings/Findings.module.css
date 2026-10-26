@@ -619,3 +619,54 @@
   display: grid;
   gap: var(--sp-2);
 }
+
+/* The quick views read as tabs over the list: the current one underlined in the accent. */
+.views {
+  display: flex;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.view {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: -1px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.view:hover {
+  color: var(--text);
+}
+
+.viewOn {
+  border-bottom-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.viewCount {
+  min-width: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.35rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.viewOn .viewCount {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}

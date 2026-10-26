@@ -17,16 +17,18 @@ export interface NavCounts {
 }
 
 /**
- * What waits for the user, for the badges in the navigation. Each query shares its cache key
+ * What waits for the user, for the badges in the navigation and the dashboard. Each query shares its cache key
  * with the page that shows the same data, so opening that page costs nothing extra.
  */
-export function useNavCounts(): NavCounts {
+export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {}): NavCounts {
   // Read while rendering, so a dropped stream starts the polling at once.
   const interval = useLiveStatus() === "open" ? false : POLL_MS;
   const stats = useQuery({
     queryKey: keys.stats,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/stats", { signal })),
     refetchInterval: interval,
+    // A page that loads the counts itself (the dashboard) reads them here without asking again.
+    enabled: fetchStats,
   });
   const proposed = useQuery({
     queryKey: [...keys.queue, "proposed", {}],

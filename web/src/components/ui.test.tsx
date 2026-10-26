@@ -13,6 +13,7 @@ import {
   ErrorText,
   Loading,
   Modal,
+  PageHelp,
   Progress,
   RelTime,
   Skeleton,
@@ -732,5 +733,32 @@ describe("save bar height", () => {
     unmount();
     expect(second?.disconnected).toBe(true);
     expect(height(last)).toBe("");
+  });
+});
+
+describe("PageHelp", () => {
+  it("is open on a first visit and stays folded once the user folds it", () => {
+    const view = render(
+      <PageHelp id="demo">
+        <p>Each row is a movie.</p>
+      </PageHelp>,
+    );
+    const details = view.container.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(true);
+    expect(screen.getByText("How this page works")).toBeTruthy();
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    view.unmount();
+
+    const again = render(
+      <PageHelp id="demo">
+        <p>Each row is a movie.</p>
+      </PageHelp>,
+    );
+    expect((again.container.querySelector("details") as HTMLDetailsElement).open).toBe(false);
+    // Another page's help is not folded with it.
+    again.unmount();
+    const other = render(<PageHelp id="other">Text</PageHelp>);
+    expect((other.container.querySelector("details") as HTMLDetailsElement).open).toBe(true);
   });
 });

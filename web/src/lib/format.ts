@@ -95,11 +95,11 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  ok: "OK",
-  violation: "Violation",
-  missing: "Missing",
-  unknown: "Unknown",
-  excluded: "Excluded",
+  ok: "Meets target",
+  violation: "Below target",
+  missing: "No file",
+  unknown: "Can't tell",
+  excluded: "Skipped",
   ignored: "Ignored",
 };
 export const STATUSES = ["violation", "missing", "unknown", "ok", "ignored", "excluded"] as const;
@@ -108,7 +108,7 @@ export const KIND_LABEL: Record<string, string> = {
   audio: "Audio",
   subtitle: "Subtitles",
   quality: "Quality",
-  missing: "Missing",
+  missing: "No file",
 };
 export const KINDS = ["audio", "subtitle", "quality", "missing"] as const;
 

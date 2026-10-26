@@ -37,6 +37,7 @@ import {
   useRules,
 } from "./queries";
 import s from "./Discovery.module.css";
+import { HELP } from "../../app/help";
 
 const HOUR = 3600;
 
@@ -320,6 +321,7 @@ export function DiscoveryPage() {
       <PageHeader
         crumbs={[{ label: "Upcoming anime", to: "/upcoming" }]}
         title="Discovery"
+        help={HELP.discovery}
         description="Rules that find upcoming anime on AniList and send them to Sonarr."
         actions={
           <Button

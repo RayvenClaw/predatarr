@@ -24,6 +24,7 @@ import {
   parseClock,
   parseOffset,
   rangeError,
+  ADVANCED_KEYS,
   SETTING_GROUPS,
   SETTING_SECTIONS,
   UNITS,
@@ -370,6 +371,25 @@ function SectionNav({
   );
 }
 
+const SHOW_ALL_KEY = "predatarr.settings.all";
+
+function readShowAll() {
+  try {
+    return localStorage.getItem(SHOW_ALL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveShowAll(all: boolean) {
+  try {
+    if (all) localStorage.setItem(SHOW_ALL_KEY, "1");
+    else localStorage.removeItem(SHOW_ALL_KEY);
+  } catch {
+    // Blocked storage: the choice lasts until the page is left.
+  }
+}
+
 /** Every InstanceSettings field; PATCHes only what changed. */
 export function SettingsTab({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
@@ -419,6 +439,11 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   if (usable.join() !== keptUsable.join()) setKeptUsable(usable);
   const changed = tracked.filter((k) => !same(draft[k], inst.settings[k]));
   useLeaveGuard(changed.length > 0);
+  const [showAll, setShowAll] = useState(readShowAll);
+  // A fine-tuning field stays in view while it is edited or wrong, so nothing changes unseen.
+  const shown = (sp: Spec) =>
+    showAll || !ADVANCED_KEYS.has(sp.key) || !!errors[sp.key] || changed.includes(sp.key);
+  const hiddenCount = specs.filter((sp) => !shown(sp)).length;
 
   const save = useMutation({
     mutationFn: () => {
@@ -456,6 +481,22 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           on: sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : null,
         }))}
       />
+      <div className={s.detailToggle}>
+        <span className={ui.hint}>
+          {showAll
+            ? "Showing every setting."
+            : `Showing the main settings; ${plural(hiddenCount, "fine-tuning setting")} hidden.`}
+        </span>
+        <Button
+          size="sm"
+          onClick={() => {
+            setShowAll(!showAll);
+            saveShowAll(!showAll);
+          }}
+        >
+          {showAll ? "Show only the main settings" : "Show all settings"}
+        </Button>
+      </div>
       {SETTING_SECTIONS.map((sec) => {
         const on = sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : true;
         return (
@@ -500,37 +541,39 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                 stay visible, and can be read, but not changed. */}
             <fieldset className={s.sectionBody} disabled={!on}>
               <legend className="visually-hidden">{sec.title} settings</legend>
-              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g, gi) => (
-                <div
-                  key={g.title}
-                  className={s.group}
-                  role="group"
-                  aria-labelledby={`settings-${sec.id}-group-${gi}`}
-                >
-                  <h3 id={`settings-${sec.id}-group-${gi}`} className={s.groupTitle}>
-                    {g.title}
-                  </h3>
-                  <p className={ui.hint}>{g.description}</p>
-                  <div className={s.settingsGrid}>
-                    {g.specs.map((sp) => (
-                      <SettingControl
-                        key={`${sp.key}:${versions[sp.key] ?? 0}`}
-                        spec={sp}
-                        value={draft[sp.key]}
-                        error={errors[sp.key] ?? null}
-                        bazarrReady={inst.bazarr.configured}
-                        disabled={idle(sp) && !usable.includes(sp.key)}
-                        onChange={(v) => {
-                          setSaved("");
-                          // An edit answers a failed save; one still running keeps its busy button.
-                          if (save.isError) save.reset();
-                          setDraft((d) => ({ ...d, [sp.key]: v }));
-                        }}
-                      />
-                    ))}
+              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g, gi) =>
+                g.specs.some(shown) ? (
+                  <div
+                    key={g.title}
+                    className={s.group}
+                    role="group"
+                    aria-labelledby={`settings-${sec.id}-group-${gi}`}
+                  >
+                    <h3 id={`settings-${sec.id}-group-${gi}`} className={s.groupTitle}>
+                      {g.title}
+                    </h3>
+                    <p className={ui.hint}>{g.description}</p>
+                    <div className={s.settingsGrid}>
+                      {g.specs.filter(shown).map((sp) => (
+                        <SettingControl
+                          key={`${sp.key}:${versions[sp.key] ?? 0}`}
+                          spec={sp}
+                          value={draft[sp.key]}
+                          error={errors[sp.key] ?? null}
+                          bazarrReady={inst.bazarr.configured}
+                          disabled={idle(sp) && !usable.includes(sp.key)}
+                          onChange={(v) => {
+                            setSaved("");
+                            // An edit answers a failed save; one still running keeps its busy button.
+                            if (save.isError) save.reset();
+                            setDraft((d) => ({ ...d, [sp.key]: v }));
+                          }}
+                        />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ) : null,
+              )}
             </fieldset>
           </section>
         );

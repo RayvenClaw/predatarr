@@ -332,3 +332,51 @@
 .liveOn > :first-child {
   color: var(--ok);
 }
+
+/* A group's folded pages: quieter than a page link, with the count of what it hides. */
+.moreToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  margin-top: 2px;
+  padding: 0.3rem var(--sp-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.moreToggle:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.moreToggle:disabled {
+  cursor: default;
+}
+
+.chevron {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  transition: transform 0.15s var(--ease);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.nested {
+  margin-left: calc(var(--sp-3) + 0.55rem);
+  padding-left: var(--sp-1);
+  border-left: 1px solid var(--border);
+}
+
+.moreCount {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+}

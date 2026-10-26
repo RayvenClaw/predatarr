@@ -97,10 +97,20 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   expect(index.status()).toBe(200);
   const paths: string[] = (await index.json()).endpoints.map((e: { path: string }) => e.path);
   expect(paths.length).toBeGreaterThan(30);
-  for (const path of paths.map((p) => p.replace("{id}", "1"))) {
-    const r = await get(path);
-    // Live reads from the *arr and records that do not exist are the only non-200s.
-    expect([200, 404, 502], path).toContain(r.status());
+  // Endpoints that need a query to mean anything get one.
+  const QUERY: Record<string, string> = {
+    "/release-filter/explain": "?title=Movie.2020.1080p.WEB-DL-GRP",
+    "/tvdb-suggestions": "?instance_id=2",
+    "/titles/match": "?instance=1&release=Der.Pate.1972.German.1080p.BluRay-GRP",
+  };
+  // Instance 1 is Radarr, 2 is Sonarr: Sonarr-only endpoints get 2.
+  for (const path of paths.map((p) => p.replace("{id}", p.includes("/sonarr/") ? "2" : "1"))) {
+    const query = Object.entries(QUERY).find(([end]) => path.endsWith(end))?.[1] ?? "";
+    const r = await get(path + query);
+    // Live reads from the *arr and records that do not exist are the only non-200s, and the
+    // title match test while language titles are off (409), as they are on this stack.
+    const allowed = path.endsWith("/titles/match") ? [200, 409] : [200, 404, 502];
+    expect(allowed, path).toContain(r.status());
     const body = await r.text();
     for (const secret of [arrKey, password, key]) expect(body, path).not.toContain(secret);
   }

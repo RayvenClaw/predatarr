@@ -13,7 +13,7 @@ export async function expectDashboardAligned(page: Page) {
   expect(await top(a)).toBe(await top(b));
   for (const pick of [
     (c: typeof a) => c.getByRole("heading", { name: "By status" }),
-    (c: typeof a) => c.getByRole("heading", { name: "Actionable by kind" }),
+    (c: typeof a) => c.getByRole("heading", { name: "Needs fixing" }),
     (c: typeof a) => c.getByRole("heading", { name: "Hunting" }),
     (c: typeof a) => c.getByRole("meter").last(),
     (c: typeof a) => c.getByRole("link", { name: "Details" }),

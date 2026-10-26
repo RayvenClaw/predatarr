@@ -45,20 +45,20 @@ const RESOLUTIONS = [
 const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
-    label: "Violations",
+    label: "Below target",
     tone: "s1",
     value: (d) => d.findings?.violation ?? null,
   },
   {
     key: "missing",
-    label: "Missing",
+    label: "No file",
     tone: "s2",
     dash: "6 6",
     value: (d) => d.findings?.missing ?? null,
   },
   {
     key: "unknown",
-    label: "Unknown",
+    label: "Can't tell",
     tone: "s3",
     dash: "0 5",
     value: (d) => d.findings?.unknown ?? null,
@@ -69,7 +69,7 @@ const SEARCHES: Series<HistoryDay>[] = [
 ];
 const RESULTS: Series<HistoryDay>[] = [
   { key: "checked", label: "Items checked", tone: "context", value: (d) => d.checked },
-  { key: "fixed", label: "No longer violating", tone: "s1", value: (d) => d.fixed },
+  { key: "fixed", label: "Fixed", tone: "s1", value: (d) => d.fixed },
 ];
 const QUEUE: Series<HistoryDay>[] = [
   { key: "imports", label: "Imports", tone: "s1", value: (d) => d.imports },
@@ -134,10 +134,10 @@ function QueueOff({ insts }: { insts: readonly Instance[] }) {
 }
 
 const COLUMNS: { head: string; value: (d: HistoryDay) => number | null }[] = [
-  { head: "Violations", value: (d) => d.findings?.violation ?? null },
-  { head: "Missing", value: (d) => d.findings?.missing ?? null },
-  { head: "Unknown", value: (d) => d.findings?.unknown ?? null },
-  { head: "OK", value: (d) => d.findings?.ok ?? null },
+  { head: "Below target", value: (d) => d.findings?.violation ?? null },
+  { head: "No file", value: (d) => d.findings?.missing ?? null },
+  { head: "Can't tell", value: (d) => d.findings?.unknown ?? null },
+  { head: "Meets target", value: (d) => d.findings?.ok ?? null },
   { head: "Hunts", value: (d) => d.hunts },
   { head: "Failed", value: (d) => d.failed_hunts },
   { head: "Searches", value: (d) => d.searches },
@@ -324,7 +324,7 @@ export function HistoryPage() {
                     unit={unit}
                     series={FINDINGS}
                     kind="line"
-                    label={`Violations, missing and unknown items per ${unit}, now ${formatCount(sum.attentionNow ?? 0)} needing attention`}
+                    label={`Items below target, with no file or that predatarr can't tell per ${unit}, now ${formatCount(sum.attentionNow ?? 0)} needing attention`}
                   />
                 ) : (
                   <EmptyState title="No counts yet">

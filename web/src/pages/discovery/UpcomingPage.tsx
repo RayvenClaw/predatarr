@@ -39,6 +39,7 @@ import {
 } from "./model";
 import { useCandidates, useDiscoveryAction, useDiscoveryStatus, useRunNow } from "./queries";
 import s from "./Discovery.module.css";
+import { HELP } from "../../app/help";
 
 /** The longest search the box takes (and the URL is trusted with). */
 const Q_MAX = 200;
@@ -442,6 +443,7 @@ export function UpcomingPage() {
     <>
       <PageHeader
         title="Upcoming anime"
+        help={HELP.upcoming}
         description="Announced shows that match your discovery rules. Pick what goes to Sonarr."
       />
       <StatusBar />

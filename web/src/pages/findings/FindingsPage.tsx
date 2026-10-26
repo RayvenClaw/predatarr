@@ -43,6 +43,7 @@ import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ItemDrawer } from "./ItemDrawer";
 import s from "./Findings.module.css";
+import { HELP } from "../../app/help";
 
 const PAGE = 100;
 
@@ -428,6 +429,49 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   );
 }
 
+/** One-click views by status, the first being what predatarr is still hunting for. */
+const VIEWS = [
+  { value: "fix", label: "Needs fixing", status: ["violation", "missing"] },
+  { value: "unknown", label: "Can't tell", status: ["unknown"] },
+  { value: "all", label: "Everything", status: [] },
+] as const;
+
+function QuickViews({
+  status,
+  counts,
+  onChange,
+}: {
+  status: string[];
+  counts?: Record<string, number>;
+  onChange: (status: string[]) => void;
+}) {
+  const current = VIEWS.find((v) => v.status.join() === status.join())?.value;
+  const count = (v: (typeof VIEWS)[number]) => {
+    if (!counts) return null;
+    const keys = v.status.length ? v.status : Object.keys(counts);
+    return keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
+  };
+  return (
+    <div className={s.views} role="group" aria-label="Quick views">
+      {VIEWS.map((v) => {
+        const n = count(v);
+        return (
+          <button
+            key={v.value}
+            type="button"
+            className={cx(s.view, v.value === current && s.viewOn)}
+            aria-pressed={v.value === current}
+            onClick={() => onChange([...v.status])}
+          >
+            {v.label}
+            {n !== null && <span className={s.viewCount}>{formatCount(n)}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => parseFilters(params), [params]);
@@ -652,6 +696,7 @@ export function FindingsPage() {
     <div className={s.page}>
       <PageHeader
         title="Findings"
+        help={HELP.findings}
         description={
           <>
             {/* Announced: the result of a filter. Not the rows loaded, which change with every
@@ -668,6 +713,11 @@ export function FindingsPage() {
         }
       />
 
+      <QuickViews
+        status={filters.status}
+        counts={facets.data?.status}
+        onChange={(status) => update({ ...filters, status })}
+      />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SearchBox
           id="findings-search"

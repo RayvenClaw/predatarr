@@ -226,23 +226,88 @@ export function PageHeader({
   description,
   actions,
   crumbs,
+  help,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   /** The pages above this one, outermost first. Top-level pages have none. */
   crumbs?: Crumb[];
+  /** How the page works, in a few points: see PageHelp. */
+  help?: { id: string; content: ReactNode };
 }) {
   useDocumentTitle(typeof title === "string" ? title : undefined);
   return (
-    <header className={s.pageHeader}>
-      <div>
-        {crumbs && crumbs.length > 0 && <Breadcrumbs crumbs={crumbs} current={title} />}
-        <h1>{title}</h1>
-        {description && <p>{description}</p>}
-      </div>
-      {actions && <div className={s.actions}>{actions}</div>}
-    </header>
+    <>
+      <header className={s.pageHeader}>
+        <div>
+          {crumbs && crumbs.length > 0 && <Breadcrumbs crumbs={crumbs} current={title} />}
+          <h1>{title}</h1>
+          {description && <p>{description}</p>}
+        </div>
+        {actions && <div className={s.actions}>{actions}</div>}
+      </header>
+      {help && <PageHelp id={help.id}>{help.content}</PageHelp>}
+    </>
+  );
+}
+
+const HELP_KEY = "predatarr.help.folded";
+
+function foldedHelp(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(HELP_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A page's "How this page works", open on a first visit so the page explains itself, and folded
+ * for good once the user folds it (per page, in this browser).
+ */
+export function PageHelp({ id, children }: { id: string; children: ReactNode }) {
+  const [open, setOpen] = useState(() => !foldedHelp().includes(id));
+  return (
+    <details
+      className={s.help}
+      open={open}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now === open) return;
+        setOpen(now);
+        const rest = foldedHelp().filter((x) => x !== id);
+        try {
+          localStorage.setItem(HELP_KEY, JSON.stringify(now ? rest : [...rest, id]));
+        } catch {
+          // Blocked storage: the help just opens again next time.
+        }
+      }}
+    >
+      <summary className={s.helpSummary}>
+        <span className={s.helpIcon} aria-hidden="true">
+          ?
+        </span>
+        How this page works
+      </summary>
+      {/* Only while open: a folded panel costs the page nothing. */}
+      {open && <div className={s.helpBody}>{children}</div>}
+    </details>
+  );
+}
+
+/** Terms and what they mean, for a PageHelp: each term bold, its meaning beside it. */
+export function HelpTerms({ terms }: { terms: [ReactNode, ReactNode][] }) {
+  return (
+    <dl className={s.helpTerms}>
+      {terms.map(([term, text], i) => (
+        <div key={i}>
+          <dt>{term}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

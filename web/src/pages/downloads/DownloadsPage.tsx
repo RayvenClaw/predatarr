@@ -32,6 +32,7 @@ import { ActionCard, type Decision } from "./ActionCard";
 import { BulkBar, BulkResult, useBulkDecision } from "./BulkBar";
 import { QueueTable } from "./QueueTable";
 import { Summary } from "./Summary";
+import { HELP } from "../../app/help";
 
 const PAGE = 50;
 const HISTORY = "approved,executing,done,failed,dismissed,expired";
@@ -330,6 +331,7 @@ export function DownloadsPage() {
     <>
       <PageHeader
         title="Downloads"
+        help={HELP.downloads}
         description="Finished downloads the *arr would not import, and stale ones in its queue. Imports happen only when predatarr can verify the file is better than the current one."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">

@@ -709,6 +709,7 @@ describe("instances pages", () => {
     expect(within(nav).getByRole("button", { name: "Hunting Off" })).toBeTruthy();
     expect(screen.getByText(/Hunting is off: no searches/)).toBeTruthy();
     // Schedule and retries are part of hunting.
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
     expect(screen.getByLabelText("Attempts before giving up").matches(":disabled")).toBe(true);
 
     // Switching the download manager on starts it as "propose", the mode that acts only on approval.
@@ -718,6 +719,34 @@ describe("instances pages", () => {
     expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
       settings: { hunting_enabled: false, queue_mode: "propose" },
     });
+  });
+
+  it("shows the main settings first, every one on request, and remembers the choice", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    const page = renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    await screen.findByLabelText("Full sync every");
+    expect(screen.queryByLabelText("Attempts before giving up")).toBeNull();
+    // A group holding only fine-tuning is left out whole.
+    expect(screen.queryByRole("group", { name: "Retries" })).toBeNull();
+    expect(
+      screen.getByText(/Showing the main settings; \d+ fine-tuning settings hidden\./),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all settings" }));
+    expect(screen.getByLabelText("Attempts before giving up")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Retries" })).toBeTruthy();
+    page.unmount();
+
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByLabelText("Attempts before giving up")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show only the main settings" }));
+    expect(screen.queryByLabelText("Attempts before giving up")).toBeNull();
   });
 
   it("PATCHes only changed settings, in seconds", async () => {
@@ -734,6 +763,7 @@ describe("instances pages", () => {
     const group = field.parentElement as HTMLElement;
     fireEvent.change(within(group).getByLabelText("Unit"), { target: { value: "hours" } });
     fireEvent.change(field, { target: { value: "12" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
     fireEvent.change(screen.getByLabelText("Attempts before giving up"), {
       target: { value: "50" },
     });
@@ -835,6 +865,7 @@ describe("instances pages", () => {
       path: "/instances/7?tab=settings",
       route: "/instances/:id",
     });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
     const attempts = await screen.findByLabelText("Attempts before giving up");
     fireEvent.change(attempts, { target: { value: "50" } });
     const save = screen.getByRole("button", { name: "Save settings" });
@@ -887,6 +918,7 @@ describe("instances pages", () => {
       path: "/instances/7?tab=settings",
       route: "/instances/:id",
     });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
     const field = await screen.findByLabelText("Attempts before giving up");
     fireEvent.change(field, { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));

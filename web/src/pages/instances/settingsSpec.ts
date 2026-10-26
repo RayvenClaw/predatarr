@@ -101,6 +101,40 @@ export function parseOffset(text: string): number {
   return m[1] === "-" || m[1] === "−" ? -minutes : minutes;
 }
 
+/**
+ * Fine-tuning most people never change: shown only with "Show all settings", or while the field
+ * differs from what is saved or holds an error.
+ */
+export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
+  "http_concurrency",
+  "batch_missing",
+  "batch_upgrade",
+  "max_queue",
+  "health_gate",
+  "order",
+  "use_release_checks",
+  "release_check_valid_for",
+  "bazarr_batch",
+  "bazarr_daily_cap",
+  "bazarr_wait",
+  "item_cooldown",
+  "max_attempts",
+  "exhausted_retry_after",
+  "import_timeout",
+  "season_pack_threshold",
+  "queue_not_upgrade_trust_arr",
+  "queue_precheck_downloads",
+  "queue_stalled_after",
+  "queue_blocked_after",
+  "queue_blocklist",
+  "queue_remove_from_client",
+  "queue_actions_per_scan",
+  "titles_max_extra_queries",
+  "titles_wikidata",
+  "formats_score",
+  "formats_allow_upgrades",
+]);
+
 /** A feature of an instance. One with a `switch` can be turned off as a whole. */
 export interface SettingSection {
   id: "sync" | "hunting" | "queue" | "titles" | "filter" | "formats" | "delay";

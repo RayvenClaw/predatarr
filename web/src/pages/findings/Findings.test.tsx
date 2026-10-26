@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatCount, formatDateTime } from "../../lib/format";
 import { instance, item } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
@@ -10,6 +10,9 @@ import type { ItemSummary } from "../../api/queries";
 import { buildEntries, FindingsTable } from "./FindingsTable";
 import { FindingsPage } from "./FindingsPage";
 import { IgnoreDialog } from "./IgnoreDialog";
+
+// The page's help is covered in ui.test.tsx; folded, it keeps these tests at the list's speed.
+beforeEach(() => localStorage.setItem("predatarr.help.folded", JSON.stringify(["findings"])));
 
 const ITEMS = [item(1), item(2), item(3), item(4)];
 const FACETS = {
@@ -1385,5 +1388,37 @@ describe("group by series", () => {
     ).toEqual(["Show 1", "s:1:1:1", 1, 6, "s:1:1:2", 4, "Show 2", "s:1:2:1", 2, 5, 3]);
     const series = entries.filter((e) => e.type === "series");
     expect(series.map((e) => e.count)).toEqual([3, 2]);
+  });
+});
+
+describe("findings quick views", () => {
+  it("switches between what needs fixing, can't tell and everything, with their counts", async () => {
+    server({
+      "GET /items/facets": {
+        status: 200,
+        body: { ...FACETS, total: 9, status: { violation: 2, missing: 1, unknown: 4, ok: 2 } },
+      },
+    });
+    renderFindings("/findings?status=violation,missing");
+    const views = await screen.findByRole("group", { name: "Quick views" });
+    const fix = within(views).getByRole("button", { name: /Needs fixing/ });
+    await waitFor(() => expect(fix.textContent).toBe("Needs fixing3"));
+    expect(fix.getAttribute("aria-pressed")).toBe("true");
+    expect(within(views).getByRole("button", { name: /Can't tell/ }).textContent).toBe(
+      "Can't tell4",
+    );
+    expect(within(views).getByRole("button", { name: /Everything/ }).textContent).toBe(
+      "Everything9",
+    );
+
+    fireEvent.click(within(views).getByRole("button", { name: /Everything/ }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    fireEvent.click(within(views).getByRole("button", { name: /Can't tell/ }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings?status=unknown"));
+    expect(
+      within(views)
+        .getByRole("button", { name: /Can't tell/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 });

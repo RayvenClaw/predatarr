@@ -30,10 +30,13 @@ describe("quick jump", () => {
     expect(jumpsFor("ho", named)[0]?.to).toBe("/findings?q=ho");
     // A page name wins over a findings search, so "set" + Enter opens Settings.
     expect(jumpsFor("set", named)[0]?.to).toBe("/settings");
+    // A page whose description has a word starting with the query comes after the search.
     expect(jumpsFor("mov", named).map((j) => j.label)).toEqual([
       "Movies 4K",
       "Search findings for “mov”",
+      "Findings",
     ]);
+    expect(jumpsFor("subtitle", named).map((j) => j.label)).toContain("Targets");
     expect(
       jumpsFor("in", named)
         .map((j) => j.label)

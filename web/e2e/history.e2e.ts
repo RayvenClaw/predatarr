@@ -65,7 +65,7 @@ test("the real server's history renders, filters and shows a table", async ({ pa
   await expect(
     tiles.getByText("Needing attention").locator("xpath=following-sibling::*[1]"),
   ).not.toHaveText("—");
-  await expect(page.getByRole("group", { name: /Violations, missing and unknown/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: /Items below target, with no file/ })).toBeVisible();
 
   await page.getByRole("button", { name: "7 days" }).click();
   await expect(page).toHaveURL(/days=7/);
@@ -98,19 +98,19 @@ for (const [name, viewport] of [
     });
     await signIn(page);
     await page.goto("/history?days=90");
-    const findings = page.getByRole("group", { name: /Violations, missing and unknown/ });
+    const findings = page.getByRole("group", { name: /Items below target, with no file/ });
     await expect(findings).toBeVisible();
 
     await findings.scrollIntoViewIfNeeded();
     const box = await findings.boundingBox();
     if (!box) throw new Error("no chart box");
     await page.mouse.move(box.x + box.width * 0.6, box.y + 100);
-    await expect(findings.getByText("Violations", { exact: true })).toBeVisible();
+    await expect(findings.getByText("Below target", { exact: true })).toBeVisible();
     await page.screenshot({ path: `/tmp/shots/history_${name}_hover.png`, fullPage: true });
 
     // The legend sits outside the plot, so these are the tooltip's rows: every series at the day.
-    await expect(findings.getByText("Missing", { exact: true })).toBeVisible();
-    await expect(findings.getByText("Unknown", { exact: true })).toBeVisible();
+    await expect(findings.getByText("No file", { exact: true })).toBeVisible();
+    await expect(findings.getByText("Can't tell", { exact: true })).toBeVisible();
 
     // Keyboard works too.
     await findings.focus();

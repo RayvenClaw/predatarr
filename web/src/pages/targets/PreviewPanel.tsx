@@ -64,7 +64,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
   else if (preview.isError) summary = `Preview failed: ${errorMessage(preview.error)}`;
   else if (data && !updating) {
     const violations = data.statuses.find((c) => c.key === "violation")?.count ?? 0;
-    summary = `${plural(data.total, "item")} evaluated, ${plural(violations, "violation")}.`;
+    summary = `${plural(data.total, "item")} evaluated, ${formatCount(violations)} below target.`;
   }
 
   return (
@@ -129,7 +129,9 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
             )}
             {data.samples.length > 0 ? (
               <>
-                <h3 className={s.sampleTitle}>Sample ({data.samples.length}, violations first)</h3>
+                <h3 className={s.sampleTitle}>
+                  Sample ({data.samples.length}, below target first)
+                </h3>
                 <ul className={s.samples}>
                   {(allSamples ? data.samples : data.samples.slice(0, SAMPLE_SHOWN)).map((x) => (
                     <li key={x.item_id} className={s.sample}>

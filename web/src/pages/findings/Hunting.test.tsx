@@ -228,7 +228,7 @@ describe("item drawer hunting", () => {
     const timeline = await within(dialog).findByRole("list", { name: "Hunt timeline" });
     expect(within(timeline).getByText("Completed")).toBeTruthy();
     expect(within(timeline).getByText("Movie search")).toBeTruthy();
-    expect(within(timeline).getByText("3 items checked · 1 still violating")).toBeTruthy();
+    expect(within(timeline).getByText("3 items checked · 1 still below target")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("item")).toBe("1");
     expect(within(dialog).getByText(/Cooldown until \w/)).toBeTruthy();
 

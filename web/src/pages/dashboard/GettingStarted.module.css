@@ -1,0 +1,174 @@
+.guide {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+/* The steps run across on a wide screen, one under the other on a narrow one. */
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.step {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.marker {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+}
+
+.current .marker {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.done .marker {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.body {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--fs-md);
+  line-height: 1.75rem;
+}
+
+.done .title {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.why {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.optional {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-3);
+}
+
+/* What waits for the user: one row each, the number first. */
+.waitList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.wait {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 100%;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s var(--ease);
+}
+
+.wait:hover {
+  border-color: var(--border-strong);
+  border-left-color: var(--warn);
+}
+
+.waitCount {
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.waitText {
+  display: grid;
+  min-width: 0;
+}
+
+.waitLabel {
+  font-weight: 600;
+}
+
+.waitNote {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.waitAction {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--accent-text);
+}
+
+.calm {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-muted);
+}
+
+.calmDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+@media (max-width: 600px) {
+  .wait {
+    flex-wrap: wrap;
+  }
+
+  .waitAction {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}

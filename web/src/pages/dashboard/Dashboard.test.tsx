@@ -142,7 +142,7 @@ describe("dashboard", () => {
     const refresh = () => act(() => qc?.invalidateQueries({ queryKey: keys.instances }));
     const statsCalls = () => api.find("GET", "/stats").length;
     const movies = await screen.findByRole("region", { name: "Movies" });
-    await within(movies).findByRole("link", { name: /^2 Violation$/ });
+    await within(movies).findByRole("link", { name: /^2 Below target$/ });
     expect(statsCalls()).toBe(1);
 
     // Added in another tab: instance.status refetches the list, not the counts.
@@ -150,7 +150,7 @@ describe("dashboard", () => {
     counted = [1, 2];
     await refresh();
     const shows = await screen.findByRole("region", { name: "Shows" });
-    await within(shows).findByRole("link", { name: /^3 Violation$/ });
+    await within(shows).findByRole("link", { name: /^3 Below target$/ });
     expect(statsCalls()).toBe(2);
 
     // Added and removed again before this list caught up: the counts leave it out for good.
@@ -190,7 +190,7 @@ describe("dashboard", () => {
 
     fail = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    await within(card).findByRole("link", { name: /^2 Violation$/ });
+    await within(card).findByRole("link", { name: /^2 Below target$/ });
     expect(screen.queryByText("Could not load the counts")).toBeNull();
     expect(within(card).queryByText("Counts unavailable.")).toBeNull();
   });
@@ -363,5 +363,97 @@ describe("dashboard layout", () => {
     renderPage(<DashboardPage />);
     await screen.findByRole("region", { name: "Movies" });
     expect(names()).toEqual(["inst-1", "inst-2"]);
+  });
+});
+
+describe("getting started", () => {
+  const steps = () =>
+    within(screen.getByRole("region", { name: "Get started" }))
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector("h3")?.textContent);
+
+  it("walks a fresh install through its steps, the next one with its link", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderPage(<DashboardPage />);
+    const guide = await screen.findByRole("region", { name: "Get started" });
+    expect(steps()).toEqual([
+      "Connect Radarr or Sonarr",
+      "Say what a good file has",
+      "Give each instance a target",
+      "Let the first sync finish",
+    ]);
+    const current = within(guide).getByRole("listitem", { current: "step" });
+    expect(within(current).getByRole("heading").textContent).toBe("Connect Radarr or Sonarr");
+    expect(within(guide).getByRole("link", { name: "Add an instance" }).getAttribute("href")).toBe(
+      "/instances?add=1",
+    );
+    expect(within(guide).getByText("0 of 4 steps done.", { exact: false })).toBeTruthy();
+  });
+
+  it("points at the instance that has no target, and hides for good on request", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 3, name: "Movies", last_sync: { at: 100, ok: true } })],
+      },
+      "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
+      "GET /instances/3/assignments": {
+        status: 200,
+        body: { default_target_id: null, overrides: [] },
+      },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+    });
+    const page = renderPage(<DashboardPage />);
+    const guide = await screen.findByRole("region", { name: "Get started" });
+    const current = within(guide).getByRole("listitem", { current: "step" });
+    expect(within(current).getByText(/Movies has no target yet/)).toBeTruthy();
+    expect(within(guide).getByRole("link", { name: "Choose targets" }).getAttribute("href")).toBe(
+      "/instances/3?tab=assignments",
+    );
+    // Connected, a target exists and the sync ran: only the assignment is left.
+    expect(within(guide).getAllByText(/\(done\)/)).toHaveLength(3);
+
+    fireEvent.click(within(guide).getByRole("button", { name: "Hide guide" }));
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+    page.unmount();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+  });
+
+  it("is gone once every step is done, and says what waits for the user", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 3, name: "Movies", last_sync: { at: 100, ok: true } })],
+      },
+      "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
+      "GET /instances/3/assignments": {
+        status: 200,
+        body: { default_target_id: 1, overrides: [] },
+      },
+      "GET /stats": {
+        status: 200,
+        body: [{ instance_id: 3, statuses: { violation: 2, missing: 1 }, kinds: {}, blocked: 0 }],
+      },
+      "GET /queue/actions": { status: 200, body: [] },
+    });
+    renderPage(<DashboardPage />);
+    const waiting = await screen.findByRole("link", { name: /^3 below target or without a file/ });
+    expect(waiting.getAttribute("href")).toBe("/findings?status=violation,missing");
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+  });
+
+  it("says when nothing waits", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+    });
+    renderPage(<DashboardPage />);
+    expect(await screen.findByText(/Nothing needs you right now/)).toBeTruthy();
   });
 });

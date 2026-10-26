@@ -39,6 +39,7 @@ import {
   type SyncSettings,
 } from "./queries";
 import s from "./Indexers.module.css";
+import { HELP } from "../../app/help";
 
 type Level = SyncSettings["level"];
 
@@ -715,6 +716,7 @@ export function SyncPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Index sync"
+        help={HELP.sync}
         description="Puts the linked indexers into Radarr and Sonarr as entries that point at predatarr. predatarr only changes the entries it made."
       />
       {instances.isPending && <Loading />}

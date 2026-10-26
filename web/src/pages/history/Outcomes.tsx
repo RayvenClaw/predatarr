@@ -47,7 +47,11 @@ function OutcomeTiles({ o }: { o: Outcomes }) {
         value={sum.searches_per_hunt_fix == null ? "—" : sum.searches_per_hunt_fix.toFixed(1)}
         note={`${n(sum.searches)} searches, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
       />
-      <Tile label="Still open" value={n(sum.open_now)} note="Findings violating right now." />
+      <Tile
+        label="Still open"
+        value={n(sum.open_now)}
+        note="Findings still below target right now."
+      />
     </Tiles>
   );
 }
@@ -141,7 +145,7 @@ function Indexers({ o }: { o: Outcomes }) {
             <th scope="col">Indexer</th>
             <th scope="col">Grabs</th>
             <th scope="col">Fixed</th>
-            <th scope="col">Still violating</th>
+            <th scope="col">Still below target</th>
             <th scope="col">Failed</th>
             <th scope="col">Stalled</th>
             <th scope="col">Pending</th>

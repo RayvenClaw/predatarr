@@ -631,7 +631,7 @@ describe("target builder", () => {
     expect(await within(card).findByText("Heat")).toBeTruthy();
     const live = () => [...card.querySelectorAll("[role=status], [aria-live]")];
     await waitFor(() =>
-      expect(live().map((e) => e.textContent)).toEqual(["12 items evaluated, 3 violations."]),
+      expect(live().map((e) => e.textContent)).toEqual(["12 items evaluated, 3 below target."]),
     );
     fireEvent.click(within(alternative(1)).getByRole("button", { name: "Remove German" }));
     await waitFor(() =>

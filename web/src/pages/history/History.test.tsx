@@ -350,11 +350,11 @@ describe("history page", () => {
     findings.focus();
     fireEvent.keyDown(findings, { key: "ArrowRight" });
     expect(findings.textContent).toContain("Oct 5, 2026");
-    expect(findings.textContent).toContain("Violations");
+    expect(findings.textContent).toContain("Below target");
     fireEvent.keyDown(findings, { key: "ArrowLeft" });
     await waitFor(() => expect(findings.textContent).toContain("Oct 4, 2026"));
     expect(
-      within(findings).getByText(/Oct 4, 2026: Violations 7, Missing 2, Unknown 1/),
+      within(findings).getByText(/Oct 4, 2026: Below target 7, No file 2, Can't tell 1/),
     ).toBeTruthy();
     fireEvent.keyDown(findings, { key: "Home" });
     expect(findings.textContent).toContain("Oct 1, 2026");
@@ -364,7 +364,9 @@ describe("history page", () => {
 
   it("tells the findings lines apart without colour", async () => {
     render();
-    const chart = await screen.findByRole("group", { name: /^Violations, missing and unknown/ });
+    const chart = await screen.findByRole("group", {
+      name: /^Items below target, with no file or that predatarr can't tell/,
+    });
     const dashes = (lines: Iterable<Element>) =>
       [...lines].map((l) => l.getAttribute("stroke-dasharray"));
     // Solid, dashed, dotted: the lines, their legend keys and their tooltip keys alike.

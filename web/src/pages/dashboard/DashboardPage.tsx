@@ -28,6 +28,7 @@ import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../li
 import { ArrangeHint, useArrange } from "./Arrange";
 import s from "./Dashboard.module.css";
 import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
+import { GettingStarted, useGuideHidden, WaitingForYou } from "./GettingStarted";
 import { CARD_MIN_REM, instanceCard } from "./layout";
 import { useNow } from "./useNow";
 
@@ -40,6 +41,28 @@ const ACTIONABLE = "violation,missing";
 function findingsLink(instanceId: number, extra: Record<string, string>) {
   const p = new URLSearchParams({ instance: String(instanceId), ...extra });
   return `/findings?${p.toString()}`;
+}
+
+/**
+ * Every item of the instance in one bar, a segment per status in the legend's colours, so the
+ * share that misses its target shows at a glance. The legend below carries the numbers.
+ */
+function StatusBar({ statuses }: { statuses: InstanceStats["statuses"] }) {
+  const total = STATUSES.reduce((n, st) => n + (statuses[st] ?? 0), 0);
+  if (total === 0) return null;
+  return (
+    <div className={s.bar} aria-hidden="true">
+      {STATUSES.map((st) =>
+        statuses[st] ? (
+          <span
+            key={st}
+            className={cx(s.segment, s[`tone-${st}`])}
+            style={{ flexGrow: statuses[st] }}
+          />
+        ) : null,
+      )}
+    </div>
+  );
 }
 
 function InstanceCard({
@@ -77,6 +100,7 @@ function InstanceCard({
         <>
           <div>
             <h3 className={cx(ui.eyebrow, s.groupTitle)}>By status</h3>
+            <StatusBar statuses={stats.statuses} />
             <ul className={s.counts}>
               {STATUSES.map((st) => (
                 <li key={st}>
@@ -84,7 +108,10 @@ function InstanceCard({
                     className={cx(s.count, !stats.statuses[st] && s.zero)}
                     to={findingsLink(inst.id, { status: st })}
                   >
-                    <span className={s.countValue}>{formatCount(stats.statuses[st] ?? 0)}</span>{" "}
+                    <span className={cx(s.dot, s[`tone-${st}`])} aria-hidden="true" />
+                    <span className={s.countValue}>
+                      {formatCount(stats.statuses[st] ?? 0)}
+                    </span>{" "}
                     <span className={s.countLabel}>{STATUS_LABEL[st]}</span>
                   </Link>
                 </li>
@@ -92,7 +119,7 @@ function InstanceCard({
             </ul>
           </div>
           <div>
-            <h3 className={cx(ui.eyebrow, s.groupTitle)}>Actionable by kind</h3>
+            <h3 className={cx(ui.eyebrow, s.groupTitle)}>Needs fixing</h3>
             <ul className={s.counts}>
               {KINDS.map((k) => (
                 <li key={k}>
@@ -189,12 +216,13 @@ export function DashboardPage() {
     editing,
   );
   const hasCards = !!instances.data?.length;
+  const [guideHidden, hideGuide] = useGuideHidden();
 
   return (
     <>
       <PageHeader
         title="Dashboard"
-        description="Every connected Radarr and Sonarr at a glance."
+        description="What needs you, and how each Radarr and Sonarr is doing."
         actions={
           hasCards &&
           (editing ? (
@@ -230,7 +258,9 @@ export function DashboardPage() {
           onRetry={() => void stats.refetch()}
         />
       )}
-      {instances.data?.length === 0 && (
+      {!guideHidden && <GettingStarted onHide={hideGuide} />}
+      {hasCards && <WaitingForYou />}
+      {instances.data?.length === 0 && guideHidden && (
         <Card>
           <EmptyState
             title="No instances yet"
