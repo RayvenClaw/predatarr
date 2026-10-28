@@ -4864,6 +4864,17 @@
             }
           },
           {
+            "name": "before",
+            "in": "query",
+            "description": "Only entries with a smaller `seq`: the newest of them, to read what led up to an entry.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "description": "1–1000, default 200.",

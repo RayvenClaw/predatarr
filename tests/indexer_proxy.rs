@@ -350,6 +350,34 @@ async fn a_rate_limited_indexer_is_backed_off_for_its_retry_after() {
     assert!((until - predatarr::now() - 1800).abs() <= 5, "the indexer's own Retry-After: {}", ix.body);
 }
 
+/// Searches that started before the indexer said "rate limited" (their indexer row read before it)
+/// don't ask it again once their turn comes: they used to send nearly half of such calls.
+#[tokio::test]
+async fn searches_waiting_their_turn_do_not_ask_an_indexer_that_just_rate_limited() {
+    let s = setup().await;
+    sqlx::query("UPDATE indexer SET max_concurrent = 1").execute(&s.app.state.db).await.unwrap();
+    s.app.state.indexers.invalidate_auth();
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(query_param("t", "movie"))
+        .respond_with(
+            ResponseTemplate::new(429).insert_header("retry-after", "600").set_delay(Duration::from_millis(300)),
+        )
+        .mount(&s.upstream)
+        .await;
+    let url = |id: u32| s.url(&format!("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid={id}"));
+    let (a, b, c, d) = tokio::join!(
+        s.app.send(get(&url(601))),
+        s.app.send(get(&url(602))),
+        s.app.send(get(&url(603))),
+        s.app.send(get(&url(604)))
+    );
+    for r in [&a, &b, &c, &d] {
+        assert_stood_in(r);
+    }
+    assert_eq!(searches(&s.upstream).await, 1, "only the first search reached the indexer");
+}
+
 #[tokio::test]
 async fn a_refused_key_disables_the_indexer_until_it_is_fixed() {
     let s = setup().await;

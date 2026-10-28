@@ -1324,37 +1324,41 @@ fn contains_pattern(text: &str) -> String {
     format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
+/// The request log's listing. The release subquery names no column of `r`: correlated
+/// (`WHERE indexer_id = r.indexer_id`) it was run again for every logged request, each time over
+/// every kept release, and `?release=` on a large log never
+/// answered in the 30 s allowed. Uncorrelated, SQLite runs it once into a temporary index.
+const REQUESTS_LIST: &str = "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id,
+       x.name AS indexer_name, r.kind, r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered,
+       r.extras, r.arr_request_id
+     FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
+     WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
+       AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
+       AND (? IS NULL OR (r.arr_request_id, r.indexer_id) IN (SELECT request_id, indexer_id FROM arr_request_release
+              WHERE title LIKE ? ESCAPE '\\' OR sent_title LIKE ? ESCAPE '\\'))
+     ORDER BY r.id DESC LIMIT ?";
+
 /// Logged requests, newest first.
 pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id, x.name AS indexer_name, r.kind,
-           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras, r.arr_request_id
-         FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
-         WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
-           AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
-           AND (? IS NULL OR r.arr_request_id IN (SELECT request_id FROM arr_request_release
-                  WHERE indexer_id = r.indexer_id
-                    AND (title LIKE ? ESCAPE '\\' OR sent_title LIKE ? ESCAPE '\\')))
-         ORDER BY r.id DESC LIMIT ?",
-    )
-    .bind(f.indexer)
-    .bind(f.indexer)
-    .bind(f.instance)
-    .bind(f.instance)
-    .bind(f.kind)
-    .bind(f.kind)
-    .bind(f.source)
-    .bind(f.source)
-    .bind(f.origin)
-    .bind(f.origin)
-    .bind(f.before)
-    .bind(f.before)
-    .bind(f.release)
-    .bind(f.release.map(contains_pattern))
-    .bind(f.release.map(contains_pattern))
-    .bind(limit)
-    .fetch_all(db)
-    .await
+    sqlx::query_as(REQUESTS_LIST)
+        .bind(f.indexer)
+        .bind(f.indexer)
+        .bind(f.instance)
+        .bind(f.instance)
+        .bind(f.kind)
+        .bind(f.kind)
+        .bind(f.source)
+        .bind(f.source)
+        .bind(f.origin)
+        .bind(f.origin)
+        .bind(f.before)
+        .bind(f.before)
+        .bind(f.release)
+        .bind(f.release.map(contains_pattern))
+        .bind(f.release.map(contains_pattern))
+        .bind(limit)
+        .fetch_all(db)
+        .await
 }
 
 /// Keep the request log to its newest `keep` rows and to rows from `since` on.
@@ -1594,4 +1598,25 @@ pub async fn arr_requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result
     // Each request takes up to ARR_REQUEST_RELEASES_MAX release rows and unlinks its log rows with
     // it: a few per statement.
     ring_trim(db, "arr_request", 10, keep, since).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SQLite's plan for the request log listing with a release text: the release subquery runs
+    /// once, not once per logged request.
+    #[tokio::test]
+    async fn the_release_search_reads_the_releases_once() {
+        let db = crate::db::open_memory().await.unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN {REQUESTS_LIST}");
+        let mut q = sqlx::query_as::<_, (i64, i64, i64, String)>(&sql);
+        for _ in 0..12 {
+            q = q.bind(None::<i64>);
+        }
+        let plan = q.bind("GRP").bind("%GRP%").bind("%GRP%").bind(50).fetch_all(&db).await.unwrap();
+        let steps: Vec<&str> = plan.iter().map(|r| r.3.as_str()).collect();
+        assert!(steps.iter().any(|s| s.contains("SUBQUERY")), "{steps:?}");
+        assert!(!steps.iter().any(|s| s.contains("CORRELATED")), "{steps:?}");
+    }
 }

@@ -8764,6 +8764,8 @@ export interface operations {
                 q?: string;
                 /** @description Only entries with a larger `seq`. */
                 after?: number;
+                /** @description Only entries with a smaller `seq`: the newest of them, to read what led up to an entry. */
+                before?: number;
                 /** @description 1–1000, default 200. */
                 limit?: number;
             };

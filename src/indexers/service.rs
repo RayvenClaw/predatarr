@@ -165,6 +165,11 @@ pub struct Indexers {
     key_touched: Mutex<HashMap<i64, i64>>,
     /// When each healthy indexer last had its `last_ok_at` written (at most once a minute).
     ok_noted: Mutex<HashMap<i64, i64>>,
+    /// The backoff each indexer's last failure set: until when, and whether it was a rate limit.
+    /// Calls check it besides their indexer row, which was read before the call started: a search
+    /// with several title variants or pages, and the searches beside it, kept asking an indexer
+    /// that had just said "rate limited" (nearly half of such answers).
+    backoffs: Mutex<HashMap<i64, (i64, bool)>>,
     /// What a `/torznab` request needs to know to be let in, kept a few seconds (spec §13: a hit
     /// must stay cheap). Any change made through predatarr clears it.
     auth: Mutex<AuthCache>,
@@ -307,6 +312,7 @@ impl Indexers {
             pending: Mutex::new(Pending::default()),
             key_touched: Mutex::new(HashMap::new()),
             ok_noted: Mutex::new(HashMap::new()),
+            backoffs: Mutex::new(HashMap::new()),
             auth: Mutex::new(HashMap::new()),
             l1: std::sync::RwLock::default(),
             feed_noted: Mutex::new(HashMap::new()),
@@ -676,12 +682,19 @@ impl Indexers {
                 rate_limited: ix.last_error.as_deref() == Some("indexer_rate_limited"),
             });
         }
+        if let Some(e) = self.backing_off(ix.id, now) {
+            return Err(e);
+        }
         let Some(target) = self.target(ix) else {
             tracing::error!(indexer = ix.id, "the stored indexer connection cannot be used");
             return Err(ProxyError::Internal);
         };
         // Wait for this indexer's turn, then spend one of the day's queries (spec §8.1).
         let _permit = self.admit(ix).await?;
+        // The call that held the turn may have failed meanwhile.
+        if let Some(e) = self.backing_off(ix.id, crate::now()) {
+            return Err(e);
+        }
         if !db::take_query(&self.db, ix.id, db::day_of(now), ix.queries_per_day).await? {
             return Err(ProxyError::Backoff { retry_after: db::secs_to_midnight(now), rate_limited: true });
         }
@@ -1109,9 +1122,34 @@ impl Indexers {
                 ("degraded", Some(now + (30i64 << n).min(3600)))
             }
         };
+        if let Some(until) = until {
+            let rate_limited = matches!(e, FetchError::RateLimited(_));
+            self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).insert(ix.id, (until, rate_limited));
+        }
         // `error` names the HTTP status or Newznab error code; it never holds the URL (it carries the key).
         tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "indexer request failed");
         db::record_failure(&self.db, ix.id, e.code(), state, until).await
+    }
+
+    /// The backoff a failure of indexer `id` set and that still runs at `now`. A success does not
+    /// end it: that call started before the failure. It ends with its time, or [`Self::forget_backoff`].
+    fn backing_off(&self, id: i64, now: i64) -> Option<ProxyError> {
+        let mut backoffs = self.backoffs.lock().unwrap_or_else(|e| e.into_inner());
+        match backoffs.get(&id).copied() {
+            Some((until, rate_limited)) if until > now => {
+                Some(ProxyError::Backoff { retry_after: (until - now) as u64, rate_limited })
+            }
+            Some(_) => {
+                backoffs.remove(&id);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// End indexer `id`'s backoff now: its connection changed, or a test of it was answered.
+    pub fn forget_backoff(&self, id: i64) {
+        self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
 
     async fn fetch(&self, target: &Target, job: &Job) -> Result<Stored, FetchError> {

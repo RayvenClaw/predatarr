@@ -47,7 +47,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/database", "", "SQLite size and free space, rows and bytes (table, indexes) per table, applied migrations."),
     (
         "/logs",
-        "level=error|warn|info|debug|trace, q=<text>, after=<seq>, limit=1-1000",
+        "level=error|warn|info|debug|trace, q=<text>, after=<seq>, before=<seq>, limit=1-1000 (the newest that match)",
         "In-memory log ring (10 000 newest entries since the last restart). Secrets scrubbed.",
     ),
     ("/audit", "before=<id>, limit=1-500", "Audit log: logins, key, instance, target and settings changes."),
@@ -149,10 +149,14 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/items/{id}", "", "One item with files, findings and hunt history."),
     ("/stats", "", "Findings per instance."),
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
-    ("/stats/outcomes", "see /api/v1/openapi.json", "What hunts achieved."),
+    ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
     ("/hunts", "instance, item, state, before, limit=1-200", "Search and rescan commands predatarr sent."),
-    ("/queue/actions", "see /api/v1/openapi.json", "What queue automation proposed or did."),
-    ("/queue/entries", "see /api/v1/openapi.json", "The *arr download queues as predatarr classified them."),
+    (
+        "/queue/actions",
+        "instance, state=proposed,approved,…, before=<id>, limit=1-200",
+        "What queue automation proposed or did.",
+    ),
+    ("/queue/entries", "instance", "The *arr download queues as predatarr classified them."),
     ("/discovery/settings", "", "Upcoming-anime discovery settings."),
     ("/discovery/status", "", "Discovery run state, source health, counters."),
     ("/discovery/rules", "", "Discovery rules."),
@@ -162,7 +166,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "What the stored rule matches among current candidates: counts per result and samples.",
     ),
-    ("/discovery/candidates", "see /api/v1/openapi.json", "Discovered candidates and decisions."),
+    (
+        "/discovery/candidates",
+        "state, rule, format, mapped, q, from, to=YYYYMMDD, cursor, limit=1-500",
+        "Discovered candidates and decisions.",
+    ),
     ("/discovery/candidates/{id}", "", "One candidate."),
     (
         "/discovery/candidates/{id}/tvdb-suggestions",
@@ -170,7 +178,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "TVDB series the Sonarr lookup suggests for a candidate (live read, one lookup per second).",
     ),
     ("/discovery/sonarr/{id}/options", "", "A Sonarr instance's root folders, quality profiles and tags (live read)."),
-    ("/titles", "see /api/v1/openapi.json", "Local language titles (aliases)."),
+    ("/titles", "instance_id, q, status=resolved|gap, limit, offset", "Local language titles (aliases)."),
     ("/titles/{id}", "", "One title with its aliases."),
     (
         "/titles/match",
@@ -179,8 +187,8 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     ("/titles/languages", "", "Languages titles can be kept in."),
     ("/titles/sources", "", "Title sources and their state."),
-    ("/titles/stats", "see /api/v1/openapi.json", "Release-title matching statistics."),
-    ("/titles/renames", "see /api/v1/openapi.json", "Release renames the proxy did or would do."),
+    ("/titles/stats", "instance_id, days=1-365", "Release-title matching statistics."),
+    ("/titles/renames", "instance_id", "Release renames the proxy did or would do."),
     ("/api-keys", "", "API keys (names and use only)."),
     ("/ai-keys", "", "AI keys (names and use only)."),
     ("/sessions", "", "Signed-in browser sessions (no tokens)."),
@@ -912,7 +920,7 @@ async fn logs(Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
     if search.is_some_and(|s| s.chars().count() > 200) {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
-    as_json(&LogBuffer::global().query(level, search, q.after, limit)).map(Json)
+    as_json(&LogBuffer::global().query_window(level, search, q.after, q.before, limit)).map(Json)
 }
 
 #[cfg(test)]

@@ -164,6 +164,8 @@ pub struct LogQuery {
     pub q: Option<String>,
     /// Only entries with a larger `seq`.
     pub after: Option<u64>,
+    /// Only entries with a smaller `seq`: the newest of them, to read what led up to an entry.
+    pub before: Option<u64>,
     /// 1–1000, default 200.
     pub limit: Option<usize>,
 }
@@ -183,7 +185,7 @@ pub async fn list_logs(_: Principal, Query(q): Query<LogQuery>) -> Result<Json<V
     if search.is_some_and(|s| s.chars().count() > 200) {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
-    Ok(Json(LogBuffer::global().query(level, search, q.after, limit)))
+    Ok(Json(LogBuffer::global().query_window(level, search, q.after, q.before, limit)))
 }
 
 fn sse_event(e: &Event) -> SseEvent {

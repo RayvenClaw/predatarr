@@ -79,12 +79,26 @@ impl LogBuffer {
     /// Newest last. `min_level` filters by severity, `q` by substring
     /// (message, target or fields), `after` returns only newer entries.
     pub fn query(&self, min_level: Level, q: Option<&str>, after: Option<u64>, limit: usize) -> Vec<LogEntry> {
+        self.query_window(min_level, q, after, None, limit)
+    }
+
+    /// [`Self::query`] that also leaves out entries from `before` on: the `limit` newest older ones,
+    /// to read what led up to an entry.
+    pub fn query_window(
+        &self,
+        min_level: Level,
+        q: Option<&str>,
+        after: Option<u64>,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Vec<LogEntry> {
         let q = q.map(str::to_lowercase);
         let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: Vec<LogEntry> = entries
             .iter()
             .rev()
-            .filter(|e| after.is_none_or(|a| e.seq > a))
+            .skip_while(|e| before.is_some_and(|b| e.seq >= b))
+            .take_while(|e| after.is_none_or(|a| e.seq > a))
             .filter(|e| level_of(&e.level) <= min_level)
             .filter(|e| {
                 q.as_deref().is_none_or(|q| {
@@ -238,6 +252,21 @@ mod tests {
         assert!(buf.query(Level::TRACE, None, Some(last), 10).is_empty());
         assert_eq!(buf.query(Level::TRACE, Some("LINE 10004"), None, 10).len(), 1);
         assert!(parse_level("loud").is_none());
+    }
+
+    #[test]
+    fn a_window_before_an_entry_holds_what_led_up_to_it() {
+        let buf = LogBuffer { entries: Mutex::default(), seq: AtomicU64::new(1), tx: broadcast::channel(4).0 };
+        for i in 0..50 {
+            buf.push(entry(if i % 2 == 0 { "info" } else { "warn" }, &format!("line {i}")));
+        }
+        let seqs = |v: Vec<LogEntry>| v.iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(buf.query_window(Level::TRACE, None, None, Some(20), 3)), [17, 18, 19]);
+        assert_eq!(seqs(buf.query_window(Level::TRACE, None, Some(16), Some(20), 10)), [17, 18, 19]);
+        // Seqs 2, 4, … are the warnings.
+        assert_eq!(seqs(buf.query_window(Level::WARN, None, None, Some(20), 2)), [16, 18]);
+        assert!(buf.query_window(Level::TRACE, None, Some(19), Some(20), 10).is_empty());
+        assert!(buf.query_window(Level::TRACE, None, None, Some(1), 10).is_empty());
     }
 
     #[test]

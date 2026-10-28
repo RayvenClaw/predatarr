@@ -444,7 +444,11 @@ pub async fn update_indexer(
         rss_prefetch_minutes: req.rss_prefetch_minutes,
     };
     let proxy_changed = c.proxy.is_some();
-    db::update(&st.db, row.id, &new, enc.as_deref(), moved || enc.is_some() || proxy_changed, crate::now()).await?;
+    let connection_changed = moved || enc.is_some() || proxy_changed;
+    db::update(&st.db, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
+    if connection_changed {
+        st.indexers.forget_backoff(row.id);
+    }
     match &c.proxy {
         Some(Some(url)) => {
             let blob = st.key.encrypt(url.as_bytes(), &db::outbound_proxy_aad(row.id));
@@ -576,6 +580,7 @@ pub async fn test_indexer(
                     db::put_caps(&st.db, row.id, &json, now).await?;
                 }
                 db::record_ok(&st.db, row.id, now).await?;
+                st.indexers.forget_backoff(row.id);
                 st.indexers.invalidate_auth();
             }
             IndexerTestResult { ok: true, code: None, message: None, caps: Some(CapsOut::from(&caps)) }
