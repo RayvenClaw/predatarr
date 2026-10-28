@@ -698,4 +698,10 @@ mod tests {
         assert_eq!(time_limit("/api/v1/events"), None);
         assert!(SNAPSHOT_TIMEOUT > REQUEST_TIMEOUT);
     }
+
+    /// A request that waits out the database's write lock still answers before its own limit.
+    #[test]
+    fn a_request_outlasts_the_wait_for_the_write_lock() {
+        assert!(crate::db::BUSY_TIMEOUT + Duration::from_secs(5) <= REQUEST_TIMEOUT);
+    }
 }

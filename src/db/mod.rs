@@ -26,8 +26,11 @@ pub mod webhook;
 pub const DB_FILE: &str = "predatarr.db";
 
 /// How long a writer waits for SQLite's single write lock before it fails with
-/// "database is locked".
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// "database is locked". A VM backup freezes the filesystem for a few seconds, and the
+/// writes queued behind the frozen commit then catch up on a disk the backup is still reading:
+/// with 5 s, hunt cycles and indexer searches failed on the lock.
+/// It stays below the HTTP request limit (30 s), so a request that waits still gets its answer.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longest a [`Bulk`] write keeps the write lock before it commits and lets the
 /// other writers in.
 const BULK_HOLD: Duration = Duration::from_millis(250);

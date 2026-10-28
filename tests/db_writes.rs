@@ -57,7 +57,7 @@ static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// what it writes). Each small write must get the lock in time, and a count between the first and
 /// the last must show up: the bulk write committed part by part. In one transaction or one
 /// statement nothing in between was ever visible, and the small writes failed once they had
-/// waited the 5 s busy timeout. How long they wait depends on the host's load, so it is only shown.
+/// waited the busy timeout. How long they wait depends on the host's load, so it is only shown.
 async fn alongside<F>(pool: &sqlx::SqlitePool, id: i64, what: &str, progress: &str, bulk: F)
 where
     F: Future<Output = Result<(), sqlx::Error>> + Send + 'static,
@@ -327,6 +327,30 @@ async fn a_transaction_that_reads_first_survives_a_concurrent_commit() {
     tx.commit().await.unwrap();
     other.await.unwrap().unwrap();
     assert_eq!(version(&pool, id).await.as_deref(), Some("other"), "it wrote after the transaction");
+}
+
+/// A VM backup freezes the filesystem for a few seconds while a commit holds the write lock. The
+/// writers queued behind it wait it out instead of failing with "database is locked": with the
+/// former 5 s busy timeout hunt cycles and indexer searches failed after each backup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writers_wait_out_a_commit_held_up_by_a_backup_freeze() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let (pool, id) = open_with_instance(dir.path()).await;
+    let held = Duration::from_secs(8);
+    let mut tx = db::begin_write(&pool).await.unwrap();
+    sqlx::query("UPDATE instance SET version = 'frozen' WHERE id = ?").bind(id).execute(&mut *tx).await.unwrap();
+    let other = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let t = Instant::now();
+            lib::set_version(&pool, id, "after").await.map(|_| t.elapsed())
+        })
+    };
+    tokio::time::sleep(held).await;
+    tx.commit().await.unwrap();
+    let waited = other.await.unwrap().expect("the writer waited for the lock");
+    assert!(waited >= held - Duration::from_millis(500), "it waited for the commit: {waited:?}");
+    assert_eq!(version(&pool, id).await.as_deref(), Some("after"));
 }
 
 /// Deleting a parent row looks its children up by the foreign key. Without an index that starts
