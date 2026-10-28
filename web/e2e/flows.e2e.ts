@@ -107,9 +107,14 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   for (const path of paths.map((p) => p.replace("{id}", p.includes("/sonarr/") ? "2" : "1"))) {
     const query = Object.entries(QUERY).find(([end]) => path.endsWith(end))?.[1] ?? "";
     const r = await get(path + query);
-    // Live reads from the *arr and records that do not exist are the only non-200s, and the
-    // title match test while language titles are off (409), as they are on this stack.
-    const allowed = path.endsWith("/titles/match") ? [200, 409] : [200, 404, 502];
+    // Live reads from the *arr and records that do not exist are the only non-200s, and two
+    // features this stack may not have set up: the title match test while language titles are
+    // off (409), and the index sync preview before sync has an address (400) or while off (409).
+    const allowed = path.endsWith("/titles/match")
+      ? [200, 409]
+      : path.endsWith("/indexer-sync/preview")
+        ? [200, 400, 409, 502]
+        : [200, 404, 502];
     expect(allowed, path).toContain(r.status());
     const body = await r.text();
     for (const secret of [arrKey, password, key]) expect(body, path).not.toContain(secret);

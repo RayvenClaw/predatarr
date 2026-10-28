@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { api, unwrap } from "../api/client";
 import { Alert, Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
 import { ME_KEY } from "./auth";
+import { Logo } from "../components/Logo";
 import s from "./Login.module.css";
 
 function Frame({ title, children }: { title: string; children: ReactNode }) {
@@ -10,12 +11,10 @@ function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className={s.page}>
       <div className={s.box}>
-        <p className={s.brand}>
-          <span className={s.logo} aria-hidden="true">
-            ◆
-          </span>
-          predatarr
-        </p>
+        <div className={s.brand}>
+          <Logo size="lg" />
+          <p className={s.tagline}>Language-aware hunting for Radarr and Sonarr</p>
+        </div>
         {children}
       </div>
     </main>

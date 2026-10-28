@@ -1,0 +1,40 @@
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.mark {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  border-radius: 9px;
+  box-shadow:
+    0 2px 8px -2px color-mix(in srgb, var(--brand-a) 55%, transparent),
+    inset 0 0 0 1px rgb(255 255 255 / 12%);
+}
+
+.logo[data-size="lg"] .mark {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 12px;
+}
+
+.from {
+  stop-color: var(--brand-a);
+}
+
+.to {
+  stop-color: var(--brand-b);
+}
+
+.name {
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.logo[data-size="lg"] .name {
+  font-size: var(--fs-xl);
+}

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { matchPath, NavLink, useLocation, useNavigationType } from "react-router";
+import { Logo } from "../components/Logo";
 import { Menu, MenuItem, MenuLabel } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
@@ -364,10 +365,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
       </a>
       <aside className={s.sidebar}>
         <p className={s.brand}>
-          <span className={s.logo} aria-hidden="true">
-            ◆
-          </span>
-          predatarr
+          <Logo />
         </p>
         <JumpButton onOpen={openJump} />
         <Nav />
@@ -375,26 +373,8 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
       </aside>
 
       <header className={s.topbar}>
-        <p className={s.brand}>
-          <span className={s.logo} aria-hidden="true">
-            ◆
-          </span>
-          predatarr
-        </p>
+        {/* The menu button sits on the left, the side its drawer opens from. */}
         <span className={s.topActions}>
-          <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
-            <svg
-              className={s.navIcon}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d={SEARCH_ICON} />
-            </svg>
-          </Button>
           <Button
             variant="ghost"
             aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
@@ -413,10 +393,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
             >
               <div className={s.drawerHead}>
                 <h2 id={menuTitle} className={s.brand}>
-                  <span className={s.logo} aria-hidden="true">
-                    ◆
-                  </span>
-                  predatarr
+                  <Logo />
                 </h2>
                 <Button
                   variant="ghost"
@@ -431,7 +408,23 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
               <UserBox me={me} />
             </Dialog>
           )}
+          <p className={s.brand}>
+            <Logo />
+          </p>
         </span>
+        <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
+          <svg
+            className={s.navIcon}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d={SEARCH_ICON} />
+          </svg>
+        </Button>
       </header>
       <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />
 

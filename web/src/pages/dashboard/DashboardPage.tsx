@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { HuntStatusBlock } from "../../components/HuntStatus";
+import { KindMark } from "../../components/KindMark";
 import { keys, useInstances, type Instance, type InstanceStats } from "../../api/queries";
 import {
   InstanceAlerts,
@@ -81,6 +82,7 @@ function InstanceCard({
           side line up; there are six, as `.instance` in Dashboard.module.css spans. */}
       <div className={s.top}>
         <div className={cx(ui.cardHeader, s.header)}>
+          <KindMark kind={inst.kind} />
           <div className={s.title}>
             <h2 id={`inst-${inst.id}`} className={s.name}>
               <Link to={`/instances/${inst.id}`}>{inst.name}</Link>

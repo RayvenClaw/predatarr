@@ -36,6 +36,10 @@ describe("dashboard", () => {
     });
     renderPage(<DashboardPage />);
     const card = await screen.findByRole("region", { name: "Movies" });
+    // The card carries its app's mark, hidden from screen readers: the text names the app.
+    const mark = card.querySelector("[data-kind]");
+    expect(mark?.getAttribute("data-kind")).toBe("radarr");
+    expect(mark?.getAttribute("aria-hidden")).toBe("true");
     const filtersOf = (name: RegExp) => {
       const href = within(card).getByRole("link", { name }).getAttribute("href") ?? "";
       return parseFilters(new URLSearchParams(href.split("?")[1]));

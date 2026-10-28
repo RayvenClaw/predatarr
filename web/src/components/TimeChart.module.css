@@ -1,11 +1,11 @@
-/* Series colors: the validated categorical slots, stepped per mode. Fixed per
-   entity, never by rank. The aqua slot is below 3:1 on light: the legend, the
-   tooltip and the table view carry its identity, and a line chart's series
-   differ by dash pattern too. */
+/* Series colors: the brand violet first, then orange and teal, stepped per mode and checked
+   with the dataviz palette validator (lightness band, chroma, CVD and normal-vision separation,
+   3:1 on the card surface) in both modes. Fixed per entity, never by rank; a line chart's
+   series differ by dash pattern too. */
 .chart {
-  --viz-1: #2a78d6;
-  --viz-2: #eb6834;
-  --viz-3: #1baf7a;
+  --viz-1: #6d5bff;
+  --viz-2: #e8663a;
+  --viz-3: #12a37a;
   --viz-context: var(--border-strong);
   display: grid;
   gap: var(--sp-2);
@@ -14,14 +14,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .chart {
-    --viz-1: #3987e5;
+    --viz-1: #8b7cff;
     --viz-2: #d95926;
     --viz-3: #199e70;
   }
 }
 
 :root[data-theme="dark"] .chart {
-  --viz-1: #3987e5;
+  --viz-1: #8b7cff;
   --viz-2: #d95926;
   --viz-3: #199e70;
 }

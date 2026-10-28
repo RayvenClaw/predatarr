@@ -1,47 +1,60 @@
 /*
  * Design tokens. Light by default; dark from the OS preference unless the user picked a
  * theme (data-theme on <html>). Components consume these through CSS Modules.
+ *
+ * The look: cool ink neutrals with one violet accent, Geist for text and Geist Mono for codes,
+ * a sidebar tinted apart from the page, soft layered shadows and generous radii.
  */
 :root {
-  --bg: #f4f5f8;
+  --bg: #f7f7fa;
+  --sidebar-bg: #f0f0f5;
   --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --surface-hover: #e9ecf1;
-  --border: #dbdfe6;
-  --border-strong: #b9c0cb;
+  --surface-2: #f3f3f7;
+  --surface-hover: #ebebf1;
+  --border: #e4e4eb;
+  --border-strong: #cfcfd9;
   /* Edges of text fields and selects: 3:1 on every surface they sit on (WCAG 1.4.11). */
-  --border-control: #7d8592;
-  --text: #1a1d23;
-  --text-muted: #555e6d;
-  --accent: #3451c6;
-  --accent-hover: #2a43a8;
+  --border-control: #8a8a9b;
+  --text: #16161d;
+  --text-muted: #5b5b6b;
+  --accent: #5b47ee;
+  --accent-hover: #4b37dc;
   --accent-contrast: #ffffff;
-  --accent-soft: #e9edfb;
-  --accent-text: #2d47b4;
-  --ok: #17663a;
-  --ok-bg: #e3f3e9;
-  --warn: #7a4f00;
-  --warn-bg: #fbf0d5;
-  --danger: #a8201a;
-  --danger-bg: #fbe8e6;
-  --neutral: #434a56;
-  --neutral-bg: #eceef2;
-  --info: #2d47b4;
-  --info-bg: #e9edfb;
-  --overlay: rgb(15 18 25 / 45%);
+  --accent-soft: #eeebff;
+  --accent-text: #4a37dc;
+  --ok: #14703f;
+  --ok-bg: #e5f5eb;
+  --warn: #8a5300;
+  --warn-bg: #fcf1da;
+  --danger: #c0262d;
+  --danger-bg: #fdeceb;
+  --neutral: #4a4a57;
+  --neutral-bg: #eeeef3;
+  --info: #2453d1;
+  --info-bg: #e8effe;
+  --overlay: rgb(12 12 20 / 45%);
   /* --overlay laid over --bg, opaque: the page's background as a modal's backdrop dims it. */
-  --overlay-over-bg: #8d8f94;
-  --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 4%);
-  --shadow-lg: 0 16px 40px -8px rgb(16 24 40 / 22%), 0 2px 6px rgb(16 24 40 / 8%);
+  --overlay-over-bg: #8d8d93;
+  /* The brand tile's gradient, and the faint glow at the top of every page. */
+  --brand-a: #6d5bff;
+  --brand-b: #c04bf2;
+  --glow: rgb(109 91 255 / 9%);
+  --shadow-xs: 0 1px 2px rgb(22 22 40 / 6%);
+  --shadow-sm: 0 1px 2px rgb(22 22 40 / 5%), 0 2px 8px -2px rgb(22 22 40 / 6%);
+  --shadow-md: 0 4px 16px -4px rgb(22 22 40 / 12%), 0 1px 3px rgb(22 22 40 / 6%);
+  --shadow-lg: 0 24px 48px -12px rgb(22 22 40 / 25%), 0 4px 12px -2px rgb(22 22 40 / 8%);
+  /* A raised edge's top light; dark surfaces need it to read as raised at all. */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 60%);
 
-  --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font: "Geist Variable", Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono:
+    "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --fs-xs: 0.75rem;
   --fs-sm: 0.8125rem;
   --fs-md: 0.875rem;
   --fs-lg: 1rem;
   --fs-xl: 1.25rem;
-  --fs-2xl: 1.5rem;
+  --fs-2xl: 1.625rem;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
   --sp-3: 0.75rem;
@@ -49,80 +62,94 @@
   --sp-5: 1.5rem;
   --sp-6: 2rem;
   --radius-sm: 6px;
-  --radius: 8px;
+  --radius: 9px;
   --radius-lg: 14px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
   --control-h: 2.25rem;
   --control-h-sm: 1.875rem;
-  --sidebar-w: 14rem;
+  --sidebar-w: 15rem;
 
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f1115;
-    --surface: #171a20;
-    --surface-2: #1e222a;
-    --surface-hover: #262b35;
-    --border: #2c313b;
-    --border-strong: #454c59;
-    --border-control: #666e7d;
-    --text: #e8eaef;
-    --text-muted: #a1a9b7;
-    --accent: #8197f7;
-    --accent-hover: #9aacf9;
-    --accent-contrast: #0f1115;
-    --accent-soft: #1f2644;
-    --accent-text: #a5b4fb;
-    --ok: #6fd69b;
-    --ok-bg: #133022;
-    --warn: #f2c66b;
-    --warn-bg: #33280f;
-    --danger: #ff9389;
-    --danger-bg: #3b1916;
-    --neutral: #c7ccd5;
-    --neutral-bg: #272c35;
-    --info: #a5b4fb;
-    --info-bg: #1f2644;
+    --bg: #0d0d12;
+    --sidebar-bg: #09090d;
+    --surface: #14141b;
+    --surface-2: #1b1b24;
+    --surface-hover: #23232e;
+    --border: #262631;
+    --border-strong: #3a3a48;
+    --border-control: #6e6e82;
+    --text: #ececf3;
+    --text-muted: #a3a3b5;
+    --accent: #8b7cff;
+    --accent-hover: #a091ff;
+    --accent-contrast: #0d0d12;
+    --accent-soft: #221d47;
+    --accent-text: #aea4ff;
+    --ok: #5fd99a;
+    --ok-bg: #10291c;
+    --warn: #f3c062;
+    --warn-bg: #2f240c;
+    --danger: #ff8a8a;
+    --danger-bg: #361518;
+    --neutral: #c4c4d2;
+    --neutral-bg: #23232e;
+    --info: #93b2ff;
+    --info-bg: #172040;
     --overlay: rgb(0 0 0 / 60%);
-    --overlay-over-bg: #060708;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
-    --shadow-lg: 0 12px 32px rgb(0 0 0 / 55%);
+    --overlay-over-bg: #050507;
+    --brand-a: #7d6bff;
+    --brand-b: #c95cf5;
+    --glow: rgb(125 107 255 / 12%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
+    --shadow-md: 0 6px 20px -6px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 40%);
+    --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
+    --edge-light: inset 0 1px 0 rgb(255 255 255 / 4%);
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #0f1115;
-  --surface: #171a20;
-  --surface-2: #1e222a;
-  --surface-hover: #262b35;
-  --border: #2c313b;
-  --border-strong: #454c59;
-  --border-control: #666e7d;
-  --text: #e8eaef;
-  --text-muted: #a1a9b7;
-  --accent: #8197f7;
-  --accent-hover: #9aacf9;
-  --accent-contrast: #0f1115;
-  --accent-soft: #1f2644;
-  --accent-text: #a5b4fb;
-  --ok: #6fd69b;
-  --ok-bg: #133022;
-  --warn: #f2c66b;
-  --warn-bg: #33280f;
-  --danger: #ff9389;
-  --danger-bg: #3b1916;
-  --neutral: #c7ccd5;
-  --neutral-bg: #272c35;
-  --info: #a5b4fb;
-  --info-bg: #1f2644;
+  --bg: #0d0d12;
+  --sidebar-bg: #09090d;
+  --surface: #14141b;
+  --surface-2: #1b1b24;
+  --surface-hover: #23232e;
+  --border: #262631;
+  --border-strong: #3a3a48;
+  --border-control: #6e6e82;
+  --text: #ececf3;
+  --text-muted: #a3a3b5;
+  --accent: #8b7cff;
+  --accent-hover: #a091ff;
+  --accent-contrast: #0d0d12;
+  --accent-soft: #221d47;
+  --accent-text: #aea4ff;
+  --ok: #5fd99a;
+  --ok-bg: #10291c;
+  --warn: #f3c062;
+  --warn-bg: #2f240c;
+  --danger: #ff8a8a;
+  --danger-bg: #361518;
+  --neutral: #c4c4d2;
+  --neutral-bg: #23232e;
+  --info: #93b2ff;
+  --info-bg: #172040;
   --overlay: rgb(0 0 0 / 60%);
-  --overlay-over-bg: #060708;
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
-  --shadow-lg: 0 12px 32px rgb(0 0 0 / 55%);
+  --overlay-over-bg: #050507;
+  --brand-a: #7d6bff;
+  --brand-b: #c95cf5;
+  --glow: rgb(125 107 255 / 12%);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
+  --shadow-md: 0 6px 20px -6px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 40%);
+  --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 4%);
   color-scheme: dark;
 }
 
@@ -146,13 +173,14 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  font-feature-settings: "cv11", "ss01";
   font-variant-numeric: tabular-nums;
 }
 
 h1,
-h2 {
-  letter-spacing: -0.015em;
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 html {
@@ -192,6 +220,8 @@ h4 {
 
 h1 {
   font-size: var(--fs-2xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
 }
 
 h2 {
@@ -238,7 +268,7 @@ textarea:focus-visible {
 }
 
 ::selection {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .visually-hidden {

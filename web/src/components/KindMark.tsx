@@ -1,0 +1,25 @@
+import s from "./KindMark.module.css";
+
+const ICON: Record<string, string> = {
+  // A film frame and a TV screen, in a 24×24 box.
+  radarr: "M5 4h14v16H5zM5 8h2M5 12h2M5 16h2M17 8h2M17 12h2M17 16h2",
+  sonarr: "M4 6h16v11H4zM9 21h6M12 17v4",
+};
+
+/** Which *arr an instance is, at a glance: a tile in its app's colour. The name says it too. */
+export function KindMark({ kind }: { kind: string }) {
+  return (
+    <span className={s.mark} data-kind={kind} aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={ICON[kind] ?? ICON.radarr} />
+      </svg>
+    </span>
+  );
+}

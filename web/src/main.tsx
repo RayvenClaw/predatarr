@@ -4,6 +4,9 @@ import { BrowserRouter } from "react-router";
 import { basePath } from "./api/client";
 import { App, makeQueryClient } from "./app/App";
 import { applyTheme, followThemeChanges, loadTheme } from "./lib/theme";
+// Self-hosted (the CSP allows only this origin): bundled into /assets with the rest.
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./styles.css";
 
 applyTheme(loadTheme());

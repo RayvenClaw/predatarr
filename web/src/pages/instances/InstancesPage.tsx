@@ -15,6 +15,7 @@ import {
 import { plural } from "../../lib/format";
 import { InstanceForm } from "./InstanceForm";
 import { HELP } from "../../app/help";
+import { KindMark } from "../../components/KindMark";
 
 export function InstancesPage() {
   const instances = useInstances({ poll: true });
@@ -75,14 +76,17 @@ export function InstancesPage() {
           {instances.data.map((inst) => (
             <li key={inst.id}>
               <Card className={ui.row}>
-                <div className={ui.rowMain}>
-                  <h2 className={ui.rowTitle}>
-                    <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
-                  </h2>
-                  <span className={ui.hint}>
-                    {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
-                    {inst.version && ` ${inst.version}`} · {inst.base_url}
-                  </span>
+                <div className={ui.rowLead}>
+                  <KindMark kind={inst.kind} />
+                  <div className={ui.rowMain}>
+                    <h2 className={ui.rowTitle}>
+                      <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
+                    </h2>
+                    <span className={ui.hint}>
+                      {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+                      {inst.version && ` ${inst.version}`} · {inst.base_url}
+                    </span>
+                  </div>
                 </div>
                 <div className={ui.rowMeta}>
                   <span className={ui.hint}>{plural(inst.items, "item")}</span>

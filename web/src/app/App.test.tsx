@@ -354,6 +354,17 @@ describe("page changes", () => {
     await waitFor(() => expect(document.activeElement?.id).toBe("main"));
   });
 
+  it("puts the phone's menu button first in the top bar, on the side its drawer opens", async () => {
+    shell();
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const menu = screen.getByRole("button", { name: "Open menu" });
+    const bar = menu.closest("header") as HTMLElement;
+    const buttons = within(bar).getAllByRole("button");
+    expect(buttons[0]).toBe(menu);
+    expect(buttons.at(-1)).toBe(within(bar).getByRole("button", { name: "Go to" }));
+  });
+
   it("moves focus to the page after the menu drawer closes", async () => {
     shell();
     renderApp("/targets");
