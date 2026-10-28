@@ -123,7 +123,8 @@ values and logs a warning). Sonarr's episode files include it.
 Runs after every hunt cycle of an enabled, unpaused instance with `queue_mode != off`, and on
 demand (approval, "scan now").
 
-1. **Read** `GET /api/v3/queue` (≤ 10 pages of 200, unknown items included). Sonarr lists one
+1. **Read** `GET /api/v3/queue` in one page of up to 2 000 entries, unknown items included: one
+   snapshot, as paging a queue that changes meanwhile drops or repeats entries. Sonarr lists one
    entry per episode; entries sharing a `downloadId` form one *download* (group).
 2. **Remember** (`queue_seen`): first seen, last progress (the left-to-download size shrank),
    when an import wait began. Survives restarts.
@@ -151,9 +152,19 @@ demand (approval, "scan now").
    - the item must be in the synced library with a target (excluded or unassigned items are
      skipped), then §4 decides.
    Of several better files for the same item the best (custom format score, resolution, size)
-   is chosen; files never overlap.
-   Result: some file better → *import* proposal (this is how a `matched_by_id` download gets
-   imported); else, when `arr_block` is `not_upgrade`, `queue_remove_not_upgrade` is on, the
+   is chosen; files never overlap. In a `matched_by_id` download a file that is no better for
+   the target but the *arr's own upgrade (§4 `arr_upgrade`: its profile's rules call it one and
+   nothing wanted is lost) is chosen too, after the better ones: the *arr only waits for the
+   manual import it would otherwise have done itself. As the *arr's match rests on its grab
+   history alone, such a file must also be named after its movie or series: the file name or
+   the download's title, after any leading `[group]` tags, starts with one of its names (the
+   *arr's title, original and alternate titles, the stored aliases including manual ones; a
+   manually blocked title doesn't count). A one-word name must be followed by a year, a
+   season/episode mark, a quality tag, a bare number or nothing; a name's trailing year may be
+   left out. Otherwise the file is skipped as `name_mismatch`: neither imported nor removed, the
+   download keeps that note, and adding the name as a manual alias lets it through.
+   Result: some file better → *import* proposal `better_download`; else only such upgrades →
+   *import* proposal `arr_upgrade` (both need `queue_import`); else, when `arr_block` is `not_upgrade`, `queue_remove_not_upgrade` is on, the
    listing has files and none of them was skipped as `rejected_by_arr`, `outside_download`,
    `other_download` or `not_matched` → *remove* proposal `not_upgrade` (unverifiable files
    don't stop it: the *arr has compared); else none better and none unverifiable and
@@ -165,8 +176,8 @@ demand (approval, "scan now").
    A judged download without a proposal keeps a note saying why: the verdict's own reason
    (`no_improvement`, `not_matched`, `language_unverified`…), or, where that would hide it,
    `import_off` (a better file, importing switched off), `arr_would_upgrade` (no better for
-   the target, but the *arr's profile would upgrade to it, so predatarr neither imports nor
-   removes it; a `matched_by_id` download then needs a person) or `dismissed` (the proposal
+   the target, but the *arr's profile would upgrade to it and will import it itself, so
+   predatarr neither imports nor removes it) or `dismissed` (the proposal
    was dismissed before and is not made again).
 5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). In `auto` mode new actions are created approved
    while the daily budget lasts, else proposed. Before running, the action must still apply
@@ -186,7 +197,7 @@ demand (approval, "scan now").
   last_progress_at, sizeleft, blocked_since, class, note, arr_block, arr_message)`: replaced
   wholesale each scan (`arr_*` since migration 0017).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
-  reason better_download|failed|stalled|unimportable|not_upgrade, item_ids_json, detail_json, state, trigger
+  reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.

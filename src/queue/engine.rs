@@ -21,9 +21,10 @@ use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::FileEvidence;
 use crate::settings::{InstanceSettings, QueueMode};
+use crate::titles::index::{MediaKind, release_names};
 
-const PAGE_SIZE: usize = 200;
-const MAX_PAGES: usize = 10;
+/// Queue entries read per scan, as many as the ten pages of 200 read before.
+const MAX_ENTRIES: usize = 2000;
 /// An `executing` action older than this belongs to a crashed run.
 const STUCK_EXECUTING: i64 = 600;
 /// Finished downloads judged per scan.
@@ -53,10 +54,13 @@ pub mod reason {
     pub const NOT_UPGRADE: &str = "not_upgrade";
     /// A download still in progress that would be no upgrade once finished.
     pub const PENDING_NOT_UPGRADE: &str = "pending_not_upgrade";
+    /// No better for the target, but the *arr's own rules call it an upgrade and nothing wanted
+    /// is lost; the *arr matched the release by id only, so it waits for a manual import.
+    pub const ARR_UPGRADE: &str = "arr_upgrade";
 }
 
 fn action_for(reason: &str) -> &'static str {
-    if reason == reason::BETTER { "import" } else { "remove" }
+    if matches!(reason, reason::BETTER | reason::ARR_UPGRADE) { "import" } else { "remove" }
 }
 
 struct Ctx {
@@ -75,22 +79,25 @@ pub(crate) async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, 
         ArrKind::Radarr => "includeUnknownMovieItems",
         ArrKind::Sonarr => "includeUnknownSeriesItems",
     };
-    let mut out = Vec::new();
-    for page in 1..=MAX_PAGES {
-        let q: QueuePage = client
-            .get(
-                "/api/v3/queue",
-                &[("page", page.to_string()), ("pageSize", PAGE_SIZE.to_string()), (unknown, "true".into())],
-            )
-            .await?;
-        let got = q.records.len();
-        let mut skipped = 0;
-        out.extend(parse_each(q.records, QueueRecord::valid, &mut skipped));
-        if got < PAGE_SIZE || (page * PAGE_SIZE) as i64 >= q.total_records {
-            break;
-        }
-    }
-    Ok(out)
+    // One page holding the whole queue: one snapshot. Read 200 at a time, the queue changed between
+    // the pages (downloads finish and start all the time) and entries moved across the boundary:
+    // one came twice, which broke a scan on `queue_seen`'s key, or not at all, which expired its
+    // proposal as "gone from the queue" and restarted its wait (Sonarr with a few hundred
+    // downloads: the same removals were proposed, expired and proposed again for hours).
+    let q: QueuePage = client
+        .get_list(
+            "/api/v3/queue",
+            &[("page", "1".into()), ("pageSize", MAX_ENTRIES.to_string()), (unknown, "true".into())],
+        )
+        .await?;
+    let mut skipped = 0;
+    Ok(unique(parse_each(q.records, QueueRecord::valid, &mut skipped)))
+}
+
+/// The records, each id once: an entry listed twice must not break the scan on `queue_seen`'s key.
+fn unique(records: impl IntoIterator<Item = QueueRecord>) -> Vec<QueueRecord> {
+    let mut ids = HashSet::new();
+    records.into_iter().filter(|r| ids.insert(r.id)).collect()
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -148,6 +155,16 @@ impl ImportEval {
 
     fn has_plan(&self) -> bool {
         self.files.iter().any(|f| f.selected)
+    }
+
+    /// Why the plan would be imported: some file is better for the target, or else every file
+    /// is the *arr's own upgrade.
+    fn import_reason(&self) -> &'static str {
+        if self.plan().any(|f| f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better)) {
+            reason::BETTER
+        } else {
+            reason::ARR_UPGRADE
+        }
     }
 
     /// The listing agrees with the *arr's "not an upgrade": there are files,
@@ -291,7 +308,11 @@ async fn evaluate_import(
         });
         eval.files.push(fe);
     }
-    select(&mut eval);
+    let by_id = g.arr_block == Some(ArrBlock::MatchedById);
+    if by_id {
+        check_names(deps, inst, g, &mut eval).await?;
+    }
+    select(&mut eval, by_id);
     if !eval.has_plan() {
         eval.note = eval
             .files
@@ -300,6 +321,38 @@ async fn evaluate_import(
             .or_else(|| eval.files.iter().find_map(|f| f.skip.map(str::to_owned)));
     }
     Ok(eval)
+}
+
+/// The *arr matched the download by id only (from its grab history), so before predatarr imports
+/// a file on the *arr's word alone (an `arr_upgrade`, no better for the target) the file name or
+/// the download's title must name the movie or series: one of its titles or aliases, after any
+/// `[group]` tags. Otherwise the file is skipped as `name_mismatch` and left to a person.
+/// "Street.World.Moonverse.Returned.the.Anime" is no name of "Kingdom Street: Moonverse Returned",
+/// whatever the id says.
+async fn check_names(deps: &Deps, inst: &InstanceRow, g: &Group, eval: &mut ImportEval) -> Result<(), SyncError> {
+    let download = g.title();
+    let mut known: HashMap<(i64, bool), Vec<String>> = HashMap::new();
+    for fe in &mut eval.files {
+        let own_upgrade =
+            fe.skip.is_none() && fe.verdict.as_ref().is_some_and(|v| v.arr_upgrade && v.decision != Decision::Better);
+        let target = match fe.kind {
+            "movie" => fe.items.first().map(|i| (i.arr_id, true)),
+            _ => fe.series_arr_id.map(|s| (s, false)),
+        };
+        let (true, Some(key)) = (own_upgrade, target) else { continue };
+        let names = match known.entry(key) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let kind = if key.1 { MediaKind::Movie } else { MediaKind::Series };
+                e.insert(crate::db::titles::names_of(&deps.db, inst.id, kind, key.0).await?)
+            }
+        };
+        let file = basename(&fe.file.path);
+        if !(release_names(file, names) || release_names(&download, names)) {
+            fe.skip = Some("name_mismatch");
+        }
+    }
+    Ok(())
 }
 
 /// Fill in `fe`'s items and verdict; returns why it can't be imported. A file the *arr rejects
@@ -433,15 +486,19 @@ fn item_title(i: &qdb::ItemFacts) -> String {
 }
 
 /// Pick the files to import: verified better, best per item, no overlaps.
-fn select(eval: &mut ImportEval) {
+/// Choose the files to import: the better ones and, with `arr_upgrades` (the *arr matched the
+/// download by id only, so it imports nothing by itself), the ones its own rules call an upgrade.
+/// A better file wins over an upgrade of the same item.
+fn select(eval: &mut ImportEval, arr_upgrades: bool) {
+    let better = |f: &FileEval| f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better);
     let mut order: Vec<usize> = (0..eval.files.len())
         .filter(|&i| {
             let f = &eval.files[i];
-            f.skip.is_none() && f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better)
+            f.skip.is_none() && (better(f) || (arr_upgrades && f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)))
         })
         .collect();
     let rank = |f: &FileEval| {
-        (f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
+        (better(f), f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
     };
     order.sort_by_key(|&i| std::cmp::Reverse(rank(&eval.files[i])));
     let mut taken: HashSet<i64> = HashSet::new();
@@ -618,7 +675,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                     notes.insert(g.key.clone(), n.clone());
                 }
                 let proposal = if eval.has_plan() && settings.queue_import {
-                    Some(reason::BETTER)
+                    Some(eval.import_reason())
                 } else if g.arr_block == Some(ArrBlock::NotUpgrade)
                     && (arr_final || (eval.confirms_no_upgrade() && settings.queue_remove_not_upgrade))
                 {
@@ -633,7 +690,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                         notes.insert(g.key.clone(), "dismissed".into());
                     }
                     Some(r) => {
-                        let items = if r == reason::BETTER { eval.item_ids() } else { vec![] };
+                        let items = if action_for(r) == "import" { eval.item_ids() } else { vec![] };
                         let mut detail = evidence(g, now, &seen);
                         detail["files"] = Value::Array(eval.detail());
                         report.proposed += offer.make(r, &items, detail, &mut daily_left).await? as usize;
@@ -774,6 +831,8 @@ fn holding_back(eval: &ImportEval) -> Option<&'static str> {
     if eval.has_plan() {
         // Only reached with importing off.
         Some("import_off")
+    } else if eval.files.iter().any(|f| f.skip == Some("name_mismatch")) {
+        Some("name_mismatch")
     } else if eval.files.iter().any(|f| f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)) {
         Some("arr_would_upgrade")
     } else {
@@ -811,6 +870,9 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
         reason::FAILED => g.class == Class::Failed && s.queue_remove_failed,
         reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
         reason::BETTER => g.class == Class::ImportWait && s.queue_import,
+        reason::ARR_UPGRADE => {
+            g.class == Class::ImportWait && g.arr_block == Some(ArrBlock::MatchedById) && s.queue_import
+        }
         reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
         reason::PENDING_NOT_UPGRADE => in_progress(g) && s.queue_precheck_downloads,
         reason::NOT_UPGRADE => {
@@ -894,7 +956,7 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
         return Ok(Outcome::Expired("no_longer_applies"));
     }
     match action.reason.as_str() {
-        reason::BETTER => import(env, g, action, report).await,
+        reason::BETTER | reason::ARR_UPGRADE => import(env, g, action, report).await,
         reason::UNIMPORTABLE => {
             // Look once more: a download that has become importable stays.
             let eval = evaluate_import(deps, inst, client, ctx, g).await?;
@@ -1125,5 +1187,13 @@ mod tests {
             ..QueueRecord::default()
         };
         assert_eq!(evidence_messages(&[rec.clone(), rec]), [cf, warning]);
+    }
+
+    #[test]
+    fn an_entry_listed_twice_is_kept_once() {
+        let rec = |id: i64, title: &str| QueueRecord { id, title: Some(title.into()), ..QueueRecord::default() };
+        let out = unique([rec(1, "a"), rec(2, "b"), rec(2, "b again"), rec(3, "c")]);
+        let got: Vec<_> = out.iter().map(|r| (r.id, r.title.as_deref().unwrap_or(""))).collect();
+        assert_eq!(got, [(1, "a"), (2, "b"), (3, "c")]);
     }
 }

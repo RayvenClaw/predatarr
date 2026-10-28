@@ -159,6 +159,7 @@ export const COMMAND_LABEL: Record<string, string> = {
 /** Why predatarr proposed or ran a queue action. */
 export const QUEUE_REASON_LABEL: Record<string, string> = {
   better_download: "Import a better download",
+  arr_upgrade: "Import the *arr's own upgrade it matched by id only",
   failed: "Remove a failed download",
   stalled: "Remove a stalled download",
   unimportable: "Remove a download that can't be imported",
@@ -210,6 +211,8 @@ export const QUEUE_NOTE_LABEL: Record<string, string> = {
   outside_download: "File is outside the download folder",
   other_download: "File belongs to another download",
   not_matched: "Not matched to what was grabbed",
+  name_mismatch:
+    "Matched by id only, and its name is none of the series' or movie's titles: check it by hand, or add the name as an alias",
   item_unknown: "Not in the synced library yet",
   item_unreadable: "Stored file data is unreadable",
   no_target: "The item has no target",

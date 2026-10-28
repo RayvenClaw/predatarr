@@ -27,6 +27,8 @@ struct ArrState {
     /// Movies whose file the mock has replaced by the imported one.
     imported: HashSet<i64>,
     listing_status: u16,
+    /// After each queue read the first entry finishes and leaves: a queue that moves while read.
+    finish_one_per_read: bool,
 }
 
 #[derive(Clone, Default)]
@@ -46,10 +48,17 @@ impl Arr {
 
 struct QueueGet(Arr);
 impl Respond for QueueGet {
-    fn respond(&self, _: &Request) -> ResponseTemplate {
-        let q = self.0.0.lock().unwrap().queue.clone();
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let param = |name: &str| req.url.query_pairs().find(|(k, _)| k == name).and_then(|(_, v)| v.parse().ok());
+        let (page, size): (usize, usize) = (param("page").unwrap_or(1), param("pageSize").unwrap_or(10));
+        let mut s = self.0.0.lock().unwrap();
+        let total = s.queue.len();
+        let records: Vec<Value> = s.queue.iter().skip((page.max(1) - 1) * size).take(size).cloned().collect();
+        if s.finish_one_per_read && !s.queue.is_empty() {
+            s.queue.remove(0);
+        }
         ResponseTemplate::new(200).set_body_json(json!({
-            "page": 1, "pageSize": 200, "totalRecords": q.len(), "records": q
+            "page": page, "pageSize": size, "totalRecords": total, "records": records
         }))
     }
 }
@@ -544,6 +553,35 @@ async fn trusting_the_arr_removes_and_blocks_a_no_upgrade_at_once() {
     assert!(deleted[0].starts_with("/api/v3/queue/13?") && deleted[0].contains("blocklist=true"), "{deleted:?}");
 }
 
+/// A busy queue keeps changing while predatarr reads it. Read 200 at a time, the download that
+/// sat at the page boundary slid onto the first page and was missed: its removal proposal expired
+/// as "gone from the queue" though it never left, and came back scans later. Read in one go, it
+/// stays proposed and nothing is lost.
+#[tokio::test]
+async fn a_queue_that_changes_while_it_is_read_keeps_its_proposals() {
+    let q = Q::new().await;
+    q.offer((1..=200).map(|i| downloading(i, 8, &format!("D{i}"), json!([]))).collect());
+    let mut no_upgrade = saying(release(300, 9, "NOUP", json!([]), 0), CF_NO_UPGRADE);
+    no_upgrade.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    q.offer(vec![no_upgrade]);
+    q.offer((201..=250).map(|i| downloading(i, 8, &format!("D{i}"), json!([]))).collect());
+    q.arr.set(|s| s.finish_one_per_read = true);
+    let settings = on(json!({ "queue_not_upgrade_trust_arr": true, "queue_precheck_downloads": false }));
+    for (n, secs) in [0, HOUR, 2 * HOUR].into_iter().enumerate() {
+        q.scan(settings.clone(), secs).await;
+        let a = q.actions().await;
+        let states: Vec<_> = a.iter().map(|a| (a.state.as_str(), a.reason.as_str(), a.error.as_deref())).collect();
+        assert_eq!(states, [("proposed", "not_upgrade", None)], "scan {n}");
+        let seen: Vec<i64> = sqlx::query_scalar("SELECT queue_id FROM queue_seen ORDER BY queue_id")
+            .fetch_all(&q.app.state.db)
+            .await
+            .unwrap();
+        // Each read saw the queue whole: 251 entries less the ones finished before it.
+        assert_eq!(seen.len(), 251 - n, "scan {n}");
+        assert!(seen.contains(&300), "scan {n}");
+    }
+}
+
 #[tokio::test]
 async fn failed_and_stalled_downloads_are_removed_with_the_chosen_switches() {
     let q = Q::new().await;
@@ -896,11 +934,13 @@ async fn notes(q: &Q) -> BTreeMap<i64, Option<String>> {
 #[tokio::test]
 async fn a_judged_download_without_a_proposal_says_why_predatarr_holds_back() {
     // Movie 2 already meets its target, but its score (0) is under the profile's cutoff: the *arr
-    // would take the German release scoring 500, predatarr calls it no better. Matched by id, the
-    // *arr won't import it on its own, and predatarr neither imports nor removes it.
+    // would take the German release scoring 500, predatarr calls it no better. The *arr gives no
+    // reason for waiting, so predatarr neither imports nor removes it.
     let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
     let q = Q::on("radarr", low).await;
-    q.offer(vec![saying(german_release(11, 2, "DL1"), BY_ID), saying(german_release(12, 8, "DL2"), BY_ID)]);
+    let mut quiet = german_release(11, 2, "DL1");
+    quiet.0["statusMessages"] = json!([]);
+    q.offer(vec![quiet, saying(german_release(12, 8, "DL2"), BY_ID)]);
     let s = on(json!({ "queue_remove_unimportable": true, "queue_import": false }));
     q.scan(s.clone(), 0).await;
     let r = q.scan(s, 2 * HOUR).await;
@@ -919,6 +959,96 @@ async fn a_judged_download_without_a_proposal_says_why_predatarr_holds_back() {
     let r = q.scan(on(json!({})), 2 * HOUR + 120).await;
     assert_eq!(r.proposed, 0, "{r:?}");
     assert_eq!(notes(&q).await[&12].as_deref(), Some("dismissed"));
+}
+
+/// Sonarr downloads can wait for good on "matched to series by ID. Automatic import is not
+/// possible", though Sonarr's own rules call each an upgrade. That manual import is all the
+/// *arr asks for, so predatarr proposes it (and runs it in auto mode) as `arr_upgrade`.
+#[tokio::test]
+async fn the_arrs_own_upgrade_matched_by_id_only_is_imported_for_it() {
+    // Movie 2 meets its target; its score (0) is under the cutoff, so the *arr wants the German
+    // release scoring 500. Not better for the target, but the *arr's upgrade, nothing lost.
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    q.offer(vec![named(saying(german_release(11, 2, "DL1"), BY_ID), "Dual.2021.German.1080p.BluRay.x264-GRP")]);
+    // The first sighting starts the *arr's time to import it itself.
+    assert_eq!(q.scan(on(json!({})), 0).await.proposed, 0);
+    let r = q.scan(on(json!({})), 2 * HOUR).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    assert_eq!((a[0].action.as_str(), a[0].reason.as_str()), ("import", "arr_upgrade"));
+    assert_eq!(a[0].item_ids_json, format!("[{}]", q.item("Dual").await));
+    let detail: Value = serde_json::from_str(&a[0].detail_json).unwrap();
+    assert_eq!(detail["files"][0]["verdict"]["decision"], "not_better");
+    assert_eq!(detail["files"][0]["verdict"]["arr_upgrade"], true);
+    assert_eq!(detail["files"][0]["selected"], true);
+    assert!(q.arr.posts().is_empty(), "propose mode changes nothing");
+
+    assert!(qdb::approve(&q.app.state.db, a[0].id, predatarr::now()).await.unwrap());
+    let r = q.scan(on(json!({})), 2 * HOUR + 60).await;
+    assert_eq!((r.done, r.failed), (1, 0), "{r:?}");
+    let posts = q.arr.posts();
+    assert_eq!(posts[0]["name"], "ManualImport");
+    assert_eq!(posts[0]["files"][0]["movieId"], 2);
+
+    // Importing switched off: the proposal is not made, and the page says why.
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    q.offer(vec![named(saying(german_release(11, 2, "DL1"), BY_ID), "Dual.2021.German.1080p.BluRay.x264-GRP")]);
+    q.scan(on(json!({ "queue_import": false })), 0).await;
+    assert_eq!(q.scan(on(json!({ "queue_import": false })), 2 * HOUR).await.proposed, 0);
+    assert_eq!(notes(&q).await[&11].as_deref(), Some("import_off"));
+
+    // Auto mode imports it by itself.
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    q.offer(vec![named(saying(german_release(11, 2, "DL1"), BY_ID), "Dual.2021.German.1080p.BluRay.x264-GRP")]);
+    q.scan(on(json!({ "queue_mode": "auto" })), 0).await;
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(q.arr.posts()[0]["name"], "ManualImport");
+}
+
+/// The release and file named as `name`.
+fn named(mut r: (Value, Value), name: &str) -> (Value, Value) {
+    r.0["title"] = json!(name);
+    let dl = r.0["downloadId"].as_str().unwrap().to_owned();
+    r.1["path"] = json!(format!("/downloads/{dl}/{name}.mkv"));
+    r.1["name"] = json!(name);
+    r
+}
+
+/// Matched by id only, a file imported on the *arr's word alone must be named after the movie or
+/// series: "Street.World.Moonverse.Returned.the.Anime" is no name of a series the library
+/// knows only as "Kingdom Street: Moonverse Returned".
+#[tokio::test]
+async fn the_arrs_own_upgrade_is_imported_only_under_one_of_the_items_names() {
+    let low = radarr_with_scores(json!([{ "id": 102, "customFormatScore": 0, "qualityCutoffNotMet": false }])).await;
+    let q = Q::on("radarr", low).await;
+    q.offer(vec![named(saying(german_release(11, 2, "DL1"), BY_ID), "Duel.2021.German.1080p.BluRay.x264-GRP")]);
+    q.scan(on(json!({ "queue_mode": "auto" })), 0).await;
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (0, 0), "{r:?}");
+    assert!(q.arr.posts().is_empty(), "nothing imported");
+    assert!(q.arr.deleted().is_empty(), "nor removed: it may be the right movie after all");
+    assert_eq!(notes(&q).await[&11].as_deref(), Some("name_mismatch"));
+
+    // Added as an alias (the user's, the *arr's or a title source's), the name passes.
+    let media: i64 = sqlx::query_scalar("SELECT id FROM media_title WHERE kind = 'movie' AND arr_id = 2")
+        .fetch_one(&q.app.state.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO title_alias (media_id, title, source, role, lang, fetched_at)
+         VALUES (?, 'Duel', 'manual', 'alternative', 'en', 0)",
+    )
+    .bind(media)
+    .execute(&q.app.state.db)
+    .await
+    .unwrap();
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR + 60).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(q.arr.posts()[0]["name"], "ManualImport");
 }
 
 #[tokio::test]

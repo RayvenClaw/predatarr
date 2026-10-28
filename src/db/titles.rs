@@ -830,3 +830,34 @@ pub async fn title_by_ids(
     .fetch_optional(db)
     .await
 }
+
+/// Every name the movie or series `arr_id` of an instance is known by, whatever its language: the
+/// *arr's title and original title, its alternate titles and the stored aliases. A title any
+/// manual block suppresses is left out. Empty when the library's titles were never stored.
+pub async fn names_of(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: MediaKind,
+    arr_id: i64,
+) -> Result<Vec<String>, sqlx::Error> {
+    let Some((id, title, original)): Option<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, original_title FROM media_title WHERE instance_id = ? AND kind = ? AND arr_id = ?",
+    )
+    .bind(instance_id)
+    .bind(kind.as_str())
+    .bind(arr_id)
+    .fetch_optional(db)
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let aliases: Vec<(String, bool)> =
+        sqlx::query_as("SELECT title, blocked FROM title_alias WHERE media_id = ?").bind(id).fetch_all(db).await?;
+    let blocks: HashSet<String> =
+        aliases.iter().filter(|(_, b)| *b).filter_map(|(t, _)| normalize::normalize(t)).collect();
+    let mut names = vec![title];
+    names.extend(original);
+    names.extend(aliases.into_iter().filter(|(_, b)| !b).map(|(t, _)| t));
+    names.retain(|t| normalize::normalize(t).is_none_or(|n| !blocks.contains(&n)));
+    Ok(names)
+}

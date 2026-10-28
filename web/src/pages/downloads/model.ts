@@ -4,6 +4,8 @@ export interface Verdict {
   improves: string[];
   blocks: string[];
   inferred: boolean;
+  /** The *arr's own rules call it an upgrade, and nothing the target wants is lost. */
+  arrUpgrade: boolean;
 }
 
 export interface FileEvidence {
@@ -43,6 +45,7 @@ function verdict(v: unknown): Verdict | null {
     improves: strs(o.improves),
     blocks: strs(o.blocks),
     inferred: o.inferred === true,
+    arrUpgrade: o.arr_upgrade === true,
   };
 }
 

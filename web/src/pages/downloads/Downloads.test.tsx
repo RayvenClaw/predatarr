@@ -200,6 +200,56 @@ describe("downloads page", () => {
     await waitFor(() => expect(api.find("POST", "/queue/actions/5/approve")).toHaveLength(1));
   });
 
+  it("says an import is the *arr's own upgrade it matched by id only", async () => {
+    const own = action(6, {
+      reason: "arr_upgrade",
+      detail: detail({
+        status: "completed",
+        arr_block: "matched_by_id",
+        messages: [
+          "Found matching movie via grab history, but release was matched to movie by ID.",
+        ],
+        files: [
+          {
+            name: "Dual.2020.German.1080p.mkv",
+            quality: "Bluray-1080p",
+            languages: ["German"],
+            size: 5_000_000_000,
+            custom_format_score: 500,
+            items: ["Dual"],
+            rejections: [],
+            verdict: {
+              decision: "not_better",
+              improves: [],
+              blocks: ["current_meets_target"],
+              inferred: false,
+              arr_upgrade: true,
+            },
+            skip: null,
+            selected: true,
+          },
+        ],
+      }),
+    });
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [own] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    const list = await screen.findByRole("list", { name: "Proposed actions" });
+    const card = within(list)
+      .getByText("Import the *arr's own upgrade it matched by id only")
+      .closest("li") as HTMLElement;
+    expect(
+      within(card).getByText(/The \*arr's own upgrade: it matched the release by id only/),
+    ).toBeTruthy();
+    expect(within(card).queryByText(/^Better:/)).toBeNull();
+  });
+
   it("dismisses a removal proposal and explains what removal does", async () => {
     const removal = action(7, {
       action: "remove",

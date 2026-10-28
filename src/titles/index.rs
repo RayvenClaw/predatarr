@@ -483,9 +483,80 @@ fn is_boundary(t: &str) -> bool {
     false
 }
 
+/// Whether a release or file name is about the item called `names` (its titles and aliases): it
+/// starts with one of them, after any leading `[group]` tags. The check for a download the *arr
+/// matched by id only, from its grab history. A one-word title must be followed by what
+/// [`is_boundary`] accepts, a bare number (`Show - 05`) or nothing, so "Dark" does not pass
+/// `Dark.Matter.S01E01`; longer titles may run on (`Die Alte Stadt Second - 06`). A title ending in
+/// a year also passes without it.
+pub fn release_names(release: &str, names: &[String]) -> bool {
+    let mut rest = release;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'));
+        let close = match rest.chars().next() {
+            Some('[') => ']',
+            Some('(') => ')',
+            Some('{') => '}',
+            Some('【') => '】',
+            _ => break,
+        };
+        match rest.find(close) {
+            Some(end) => rest = &rest[end + close.len_utf8()..],
+            None => break,
+        }
+    }
+    let mut sc = Scratch::default();
+    normalize::tokenize(rest, &mut sc);
+    let n = sc.len();
+    let starts_with = |norm: &str| {
+        let k = norm.split(' ').count();
+        k <= n
+            && sc.prefix(k) == norm
+            && (k >= 2 || k == n || is_boundary(sc.token(k)) || sc.token(k).bytes().all(|b| b.is_ascii_digit()))
+    };
+    names.iter().filter_map(|t| normalize::normalize(t)).any(|norm| {
+        starts_with(&norm)
+            || normalize::trailing_year(&norm).is_some_and(|y| starts_with(norm[..norm.len() - y.len()].trim_end()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_names_its_item_by_any_title_after_its_group_tags() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Release names Sonarr matches by id only.
+        let river = names(&["Ballad of the Thirteen Rivers: Die Alte Stadt", "Natsu Kûki Densetsu: Die Alte Stadt"]);
+        assert!(release_names(
+            "[Someone] Ballad of the Thirteen Rivers - Die Alte Stadt Second - 06 (Natsu Kuuki Densetsu - Die Alte Stadt Kazami) [English Dub] [FuniDub 1080p x264 AAC] [MKV] [787D1FB1]",
+            &river
+        ));
+        let folded = names(&["Folded Wing -Kite Girls' Story-"]);
+        assert!(release_names("[Any-raws].Folded.Wing-Kite.Girls.Story.Season.2-16.[1080p].[ENG]", &folded));
+        // Amazon's name for a show the library knows only as "Kingdom Street: Moonverse Returned".
+        let kingdom = names(&["Kingdom Street: Moonverse Returned"]);
+        assert!(!release_names(
+            "Street.World.Moonverse.Returned.the.Anime.S01.REPACK.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-SomeTeam",
+            &kingdom
+        ));
+        assert!(release_names("Kingdom.Street.Moonverse.Returned.S01E01.1080p.WEB.H264-GRP.mkv", &kingdom));
+
+        // A one-word title must end where the release's title ends.
+        let dark = names(&["Dark"]);
+        assert!(!release_names("Dark.Matter.S01E01.1080p.WEB.H264-GRP", &dark));
+        assert!(release_names("Dark.S01E01.German.1080p.WEB.H264-GRP", &dark));
+        assert!(release_names("[SubsPlease] Dark - 05 (1080p)", &dark));
+        assert!(release_names("Dark", &dark));
+        // A title's year may be left out, or given.
+        let matter = names(&["Dark Matter (2024)"]);
+        assert!(release_names("Dark.Matter.S01E01.1080p", &matter));
+        assert!(release_names("Dark.Matter.2024.S01E01.1080p", &matter));
+        // Nothing to go by.
+        assert!(!release_names("[Someone]", &river));
+        assert!(!release_names("Ballad.of.the.Thirteen.Rivers.S01E01", &[]));
+    }
 
     fn alias(title: &str, source: &str, role: &str, region: Option<&str>) -> AliasInput {
         AliasInput {

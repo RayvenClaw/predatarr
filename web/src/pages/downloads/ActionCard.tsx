@@ -27,8 +27,23 @@ const STATE_TONE: Record<string, Tone> = {
   expired: "neutral",
 };
 
+const RESOLUTION = /(?:^|[^a-z0-9])(2160|1080|720|576|480)p(?![a-z0-9])/i;
+
+/** The *arr's quality, and the resolution the file name claims when the two differ: the *arr
+ * measures the video once the file is there, so an SD video named "720p" shows as 480p. */
+export function qualityText(quality: string, name: string) {
+  const claimed = RESOLUTION.exec(name)?.[1];
+  const read = quality ? RESOLUTION.exec(quality)?.[1] : undefined;
+  if (!quality || !claimed || !read || claimed === read) return quality;
+  return `${quality} (from the video; the name says ${claimed}p)`;
+}
+
 function fileLine(f: FileEvidence) {
-  const parts = [f.quality, f.languages.join(" + ") || "no language label", formatBytes(f.size)];
+  const parts = [
+    qualityText(f.quality, f.name),
+    f.languages.join(" + ") || "no language label",
+    formatBytes(f.size),
+  ];
   if (f.customFormatScore) parts.push(`CF score ${f.customFormatScore}`);
   return parts.filter(Boolean).join(" · ");
 }
@@ -60,7 +75,12 @@ function Files({ files, pending }: { files: FileEvidence[]; pending?: boolean })
             {f.items.length > 0 && <span className={ui.muted}> → {f.items.join(", ")}</span>}
           </span>
           <span className={ui.muted}>{fileLine(f)}</span>
-          {f.selected && f.verdict ? (
+          {f.selected && f.verdict?.decision !== "better" && f.verdict?.arrUpgrade ? (
+            <span>
+              The *arr&apos;s own upgrade: it matched the release by id only, so it waits for a
+              manual import. Nothing the target wants is lost.
+            </span>
+          ) : f.selected && f.verdict ? (
             <span>
               Better: {f.verdict.improves.map((k) => label(QUEUE_IMPROVE_LABEL, k)).join(", ")}
               {f.verdict.inferred && " (language taken from the release name)"}
