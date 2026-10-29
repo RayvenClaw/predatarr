@@ -101,6 +101,18 @@ pub struct QualityModel {
     pub quality: QualityDef,
 }
 
+/// A field only the library browser shows: one of an unexpected type reads as absent, so an *arr
+/// version that changes it cannot get the whole record skipped (the hunt needs the rest).
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
+/// Like [`lenient`], for a list: anything but a list of `T` reads as empty.
+fn lenient_list<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(lenient(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaInfo {
@@ -108,6 +120,21 @@ pub struct MediaInfo {
     pub audio_languages: Option<String>,
     #[serde(default)]
     pub subtitles: Option<String>,
+    // What the library browser shows of a file (never evaluated).
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub video_dynamic_range_type: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub video_bit_depth: Option<i64>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub audio_channels: Option<f64>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub run_time: Option<String>,
 }
 
 /// The file part shared by Radarr movie files and Sonarr episode files.
@@ -134,6 +161,13 @@ pub struct MediaFile {
     /// Absolute path in the *arr's filesystem; parsed as a string, never opened.
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub date_added: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub release_group: Option<String>,
+    // Radarr only.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
     // Sonarr only.
     #[serde(default)]
     pub series_id: Option<i64>,
@@ -208,13 +242,138 @@ pub struct Image {
 
 /// The local `/MediaCover/...` poster path, if it is one predatarr may proxy.
 pub fn poster_path(images: &[Image]) -> Option<String> {
-    let url = images.iter().find(|i| i.cover_type == "poster")?.url.as_deref()?;
-    let path = url.split('?').next()?;
+    cover(images, "poster").map(|(path, _)| path)
+}
+
+/// The local `/MediaCover/...` path of one cover type (`poster`, `fanart`, …), if it is one
+/// predatarr may proxy, and its version: the `lastWrite` the *arr appends, which changes whenever
+/// the image does (`0` when it is missing).
+pub fn cover(images: &[Image], cover_type: &str) -> Option<(String, String)> {
+    let url = images.iter().find(|i| i.cover_type == cover_type)?.url.as_deref()?;
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let safe = path.starts_with("/MediaCover/")
         && path.len() <= 256
         && !path.contains("..")
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'));
-    safe.then(|| path.to_owned())
+    let version = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("lastWrite="))
+        .filter(|v| !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("0");
+    safe.then(|| (path.to_owned(), version.to_owned()))
+}
+
+/// Where the *arr serves a `/MediaCover/...` path to an API key: `/api/v3/mediacover/...`. The
+/// `/MediaCover/` route itself belongs to the web UI and takes only its login, so with forms or
+/// basic authentication it answers a key with a redirect to `/login`. The API route also falls
+/// back to the original when a resized copy (`poster-500.jpg`) does not exist.
+pub fn cover_api_path(path: &str) -> Option<String> {
+    path.strip_prefix("/MediaCover/").map(|rest| format!("/api/v3/mediacover/{rest}"))
+}
+
+/// A rating as Radarr lists them per source (`imdb`, `tmdb`, …) and Sonarr as one.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Rating {
+    #[serde(default, deserialize_with = "lenient")]
+    pub value: Option<f64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub votes: Option<i64>,
+}
+
+/// Season numbers and counts as Sonarr reports them per series and season.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesStats {
+    #[serde(default, deserialize_with = "lenient")]
+    pub season_count: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub episode_file_count: Option<i64>,
+    /// Monitored episodes that aired (or have a file): what Sonarr's progress bar counts.
+    #[serde(default, deserialize_with = "lenient")]
+    pub episode_count: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub total_episode_count: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub size_on_disk: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Season {
+    #[serde(default)]
+    pub season_number: i64,
+    #[serde(default)]
+    pub monitored: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub statistics: Option<SeriesStats>,
+}
+
+/// The collection a movie belongs to.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Collection {
+    #[serde(default, deserialize_with = "lenient")]
+    pub title: Option<String>,
+}
+
+/// What the library browser shows of a movie or series beyond what the hunt reads. Every field is
+/// lenient: none of them can get a record skipped.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleInfo {
+    #[serde(default, deserialize_with = "lenient")]
+    pub overview: Option<String>,
+    /// Radarr: `tba`, `announced`, `inCinemas`, `released`, `deleted`; Sonarr: `continuing`,
+    /// `ended`, `upcoming`, `deleted`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub genres: Vec<String>,
+    /// Minutes.
+    #[serde(default, deserialize_with = "lenient")]
+    pub runtime: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub certification: Option<String>,
+    /// Absolute path in the *arr's filesystem; parsed as a string, never opened.
+    #[serde(default, deserialize_with = "lenient")]
+    pub path: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub title_slug: Option<String>,
+    // Radarr.
+    #[serde(default, deserialize_with = "lenient")]
+    pub studio: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub in_cinemas: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub digital_release: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub physical_release: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub size_on_disk: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub collection: Option<Collection>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub youtube_trailer_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub website: Option<String>,
+    // Sonarr.
+    #[serde(default, deserialize_with = "lenient")]
+    pub network: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub series_type: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub first_aired: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub last_aired: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub next_airing: Option<String>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub seasons: Vec<Season>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub statistics: Option<SeriesStats>,
+    /// Radarr: per source (`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`); Sonarr: one
+    /// `{ value, votes }`. Kept raw and read by the library browser.
+    #[serde(default)]
+    pub ratings: serde_json::Value,
 }
 
 /// An alternate title of a movie or series, as Radarr and Sonarr list them.
@@ -259,6 +418,10 @@ pub struct Movie {
     pub original_title: Option<String>,
     #[serde(default)]
     pub alternate_titles: Vec<AlternateTitle>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub has_file: Option<bool>,
+    #[serde(flatten)]
+    pub info: TitleInfo,
 }
 
 impl Movie {
@@ -302,6 +465,8 @@ pub struct Series {
     pub imdb_id: Option<String>,
     #[serde(default)]
     pub alternate_titles: Vec<AlternateTitle>,
+    #[serde(flatten)]
+    pub info: TitleInfo,
 }
 
 impl Series {
@@ -1124,6 +1289,12 @@ mod tests {
         {
             assert_eq!(poster_path(&img(bad)), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn covers_are_fetched_through_the_api_route() {
+        assert_eq!(cover_api_path("/MediaCover/12/poster.jpg").as_deref(), Some("/api/v3/mediacover/12/poster.jpg"));
+        assert_eq!(cover_api_path("/api/v3/x"), None);
     }
 
     #[test]

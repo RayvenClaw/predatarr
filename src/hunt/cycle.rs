@@ -471,6 +471,25 @@ async fn recover(deps: &Deps, client: &ArrClient, h: &hdb::HuntRow, now: i64, co
     Ok(())
 }
 
+/// Store a title read on its own for the library browser; a failure only leaves its page older.
+async fn shelve_title(
+    deps: &Deps,
+    instance_id: i64,
+    title: &crate::media::TitleRecord,
+    files: &[crate::media::FileRecord],
+    now: i64,
+) {
+    if let Err(e) = crate::db::media::put_title(&deps.db, instance_id, title, files, now).await {
+        tracing::warn!(instance = instance_id, error = %e, "storing a library browser title failed");
+    }
+}
+
+async fn forget_title(deps: &Deps, instance_id: i64, kind: &str, arr_id: i64) {
+    if let Err(e) = crate::db::media::delete_title(&deps.db, instance_id, kind, arr_id).await {
+        tracing::warn!(instance = instance_id, error = %e, "removing a library browser title failed");
+    }
+}
+
 /// Refetch single movies / whole series (SPEC §3 "single item refresh").
 pub(crate) async fn refetch(
     deps: &Deps,
@@ -524,6 +543,7 @@ async fn refetch_with(
                 Ok(m) => m,
                 Err(ArrError::Status(404)) => {
                     db::delete_movie(&deps.db, inst.id, id).await?;
+                    forget_title(deps, inst.id, "movie", id).await;
                     continue;
                 }
                 Err(e) => return Err(e.into()),
@@ -534,6 +554,8 @@ async fn refetch_with(
             let mut one = [m];
             sync::movie_file_scores(client, &mut one).await?;
             let [m] = one;
+            let (title, file) = crate::media::movie(&m);
+            shelve_title(deps, inst.id, &title, file.as_slice(), now).await;
             let (rec, mut file, fetch) = movie_record(m, prev.get(&id), &resolver, now);
             if let (Some(stem), Some(f)) = (fetch, file.as_mut())
                 && let Ok(subs) = movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await
@@ -552,6 +574,7 @@ async fn refetch_with(
             Ok(s) => s,
             Err(ArrError::Status(404)) => {
                 db::delete_series_except(&deps.db, inst.id, sid, &[]).await?;
+                forget_title(deps, inst.id, "series", sid).await;
                 crate::filter::items_changed(inst.id, [], [sid]);
                 continue;
             }
@@ -563,6 +586,8 @@ async fn refetch_with(
         let want = sync::wants_extras(&resolver, &s.tags);
         let (_, res) = fetch_series(client, s, want).await;
         let (s, episodes, files, extras) = res?;
+        let (title, shelved) = crate::media::series(&s, &episodes, &files, now);
+        shelve_title(deps, inst.id, &title, &shelved, now).await;
         let records = series_records(&s, episodes, &files, extras.as_ref(), now);
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();

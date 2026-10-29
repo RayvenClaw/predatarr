@@ -17,6 +17,7 @@ pub mod hunts;
 pub mod indexers;
 pub mod items;
 pub mod library;
+pub mod media;
 pub mod outcomes;
 pub mod probes;
 pub mod queue;

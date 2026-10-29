@@ -1,0 +1,369 @@
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { SearchBox } from "../../components/SearchBox";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Select,
+  Skeleton,
+  cx,
+  ui,
+} from "../../components/ui";
+import {
+  FILES,
+  SORTS,
+  anyFilter,
+  imageUrl,
+  progress,
+  readFilters,
+  statusLabel,
+  type Filters,
+  type LibraryEntry,
+} from "./model";
+import { useLibrary, useLibraryFacets } from "./queries";
+import s from "./Library.module.css";
+
+/** Narrowest a card gets; the grid fits as many columns as the width allows. */
+const CARD_MIN = 150;
+const CARD_MIN_PHONE = 100;
+const GAP = 16;
+/** Text under the poster: two title lines, the meta line and the bar. */
+const CARD_TEXT = 76;
+const SCROLL_KEY = "predatarr.library.scroll";
+
+/** The poster, or the title's initials on a tinted tile while there is none. */
+function Cover({ entry }: { entry: LibraryEntry }) {
+  const [failed, setFailed] = useState(false);
+  const version = entry.images.poster;
+  if (!version || failed) {
+    const initials = entry.title
+      .split(/\s+/)
+      .filter((w) => /^[\p{L}\p{N}]/u.test(w))
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase())
+      .join("");
+    return (
+      <div className={s.noCover} aria-hidden="true">
+        {initials || "?"}
+      </div>
+    );
+  }
+  return (
+    <img
+      className={s.cover}
+      src={imageUrl(entry.id, "poster", version)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+/** One title of the grid. Hand-memoized: the virtualized grid is outside the React Compiler. */
+const Card = memo(function Card({ entry }: { entry: LibraryEntry }) {
+  const p = progress(entry);
+  const meta = [entry.year, entry.media === "movie" ? "Movie" : "Series", entry.instance_name]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <Link
+      to={`/library/${entry.id}`}
+      className={cx(s.card, !entry.monitored && s.unmonitored)}
+      aria-label={`${entry.title}${entry.year ? ` (${entry.year})` : ""}, ${p.text}`}
+    >
+      <div className={s.coverBox}>
+        <Cover entry={entry} />
+        {!entry.monitored && (
+          <span className={s.flag} title="Unmonitored">
+            Unmonitored
+          </span>
+        )}
+      </div>
+      <div className={s.cardText}>
+        <span className={s.cardTitle} title={entry.title}>
+          {entry.title}
+        </span>
+        <span className={s.cardMeta}>{meta}</span>
+        <span className={cx(s.bar, s[`bar-${p.tone}`])} title={p.text}>
+          <span style={{ width: `${Math.round(p.share * 100)}%` }} />
+        </span>
+      </div>
+    </Link>
+  );
+});
+
+function useColumns(ref: React.RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  // Before layout (and in tests) assume a laptop-wide grid.
+  const w = width || 1000;
+  // Phones get three narrower columns, as the *arr apps show them.
+  const min = w < 520 ? CARD_MIN_PHONE : CARD_MIN;
+  const columns = Math.max(2, Math.floor((w + GAP) / (min + GAP)));
+  const cardWidth = (w - GAP * (columns - 1)) / columns;
+  return { columns, rowHeight: Math.round(cardWidth * 1.5 + CARD_TEXT + GAP) };
+}
+
+function Grid({
+  items,
+  hasMore,
+  loadMore,
+  restoreKey,
+}: {
+  items: LibraryEntry[];
+  hasMore: boolean;
+  loadMore: () => void;
+  restoreKey: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { columns, rowHeight } = useColumns(ref);
+  const rows = Math.ceil(items.length / columns);
+  const [margin, setMargin] = useState(0);
+  useLayoutEffect(() => {
+    setMargin((ref.current?.getBoundingClientRect().top ?? 0) + window.scrollY);
+  }, []);
+  // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useWindowVirtualizer({
+    count: rows,
+    estimateSize: () => rowHeight,
+    overscan: 3,
+    scrollMargin: margin,
+    initialRect: { width: 1000, height: 800 },
+  });
+  useEffect(() => virtualizer.measure(), [rowHeight, virtualizer]);
+  const virtualRows = virtualizer.getVirtualItems();
+  const last = virtualRows.at(-1)?.index ?? 0;
+  // Ask for the next page while a few rows are still left.
+  useEffect(() => {
+    if (hasMore && last >= rows - 4) loadMore();
+  }, [hasMore, last, rows, loadMore]);
+
+  // Back from a title's page lands where the grid was left.
+  useEffect(() => {
+    const saved = sessionStorage.getItem(SCROLL_KEY);
+    if (saved) {
+      const [key, y] = saved.split("|");
+      if (key === restoreKey) window.scrollTo(0, Number(y));
+      sessionStorage.removeItem(SCROLL_KEY);
+    }
+    return () => sessionStorage.setItem(SCROLL_KEY, `${restoreKey}|${Math.round(window.scrollY)}`);
+  }, [restoreKey]);
+
+  return (
+    <div ref={ref} className={s.grid} style={{ height: virtualizer.getTotalSize() }}>
+      {virtualRows.map((row) => (
+        <div
+          key={row.key}
+          className={s.row}
+          role="list"
+          style={{
+            transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)`,
+            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+          }}
+        >
+          {items.slice(row.index * columns, row.index * columns + columns).map((e) => (
+            <div role="listitem" key={e.id}>
+              <Card entry={e} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: readonly (readonly [string, string])[];
+}) {
+  return (
+    <label className={ui.inline}>
+      <span className="visually-hidden">{label}</span>
+      <Select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={value ? ui.activeFilter : undefined}
+      >
+        {options.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+}
+
+export function LibraryPage() {
+  const [params, setParams] = useSearchParams();
+  const f = readFilters(params);
+  const facets = useLibraryFacets();
+  const list = useLibrary(f);
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const total = list.data?.pages[0]?.total;
+
+  const set = (key: keyof Filters, value: string) => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value && !(key === "sort" && value === "title")) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: key === "q" },
+    );
+  };
+  const { fetchNextPage, hasNextPage, isFetchingNextPage } = list;
+  const loadMore = () => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  };
+
+  const fc = facets.data;
+  const instanceOptions: [string, string][] = [
+    ["", "All instances"],
+    ...(fc?.instances ?? []).map((i): [string, string] => [String(i.id), `${i.name} (${i.count})`]),
+  ];
+  const statusOptions: [string, string][] = [
+    ["", "Any status"],
+    ...(fc?.statuses ?? []).map((st): [string, string] => [
+      st.value,
+      `${statusLabel(st.value)} (${st.count})`,
+    ]),
+  ];
+  const genreOptions: [string, string][] = [
+    ["", "All genres"],
+    ...(fc?.genres ?? []).map((g): [string, string] => [g.value, `${g.value} (${g.count})`]),
+  ];
+  const restoreKey = params.toString();
+
+  return (
+    <>
+      <PageHeader
+        title="Library"
+        description={
+          fc
+            ? `${fc.movies} ${fc.movies === 1 ? "movie" : "movies"} and ${fc.series} series across ${fc.instances.length} ${fc.instances.length === 1 ? "instance" : "instances"}, as Radarr and Sonarr last reported them.`
+            : "Every movie and series of your Radarr and Sonarr instances."
+        }
+      />
+      <div className={ui.toolbar} role="search" aria-label="Library filters">
+        <SearchBox
+          id="library-search"
+          label="Search titles"
+          placeholder="Search titles, alternate titles…"
+          value={f.q}
+          onChange={(q) => set("q", q)}
+        />
+        <FilterSelect
+          label="Type"
+          value={f.media}
+          onChange={(v) => set("media", v)}
+          options={[
+            ["", "Movies and series"],
+            ["movie", `Movies${fc ? ` (${fc.movies})` : ""}`],
+            ["series", `Series${fc ? ` (${fc.series})` : ""}`],
+          ]}
+        />
+        {instanceOptions.length > 2 && (
+          <FilterSelect
+            label="Instance"
+            value={f.instance ? String(f.instance) : ""}
+            onChange={(v) => set("instance", v)}
+            options={instanceOptions}
+          />
+        )}
+        <FilterSelect
+          label="Files"
+          value={f.files}
+          onChange={(v) => set("files", v)}
+          options={FILES}
+        />
+        <FilterSelect
+          label="Status"
+          value={f.status}
+          onChange={(v) => set("status", v)}
+          options={statusOptions}
+        />
+        <FilterSelect
+          label="Genre"
+          value={f.genre}
+          onChange={(v) => set("genre", v)}
+          options={genreOptions}
+        />
+        <FilterSelect
+          label="Monitored"
+          value={f.monitored}
+          onChange={(v) => set("monitored", v)}
+          options={[
+            ["", "Monitored or not"],
+            ["true", "Monitored"],
+            ["false", "Unmonitored"],
+          ]}
+        />
+        <div className={ui.toolbarEnd}>
+          {anyFilter(f) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setParams(f.sort === "title" ? {} : { sort: f.sort })}
+            >
+              Clear filters
+            </Button>
+          )}
+          <FilterSelect
+            label="Sort"
+            value={f.sort === "title" ? "title" : f.sort}
+            onChange={(v) => set("sort", v)}
+            options={SORTS}
+          />
+        </div>
+      </div>
+      <p className={s.count} aria-live="polite">
+        {total === undefined ? " " : `${total} ${total === 1 ? "title" : "titles"}`}
+      </p>
+      {list.isError && !list.data ? (
+        <ErrorState
+          title="The library could not be loaded"
+          error={list.error}
+          onRetry={() => void list.refetch()}
+        />
+      ) : list.isPending ? (
+        <div className={s.skeletons} aria-busy="true" aria-label="Loading the library">
+          {Array.from({ length: 12 }, (_, i) => (
+            <Skeleton key={i} height="16rem" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        anyFilter(f) ? (
+          <EmptyState title="No title matches">Try another search or clear the filters.</EmptyState>
+        ) : (
+          <EmptyState title="The library is empty">
+            It fills on the next sync of a Radarr or Sonarr instance.
+          </EmptyState>
+        )
+      ) : (
+        <Grid items={items} hasMore={!!hasNextPage} loadMore={loadMore} restoreKey={restoreKey} />
+      )}
+    </>
+  );
+}

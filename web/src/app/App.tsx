@@ -27,6 +27,20 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "library",
+    ...page(
+      () => import("../pages/library/LibraryPage"),
+      (m) => m.LibraryPage,
+    ),
+  },
+  {
+    path: "library/:id",
+    ...page(
+      () => import("../pages/library/TitlePage"),
+      (m) => m.TitlePage,
+    ),
+  },
+  {
     path: "findings",
     ...page(
       () => import("../pages/findings/FindingsPage"),

@@ -183,6 +183,9 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         "/api/v1/ai/targets",
         "/api/v1/ai/languages",
         "/api/v1/ai/titles/languages",
+        "/api/v1/ai/library?media=movie&sort=-added&limit=5",
+        "/api/v1/ai/library/facets",
+        "/api/v1/ai/backup/schedule",
     ] {
         assert_eq!(app.send(bearer(path, &key)).await.status, StatusCode::OK, "{path}");
     }
@@ -202,6 +205,9 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         ("/api/v1/ai/discovery/candidates/1/tmdb-suggestions?instance_id=1", StatusCode::NOT_FOUND),
         ("/api/v1/ai/titles/match?instance=1&release=x", StatusCode::CONFLICT),
         ("/api/v1/ai/titles/match?instance=1", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/library?media=book", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/library?limit=0", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/library/99", StatusCode::NOT_FOUND),
     ] {
         let r = app.send(bearer(path, &key)).await;
         assert_eq!(r.status, status, "{path}: {}", r.raw);
@@ -320,6 +326,14 @@ async fn overview_reports_queue_discovery_and_title_source_problems() {
         .execute(db)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO backup_schedule (id, last_run_at, last_error) VALUES (1, ?, 'disk_full')
+         ON CONFLICT (id) DO UPDATE SET last_run_at = excluded.last_run_at, last_error = excluded.last_error",
+    )
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
 
     let o = app.send(bearer("/api/v1/ai/overview", &key)).await;
     assert_eq!(o.status, StatusCode::OK, "{}", o.raw);
@@ -341,6 +355,12 @@ async fn overview_reports_queue_discovery_and_title_source_problems() {
         "{messages:?}"
     );
     assert!(has("The last pass failed: http_503", "/api/v1/ai/titles/sources"), "{messages:?}");
+    assert!(
+        has("The last database snapshot failed: disk_full (details are in the log).", "/api/v1/ai/backup/schedule"),
+        "{messages:?}"
+    );
+    let schedule = app.send(bearer("/api/v1/ai/backup/schedule", &key)).await;
+    assert_eq!(schedule.body["last_error"], "disk_full", "{}", schedule.raw);
 
     // The schema document an AI key can read.
     let doc = app.send(bearer("/api/v1/ai/openapi.json", &key)).await;

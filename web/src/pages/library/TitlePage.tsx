@@ -1,0 +1,568 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useParams } from "react-router";
+import {
+  Button,
+  buttonClass,
+  Card,
+  Chip,
+  ErrorState,
+  ErrorText,
+  PageHeader,
+  RelTime,
+  Skeleton,
+  Skeletons,
+  cx,
+  ui,
+} from "../../components/ui";
+import { formatBytes, formatDate } from "../../lib/format";
+import { useClock } from "../../lib/clock";
+import {
+  RATING_LABEL,
+  bySeason,
+  channels,
+  episodeCode,
+  externalLinks,
+  imageUrl,
+  progress,
+  ratingText,
+  runtimeText,
+  statusLabel,
+  type LibraryDetail,
+  type LibraryEpisode,
+  type LibraryFile,
+} from "./model";
+import { libraryKeys, refreshTitle, useLibraryTitle } from "./queries";
+import s from "./Library.module.css";
+
+/** What a page shows is read again from the *arr once it is older than this. */
+const STALE_AFTER = 600;
+
+const CRUMBS = [{ label: "Library", to: "/library" }];
+
+const FINDING: Record<string, ["ok" | "warn" | "danger" | "neutral" | "info", string]> = {
+  ok: ["ok", "Meets target"],
+  violation: ["warn", "Misses target"],
+  missing: ["danger", "Missing"],
+  unknown: ["neutral", "Unknown"],
+  ignored: ["neutral", "Ignored"],
+  excluded: ["neutral", "Excluded"],
+};
+
+/** A card with a heading and, beside it, its actions. */
+function Panel({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Card aria-label={title}>
+      <div className={ui.cardHeader}>
+        <h2 className={cx(ui.cardTitle, ui.flush)}>{title}</h2>
+        {actions}
+      </div>
+      {children}
+    </Card>
+  );
+}
+
+function FindingChip({ status, itemId }: { status: string | null | undefined; itemId: number }) {
+  if (!status) return null;
+  const [tone, text] = FINDING[status] ?? ["neutral", status];
+  return (
+    <Link
+      to={`/findings?item=${itemId}`}
+      className={s.findingLink}
+      aria-label={`${text}, open in Findings`}
+    >
+      <Chip tone={tone}>{text}</Chip>
+    </Link>
+  );
+}
+
+/** A file's media info, as the *arr's file details show it. */
+function FileFacts({ f }: { f: LibraryFile }) {
+  const video = [
+    f.video_codec,
+    f.media_resolution,
+    f.video_dynamic_range,
+    f.video_bit_depth && `${f.video_bit_depth}-bit`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const audio = [f.audio_codec, channels(f.audio_channels), f.audio_languages]
+    .filter(Boolean)
+    .join(" · ");
+  const rows: [string, string | null | undefined][] = [
+    ["File", f.relative_path],
+    ["Size", formatBytes(f.size)],
+    ["Quality", f.quality],
+    ["Video", video],
+    ["Audio", audio],
+    ["Subtitles", f.subtitles],
+    ["Languages", f.languages.join(", ")],
+    ["Run time", f.run_time],
+    ["Release group", f.release_group],
+    ["Release", f.scene_name],
+    ["Edition", f.edition],
+    ["Custom format score", f.custom_format_score == null ? null : String(f.custom_format_score)],
+    [
+      "Cutoff",
+      f.cutoff_not_met == null ? null : f.cutoff_not_met ? "Not met: an upgrade is allowed" : "Met",
+    ],
+    ["Added", f.date_added ? formatDate(f.date_added) : null],
+  ];
+  return (
+    <dl className={s.facts}>
+      {rows
+        .filter(([, v]) => v)
+        .map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className={k === "File" || k === "Release" ? s.mono : undefined}>{v}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+function EpisodeRow({
+  e,
+  file,
+  now,
+}: {
+  e: LibraryEpisode;
+  file: LibraryFile | undefined;
+  now: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const aired = e.air_date != null && e.air_date <= now;
+  const state = file ? (
+    <span className={s.quality}>{file.quality}</span>
+  ) : !aired ? (
+    <span className={s.muted}>{e.air_date ? "Not aired" : "TBA"}</span>
+  ) : e.monitored ? (
+    <span className={s.missingText}>Missing</span>
+  ) : (
+    <span className={s.muted}>Not on disk</span>
+  );
+  return (
+    <>
+      <tr className={cx(!e.monitored && s.unmonitoredRow)}>
+        <td className={s.num}>{e.episode}</td>
+        <td>
+          {file ? (
+            <button
+              type="button"
+              className={s.episodeToggle}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {e.title || episodeCode(e.season, e.episode)}
+            </button>
+          ) : (
+            e.title || episodeCode(e.season, e.episode)
+          )}
+          {!e.monitored && <span className={s.muted}> · unmonitored</span>}
+        </td>
+        <td className={s.nowrap}>{e.air_date ? formatDate(e.air_date) : "—"}</td>
+        <td>{state}</td>
+        <td className={s.nowrap}>{file ? formatBytes(file.size) : ""}</td>
+        <td>
+          <FindingChip status={e.status} itemId={e.item_id} />
+        </td>
+      </tr>
+      {open && file && (
+        <tr className={s.fileRow}>
+          <td />
+          <td colSpan={5}>
+            <FileFacts f={file} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function Seasons({ d }: { d: LibraryDetail }) {
+  const now = useClock() / 1000;
+  const files = new Map(d.files.map((f) => [f.id, f]));
+  const seasons = new Map(d.seasons.map((x) => [x.number, x]));
+  const groups = bySeason(d.episodes);
+  if (groups.length === 0) {
+    return (
+      <Panel title="Episodes">
+        <p className={s.muted}>Sonarr has listed no episodes for this series yet.</p>
+      </Panel>
+    );
+  }
+  // The newest regular season starts open; specials and older seasons are a click away.
+  const openSeason = groups.find(([n]) => n > 0)?.[0] ?? groups[0]?.[0];
+  return (
+    <section className={s.seasons} aria-label="Seasons">
+      {groups.map(([number, episodes]) => {
+        const info = seasons.get(number);
+        const have = episodes.filter((e) => e.file_id != null).length;
+        const size = episodes.reduce(
+          (sum, e) => sum + (e.file_id != null ? (files.get(e.file_id)?.size ?? 0) : 0),
+          0,
+        );
+        const title = number === 0 ? "Specials" : `Season ${number}`;
+        const wanted =
+          info?.episode_count ??
+          episodes.filter((e) => e.monitored && e.air_date != null && e.air_date <= now).length;
+        const p = progress({
+          file_count: have,
+          wanted_count: wanted,
+          monitored: info?.monitored ?? true,
+        });
+        return (
+          <details key={number} className={s.season} open={number === openSeason}>
+            <summary>
+              <span className={s.seasonTitle}>{title}</span>
+              <span className={s.seasonMeta}>
+                {have} of {episodes.length} on disk
+                {size > 0 && ` · ${formatBytes(size)}`}
+                {info && !info.monitored && " · unmonitored"}
+              </span>
+              <span className={cx(s.bar, s.seasonBar, s[`bar-${p.tone}`])} aria-hidden="true">
+                <span style={{ width: `${Math.round(p.share * 100)}%` }} />
+              </span>
+            </summary>
+            <div className={ui.tableWrap}>
+              <table className={cx(ui.table, s.episodes)}>
+                <thead>
+                  <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">Title</th>
+                    <th scope="col">Air date</th>
+                    <th scope="col">File</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Finding</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {episodes.map((e) => (
+                    <EpisodeRow
+                      key={e.arr_id}
+                      e={e}
+                      file={e.file_id != null ? files.get(e.file_id) : undefined}
+                      now={now}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        );
+      })}
+    </section>
+  );
+}
+
+function MovieFile({ d }: { d: LibraryDetail }) {
+  const file = d.files[0];
+  return (
+    <Panel
+      title="File"
+      actions={d.item_id ? <FindingChip status={d.item_status} itemId={d.item_id} /> : undefined}
+    >
+      {file ? (
+        <FileFacts f={file} />
+      ) : (
+        <p className={s.muted}>
+          {d.monitored
+            ? "Radarr has no file for this movie yet."
+            : "No file, and Radarr does not look for one (unmonitored)."}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function Hero({ d }: { d: LibraryDetail }) {
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [fanartFailed, setFanartFailed] = useState(false);
+  const fanart = d.images.fanart;
+  const poster = d.images.poster;
+  const p = progress(d);
+  const facts = [
+    d.year,
+    runtimeText(d.runtime),
+    d.certification,
+    d.studio,
+    statusLabel(d.status),
+    d.media === "series" && d.seasons.filter((x) => x.number > 0).length
+      ? `${d.seasons.filter((x) => x.number > 0).length} seasons`
+      : null,
+  ].filter(Boolean);
+  return (
+    <section className={s.hero} aria-label="Overview">
+      {fanart && !fanartFailed && (
+        <img
+          className={s.backdrop}
+          src={imageUrl(d.id, "fanart", fanart)}
+          alt=""
+          decoding="async"
+          onError={() => setFanartFailed(true)}
+        />
+      )}
+      <div className={s.heroBody}>
+        {poster && !posterFailed ? (
+          <img
+            className={s.heroPoster}
+            src={imageUrl(d.id, "poster", poster)}
+            alt={`Poster for ${d.title}`}
+            decoding="async"
+            onError={() => setPosterFailed(true)}
+          />
+        ) : (
+          <div
+            className={cx(s.heroPoster, s.noCover)}
+            role="img"
+            aria-label={`No poster for ${d.title}`}
+          >
+            {d.title.slice(0, 1)}
+          </div>
+        )}
+        <div className={s.heroText}>
+          <p className={s.heroFacts}>{facts.join(" · ")}</p>
+          {d.genres.length > 0 && (
+            <ul className={s.genres} aria-label="Genres">
+              {d.genres.map((g) => (
+                <li key={g}>
+                  <Link to={`/library?genre=${encodeURIComponent(g)}`}>{g}</Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.ratings.length > 0 && (
+            <ul className={s.ratings} aria-label="Ratings">
+              {d.ratings.map((r) => (
+                <li key={r.source}>
+                  <span>{RATING_LABEL[r.source] ?? r.source}</span> <strong>{ratingText(r)}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.overview && <p className={s.overview}>{d.overview}</p>}
+          <div className={s.heroStatus}>
+            <span className={cx(s.bar, s.heroBar, s[`bar-${p.tone}`])} aria-hidden="true">
+              <span style={{ width: `${Math.round(p.share * 100)}%` }} />
+            </span>
+            <span>
+              {p.text}
+              {d.size_on_disk > 0 && ` · ${formatBytes(d.size_on_disk)}`}
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Facts({ d }: { d: LibraryDetail }) {
+  const app = d.instance_kind === "radarr" ? "Radarr" : "Sonarr";
+  const dates: [string, number | null | undefined][] =
+    d.media === "movie"
+      ? [
+          ["In cinemas", d.in_cinemas],
+          ["Digital release", d.digital_release],
+          ["Physical release", d.physical_release],
+        ]
+      : [
+          ["First aired", d.first_aired],
+          ["Last aired", d.last_aired],
+          ["Next airing", d.next_airing],
+        ];
+  const links = externalLinks(d);
+  return (
+    <Panel title="Details">
+      <dl className={s.facts}>
+        <div>
+          <dt>Instance</dt>
+          <dd>{d.instance_name === app ? app : `${d.instance_name} (${app})`}</dd>
+        </div>
+        <div>
+          <dt>Monitored</dt>
+          <dd>{d.monitored ? "Yes" : "No"}</dd>
+        </div>
+        {d.quality_profile && (
+          <div>
+            <dt>Quality profile</dt>
+            <dd>{d.quality_profile.name}</dd>
+          </div>
+        )}
+        {d.series_type && (
+          <div>
+            <dt>Series type</dt>
+            <dd>{d.series_type}</dd>
+          </div>
+        )}
+        {d.original_language && (
+          <div>
+            <dt>Original language</dt>
+            <dd>{d.original_language}</dd>
+          </div>
+        )}
+        {d.original_title && d.original_title !== d.title && (
+          <div>
+            <dt>Original title</dt>
+            <dd>{d.original_title}</dd>
+          </div>
+        )}
+        {d.collection && (
+          <div>
+            <dt>Collection</dt>
+            <dd>{d.collection}</dd>
+          </div>
+        )}
+        {dates
+          .filter(([, at]) => at)
+          .map(([k, at]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{formatDate(at)}</dd>
+            </div>
+          ))}
+        {d.added_at ? (
+          <div>
+            <dt>Added</dt>
+            <dd>{formatDate(d.added_at)}</dd>
+          </div>
+        ) : null}
+        {d.path && (
+          <div>
+            <dt>Path</dt>
+            <dd className={s.mono}>{d.path}</dd>
+          </div>
+        )}
+        {d.tags.length > 0 && (
+          <div>
+            <dt>Tags</dt>
+            <dd>{d.tags.map((t) => t.name).join(", ")}</dd>
+          </div>
+        )}
+        {d.alternate_titles.length > 0 && (
+          <div>
+            <dt>Also known as</dt>
+            <dd>{d.alternate_titles.join(" · ")}</dd>
+          </div>
+        )}
+        {links.length > 0 && (
+          <div>
+            <dt>Links</dt>
+            <dd className={s.links}>
+              {links.map(([name, href]) => (
+                <a key={name} href={href} target="_blank" rel="noopener noreferrer">
+                  {name}
+                </a>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </Panel>
+  );
+}
+
+export function TitlePage() {
+  const id = Number(useParams().id);
+  const valid = Number.isSafeInteger(id) && id > 0;
+  const q = useLibraryTitle(valid ? id : 0);
+  const qc = useQueryClient();
+  const now = useClock() / 1000;
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<unknown>(null);
+  const asked = useRef(false);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      await refreshTitle(id);
+      // The worker reads it within seconds; a live event refreshes the page too.
+      setTimeout(() => void qc.invalidateQueries({ queryKey: libraryKeys.title(id) }), 4_000);
+    } catch (e) {
+      setRefreshError(e);
+    } finally {
+      setTimeout(() => setRefreshing(false), 4_000);
+    }
+  };
+
+  const d = q.data;
+  const stale = !!d && (d.fresh_at == null || now - d.fresh_at > STALE_AFTER);
+  // Read an old page again from the *arr once, quietly: a paused instance just keeps what it has.
+  useEffect(() => {
+    if (!stale || asked.current) return;
+    asked.current = true;
+    refreshTitle(id)
+      .then(() =>
+        setTimeout(() => void qc.invalidateQueries({ queryKey: libraryKeys.title(id) }), 4_000),
+      )
+      .catch(() => {});
+  }, [stale, id, qc]);
+
+  if (!valid || (q.isError && !d)) {
+    return (
+      <>
+        <PageHeader title="Title not found" crumbs={CRUMBS} />
+        {valid && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}
+      </>
+    );
+  }
+  if (!d) {
+    return (
+      <>
+        <PageHeader title="Loading…" crumbs={CRUMBS} />
+        <Skeletons label="Loading the title…">
+          <Skeleton height="18rem" />
+          <Skeleton height="12rem" />
+        </Skeletons>
+      </>
+    );
+  }
+  const app = d.instance_kind === "radarr" ? "Radarr" : "Sonarr";
+  return (
+    <>
+      <PageHeader
+        title={d.title}
+        crumbs={CRUMBS}
+        description={
+          <>
+            Read from {app} <RelTime at={d.fresh_at} empty="not yet" />.
+          </>
+        }
+        actions={
+          <>
+            <Button size="sm" busy={refreshing} onClick={() => void refresh()}>
+              Refresh
+            </Button>
+            {d.arr_url && (
+              <a
+                className={buttonClass("secondary", "sm")}
+                href={d.arr_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open in {app}
+              </a>
+            )}
+          </>
+        }
+      />
+      {refreshError ? <ErrorText error={refreshError} /> : null}
+      <Hero d={d} />
+      <div className={s.detailGrid}>
+        <div className={s.detailMain}>
+          {d.media === "movie" ? <MovieFile d={d} /> : <Seasons d={d} />}
+        </div>
+        <Facts d={d} />
+      </div>
+    </>
+  );
+}

@@ -20,6 +20,7 @@ use crate::arr::models::{
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
 use crate::lang::{ExternalSub, Lang};
+use crate::media::{FileRecord, TitleRecord};
 use crate::rules::{self, FileEvidence, Policy, Tri};
 use crate::settings::InstanceSettings;
 use crate::titles::library::LibraryTitle;
@@ -218,6 +219,27 @@ fn reuse_extras(file: &mut FileEvidence, prev: Option<&FileEvidence>, now: i64) 
     }
 }
 
+/// What a sync read for the library browser (docs/specs/library-browser.md).
+#[derive(Default)]
+pub(crate) struct Shelf {
+    pub titles: Vec<TitleRecord>,
+    pub files: Vec<FileRecord>,
+}
+
+impl Shelf {
+    pub fn add_movie(&mut self, m: &Movie) {
+        let (title, file) = crate::media::movie(m);
+        self.titles.push(title);
+        self.files.extend(file);
+    }
+
+    pub fn add_series(&mut self, s: &Series, episodes: &[Episode], files: &[MediaFile], now: i64) {
+        let (title, files) = crate::media::series(s, episodes, files, now);
+        self.titles.push(title);
+        self.files.extend(files);
+    }
+}
+
 /// Run a full sync and store the result. Returns the report on success.
 pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Result<SyncReport, SyncError> {
     let started = std::time::Instant::now();
@@ -233,12 +255,16 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
 
     let mut report = SyncReport { version: status.version.clone(), ..SyncReport::default() };
     let mut library: Vec<LibraryTitle> = Vec::new();
+    let mut shelf = Shelf::default();
     let (items, keep_series) = match client.kind {
-        ArrKind::Radarr => {
-            (radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, now).await?, vec![])
-        }
+        ArrKind::Radarr => (
+            radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now)
+                .await?,
+            vec![],
+        ),
         ArrKind::Sonarr => {
-            sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, now).await?
+            sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now)
+                .await?
         }
     };
     progress.set_phase("saving", items.len());
@@ -254,6 +280,10 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
             changed.extend(titles);
         }
         Err(e) => tracing::warn!(instance = inst.id, error = %e, "storing the library titles failed"),
+    }
+    // Nor must the library browser's copy: it only shows what was read.
+    if let Err(e) = crate::db::media::replace(&deps.db, inst.id, &shelf.titles, &shelf.files, &keep_series, now).await {
+        tracing::warn!(instance = inst.id, error = %e, "storing the library browser's titles failed");
     }
     // The release filter reads profiles and formats from the cache, and items and titles per movie
     // or series: an unchanged library is not read again (the whole of a large one took over a
@@ -437,6 +467,7 @@ async fn radarr(
     progress: &Progress,
     report: &mut SyncReport,
     library: &mut Vec<LibraryTitle>,
+    shelf: &mut Shelf,
     now: i64,
 ) -> Result<Vec<ItemRecord>, SyncError> {
     progress.set_phase("movies", 0);
@@ -450,6 +481,7 @@ async fn radarr(
     let mut wanted: Vec<(usize, i64, i64, Option<String>)> = Vec::new();
     for m in movies {
         let id = m.id;
+        shelf.add_movie(&m);
         let (rec, file, fetch) = movie_record(m, prev.get(&id), resolver, now);
         if let (Some(stem), Some(f)) = (fetch, &file) {
             wanted.push((out.len(), id, f.file_id, stem));
@@ -551,6 +583,7 @@ async fn sonarr(
     progress: &Progress,
     report: &mut SyncReport,
     library: &mut Vec<LibraryTitle>,
+    shelf: &mut Shelf,
     now: i64,
 ) -> Result<(Vec<ItemRecord>, Vec<i64>), SyncError> {
     progress.set_phase("series", 0);
@@ -570,6 +603,7 @@ async fn sonarr(
         progress.tick();
         match res {
             Ok((s, episodes, files, extras)) => {
+                shelf.add_series(&s, &episodes, &files, now);
                 items.extend(series_records(&s, episodes, &files, extras.as_ref(), now));
             }
             Err(e @ ArrError::Auth(_)) => return Err(e.into()),

@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 
 use super::hunts::LogQuery;
 use super::{
-    discover, history, hunts, indexers, instances, items, keys, outcomes, queue, retention, system, targets, titles,
+    backup, discover, history, hunts, indexers, instances, items, keys, library, outcomes, queue, retention, system,
+    targets, titles,
 };
 use crate::config::{AuthMode, Config, LogFormat, SecretSource, TlsMode};
 use crate::http::auth::{Principal, require_ai_key};
@@ -144,6 +145,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "What one *arr request got: each indexer's answer, indexers left out and why, every release (sent, renamed, filtered out by which rule and profile).",
     ),
     ("/cache", "", "Search cache statistics."),
+    (
+        "/backup/schedule",
+        "",
+        "Database snapshot schedule, the last snapshot's time, size and error, and the snapshots kept.",
+    ),
     ("/retention", "", "How many days each kind of record (logs, statistics, history) is kept; null = forever."),
     (
         "/items",
@@ -152,6 +158,21 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     ("/items/facets", "same filters as /items", "Counts per filter value."),
     ("/items/{id}", "", "One item with files, findings and hunt history."),
+    (
+        "/library",
+        "instance, media=movie|series, q, monitored, status, genre, files=complete|missing|none, profile, sort, offset, limit=1-500",
+        "Every movie and series as the Library page lists it: monitored, status, size, files on disk vs wanted.",
+    ),
+    (
+        "/library/facets",
+        "",
+        "Library counts: movies, series, monitored, missing, per instance, status, genre, profile.",
+    ),
+    (
+        "/library/{id}",
+        "",
+        "One library title: metadata, ids, path, profile, tags, seasons, episodes with file and quality, files, linked item.",
+    ),
     ("/stats", "", "Findings per instance."),
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
@@ -269,6 +290,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers/{{id}}/usage"), get(indexers::indexer_usage))
         .route(&format!("{BASE}/cache"), get(indexers::cache_stats))
         .route(&format!("{BASE}/retention"), get(retention::get_retention))
+        .route(&format!("{BASE}/backup/schedule"), get(backup::get_schedule))
+        .route(&format!("{BASE}/library"), get(library::list_library))
+        .route(&format!("{BASE}/library/facets"), get(library::library_facets))
+        .route(&format!("{BASE}/library/{{id}}"), get(library::get_library_title))
         .route(&format!("{BASE}/items"), get(items::list_items))
         .route(&format!("{BASE}/items/facets"), get(items::item_facets))
         .route(&format!("{BASE}/items/{{id}}"), get(items::get_item))
@@ -528,6 +553,7 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
     let stats = items::stats(State(st.clone()), principal.clone()).await?.0;
     let discovery = discover::status(State(st.clone()), principal.clone()).await?.0;
     let discovery_settings = discover::get_settings(State(st.clone()), principal.clone()).await?.0;
+    let snapshots = backup::get_schedule(State(st.clone()), principal.clone()).await?.0;
     let principal_for_titles = principal;
 
     let mut problems = Vec::new();
@@ -680,6 +706,15 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             format!("title source {}", s.source),
             format!("The last pass failed: {why}"),
             format!("{BASE}/titles/sources"),
+        ));
+    }
+    // A failure is only stored when the last snapshot failed; one that worked clears it.
+    if let Some(why) = &snapshots.last_error {
+        problems.push(problem(
+            "warn",
+            "backup".into(),
+            format!("The last database snapshot failed: {why} (details are in the log)."),
+            format!("{BASE}/backup/schedule"),
         ));
     }
     let (pages, page_size, free): (i64, i64, i64) = sqlx::query_as(

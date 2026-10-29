@@ -14,6 +14,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::instances::{arr_error, client_for};
 use super::valid_id;
 use crate::arr::client::{ArrError, POSTER_CAP, Size};
+use crate::arr::models::cover_api_path;
 use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
@@ -26,6 +27,7 @@ use crate::hunt::preflight::fix_text;
 use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
 use crate::hunt::{Control, Event, Resolved, Resolver};
 use crate::lang::Lang;
+use crate::media::images::image_type;
 use crate::rules::{self, Facts, FileEvidence, Policy, Trace, kinds};
 use crate::settings::InstanceSettings;
 
@@ -500,16 +502,6 @@ pub async fn release_check(
     Ok((StatusCode::ACCEPTED, Json(CheckStarted { item_id })))
 }
 
-/// Recognize JPEG, PNG and WebP by their magic bytes; nothing else is served.
-fn image_type(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// `/MediaCover/7/poster-250.jpg` for `/MediaCover/7/poster.jpg`: the copy Radarr and Sonarr resize
 /// every poster to.
 fn small_poster(path: &str) -> Option<String> {
@@ -525,7 +517,8 @@ fn small_poster(path: &str) -> Option<String> {
 )]
 pub async fn item_poster(State(st): State<AppState>, _: Principal, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let row = item_db::get(&st.db, valid_id(id)?, crate::now()).await?.ok_or(ApiError::NOT_FOUND)?;
-    let path = row.poster_path.as_deref().ok_or(ApiError::NOT_FOUND)?;
+    let path = row.poster_path.as_deref().and_then(cover_api_path).ok_or(ApiError::NOT_FOUND)?;
+    let path = path.as_str();
     let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let client = client_for(&st, &inst)?;
     // The *arr keeps a 250 px wide copy beside each poster: a tenth of the original's bytes or less,

@@ -1,0 +1,312 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockApi } from "../../test/mockApi";
+import { currentLocation, renderPage } from "../../test/render";
+import { LibraryPage } from "./LibraryPage";
+import { TitlePage } from "./TitlePage";
+import { progress, readFilters, type LibraryDetail, type LibraryEntry } from "./model";
+
+const entry = (over: Partial<LibraryEntry> = {}): LibraryEntry => ({
+  id: 1,
+  instance_id: 1,
+  instance_name: "Radarr",
+  media: "movie",
+  arr_id: 10,
+  title: "Arrival",
+  year: 2016,
+  monitored: true,
+  status: "released",
+  genres: ["Drama"],
+  quality_profile_id: 1,
+  size_on_disk: 8_000_000_000,
+  file_count: 1,
+  wanted_count: 1,
+  rating: 7.9,
+  released_at: 1_478_736_000,
+  added_at: 1_700_000_000,
+  images: { poster: "638" },
+  ...over,
+});
+
+const FACETS = {
+  total: 2,
+  movies: 1,
+  series: 1,
+  monitored: 2,
+  missing: 1,
+  instances: [
+    { id: 1, name: "Radarr", kind: "radarr", count: 1 },
+    { id: 2, name: "Sonarr", kind: "sonarr", count: 1 },
+  ],
+  statuses: [
+    { value: "released", count: 1 },
+    { value: "continuing", count: 1 },
+  ],
+  genres: [{ value: "Drama", count: 2 }],
+  profiles: [],
+};
+
+const SHOW = entry({
+  id: 2,
+  instance_id: 2,
+  instance_name: "Sonarr",
+  media: "series",
+  title: "The Show",
+  year: 2019,
+  status: "continuing",
+  file_count: 1,
+  wanted_count: 3,
+  images: { poster: "0", fanart: "5" },
+});
+
+const renderGrid = (path = "/library") => renderPage(<LibraryPage />, { path, route: "/library" });
+
+describe("library grid", () => {
+  it("shows a card per title with its cover and how much is on disk", async () => {
+    mockApi({
+      "GET /library": { status: 200, body: { items: [entry(), SHOW], total: 2, offset: 0 } },
+      "GET /library/facets": { status: 200, body: FACETS },
+    });
+    renderGrid();
+    const arrival = await screen.findByRole("link", { name: "Arrival (2016), 1 of 1 on disk" });
+    expect(arrival.getAttribute("href")).toBe("/library/1");
+    const img = arrival.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("api/v1/library/1/images/poster?v=638");
+    expect(img?.getAttribute("loading")).toBe("lazy");
+    expect(screen.getByRole("link", { name: "The Show (2019), 1 of 3 on disk" })).toBeTruthy();
+    expect(screen.getByText("2 titles")).toBeTruthy();
+    expect(await screen.findByText(/1 movie and 1 series across 2 instances/)).toBeTruthy();
+  });
+
+  it("keeps filters in the address and asks the server for them", async () => {
+    const api = mockApi({
+      "GET /library": { status: 200, body: { items: [SHOW], total: 1, offset: 0 } },
+      "GET /library/facets": { status: 200, body: FACETS },
+    });
+    renderGrid("/library?files=missing");
+    await screen.findByRole("link", { name: /The Show/ });
+    expect(api.calls.at(-1)?.url.searchParams.get("files")).toBe("missing");
+    fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
+      target: { value: "series" },
+    });
+    await waitFor(() => expect(currentLocation()).toBe("/library?files=missing&media=series"));
+    await waitFor(() =>
+      expect(api.calls.some((c) => c.url.searchParams.get("media") === "series")).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(currentLocation()).toBe("/library"));
+  });
+
+  it("says when nothing matches", async () => {
+    mockApi({
+      "GET /library": { status: 200, body: { items: [], total: 0, offset: 0 } },
+      "GET /library/facets": { status: 200, body: FACETS },
+    });
+    renderGrid("/library?q=zzz");
+    expect(await screen.findByText("No title matches")).toBeTruthy();
+  });
+});
+
+const now = Math.floor(Date.now() / 1000);
+
+const detail = (over: Partial<LibraryDetail> = {}): LibraryDetail => ({
+  ...SHOW,
+  instance_kind: "sonarr",
+  overview: "A show about things.",
+  original_title: null,
+  original_language: "English",
+  runtime: 50,
+  certification: "TV-MA",
+  studio: "HBO",
+  series_type: "standard",
+  path: "/tv/The Show",
+  imdb_id: "tt0903747",
+  tmdb_id: 1396,
+  tvdb_id: 81189,
+  collection: null,
+  youtube_trailer_id: null,
+  website: null,
+  in_cinemas: null,
+  digital_release: null,
+  physical_release: null,
+  first_aired: 1_546_300_800,
+  last_aired: null,
+  next_airing: null,
+  ratings: [{ source: "sonarr", value: 8.4, votes: 10 }],
+  alternate_titles: ["Die Show"],
+  quality_profile: { id: 1, name: "HD-1080p" },
+  tags: [{ id: 3, name: "anime" }],
+  seasons: [
+    {
+      number: 1,
+      monitored: true,
+      episode_count: 3,
+      file_count: 1,
+      total_episode_count: 3,
+      size_on_disk: 500,
+    },
+  ],
+  episodes: [
+    {
+      item_id: 11,
+      arr_id: 101,
+      season: 1,
+      episode: 1,
+      title: "Pilot",
+      air_date: 1_546_300_800,
+      monitored: true,
+      file_id: 501,
+      quality: "Bluray-1080p",
+      status: "ok",
+    },
+    {
+      item_id: 12,
+      arr_id: 102,
+      season: 1,
+      episode: 2,
+      title: "Second",
+      air_date: 1_546_905_600,
+      monitored: true,
+      file_id: null,
+      quality: null,
+      status: "missing",
+    },
+  ],
+  files: [
+    {
+      id: 501,
+      season: 1,
+      relative_path: "Season 01/The Show - S01E01.mkv",
+      size: 1_073_741_824,
+      quality: "Bluray-1080p",
+      resolution: 1080,
+      languages: ["English"],
+      audio_languages: "eng",
+      subtitles: "eng/ger",
+      video_codec: "x265",
+      video_dynamic_range: "HDR10",
+      video_bit_depth: 10,
+      audio_codec: "EAC3",
+      audio_channels: 5.1,
+      media_resolution: "1920x1080",
+      run_time: "52:10",
+      release_group: "GRP",
+      scene_name: null,
+      edition: null,
+      date_added: 1_700_000_000,
+      custom_format_score: 100,
+      cutoff_not_met: false,
+    },
+  ],
+  item_id: null,
+  item_status: null,
+  arr_url: "http://sonarr.lan/series/the-show",
+  fresh_at: now,
+  ...over,
+});
+
+const renderTitle = (id = 2) =>
+  renderPage(<TitlePage />, { path: `/library/${id}`, route: "/library/:id" });
+
+describe("title page", () => {
+  it("shows a series' seasons, episodes and their files", async () => {
+    const api = mockApi({ "GET /library/2": { status: 200, body: detail() } });
+    renderTitle();
+    expect(await screen.findByRole("heading", { level: 1, name: "The Show" })).toBeTruthy();
+    expect(screen.getByText("A show about things.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open in Sonarr" }).getAttribute("href")).toBe(
+      "http://sonarr.lan/series/the-show",
+    );
+    expect(screen.getByRole("link", { name: "Drama" }).getAttribute("href")).toBe(
+      "/library?genre=Drama",
+    );
+    const details = screen.getByRole("region", { name: "Details" });
+    expect(within(details).getByText("HD-1080p")).toBeTruthy();
+    expect(within(details).getByRole("link", { name: "TheTVDB" }).getAttribute("href")).toContain(
+      "81189",
+    );
+
+    const season = screen.getByText("Season 1").closest("details") as HTMLDetailsElement;
+    expect(season.open).toBe(true);
+    expect(within(season).getAllByText("Missing").length).toBeGreaterThan(0);
+    expect(
+      within(season)
+        .getByRole("link", { name: "Meets target, open in Findings" })
+        .getAttribute("href"),
+    ).toBe("/findings?item=11");
+    fireEvent.click(within(season).getByRole("button", { name: "Pilot" }));
+    expect(within(season).getByText("x265 · 1920x1080 · HDR10 · 10-bit")).toBeTruthy();
+    expect(within(season).getByText("EAC3 · 5.1 · eng")).toBeTruthy();
+    // Fresh: nothing is read again from Sonarr.
+    expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("reads an old page again from the *arr once", async () => {
+    const api = mockApi({
+      "GET /library/2": { status: 200, body: detail({ fresh_at: now - 3600 }) },
+      "POST /library/2/refresh": { status: 202 },
+    });
+    renderTitle();
+    await screen.findByRole("heading", { level: 1, name: "The Show" });
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect(api.calls.find((c) => c.method === "POST")?.path).toBe("/library/2/refresh");
+  });
+
+  it("shows a movie's file and links its finding", async () => {
+    mockApi({
+      "GET /library/1": {
+        status: 200,
+        body: detail({
+          ...entry(),
+          instance_kind: "radarr",
+          episodes: [],
+          seasons: [],
+          item_id: 7,
+          item_status: "violation",
+          arr_url: null,
+        }),
+      },
+    });
+    renderTitle(1);
+    const file = await screen.findByRole("region", { name: "File" });
+    expect(within(file).getByText("Season 01/The Show - S01E01.mkv")).toBeTruthy();
+    expect(within(file).getByText("Misses target")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Open in/ })).toBeNull();
+  });
+
+  it("says when a title does not exist", async () => {
+    mockApi({
+      "GET /library/9": {
+        status: 404,
+        body: { error: { code: "not_found", message: "Not found." } },
+      },
+    });
+    renderTitle(9);
+    expect(await screen.findByRole("heading", { level: 1, name: "Title not found" })).toBeTruthy();
+  });
+});
+
+describe("library model", () => {
+  it("drops filter values it does not know", () => {
+    const f = readFilters(
+      new URLSearchParams("media=episode&files=x&instance=-3&sort=evil&status=released&q=a"),
+    );
+    expect(f).toMatchObject({
+      media: "",
+      files: "",
+      instance: null,
+      sort: "title",
+      status: "released",
+      q: "a",
+    });
+  });
+
+  it("colours progress by how much of what is wanted is on disk", () => {
+    expect(progress({ file_count: 3, wanted_count: 3, monitored: true }).tone).toBe("ok");
+    expect(progress({ file_count: 1, wanted_count: 3, monitored: true }).tone).toBe("warn");
+    expect(progress({ file_count: 0, wanted_count: 3, monitored: true }).tone).toBe("danger");
+    expect(progress({ file_count: 0, wanted_count: 0, monitored: false }).text).toBe(
+      "Nothing wanted yet",
+    );
+  });
+});

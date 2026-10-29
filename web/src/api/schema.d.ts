@@ -1445,6 +1445,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_library"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["library_facets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_library_title"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/{id}/images/{cover}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A cover of the title, from predatarr's cache (fetched from the *arr the first time). */
+        get: operations["library_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the title from the *arr again now (in the background); `fresh_at` moves when it is done. */
+        post: operations["refresh_library_title"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs": {
         parameters: {
             query?: never;
@@ -2886,6 +2968,11 @@ export interface components {
             ok: boolean;
             proposed?: components["schemas"]["Fields"] | null;
         };
+        FacetCount: {
+            /** Format: int64 */
+            count: number;
+            value: string;
+        };
         Facets: {
             /** Format: int64 */
             blocked: number;
@@ -2908,6 +2995,45 @@ export interface components {
         Fields: {
             extra_file_extensions: string;
             import_extra_files: boolean;
+        };
+        /** @description A movie file or episode file as the detail page shows it. */
+        FileDetail: {
+            /** Format: double */
+            audio_channels?: number | null;
+            audio_codec?: string | null;
+            /** @description As the *arr's media info lists them, e.g. `eng/ger`. */
+            audio_languages?: string | null;
+            /** Format: int64 */
+            custom_format_score?: number | null;
+            cutoff_not_met?: boolean | null;
+            /** Format: int64 */
+            date_added?: number | null;
+            edition?: string | null;
+            /**
+             * Format: int64
+             * @description The *arr's file id.
+             */
+            id: number;
+            languages: string[];
+            /** @description `1920x1080`. */
+            media_resolution?: string | null;
+            quality: string;
+            relative_path: string;
+            release_group?: string | null;
+            /** Format: int64 */
+            resolution?: number | null;
+            /** @description `1:58:22`. */
+            run_time?: string | null;
+            scene_name?: string | null;
+            /** Format: int64 */
+            season?: number | null;
+            /** Format: int64 */
+            size: number;
+            subtitles?: string | null;
+            /** Format: int64 */
+            video_bit_depth?: number | null;
+            video_codec?: string | null;
+            video_dynamic_range?: string | null;
         };
         FileEvidence: {
             /** @description `None`: the *arr has no mediaInfo for the file. */
@@ -3599,6 +3725,15 @@ export interface components {
             /** @description Partial settings over the defaults. */
             settings?: Record<string, never> | null;
         };
+        InstanceFacet: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            id: number;
+            /** @description `radarr` or `sonarr`. */
+            kind: string;
+            name: string;
+        };
         InstanceOut: {
             allow_http: boolean;
             /** @description The API key itself is never returned. */
@@ -4181,6 +4316,163 @@ export interface components {
             /** Format: int64 */
             p95_ms?: number | null;
         };
+        LibraryDetail: components["schemas"]["LibraryEntry"] & {
+            alternate_titles: string[];
+            /** @description The title's page in the *arr. */
+            arr_url?: string | null;
+            certification?: string | null;
+            collection?: string | null;
+            /** Format: int64 */
+            digital_release?: number | null;
+            /** @description Newest season first, then by episode number. Empty for a movie. */
+            episodes: components["schemas"]["LibraryEpisode"][];
+            files: components["schemas"]["FileDetail"][];
+            /** Format: int64 */
+            first_aired?: number | null;
+            /**
+             * Format: int64
+             * @description When this was last read from the *arr: the last full sync, or a read of this title alone.
+             */
+            fresh_at?: number | null;
+            imdb_id?: string | null;
+            /** Format: int64 */
+            in_cinemas?: number | null;
+            /** @description `radarr` or `sonarr`. */
+            instance_kind: string;
+            /**
+             * Format: int64
+             * @description A movie's findings item and its status.
+             */
+            item_id?: number | null;
+            item_status?: string | null;
+            /** Format: int64 */
+            last_aired?: number | null;
+            /** Format: int64 */
+            next_airing?: number | null;
+            original_language?: string | null;
+            original_title?: string | null;
+            overview?: string | null;
+            path?: string | null;
+            /** Format: int64 */
+            physical_release?: number | null;
+            quality_profile?: components["schemas"]["NamedRef"] | null;
+            ratings: components["schemas"]["RatingInfo"][];
+            /** Format: int64 */
+            runtime?: number | null;
+            seasons: components["schemas"]["SeasonInfo"][];
+            series_type?: string | null;
+            /** @description Radarr's studio or Sonarr's network. */
+            studio?: string | null;
+            tags: components["schemas"]["NamedRef"][];
+            /** Format: int64 */
+            tmdb_id?: number | null;
+            /** Format: int64 */
+            tvdb_id?: number | null;
+            website?: string | null;
+            youtube_trailer_id?: string | null;
+        };
+        /** @description One title of the grid. */
+        LibraryEntry: {
+            /** Format: int64 */
+            added_at?: number | null;
+            /** Format: int64 */
+            arr_id: number;
+            /**
+             * Format: int64
+             * @description Files on disk.
+             */
+            file_count: number;
+            genres: string[];
+            /** Format: int64 */
+            id: number;
+            /**
+             * @description Version of each cached cover (`poster`, `fanart`, `banner`, `clearlogo`) the title has; pass
+             *     it as `v` to the image URL so the browser keeps it until it changes.
+             */
+            images: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description `movie` or `series`. */
+            media: string;
+            monitored: boolean;
+            /** Format: int64 */
+            quality_profile_id?: number | null;
+            /** Format: double */
+            rating?: number | null;
+            /** Format: int64 */
+            released_at?: number | null;
+            /** Format: int64 */
+            size_on_disk: number;
+            status?: string | null;
+            title: string;
+            /**
+             * Format: int64
+             * @description Files the *arr wants: 1 for a monitored movie, a series' monitored episodes that aired.
+             */
+            wanted_count: number;
+            /** Format: int64 */
+            year?: number | null;
+        };
+        /** @description An episode of a series, as the hunt last read it. */
+        LibraryEpisode: {
+            /** Format: int64 */
+            air_date?: number | null;
+            /** Format: int64 */
+            arr_id: number;
+            /** Format: int64 */
+            episode: number;
+            /**
+             * Format: int64
+             * @description The episode file's id in `files`, if it has one.
+             */
+            file_id?: number | null;
+            /**
+             * Format: int64
+             * @description The findings' item id.
+             */
+            item_id: number;
+            monitored: boolean;
+            quality?: string | null;
+            /** Format: int64 */
+            season: number;
+            /** @description The finding: excluded, ignored, missing, violation, unknown, ok. */
+            status?: string | null;
+            title?: string | null;
+        };
+        /** @description What the grid's filters offer, counted over the whole library. */
+        LibraryFacets: {
+            /** @description Most titles first. */
+            genres: components["schemas"]["FacetCount"][];
+            instances: components["schemas"]["InstanceFacet"][];
+            /**
+             * Format: int64
+             * @description Monitored titles missing a wanted file.
+             */
+            missing: number;
+            /** Format: int64 */
+            monitored: number;
+            /** Format: int64 */
+            movies: number;
+            profiles: components["schemas"]["ProfileFacet"][];
+            /** Format: int64 */
+            series: number;
+            statuses: components["schemas"]["FacetCount"][];
+            /** Format: int64 */
+            total: number;
+        };
+        LibraryPage: {
+            items: components["schemas"]["LibraryEntry"][];
+            /** Format: int64 */
+            offset: number;
+            /**
+             * Format: int64
+             * @description Titles that match the filter in all.
+             */
+            total: number;
+        };
         LinkIn: {
             /** @description Newznab category ids the instance may search; empty = all of the indexer's. */
             categories?: number[];
@@ -4427,6 +4719,11 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        NamedRef: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
         OutcomeSummary: {
@@ -4665,6 +4962,15 @@ export interface components {
             /** Format: int64 */
             profile_id: number;
         };
+        ProfileFacet: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            name: string;
+        };
         /** @enum {string} */
         Protocol: "usenet" | "torrent";
         ProxyKeyOut: {
@@ -4740,6 +5046,18 @@ export interface components {
             search_on_add?: boolean;
             /** @description Radarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add. */
             tags?: string[];
+        };
+        /** @description One rating of a title. */
+        RatingInfo: {
+            /** @description `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`. */
+            source: string;
+            /**
+             * Format: double
+             * @description 0–10 (IMDb, TMDb, Trakt, Sonarr) or 0–100 (Metacritic, Rotten Tomatoes).
+             */
+            value: number;
+            /** Format: int64 */
+            votes?: number | null;
         };
         RefreshIn: {
             /** @description `imdb` or `wikidata`. */
@@ -5236,6 +5554,22 @@ export interface components {
             /** Format: int64 */
             size: number;
             title: string;
+        };
+        SeasonInfo: {
+            /**
+             * Format: int64
+             * @description Monitored episodes that aired or have a file.
+             */
+            episode_count: number;
+            /** Format: int64 */
+            file_count: number;
+            monitored: boolean;
+            /** Format: int64 */
+            number: number;
+            /** Format: int64 */
+            size_on_disk: number;
+            /** Format: int64 */
+            total_episode_count: number;
         };
         /** @enum {string} */
         SequelMode: "library_only" | "filter" | "skip";
@@ -9565,6 +9899,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LanguageOut"][];
+                };
+            };
+        };
+    };
+    list_library: {
+        parameters: {
+            query?: {
+                instance?: number;
+                /** @description `movie` or `series`. */
+                media?: string;
+                /** @description Title search (alternate and local titles too), at most 200 characters. */
+                q?: string;
+                monitored?: boolean;
+                /** @description Comma-separated: tba, announced, inCinemas, released, deleted, continuing, ended, upcoming. */
+                status?: string;
+                /** @description One genre, as the facets list it. */
+                genre?: string;
+                /** @description `complete`, `missing` (monitored, a wanted file is not on disk) or `none` (no file at all). */
+                files?: string;
+                /** @description A quality profile id (with `instance`). */
+                profile?: number;
+                /** @description `title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it. */
+                sort?: string;
+                offset?: number;
+                /** @description 1–500, default 120. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    library_facets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFacets"];
+                };
+            };
+        };
+    };
+    get_library_title: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    library_image: {
+        parameters: {
+            query?: {
+                /** @description The version from the title's `images`; with the current one the answer is cached for good. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                id: number;
+                /** @description poster, fanart, banner or clearlogo */
+                cover: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refresh_library_title: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

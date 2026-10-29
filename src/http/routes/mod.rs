@@ -15,6 +15,7 @@ pub mod indexers;
 pub mod instances;
 pub mod items;
 pub mod keys;
+pub mod library;
 pub mod outcomes;
 pub mod prowlarr;
 pub mod queue;

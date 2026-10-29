@@ -61,6 +61,7 @@ describe("SSE events", () => {
       "instances",
       "item",
       "items",
+      "library",
       "stats",
     ]);
   });
@@ -110,6 +111,7 @@ describe("SSE events", () => {
       "instances",
       "item",
       "items",
+      "library",
       "preflight",
       "queue",
       "stats",

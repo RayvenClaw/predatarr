@@ -28,6 +28,7 @@ export interface NavGroup {
 const ICON = {
   dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
   findings: "M4 6h16M4 12h16M4 18h16",
+  library: "M4 4h16v16H4zM8 4v16M16 4v16M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4",
   target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   activity: "M13 2 4 14h7l-1 8 9-12h-7z",
   history: "M3 3v18h18M7 15l4-4 3 3 6-7",
@@ -63,6 +64,13 @@ export const NAV_GROUPS: NavGroup[] = [
         hint: "What needs you, and how each Radarr and Sonarr is doing.",
         icon: ICON.dashboard,
         end: true,
+      },
+      {
+        to: "/library",
+        label: "Library",
+        hint: "Every movie and series of every Radarr and Sonarr: covers, episodes and files.",
+        icon: ICON.library,
+        end: false,
       },
     ],
   },

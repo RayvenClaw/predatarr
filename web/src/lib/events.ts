@@ -80,7 +80,7 @@ export function isLogEntry(
 
 /** Which query families each event makes stale. */
 const INVALIDATES: Record<string, readonly string[]> = {
-  "item.updated": ["items", "facets", "stats", "item"],
+  "item.updated": ["items", "facets", "stats", "item", "library"],
   // Not "stats": they count statuses and kinds, which a hunt does not change. When its search,
   // grab or import changes an item, item.updated comes too.
   "hunt.updated": ["hunts", "instances", "items", "item", "facets"],
@@ -103,7 +103,7 @@ const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
  * preflight counts its items' profiles and languages. A hunt cycle sends item and hunt events many
  * times a second, and instance.status comes with every worker tick.
  */
-const THROTTLED = new Set(["items", "facets", "stats", "hunts", "preflight"]);
+const THROTTLED = new Set(["items", "facets", "stats", "hunts", "preflight", "library"]);
 
 export interface ConnectOptions {
   url?: string;

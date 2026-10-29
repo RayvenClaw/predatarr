@@ -5104,6 +5104,298 @@
         }
       }
     },
+    "/api/v1/library": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "list_library",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "media",
+            "in": "query",
+            "description": "`movie` or `series`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Title search (alternate and local titles too), at most 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma-separated: tba, announced, inCinemas, released, deleted, continuing, ended, upcoming.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "genre",
+            "in": "query",
+            "description": "One genre, as the facets list it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "files",
+            "in": "query",
+            "description": "`complete`, `missing` (monitored, a wanted file is not on disk) or `none` (no file at all).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "A quality profile id (with `instance`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 120.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/library/facets": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "library_facets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFacets"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/library/{id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "get_library_title",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/library/{id}/images/{cover}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "A cover of the title, from predatarr's cache (fetched from the *arr the first time).",
+        "operationId": "library_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cover",
+            "in": "path",
+            "description": "poster, fanart, banner or clearlogo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "description": "The version from the title's `images`; with the current one the answer is cached for good.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/library/{id}/refresh": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Read the title from the *arr again now (in the background); `fresh_at` moves when it is done.",
+        "operationId": "refresh_library_title",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -9478,6 +9770,22 @@
           }
         }
       },
+      "FacetCount": {
+        "type": "object",
+        "required": [
+          "value",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "Facets": {
         "type": "object",
         "required": [
@@ -9544,6 +9852,151 @@
           },
           "import_extra_files": {
             "type": "boolean"
+          }
+        }
+      },
+      "FileDetail": {
+        "type": "object",
+        "description": "A movie file or episode file as the detail page shows it.",
+        "required": [
+          "id",
+          "relative_path",
+          "size",
+          "quality",
+          "languages"
+        ],
+        "properties": {
+          "audio_channels": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "audio_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audio_languages": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As the *arr's media info lists them, e.g. `eng/ger`."
+          },
+          "custom_format_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cutoff_not_met": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "date_added": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "edition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The *arr's file id."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "media_resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`1920x1080`."
+          },
+          "quality": {
+            "type": "string"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "release_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolution": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "run_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`1:58:22`."
+          },
+          "scene_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "subtitles": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "video_bit_depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "video_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "video_dynamic_range": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -11325,6 +11778,32 @@
         },
         "additionalProperties": false
       },
+      "InstanceFacet": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`radarr` or `sonarr`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "InstanceOut": {
         "type": "object",
         "required": [
@@ -12527,6 +13006,508 @@
           }
         }
       },
+      "LibraryDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LibraryEntry"
+          },
+          {
+            "type": "object",
+            "required": [
+              "instance_kind",
+              "ratings",
+              "alternate_titles",
+              "tags",
+              "seasons",
+              "episodes",
+              "files"
+            ],
+            "properties": {
+              "alternate_titles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "arr_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The title's page in the *arr."
+              },
+              "certification": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "collection": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "digital_release": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "episodes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LibraryEpisode"
+                },
+                "description": "Newest season first, then by episode number. Empty for a movie."
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FileDetail"
+                }
+              },
+              "first_aired": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "fresh_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "When this was last read from the *arr: the last full sync, or a read of this title alone."
+              },
+              "imdb_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "in_cinemas": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "instance_kind": {
+                "type": "string",
+                "description": "`radarr` or `sonarr`."
+              },
+              "item_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "A movie's findings item and its status."
+              },
+              "item_status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_aired": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "next_airing": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "original_language": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "original_title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "overview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "physical_release": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "quality_profile": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NamedRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ratings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RatingInfo"
+                }
+              },
+              "runtime": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "seasons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SeasonInfo"
+                }
+              },
+              "series_type": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "studio": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Radarr's studio or Sonarr's network."
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NamedRef"
+                }
+              },
+              "tmdb_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "tvdb_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "website": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "youtube_trailer_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "LibraryEntry": {
+        "type": "object",
+        "description": "One title of the grid.",
+        "required": [
+          "id",
+          "instance_id",
+          "instance_name",
+          "media",
+          "arr_id",
+          "title",
+          "monitored",
+          "genres",
+          "size_on_disk",
+          "file_count",
+          "wanted_count",
+          "images"
+        ],
+        "properties": {
+          "added_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files on disk."
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "images": {
+            "type": "object",
+            "description": "Version of each cached cover (`poster`, `fanart`, `banner`, `clearlogo`) the title has; pass\nit as `v` to the image URL so the browser keeps it until it changes.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "media": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "quality_profile_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "released_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "size_on_disk": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "wanted_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files the *arr wants: 1 for a monitored movie, a series' monitored episodes that aired."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "LibraryEpisode": {
+        "type": "object",
+        "description": "An episode of a series, as the hunt last read it.",
+        "required": [
+          "item_id",
+          "arr_id",
+          "season",
+          "episode",
+          "monitored"
+        ],
+        "properties": {
+          "air_date": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "episode": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The episode file's id in `files`, if it has one."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The findings' item id."
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "season": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The finding: excluded, ignored, missing, violation, unknown, ok."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LibraryFacets": {
+        "type": "object",
+        "description": "What the grid's filters offer, counted over the whole library.",
+        "required": [
+          "total",
+          "movies",
+          "series",
+          "monitored",
+          "missing",
+          "instances",
+          "statuses",
+          "genres",
+          "profiles"
+        ],
+        "properties": {
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "Most titles first."
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstanceFacet"
+            }
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monitored titles missing a wanted file."
+          },
+          "monitored": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "movies": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileFacet"
+            }
+          },
+          "series": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LibraryPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryEntry"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Titles that match the filter in all."
+          }
+        }
+      },
       "LinkIn": {
         "type": "object",
         "properties": {
@@ -13088,6 +14069,22 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "NamedRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -13744,6 +14741,32 @@
           }
         }
       },
+      "ProfileFacet": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "id",
+          "name",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Protocol": {
         "type": "string",
         "enum": [
@@ -13954,6 +14977,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "RatingInfo": {
+        "type": "object",
+        "description": "One rating of a title.",
+        "required": [
+          "source",
+          "value"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`."
+          },
+          "value": {
+            "type": "number",
+            "format": "double",
+            "description": "0–10 (IMDb, TMDb, Trakt, Sonarr) or 0–100 (Metacritic, Rotten Tomatoes)."
+          },
+          "votes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "RefreshIn": {
         "type": "object",
@@ -15170,6 +16219,43 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "SeasonInfo": {
+        "type": "object",
+        "required": [
+          "number",
+          "monitored",
+          "episode_count",
+          "file_count",
+          "total_episode_count",
+          "size_on_disk"
+        ],
+        "properties": {
+          "episode_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monitored episodes that aired or have a file."
+          },
+          "file_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "size_on_disk": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_episode_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

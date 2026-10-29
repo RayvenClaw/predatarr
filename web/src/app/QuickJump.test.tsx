@@ -34,6 +34,7 @@ describe("quick jump", () => {
     expect(jumpsFor("mov", named).map((j) => j.label)).toEqual([
       "Movies 4K",
       "Search findings for “mov”",
+      "Library",
       "Findings",
     ]);
     expect(jumpsFor("subtitle", named).map((j) => j.label)).toContain("Targets");

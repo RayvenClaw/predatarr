@@ -91,6 +91,8 @@ pub struct AppState {
     pub filter: Arc<crate::filter::Filter>,
     /// The *arr's webhook (docs/specs/arr-webhook.md).
     pub webhooks: Arc<crate::webhook::Webhooks>,
+    /// Cover images of the library browser (docs/specs/library-browser.md).
+    pub images: Arc<crate::media::images::Images>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -111,7 +113,8 @@ impl AppState {
         let key = Arc::new(key);
         let deps = Deps { db: db.clone(), key: key.clone(), http: http.clone() };
         let hunt = Supervisor::new(deps.clone());
-        let discover = crate::discover::Discovery::new(deps, cfg.data_dir.clone());
+        let discover = crate::discover::Discovery::new(deps.clone(), cfg.data_dir.clone());
+        let images = crate::media::images::Images::new(deps, &cfg.data_dir);
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
         let filter = crate::filter::Filter::new(db.clone());
@@ -129,6 +132,7 @@ impl AppState {
             titles,
             filter,
             webhooks,
+            images,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             key_throttle: Arc::default(),
@@ -325,6 +329,11 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::items::release_check))
         .routes(routes!(routes::items::item_actions))
         .routes(routes!(routes::items::stats))
+        .routes(routes!(routes::library::list_library))
+        .routes(routes!(routes::library::library_facets))
+        .routes(routes!(routes::library::get_library_title))
+        .routes(routes!(routes::library::library_image))
+        .routes(routes!(routes::library::refresh_library_title))
         .routes(routes!(routes::history::history))
         .routes(routes!(routes::outcomes::outcomes))
         .routes(routes!(routes::keys::list_audit))

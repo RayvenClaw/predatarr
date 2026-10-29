@@ -463,7 +463,7 @@ async fn only_settings_that_change_statuses_reevaluate() {
 async fn posters_are_proxied_and_checked() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;
-    Mock::given(path("/MediaCover/1/poster.jpg"))
+    Mock::given(path("/api/v3/mediacover/1/poster.jpg"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3], "image/jpeg"))
         .mount(&server)
         .await;
@@ -485,11 +485,11 @@ async fn posters_are_proxied_and_checked() {
 async fn posters_come_as_the_arrs_small_copy_when_it_has_one() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;
-    Mock::given(path("/MediaCover/1/poster-250.jpg"))
+    Mock::given(path("/api/v3/mediacover/1/poster-250.jpg"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "image/jpeg"))
         .mount(&server)
         .await;
-    Mock::given(path("/MediaCover/1/poster.jpg"))
+    Mock::given(path("/api/v3/mediacover/1/poster.jpg"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 9, 9, 9], "image/jpeg"))
         .expect(0)
         .mount(&server)
@@ -506,7 +506,7 @@ async fn posters_come_as_the_arrs_small_copy_when_it_has_one() {
 async fn html_masquerading_as_a_poster_is_refused() {
     let c = Ctx::new().await;
     let server = arr::radarr().await;
-    Mock::given(path("/MediaCover/1/poster.jpg"))
+    Mock::given(path("/api/v3/mediacover/1/poster.jpg"))
         .respond_with(ResponseTemplate::new(200).set_body_raw("<script>alert(1)</script>", "image/jpeg"))
         .mount(&server)
         .await;

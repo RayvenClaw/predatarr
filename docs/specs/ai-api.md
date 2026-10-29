@@ -71,7 +71,8 @@ links whose sync to the *arr failed, a Bazarr error, failed or stalled downloads
 waiting for an import past `queue_blocked_after`, queue actions waiting for approval, downloaded
 files below the quality their release name claimed in the last 7 days (`info`, queue-automation
 §10), a failed (or
-erroring) last discovery run, a title source whose last pass failed, and a database file that is
+erroring) last discovery run, a title source whose last pass failed, a failed last database
+snapshot, and a database file that is
 mostly free pages (over 256 MB and half the file). Each has a `severity`, a `scope`, a `message` and `see`, the
 endpoint to read next.
 
@@ -88,7 +89,9 @@ The rest mirrors the GUI's read endpoints one to one: instances (with `preflight
 `assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,
 `formats`, `health`, `delay`, `extra-files`, `proxy-key`, `release-filter`), targets and
 `languages`, indexers (with `usage`, `stats`, `answers`, `requests`, `cache`), items (with
-`facets`), stats, history, outcomes, hunts, queue actions and entries, quality claims and their
+`facets`), the library (`/library`, its `facets` and one title with episodes and files,
+library-browser spec), the database snapshot schedule (`/backup/schedule`: last run, size, error,
+snapshots kept), stats, history, outcomes, hunts, queue actions and entries, quality claims and their
 summary (queue-automation §10: what release names claimed against what the files were, the
 evidence for a future filter rule), discovery (settings, status, rules, candidates and their TVDB
 and TMDB suggestions, Sonarr and Radarr options), titles (with languages, sources,
@@ -96,8 +99,9 @@ stats, renames), the audit log, API and AI key lists (names and last use only), 
 system status. Query parameters and response shapes are those of the regular endpoints
 (`/api/v1/ai/openapi.json`).
 
-Left out on purpose: the event stream (`/events`), posters and covers (images), the backups
-(`/backup/config` holds the whole setup and `/backup/database` the raw file), `/auth/me`, and the
+Left out on purpose: the event stream (`/events`), posters and covers (images), the backup
+downloads (`/backup/config` holds the whole setup and `/backup/database` and the snapshots the raw
+file), `/auth/me`, and the
 Prowlarr import inventory (it needs a Prowlarr key in the request).
 
 ## 6. Using it

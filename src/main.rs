@@ -295,6 +295,7 @@ async fn serve() -> Result<()> {
     state.filter.start();
     state.indexers.start_sync_loop();
     state.webhooks.start_loop();
+    state.images.start(state.hunt.events.subscribe());
     let plain = state.cfg.plain_http.enabled;
     let plain_nets = state.cfg.plain_http.nets.clone();
     let plain_conns = state.plain_conns.clone();

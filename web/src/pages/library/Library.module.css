@@ -1,0 +1,442 @@
+/* The Library grid and a title's page. */
+
+.count {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.skeletons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+/* Rows are placed by the virtualizer; each is a grid of cards. */
+.grid {
+  position: relative;
+  width: 100%;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius);
+  outline: none;
+}
+
+.coverBox {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform 160ms var(--ease),
+    box-shadow 160ms var(--ease);
+}
+
+.card:hover .coverBox {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.card:focus-visible .coverBox {
+  box-shadow: var(--ring);
+  border-color: var(--accent);
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.noCover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  color: var(--accent-text);
+  background: linear-gradient(160deg, var(--accent-soft), var(--surface-2));
+}
+
+.unmonitored .cover {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+
+.flag {
+  position: absolute;
+  left: var(--sp-2);
+  bottom: var(--sp-2);
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background: var(--overlay);
+  color: #fff;
+  font-size: var(--fs-xs);
+}
+
+.cardText {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.cardTitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.cardMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+/* Files on disk against files wanted. */
+.bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  overflow: hidden;
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.bar-ok > span {
+  background: var(--ok);
+}
+
+.bar-warn > span {
+  background: var(--warn);
+}
+
+.bar-danger {
+  background: color-mix(in srgb, var(--danger) 35%, var(--surface-hover));
+}
+
+.bar-none > span {
+  background: var(--border-strong);
+}
+
+/* A title's page. */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.22;
+  /* The text side stays readable on any image. */
+  mask-image: linear-gradient(90deg, transparent 0%, #000 55%);
+}
+
+.heroBody {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(8rem, 13rem) 1fr;
+  gap: var(--sp-5);
+  padding: var(--sp-5);
+}
+
+.heroPoster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.heroText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.heroFacts {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.genres,
+.ratings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.genres a {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+}
+
+.genres a:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.ratings li {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.ratings strong {
+  color: var(--text);
+}
+
+.overview {
+  margin: 0;
+  max-width: 70ch;
+  line-height: 1.55;
+}
+
+.heroStatus {
+  display: grid;
+  gap: var(--sp-1);
+  max-width: 24rem;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.heroBar {
+  height: 6px;
+}
+
+@media (max-width: 40rem) {
+  .heroBody {
+    grid-template-columns: 6.5rem 1fr;
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+  }
+
+  .overview {
+    grid-column: 1 / -1;
+  }
+}
+
+.detailGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.detailMain {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+@media (max-width: 64rem) {
+  .detailGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.facts {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 9rem) minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.facts dt {
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.links a {
+  color: var(--accent-text);
+}
+
+.seasons {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.season {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.season > summary {
+  display: grid;
+  grid-template-columns: auto 1fr minmax(4rem, 10rem);
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.season[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.seasonTitle {
+  font-weight: 600;
+}
+
+.seasonMeta {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.seasonBar {
+  height: 5px;
+}
+
+.episodes {
+  font-size: var(--fs-sm);
+}
+
+.episodes td {
+  vertical-align: top;
+}
+
+.num {
+  width: 2.5rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.episodeToggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.episodeToggle:hover {
+  text-decoration: underline;
+}
+
+.fileRow td {
+  background: var(--surface-2);
+}
+
+.unmonitoredRow {
+  color: var(--text-muted);
+}
+
+.quality {
+  font-weight: 550;
+}
+
+.missingText {
+  color: var(--danger);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.findingLink {
+  text-decoration: none;
+}
+
+@media (max-width: 40rem) {
+  .season > summary {
+    grid-template-columns: 1fr;
+    gap: var(--sp-1);
+  }
+}
+
+.season {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A phone keeps number, title, file and finding; the rest is in the file's details. */
+@media (max-width: 40rem) {
+  .episodes th:nth-child(3),
+  .episodes td:nth-child(3),
+  .episodes th:nth-child(5),
+  .episodes td:nth-child(5) {
+    display: none;
+  }
+}

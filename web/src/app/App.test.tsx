@@ -525,6 +525,7 @@ describe("main navigation", () => {
     });
 
   it.each([
+    ["/library", "Library"],
     ["/indexers", "Indexers"],
     // No item of its own: it belongs to the indexer list it is reached from.
     ["/indexers/import", "Indexers"],
