@@ -95,6 +95,8 @@ pub struct AppState {
     pub webhooks: Arc<crate::webhook::Webhooks>,
     /// Cover images of the library browser (docs/specs/library-browser.md).
     pub images: Arc<crate::media::images::Images>,
+    /// Streaming sessions (docs/specs/streaming.md).
+    pub streams: Arc<crate::stream::hub::Hub>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -135,6 +137,7 @@ impl AppState {
             filter,
             webhooks,
             images,
+            streams: crate::stream::hub::Hub::new(Default::default(), Default::default()),
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             key_throttle: Arc::default(),
@@ -172,6 +175,10 @@ impl AppState {
 
     /// Ends every event stream, so a graceful shutdown doesn't wait for open GUI tabs.
     pub fn shutdown(&self) {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let hub = self.streams.clone();
+            rt.spawn(async move { hub.drop_all().await });
+        }
         self.shutting_down.send_replace(true);
     }
 
@@ -290,6 +297,13 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::usenet::update_provider, routes::usenet::delete_provider))
         .routes(routes!(routes::usenet::test_provider))
         .routes(routes!(routes::usenet::guide))
+        .routes(routes!(routes::stream::start_stream))
+        .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
+        .routes(routes!(routes::stream::master_playlist))
+        .routes(routes!(routes::stream::media_playlist))
+        .routes(routes!(routes::stream::init_segment))
+        .routes(routes!(routes::stream::media_segment))
+        .routes(routes!(routes::stream::subtitles))
         .routes(routes!(routes::prowlarr::inventory))
         .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::indexer_stats))
@@ -415,8 +429,12 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         // predicate leaves out small bodies, images (posters) and the event stream, whose events
         // must not wait in a compressor's buffer; a database download keeps its length.
         .layer(
-            CompressionLayer::new()
-                .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))),
+            CompressionLayer::new().compress_when(
+                DefaultPredicate::new()
+                    .and(NotForContentType::const_new("application/octet-stream"))
+                    // Media segments are already compressed; gzip would only cost CPU.
+                    .and(NotForContentType::const_new("video/")),
+            ),
         )
         .with_state(state.clone());
 

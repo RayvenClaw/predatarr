@@ -47,46 +47,51 @@ pub enum CreateError {
 }
 
 /// Why a session failed: a fixed code for programs and a text for people.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Failure {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct StreamFailure {
     pub code: &'static str,
     pub message: String,
 }
 
-impl Failure {
+impl StreamFailure {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Failure { code, message: message.into() }
+        StreamFailure { code, message: message.into() }
     }
 }
 
-impl From<&ReleaseError> for Failure {
+impl From<&ReleaseError> for StreamFailure {
     fn from(e: &ReleaseError) -> Self {
         match e {
-            ReleaseError::NoMedia(_) => Failure::new("no_media", "The release has no video this player can open."),
+            ReleaseError::NoMedia(_) => {
+                StreamFailure::new("no_media", "The release has no video this player can open.")
+            }
             ReleaseError::Unsupported(what) => {
-                Failure::new("unsupported", format!("This release cannot be streamed: {what}."))
+                StreamFailure::new("unsupported", format!("This release cannot be streamed: {what}."))
             }
-            ReleaseError::Incomplete(_) | ReleaseError::Corrupt(_) => {
-                Failure::new("incomplete", "The release is incomplete on your Usenet providers. Try another result.")
-            }
+            ReleaseError::Incomplete(_) | ReleaseError::Corrupt(_) => StreamFailure::new(
+                "incomplete",
+                "The release is incomplete on your Usenet providers. Try another result.",
+            ),
         }
     }
 }
 
-impl From<&StreamError> for Failure {
+impl From<&StreamError> for StreamFailure {
     fn from(e: &StreamError) -> Self {
         match e {
-            StreamError::NoVideo => Failure::new("no_video", "The file has no video track this player can use."),
+            StreamError::NoVideo => StreamFailure::new("no_video", "The file has no video track this player can use."),
             StreamError::Mkv(MkvError::NoCues) => {
-                Failure::new("not_seekable", "The video has no seek index, so it cannot be streamed.")
+                StreamFailure::new("not_seekable", "The video has no seek index, so it cannot be streamed.")
             }
-            StreamError::Mkv(MkvError::NotMatroska) => {
-                Failure::new("unsupported", "This release cannot be streamed: only Matroska video is supported so far.")
-            }
-            StreamError::Codec(_) => {
-                Failure::new("unsupported", "This release cannot be streamed: its codec settings are not supported.")
-            }
-            _ => Failure::new(
+            StreamError::Mkv(MkvError::NotMatroska) => StreamFailure::new(
+                "unsupported",
+                "This release cannot be streamed: only Matroska video is supported so far.",
+            ),
+            StreamError::Codec(_) => StreamFailure::new(
+                "unsupported",
+                "This release cannot be streamed: its codec settings are not supported.",
+            ),
+            _ => StreamFailure::new(
                 "incomplete",
                 "The video could not be read from your Usenet providers. Try another result.",
             ),
@@ -100,7 +105,7 @@ enum Phase {
     Checking,
     Opening,
     Ready(Arc<Ready>),
-    Failed(Failure),
+    Failed(StreamFailure),
 }
 
 impl Phase {
@@ -147,8 +152,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Debug, Serialize)]
-pub struct AudioInfo {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamAudio {
     pub index: usize,
     pub codec: String,
     pub language: String,
@@ -157,8 +162,8 @@ pub struct AudioInfo {
     pub default: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SubtitleInfo {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamSubtitle {
     pub index: usize,
     pub language: String,
     pub name: String,
@@ -167,8 +172,8 @@ pub struct SubtitleInfo {
 }
 
 /// What the pre-playback check found, for the player to show.
-#[derive(Debug, Serialize)]
-pub struct HealthInfo {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamHealth {
     /// `ok` or `degraded` (a failed check never reaches `ready`).
     pub verdict: &'static str,
     pub missing: usize,
@@ -181,10 +186,10 @@ pub struct HealthInfo {
     pub slow: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct ReadyInfo {
-    pub health: HealthInfo,
-    pub subtitles: Vec<SubtitleInfo>,
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamReady {
+    pub health: StreamHealth,
+    pub subtitles: Vec<StreamSubtitle>,
     pub release_name: String,
     pub duration_ms: u64,
     pub segments: usize,
@@ -192,18 +197,18 @@ pub struct ReadyInfo {
     pub width: u32,
     pub height: u32,
     pub video_range: &'static str,
-    pub audio: Vec<AudioInfo>,
+    pub audio: Vec<StreamAudio>,
     pub missing_articles: u64,
     pub unavailable_articles: u64,
     pub gap_bytes: u64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SessionInfo {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamInfo {
     pub id: String,
     pub phase: &'static str,
-    pub failure: Option<Failure>,
-    pub ready: Option<ReadyInfo>,
+    pub failure: Option<StreamFailure>,
+    pub ready: Option<StreamReady>,
 }
 
 impl Session {
@@ -215,16 +220,16 @@ impl Session {
         self.last_access.store(crate::now(), Ordering::Relaxed);
     }
 
-    pub fn info(&self) -> SessionInfo {
+    pub fn info(&self) -> StreamInfo {
         let phase = lock(&self.phase);
-        let mut info = SessionInfo { id: self.id.clone(), phase: phase.name(), failure: None, ready: None };
+        let mut info = StreamInfo { id: self.id.clone(), phase: phase.name(), failure: None, ready: None };
         match &*phase {
             Phase::Failed(f) => info.failure = Some(f.clone()),
             Phase::Ready(r) => {
                 let v = r.stream.video().video.as_ref();
                 let bitrate = r.file_bytes as f64 / (r.stream.duration_ms().max(1) as f64 / 1000.0) / 1_000_000.0;
-                info.ready = Some(ReadyInfo {
-                    health: HealthInfo {
+                info.ready = Some(StreamReady {
+                    health: StreamHealth {
                         verdict: if r.health.verdict == Verdict::Ok { "ok" } else { "degraded" },
                         missing: r.health.missing,
                         sampled: r.health.sampled,
@@ -246,7 +251,7 @@ impl Session {
                         .audio()
                         .iter()
                         .enumerate()
-                        .map(|(index, a)| AudioInfo {
+                        .map(|(index, a)| StreamAudio {
                             index,
                             codec: a.entry.codec_string.clone(),
                             language: a.track.language.clone(),
@@ -383,7 +388,7 @@ impl<D: Dialer> Sessions<D> {
     /// `nzb` fetches the NZB; it runs inside the session so the caller does not wait for it.
     pub fn create<F>(self: &Arc<Self>, owner: &str, key: &str, nzb: F) -> Result<Arc<Session>, CreateError>
     where
-        F: Future<Output = Result<Nzb, Failure>> + Send + 'static,
+        F: Future<Output = Result<Nzb, StreamFailure>> + Send + 'static,
     {
         let mut map = lock(&self.map);
         if let Some(existing) = map.values().find(|s| s.owner == owner && s.key == key) {
@@ -425,7 +430,8 @@ impl<D: Dialer> Sessions<D> {
                 && e.is_panic()
             {
                 tracing::error!(session = %watched.id, "stream preparation panicked");
-                watched.set(Phase::Failed(Failure::new("internal", "Something went wrong preparing the stream.")));
+                watched
+                    .set(Phase::Failed(StreamFailure::new("internal", "Something went wrong preparing the stream.")));
             }
         });
         Ok(session)
@@ -511,7 +517,7 @@ fn stop(s: &Session) {
 
 async fn prepare<D: Dialer, F>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, readahead: u32, nzb: F)
 where
-    F: Future<Output = Result<Nzb, Failure>>,
+    F: Future<Output = Result<Nzb, StreamFailure>>,
 {
     let nzb = match nzb.await {
         Ok(n) => n,
@@ -531,7 +537,7 @@ where
     let health = health::check(fetcher, &targets).await;
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
-        return s.set(Phase::Failed(Failure::new(
+        return s.set(Phase::Failed(StreamFailure::new(
             "incomplete",
             format!(
                 "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
@@ -562,8 +568,8 @@ where
     }
 }
 
-fn subtitle_info(index: usize, t: &Track) -> SubtitleInfo {
-    SubtitleInfo { index, language: t.language.clone(), name: t.name.clone(), default: t.default, forced: t.forced }
+fn subtitle_info(index: usize, t: &Track) -> StreamSubtitle {
+    StreamSubtitle { index, language: t.language.clone(), name: t.name.clone(), default: t.default, forced: t.forced }
 }
 
 impl Session {
@@ -597,7 +603,7 @@ mod tests {
         Nzb { files: vec![post_file(s, prefix, "Film.2020.mkv", H264, 20_000)] }
     }
 
-    async fn wait_ready(s: &Session) -> SessionInfo {
+    async fn wait_ready(s: &Session) -> StreamInfo {
         for _ in 0..400 {
             let i = s.info();
             if i.phase == "ready" || i.phase == "failed" {
@@ -653,7 +659,7 @@ mod tests {
         let (srv, sessions) = rig(Limits { per_user: 1, total: 2, ..Limits::default() });
         let mk = |p: &str| {
             let nzb = film_nzb(&srv, p);
-            async move { Ok::<_, Failure>(nzb) }
+            async move { Ok::<_, StreamFailure>(nzb) }
         };
         let a = sessions.create("alice", "rel", mk("a-")).unwrap();
         let again = sessions.create("alice", "rel", mk("a2-")).unwrap();
@@ -673,7 +679,7 @@ mod tests {
     async fn failures_have_fixed_codes_and_no_internal_detail() {
         let (srv, sessions) = rig(Limits::default());
         let s = sessions
-            .create("u", "1", async { Err(Failure::new("nzb_unreachable", "The indexer did not answer.")) })
+            .create("u", "1", async { Err(StreamFailure::new("nzb_unreachable", "The indexer did not answer.")) })
             .unwrap();
         let i = wait_ready(&s).await;
         assert_eq!((i.phase, i.failure.unwrap().code), ("failed", "nzb_unreachable"));

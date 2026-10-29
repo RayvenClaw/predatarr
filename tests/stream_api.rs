@@ -1,0 +1,308 @@
+//! `/api/v1/stream`: a release found with the manual search plays through predatarr
+//! (docs/specs/streaming.md §9.3). The chain is real: a mock Newznab indexer, a mock news server
+//! behind TLS, the provider settings, the search token, the session, then the HLS routes.
+
+mod common;
+
+use std::time::Duration;
+
+use axum::http::{Method, StatusCode};
+use common::*;
+use predatarr::usenet::mock::{MockServer as News, serve_tls};
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, path_regex, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const FILM: &[u8] = include_bytes!("fixtures/mkv/h264_aac_ac3_srt.mkv");
+const UPSTREAM_KEY: &str = "UPSTREAMKEY123";
+const PART: usize = 20_000;
+
+/// Posts `data` as yEnc parts on the news server and returns the NZB that lists them.
+fn post_film(news: &std::sync::Arc<News>, prefix: &str, name: &str, data: &[u8]) -> String {
+    let total = data.len().div_ceil(PART);
+    let mut segs = String::new();
+    for n in 1..=total {
+        let (start, end) = ((n - 1) * PART, (n * PART).min(data.len()));
+        let id = format!("{prefix}{n}@t");
+        news.add_part(&id, name, data.len() as u64, (n as u32, total as u32), start as u64, &data[start..end]);
+        segs += &format!(r#"<segment bytes="{}" number="{n}">{id}</segment>"#, end - start);
+    }
+    format!(
+        r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file></nzb>"#
+    )
+}
+
+const CAPS: &str = r#"<?xml version="1.0"?><caps><server title="mock"/><limits max="100" default="100"/>
+<searching><search available="yes" supportedParams="q"/><movie-search available="yes" supportedParams="q"/></searching>
+<categories><category id="2000" name="Movies"><subcat id="2040" name="Movies/HD"/></category></categories></caps>"#;
+
+/// A Newznab indexer with two releases whose NZBs it serves.
+async fn newznab(nzbs: [String; 2]) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "application/xml").set_body_string(CAPS))
+        .mount(&server)
+        .await;
+    let host = server.uri();
+    let items: String = (0..2)
+        .map(|i| {
+            format!(
+                r#"<item><title>Some.Movie.2020.1080p.WEB.x264-GRP{i}</title><guid>nzb-{i}</guid>
+<link>{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>{size}</size><category>2040</category>
+<enclosure url="{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}" length="{size}" type="application/x-nzb"/></item>"#,
+                size = 1_500_000_000u64 + i
+            )
+        })
+        .collect();
+    let feed = format!(r#"<?xml version="1.0"?><rss version="2.0"><channel><title>m</title>{items}</channel></rss>"#);
+    for t in ["search", "movie"] {
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", t))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/xml")
+                    .set_body_string(feed.clone()),
+            )
+            .mount(&server)
+            .await;
+    }
+    for (i, nzb) in nzbs.into_iter().enumerate() {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"^/nzb/{i}\.nzb$")))
+            .respond_with(
+                ResponseTemplate::new(200).insert_header("content-type", "application/x-nzb").set_body_string(nzb),
+            )
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+struct Rig {
+    app: TestApp,
+    cookie: String,
+    indexer: i64,
+    tokens: Vec<String>,
+    _newznab: MockServer,
+    news: std::sync::Arc<News>,
+}
+
+async fn rig(with_provider: bool) -> Rig {
+    let news = News::new();
+    let a = post_film(&news, "a-", "Film.A.mkv", FILM);
+    let b = post_film(&news, "b-", "Film.B.mkv", FILM);
+    let (port, ca) = serve_tls(&news).await;
+    let indexer_server = newznab([a, b]).await;
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let created = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "nzb", "protocol": "usenet", "base_url": indexer_server.uri(), "allow_http": true, "api_key": UPSTREAM_KEY }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.raw);
+    let indexer = created.body["id"].as_i64().unwrap();
+    if with_provider {
+        let p = app
+            .send(
+                post(
+                    "/api/v1/usenet/providers",
+                    json!({ "name": "local", "host": "localhost", "port": port, "username": "u", "password": "pw", "ca_pem": ca, "max_connections": 8 }),
+                )
+                .cookie(&cookie),
+            )
+            .await;
+        assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
+    }
+    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.raw);
+    let tokens = found.body["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned())
+        .collect();
+    Rig { app, cookie, indexer, tokens, _newznab: indexer_server, news }
+}
+
+impl Rig {
+    async fn start(&self, token: &str) -> Resp {
+        self.app
+            .send(post("/api/v1/stream", json!({ "indexer": self.indexer, "token": token })).cookie(&self.cookie))
+            .await
+    }
+
+    async fn get(&self, path: &str) -> Resp {
+        self.app.send(get(path).cookie(&self.cookie)).await
+    }
+
+    async fn until_done(&self, id: &str) -> Value {
+        for _ in 0..600 {
+            let r = self.get(&format!("/api/v1/stream/{id}")).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+            if matches!(r.body["phase"].as_str(), Some("ready" | "failed")) {
+                return r.body;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the stream did not finish preparing");
+    }
+}
+
+#[tokio::test]
+async fn a_release_from_the_search_plays_through_the_hls_routes() {
+    let r = rig(true).await;
+    let started = r.start(&r.tokens[0]).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    assert!(!started.raw.contains(UPSTREAM_KEY) && !started.raw.contains("apikey"), "no key in the answer");
+
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let ready = &info["ready"];
+    assert_eq!(
+        (ready["segments"].as_u64(), ready["width"].as_u64(), ready["video_codec"].as_str()),
+        (Some(2), Some(320), Some("avc1.64000c"))
+    );
+    assert_eq!(ready["audio"].as_array().unwrap().len(), 2);
+    assert_eq!(ready["subtitles"].as_array().unwrap().len(), 1);
+    assert_eq!(ready["health"]["verdict"], "ok");
+
+    let base = format!("/api/v1/stream/{id}");
+    let master = r.get(&format!("{base}/master.m3u8?audio=0")).await;
+    assert_eq!(master.status, StatusCode::OK, "{}", master.raw);
+    assert_eq!(master.headers["content-type"], "application/vnd.apple.mpegurl");
+    assert!(
+        master.raw.contains("CODECS=\"avc1.64000c,mp4a.40.2\"") && master.raw.contains("subs/0.m3u8"),
+        "{}",
+        master.raw
+    );
+
+    let media = r.get(&format!("{base}/index.m3u8?audio=0")).await;
+    assert_eq!(media.raw.matches("#EXTINF").count(), 2, "{}", media.raw);
+    assert!(media.raw.contains("init.mp4?audio=0") && media.raw.contains("seg/1.m4s?audio=0"));
+
+    let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+    assert_eq!((init.status, init.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "video/mp4"));
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    assert!(init.headers.get("content-encoding").is_none(), "media is never gzipped");
+
+    let seg = r.get(&format!("{base}/seg/1.m4s?audio=0")).await;
+    assert_eq!(seg.status, StatusCode::OK);
+    assert_eq!(&seg.bytes[4..8], b"moof");
+    assert!(seg.headers["cache-control"].to_str().unwrap().starts_with("private"));
+    // A range inside a segment, as a seeking player sends it.
+    assert_eq!(seg.headers["accept-ranges"], "bytes");
+    let part =
+        r.app.send(get(&format!("{base}/seg/1.m4s?audio=0")).cookie(&r.cookie).header("range", "bytes=8-39")).await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes, seg.bytes[8..40]);
+    assert_eq!(part.headers["content-range"].to_str().unwrap(), format!("bytes 8-39/{}", seg.bytes.len()));
+    let past = r
+        .app
+        .send(get(&format!("{base}/seg/1.m4s?audio=0")).cookie(&r.cookie).header("range", "bytes=99999999-"))
+        .await;
+    assert_eq!(past.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(r.get(&format!("{base}/seg/9.m4s?audio=0")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/seg/x.m4s")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/seg/0.m4s?audio=999")).await.status, StatusCode::BAD_REQUEST);
+
+    let subs = r.get(&format!("{base}/subs/0.vtt")).await;
+    assert_eq!(subs.headers["content-type"], "text/vtt; charset=utf-8");
+    assert!(subs.raw.starts_with("WEBVTT") && subs.raw.contains("Hello <i>world</i>"), "{}", subs.raw);
+    assert!(r.get(&format!("{base}/subs/0.m3u8")).await.raw.contains("0.vtt"));
+    assert_eq!(r.get(&format!("{base}/subs/4.vtt")).await.status, StatusCode::NOT_FOUND);
+
+    // The grab went through the indexer's budget and the request log, as a manual download.
+    let log = r.get("/api/v1/indexers/requests?source=manual&kind=grab").await;
+    assert_eq!(log.body["requests"].as_array().unwrap().len(), 1, "{}", log.raw);
+
+    // Stopping ends it.
+    let gone = r.app.send(req(Method::DELETE, &base).cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.get(&base).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/index.m3u8")).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn starting_the_same_release_again_joins_it_and_a_second_one_is_limited() {
+    let r = rig(true).await;
+    let first = r.start(&r.tokens[0]).await;
+    let again = r.start(&r.tokens[0]).await;
+    assert_eq!(first.body["id"], again.body["id"], "same release, same stream");
+    let other = r.start(&r.tokens[1]).await;
+    assert_eq!(other.status, StatusCode::TOO_MANY_REQUESTS, "{}", other.raw);
+    assert_eq!(other.code(), "stream_limit");
+    // Stopping the first frees the slot.
+    let id = first.body["id"].as_str().unwrap();
+    assert_eq!(
+        r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(r.start(&r.tokens[1]).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn it_needs_a_login_a_provider_and_a_usenet_release() {
+    let r = rig(false).await;
+    let anon = r.app.send(post("/api/v1/stream", json!({ "indexer": r.indexer, "token": r.tokens[0] }))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    for p in [
+        "/api/v1/stream/abc",
+        "/api/v1/stream/abc/index.m3u8",
+        "/api/v1/stream/abc/seg/0.m4s",
+        "/api/v1/stream/abc/subs/0.vtt",
+    ] {
+        assert_eq!(r.app.send(get(p)).await.status, StatusCode::UNAUTHORIZED, "{p}");
+    }
+    assert_eq!(r.app.send(req(Method::DELETE, "/api/v1/stream/abc")).await.status, StatusCode::UNAUTHORIZED);
+
+    let none = r.start(&r.tokens[0]).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST, "{}", none.raw);
+    assert!(none.raw.contains("provider"), "{}", none.raw);
+
+    for bad in [
+        json!({ "indexer": r.indexer, "token": "" }),
+        json!({ "indexer": r.indexer, "token": "x".repeat(5000) }),
+        json!({ "indexer": r.indexer, "token": "ab", "extra": 1 }),
+    ] {
+        assert_eq!(
+            r.app.send(post("/api/v1/stream", bad.clone()).cookie(&r.cookie)).await.status,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    assert_eq!(r.start("00ff").await.status, StatusCode::NOT_FOUND, "a forged token");
+    let zero = r.app.send(post("/api/v1/stream", json!({ "indexer": 0, "token": "ab" })).cookie(&r.cookie)).await;
+    assert_eq!(zero.status, StatusCode::NOT_FOUND, "an id that cannot exist");
+
+    // Unknown or malformed ids are 404, never an error that tells more.
+    for id in ["nope", &"a".repeat(200), "x%2Fy"] {
+        assert_eq!(r.get(&format!("/api/v1/stream/{id}")).await.status, StatusCode::NOT_FOUND, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
+    let r = rig(true).await;
+    // Nothing on the news server behind the second release's articles.
+    for n in 1..=FILM.len().div_ceil(PART) {
+        r.news.fault(&format!("b-{n}@t"), predatarr::usenet::mock::Fault::Missing);
+    }
+    let started = r.start(&r.tokens[1]).await;
+    let info = r.until_done(started.body["id"].as_str().unwrap()).await;
+    assert_eq!(info["phase"], "failed", "{info}");
+    assert_eq!(info["failure"]["code"], "incomplete");
+    let text = info.to_string();
+    assert!(!text.contains("b-1@t") && !text.contains("Film.B"), "no message ids or file names: {text}");
+    // The media routes of a stream that is not ready say so.
+    let id = started.body["id"].as_str().unwrap();
+    assert_eq!(r.get(&format!("/api/v1/stream/{id}/index.m3u8")).await.status, StatusCode::CONFLICT);
+}

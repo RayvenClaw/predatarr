@@ -15,6 +15,9 @@ const NEEDS_DISK: &[(&str, &str)] = &[("post", "/api/v1/backup/snapshots")];
 /// Calls that end the credentials the sweep itself uses.
 const SELF_DESTRUCTIVE: &[(&str, &str)] =
     &[("post", "/api/v1/auth/logout"), ("delete", "/api/v1/sessions/{id}"), ("delete", "/api/v1/api-keys/{id}")];
+/// Paths whose `{id}` is an opaque string (a stream session), not an i64: a malformed one is a plain 404,
+/// never an error that says more (docs/specs/streaming.md §9.3).
+const STRING_IDS: &[&str] = &["/api/v1/stream/{id}"];
 
 fn operations() -> Vec<(String, String)> {
     let doc = serde_json::to_value(predatarr::http::openapi()).unwrap();
@@ -44,7 +47,7 @@ async fn no_endpoint_answers_5xx_for_an_empty_install() {
             let r = app.send(req(m.clone(), &url).body("{}".into()).cookie(&cookie)).await;
             assert!(r.status.as_u16() < 500, "{m} {url}: {} {}", r.status, r.raw);
             // Outbound calls to a Sonarr/Radarr that doesn't exist are the only 502s.
-            if path.ends_with("/{id}") && id != "1" && m == Method::GET {
+            if path.ends_with("/{id}") && !STRING_IDS.contains(&path.as_str()) && id != "1" && m == Method::GET {
                 // An id that isn't an i64 is a malformed request rather than a missing record.
                 let want = if id.len() > 10 { StatusCode::BAD_REQUEST } else { StatusCode::NOT_FOUND };
                 assert_eq!(r.status, want, "{m} {url}: {}", r.raw);

@@ -6266,6 +6266,393 @@
         }
       }
     },
+    "/api/v1/stream": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Starts preparing a release for playback, or returns the stream already running for it.",
+        "operationId": "start_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a Usenet release, or no usable Usenet provider is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The release link expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The stream limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "How far along a stream is, and what it offers once ready.",
+        "operationId": "get_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Stops a stream and frees its connections.",
+        "operationId": "stop_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/index.m3u8": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The HLS media playlist for an audio track.",
+        "operationId": "media_playlist",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "description": "Index into the session's audio list; absent = video only.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.apple.mpegurl": {}
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/init.mp4": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The initialization segment for an audio track.",
+        "operationId": "init_segment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "description": "Index into the session's audio list; absent = video only.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/master.m3u8": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The HLS master playlist.",
+        "operationId": "master_playlist",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "description": "Index into the session's audio list; absent = video only.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.apple.mpegurl": {}
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/seg/{file}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A media segment, built when asked for. `file` is `<n>.m4s`.",
+        "operationId": "media_segment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "description": "`<n>.m4s`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "description": "Index into the session's audio list; absent = video only.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/subs/{file}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document).",
+        "operationId": "subtitles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "description": "`<k>.m3u8` or `<k>.vtt`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [
@@ -17288,6 +17675,25 @@
           }
         }
       },
+      "StartIn": {
+        "type": "object",
+        "required": [
+          "indexer",
+          "token"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The indexer the release came from (`/search`)."
+          },
+          "token": {
+            "type": "string",
+            "description": "The release's token from the search result (the same one the download link carries)."
+          }
+        },
+        "additionalProperties": false
+      },
       "StatDay": {
         "type": "object",
         "required": [
@@ -17476,6 +17882,237 @@
           "name": {
             "type": "string",
             "description": "The file name in the backups directory, e.g. `predatarr-20261029-031700Z.db`."
+          }
+        }
+      },
+      "StreamAudio": {
+        "type": "object",
+        "required": [
+          "index",
+          "codec",
+          "language",
+          "name",
+          "channels",
+          "default"
+        ],
+        "properties": {
+          "channels": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codec": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "language": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "StreamFailure": {
+        "type": "object",
+        "description": "Why a session failed: a fixed code for programs and a text for people.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "StreamHealth": {
+        "type": "object",
+        "description": "What the pre-playback check found, for the player to show.",
+        "required": [
+          "verdict",
+          "missing",
+          "sampled",
+          "mbps",
+          "bitrate_mbps",
+          "slow"
+        ],
+        "properties": {
+          "bitrate_mbps": {
+            "type": "number",
+            "format": "double",
+            "description": "The film's average bitrate, megabytes per second."
+          },
+          "mbps": {
+            "type": "number",
+            "format": "double",
+            "description": "Measured download speed, megabytes per second."
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "slow": {
+            "type": "boolean",
+            "description": "Measured speed is below what playback needs."
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`ok` or `degraded` (a failed check never reaches `ready`)."
+          }
+        }
+      },
+      "StreamInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "phase"
+        ],
+        "properties": {
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "ready": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamReady"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "StreamReady": {
+        "type": "object",
+        "required": [
+          "health",
+          "subtitles",
+          "release_name",
+          "duration_ms",
+          "segments",
+          "video_codec",
+          "width",
+          "height",
+          "video_range",
+          "audio",
+          "missing_articles",
+          "unavailable_articles",
+          "gap_bytes"
+        ],
+        "properties": {
+          "audio": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamAudio"
+            }
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gap_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "health": {
+            "$ref": "#/components/schemas/StreamHealth"
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "missing_articles": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "release_name": {
+            "type": "string"
+          },
+          "segments": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamSubtitle"
+            }
+          },
+          "unavailable_articles": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "video_codec": {
+            "type": "string"
+          },
+          "video_range": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "StreamSubtitle": {
+        "type": "object",
+        "required": [
+          "index",
+          "language",
+          "name",
+          "default",
+          "forced"
+        ],
+        "properties": {
+          "default": {
+            "type": "boolean"
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "language": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

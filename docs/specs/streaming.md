@@ -89,7 +89,7 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/stream` | Fetch the NZB through `grab()` (request log source `stream`) and start preparing. Idempotent per user and release. |
+| `POST /api/v1/stream` | Fetch the NZB through `grab()` (logged as a manual download: the request log's `source` is a closed list owned by the indexer proxy, and a stream is a manual action) and start preparing. Idempotent per user and release. |
 | `GET /api/v1/stream/{id}` | State, progress, completeness, tracks, codec strings, playability. |
 | `GET …/master.m3u8`, `video.m3u8`, `init.mp4`, `seg/{n}.m4s`, `subs/{n}.vtt` | HLS. Session cookie auth so `<video>` and hls.js work. |
 | `DELETE /api/v1/stream/{id}` | Stop. |
@@ -431,8 +431,9 @@ explicit so a later role split cannot open it). Session ids are 128-bit random h
 belongs to the user who created it and any other user gets 404. Cookies carry auth, so the media
 URLs work in `<video>`/hls.js; the media routes are GET-only and send `Cache-Control: private,
 max-age=3600` for segments and `no-store` for playlists. Errors are the usual envelope with
-generic text. Segment requests honour `Range` only for `init.mp4`/`.vtt` (small); segments are
-served whole. `DELETE` stops a session at once.
+generic text. All media routes answer a single `Range: bytes=a-b` (also `a-` and `-n`) with `206`, `Content-Range`
+and `Accept-Ranges: bytes`; an unsatisfiable range is `416`; several ranges are ignored (the whole body
+is sent). Players that seek inside a segment, ffmpeg and Safari's native HLS among them, send them. `DELETE` stops a session at once. Media responses are excluded from gzip (they are already compressed), and the session id is validated as short alphanumeric text before any lookup so odd ids are a plain 404.
 
 ## 10. Text subtitles (`remux::vtt`, written before the code)
 
