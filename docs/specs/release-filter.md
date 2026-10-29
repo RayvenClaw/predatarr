@@ -302,6 +302,35 @@ counts what *would* have been removed.
 The last 200 removals per instance (title, indexer, rule, the profile that decided, time) are kept in
 memory only (they hold public release names, but nothing needs them after a restart), for the report.
 
+A release counts as `kept_unknown` only when no judging profile wants it for sure and at least one
+could not decide a rule. One profile that surely keeps it (its quality allowed, its score surely at
+the minimum, the upgrade rule surely passing or not applying) makes it a sure keep, whatever the
+other profiles could not decide: knowing more would not remove it. Before 2026-10-29 the first
+keeping profile decided, so an RSS release that the lowest-id profile could not judge counted as
+unsure even when another profile surely wanted it.
+
+### 7.1 Diagnostics: why releases stay unsure
+
+To find what to teach the filter next, every `kept_unknown` release is diagnosed in the proxy path
+(`src/filter/diag.rs`) and counted per instance, in memory, since the server started. AI API only:
+`GET /api/v1/ai/instances/{id}/release-filter/diagnostics?samples=<key prefix>&recent=0–50`.
+
+| Part | What it counts |
+|---|---|
+| `scopes` | every judgement by case of §3.1 (`rss`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
+| `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
+| `only` | releases with exactly one route: deciding that one would decide them |
+| `quality_unparsed` | why the parser gave up (`Parsed::unparsed`): `marker:<token>` (a conflict marker of §5.2), `bare_web`, `lone_4k`, `lone_bd`, `bd_beside_source`, `many_sources`, `many_resolutions`, `no_source_no_resolution`, `cam_or_telesync`, `bluray_no_codec`, `bluray_disk_codec`, `not_paired:<source>:<resolution>`, `1280x720`, `regional`, `too_long`, `control_character` |
+| `quality_not_listed` | parsed qualities a judging profile does not list |
+| `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `no_single_year`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
+| `languages_unknown` | why the languages were unknown (`language::Unsure`): `multi_setting_unknown`, `no_text`, `readings_disagree`, `movie_name_language`, `episode_titles_unknown`, `episode_title_language`, `no_item`, `original_unknown` |
+| `upgrade`, `profiles` | upgrade-rule reasons; unsure releases per profile |
+| `sample_keys`, `samples`, `recent` | up to 5 examples per key (`route:`, `quality:`, `not_listed:`, `format:<id>`, `languages:`; at most 300 keys) and the last 50: title, scope, indexer, item and file, quality and its reason, group, languages and their reason, and every profile's answer with its unknown formats and conditions. `samples=` picks the keys by prefix |
+
+Counters hold at most 500 keys each (the rest under `(other)`). `explain` (§8) gives the same
+reasons for one title: `quality_unparsed`, `languages_unknown`, each profile's `doubts` and each
+unknown format's `unknown` conditions.
+
 ## 8. API and GUI
 
 | Endpoint | |

@@ -16,6 +16,8 @@ use crate::arr::ArrKind;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Facts {
     pub languages: Option<Vec<Lang>>,
+    /// Why `languages` is unknown, when the formats need them.
+    pub languages_unknown: Option<language::Unsure>,
     /// The item's original language, for an `Original` language condition.
     pub original: Option<Lang>,
     /// The *arr's `IndexerFlags` bits.
@@ -78,8 +80,10 @@ pub fn episode_titles(s: &Source<'_>, episodes: Option<&Episodes>) -> Option<Vec
 pub fn gather(s: &Source<'_>, needs: Needs) -> Facts {
     let wants_episodes = s.kind == ArrKind::Sonarr && (needs.release_type || needs.languages);
     let episodes = wants_episodes.then(|| episodes(s.title)).flatten();
+    let langs = needs.languages.then(|| languages(s, episodes.as_ref()));
     Facts {
-        languages: needs.languages.then(|| languages(s, episodes.as_ref())).flatten(),
+        languages_unknown: langs.as_ref().and_then(|l| l.as_ref().err().copied()),
+        languages: langs.and_then(Result::ok),
         original: s.media.and_then(|m| m.original),
         flags: Some(flags(s.kind, s.torrent, s.attrs)),
         release_type: episodes.as_ref().filter(|_| needs.release_type).map(Episodes::release_type),
@@ -88,14 +92,14 @@ pub fn gather(s: &Source<'_>, needs: Needs) -> Facts {
     }
 }
 
-fn languages(s: &Source<'_>, episodes: Option<&Episodes>) -> Option<Vec<Lang>> {
+fn languages(s: &Source<'_>, episodes: Option<&Episodes>) -> Result<Vec<Lang>, language::Unsure> {
     let titles = episode_titles(s, episodes);
     let indexer = language::from_attrs(
         s.kind,
         s.torrent,
         s.attrs.iter().filter(|(k, _)| k.eq_ignore_ascii_case("language")).map(|(_, v)| v.as_str()),
     );
-    language::decide(&language::Inputs {
+    language::decide_why(&language::Inputs {
         kind: s.kind,
         title: s.title,
         group: s.parsed.group.as_deref(),

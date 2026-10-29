@@ -88,6 +88,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "How the filter judges one release: parsed quality, languages, each profile's score interval and format answers.",
     ),
     (
+        "/instances/{id}/release-filter/diagnostics",
+        "samples=<key prefix, e.g. format:12, quality:, route:score>, recent=0-50",
+        "Why releases were kept unsure since the start: counts by rule that could not decide, quality-parser reason, unknown format and condition, language reason, scope; examples per key.",
+    ),
+    (
         "/instances/{id}/delay",
         "",
         "Delay profiles: the plan, read live from the *arr (tags covered, changes it would make); nothing is written.",
@@ -225,6 +230,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/release-filter"), get(super::filter::filter_report))
         .route(&format!("{BASE}/instances/{{id}}/release-filter/rules"), get(super::filter::filter_rules))
         .route(&format!("{BASE}/instances/{{id}}/release-filter/explain"), get(super::filter::filter_explain))
+        .route(&format!("{BASE}/instances/{{id}}/release-filter/diagnostics"), get(super::filter::filter_diagnostics))
         .route(&format!("{BASE}/instances/{{id}}/delay"), get(super::delay::get_delay))
         .route(&format!("{BASE}/instances/{{id}}/extra-files"), get(super::extra_files::get_extra_files))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync/preview"), get(indexers::sync_preview))

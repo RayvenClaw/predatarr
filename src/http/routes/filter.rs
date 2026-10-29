@@ -11,7 +11,8 @@ use super::valid_id;
 use crate::arr::ArrKind;
 use crate::db::indexers as idx_db;
 use crate::db::library as lib_db;
-use crate::filter::judge::{self, FileFacts, Placement, Verdict};
+use crate::filter::diag;
+use crate::filter::judge::{self, Doubt, FileFacts, Placement, Verdict};
 use crate::filter::service::Removal;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
@@ -193,6 +194,8 @@ pub struct FormatAnswer {
     pub name: String,
     pub score: i64,
     pub matched: Tri,
+    /// When unknown: each condition that answered unknown, `Implementation 'name': why`.
+    pub unknown: Vec<String>,
 }
 
 /// One judging profile's answer.
@@ -214,6 +217,9 @@ pub struct ProfileAnswer {
     pub rule: Option<String>,
     /// Kept, and some rule could not be decided.
     pub unsure: bool,
+    /// What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,
+    /// `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`.
+    pub doubts: Vec<String>,
 }
 
 /// How the filter judges one release, and why (spec §8).
@@ -226,10 +232,14 @@ pub struct Explanation {
     pub profile_id: Option<i64>,
     /// The parsed quality, `None` when predatarr is not sure of it.
     pub quality: Option<String>,
+    /// Why the quality is unknown (the parser's reason, e.g. `marker:dvd`, `bare_web`).
+    pub quality_unparsed: Option<String>,
     pub revised: bool,
     pub group: Option<String>,
     /// The languages the *arr will decide on, `None` when not sure.
     pub languages: Option<Vec<String>>,
+    /// Why the languages are unknown, when a format needs them (e.g. `no_item`).
+    pub languages_unknown: Option<String>,
     pub original_language: Option<String>,
     /// Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
     pub release_type: Option<i64>,
@@ -316,10 +326,17 @@ pub async fn filter_explain(
                     name: name_of(i.format),
                     score: i.score,
                     matched: e.matches.iter().find(|(fid, _)| *fid == i.format).map_or(Tri::Unknown, |(_, t)| *t),
+                    unknown: e
+                        .doubts
+                        .iter()
+                        .find(|(fid, _)| *fid == i.format)
+                        .map(|(_, specs)| specs.iter().map(|s| format!("{}: {}", s.spec, s.why)).collect())
+                        .unwrap_or_default(),
                 })
                 .collect(),
             rule: answer.as_ref().ok().map(|r| r.as_str().to_owned()),
-            unsure: answer.as_ref().err().copied().unwrap_or(false),
+            unsure: answer.as_ref().is_err_and(Doubt::unsure),
+            doubts: answer.as_ref().err().map(|d| diag::routes(d).map(str::to_owned).collect()).unwrap_or_default(),
         })
         .collect();
     let (verdict, rule, profile_id) = match e.verdict {
@@ -334,9 +351,11 @@ pub async fn filter_explain(
         rule,
         profile_id,
         quality: e.parsed.quality.map(|q| q.name(f.kind).to_owned()),
+        quality_unparsed: e.parsed.unparsed.map(|u| u.to_string()),
         revised: e.parsed.revised,
         group: e.parsed.group.clone(),
         languages: e.facts.languages.as_ref().map(|l| l.iter().map(|x| lang(x)).collect()),
+        languages_unknown: e.facts.languages_unknown.map(|l| l.as_str().to_owned()),
         original_language: e.facts.original.map(lang),
         release_type: e.facts.release_type,
         edition: e.facts.edition.clone(),
@@ -345,4 +364,34 @@ pub async fn filter_explain(
         file: e.file.cloned(),
         profiles,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticsQuery {
+    /// Include the examples of every key starting with this (e.g. `format:12`, `quality:`,
+    /// `route:score`), at most 100 bytes.
+    pub samples: Option<String>,
+    /// How many of the last unsure releases to include, 0 – 50 (default 10).
+    pub recent: Option<usize>,
+}
+
+/// Why the release filter kept releases it was not sure about (spec §7.1). AI API only: since the
+/// server started, in memory.
+pub async fn filter_diagnostics(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<DiagnosticsQuery>,
+) -> Result<Json<diag::Report>, ApiError> {
+    let id = valid_id(id)?;
+    let recent = q.recent.unwrap_or(10);
+    if recent > diag::RECENT_KEEP {
+        return Err(ApiError::invalid("The recent count must be 0 – 50."));
+    }
+    let samples = q.samples.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if samples.is_some_and(|s| s.len() > 100) {
+        return Err(ApiError::invalid("The samples prefix is too long."));
+    }
+    st.filter.diagnostics(id, samples, recent).map(Json).ok_or(ApiError::NOT_FOUND)
 }

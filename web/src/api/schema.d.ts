@@ -2553,12 +2553,16 @@ export interface components {
             item?: string | null;
             /** @description The languages the *arr will decide on, `None` when not sure. */
             languages?: string[] | null;
+            /** @description Why the languages are unknown, when a format needs them (e.g. `no_item`). */
+            languages_unknown?: string | null;
             original_language?: string | null;
             /** Format: int64 */
             profile_id?: number | null;
             profiles: components["schemas"]["ProfileAnswer"][];
             /** @description The parsed quality, `None` when predatarr is not sure of it. */
             quality?: string | null;
+            /** @description Why the quality is unknown (the parser's reason, e.g. `marker:dvd`, `bare_web`). */
+            quality_unparsed?: string | null;
             /**
              * Format: int64
              * @description Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
@@ -2781,6 +2785,8 @@ export interface components {
             name: string;
             /** Format: int64 */
             score: number;
+            /** @description When unknown: each condition that answered unknown, `Implementation 'name': why`. */
+            unknown: string[];
         };
         FormatChange: {
             /** @description `create` or `delete`. */
@@ -4259,6 +4265,11 @@ export interface components {
         ProfileAnswer: {
             /** Format: int64 */
             cutoff_format_score: number;
+            /**
+             * @description What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,
+             *     `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`.
+             */
+            doubts: string[];
             /** @description The formats this profile scores (non-zero), with their answer. */
             formats: components["schemas"]["FormatAnswer"][];
             /** Format: int64 */

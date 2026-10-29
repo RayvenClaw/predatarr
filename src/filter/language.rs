@@ -535,22 +535,64 @@ pub fn title_names_language(kind: ArrKind, title: &str) -> Option<bool> {
     named.iter().all(|n| *n == first).then_some(first)
 }
 
+/// Why predatarr cannot be sure of a release's languages (for the filter's diagnostics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unsure {
+    /// A MULTi title from an indexer whose multi-language setting predatarr does not know.
+    MultiSetting,
+    /// No text to parse: Sonarr found no episode number, Radarr no single year.
+    NoText,
+    /// The texts the *arr may parse give different languages.
+    Readings,
+    /// Radarr: the movie's name names a language the title names too.
+    MovieName,
+    /// Sonarr: the title names a language and the episode titles are not known.
+    EpisodeTitles,
+    /// Sonarr: an episode title names a language the title names too.
+    EpisodeTitle,
+    /// The original language is needed and the release names no library item.
+    NoItem,
+    /// The original language is needed and predatarr does not know the item's.
+    Original,
+}
+
+impl Unsure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MultiSetting => "multi_setting_unknown",
+            Self::NoText => "no_text",
+            Self::Readings => "readings_disagree",
+            Self::MovieName => "movie_name_language",
+            Self::EpisodeTitles => "episode_titles_unknown",
+            Self::EpisodeTitle => "episode_title_language",
+            Self::NoItem => "no_item",
+            Self::Original => "original_unknown",
+        }
+    }
+}
+
 /// The languages the *arr will decide on for this release (`AggregateLanguages`), or `None` when
 /// predatarr cannot be sure.
 pub fn decide(i: &Inputs<'_>) -> Option<Vec<Lang>> {
+    decide_why(i).ok()
+}
+
+/// [`decide`], saying why when it cannot.
+pub fn decide_why(i: &Inputs<'_>) -> Result<Vec<Lang>, Unsure> {
+    let original = || i.media.ok_or(Unsure::NoItem)?.original.ok_or(Unsure::Original);
     let media = i.media;
     // A MULTi title from an indexer with a multi-language setting: the indexer gives the release
     // those languages when the feed named none (`IndexerBase`, spec §13 P7), and the aggregation
     // adds them again.
-    let multi: &[Lang] = if has_multi(i.title) { i.multi? } else { &[] };
+    let multi: &[Lang] = if has_multi(i.title) { i.multi.ok_or(Unsure::MultiSetting)? } else { &[] };
     let feed: &[Lang] = if i.indexer.is_empty() { multi } else { i.indexer };
     let mut langs: Vec<Lang> = if !feed.is_empty() {
         feed.to_vec()
     } else {
         let mut answers = readings(i).into_iter().map(|t| parse(i.kind, &t));
-        let first = answers.next()?;
+        let first = answers.next().ok_or(Unsure::NoText)?;
         if answers.any(|a| !same_set(&a, &first)) {
-            return None;
+            return Err(Unsure::Readings);
         }
         let named = |l: &Lang| *l != UNKNOWN;
         if first.iter().any(named) {
@@ -565,15 +607,15 @@ pub fn decide(i: &Inputs<'_>) -> Option<Vec<Lang>> {
                         let in_name = parse(i.kind, &m.title);
                         let shared = !in_name.contains(&UNKNOWN) && in_name.iter().any(|l| first.contains(l));
                         if shared && normalize_movie_title(&simple).contains(&normalize_movie_title(&m.title)) {
-                            return None;
+                            return Err(Unsure::MovieName);
                         }
                     }
                 }
                 ArrKind::Sonarr => {
-                    for n in i.episode_titles? {
+                    for n in i.episode_titles.ok_or(Unsure::EpisodeTitles)? {
                         let in_name = parse(i.kind, n);
                         if !in_name.contains(&UNKNOWN) && in_name.iter().any(|l| first.contains(l)) {
-                            return None;
+                            return Err(Unsure::EpisodeTitle);
                         }
                     }
                 }
@@ -593,14 +635,14 @@ pub fn decide(i: &Inputs<'_>) -> Option<Vec<Lang>> {
         }
     }
     if langs.is_empty() || langs == [UNKNOWN] {
-        langs = vec![media?.original?];
+        langs = vec![original()?];
     }
     if let Some(at) = langs.iter().position(|l| *l == ORIGINAL) {
-        let original = media?.original?;
+        let original = original()?;
         langs.remove(at);
         langs.push(if langs.contains(&original) { UNKNOWN } else { original });
     }
-    Some(langs)
+    Ok(langs)
 }
 
 static SPECIAL_WORDS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(part|special|edition|christmas)\b\s?"));
@@ -697,6 +739,23 @@ mod tests {
     }
 
     #[test]
+    fn says_why_the_languages_are_unknown() {
+        let why = |i: &Inputs<'_>| decide_why(i).err().map(Unsure::as_str);
+        let mut i = inputs(ArrKind::Sonarr, "Show.S01E01.MULTi.1080p.WEB.h264-GRP", None);
+        i.multi = None;
+        assert_eq!(why(&i), Some("multi_setting_unknown"));
+        assert_eq!(why(&inputs(ArrKind::Sonarr, "Show.Name.1080p.WEB.h264-GRP", None)), Some("no_text"));
+        assert_eq!(why(&inputs(ArrKind::Radarr, "Movie.1080p.WEB.h264-GRP", None)), Some("no_text"));
+        assert_eq!(why(&inputs(ArrKind::Sonarr, "Show.S01E01.1080p.WEB.h264-GRP", None)), Some("no_item"));
+        let unknown = MediaFacts { title: "Show".into(), year: None, original: None };
+        let i = inputs(ArrKind::Sonarr, "Show.S01E01.1080p.WEB.h264-GRP", Some(&unknown));
+        assert_eq!(why(&i), Some("original_unknown"));
+        let fd = MediaFacts { title: "The French Dispatch".into(), year: Some(2021), original: Some("English") };
+        let i = inputs(ArrKind::Radarr, "The.French.Dispatch.2021.The.French.Dispatch.1080p.WEB.h264-GRP", Some(&fd));
+        assert_eq!(why(&i), Some("movie_name_language"));
+    }
+
+    #[test]
     fn sonarr_readings_and_episode_titles() {
         let en = MediaFacts { title: "Breaking Bad".into(), year: Some(2008), original: Some("English") };
         let mut i = inputs(ArrKind::Sonarr, "Breaking.Bad.S01E01.German.DL.1080p.WEB.h264-GRP", Some(&en));
@@ -704,8 +763,9 @@ mod tests {
         let titles = vec!["The German".to_owned()];
         i.episode_titles = Some(&titles);
         assert_eq!(decide(&i), None, "an episode title that names the language may drop it");
+        assert_eq!(decide_why(&i), Err(Unsure::EpisodeTitle));
         i.episode_titles = None;
-        assert_eq!(decide(&i), None);
+        assert_eq!(decide_why(&i), Err(Unsure::EpisodeTitles));
         assert_eq!(episode_end("[SubsPlease] Frieren - 12 (1080p) [A1B2C3D4]"), Some(25));
         assert_eq!(episode_end("Show.Name.1080p"), None);
     }

@@ -550,6 +550,9 @@ pub struct SpecField {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Specification {
+    /// The *arr's name of the condition (shown in the release filter's diagnostics).
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub implementation: String,
     #[serde(default)]

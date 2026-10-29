@@ -51,14 +51,16 @@ enum Check {
         min: i64,
         max: i64,
     },
-    /// Not evaluated: always unknown. Holds the implementation name for the report.
-    Unsupported(String),
+    /// Not evaluated: always unknown. Holds the implementation name for the report and why.
+    Unsupported(String, &'static str),
 }
 
 struct Spec {
     required: bool,
     negate: bool,
     check: Check,
+    /// `Implementation 'name'`, for the diagnostics.
+    label: String,
 }
 
 /// One custom format: its specifications grouped by implementation, as the *arr groups them.
@@ -85,6 +87,8 @@ pub struct Formats {
     pub broken: Vec<String>,
     blown: AtomicU64,
     memo: Mutex<HashMap<(String, u64, Facts), Matches>>,
+    /// The unknown conditions of each unknown format, for the diagnostics; remembered like `memo`.
+    doubts_memo: Mutex<HashMap<(String, u64, Facts), Doubts>>,
     /// The release facts the conditions read.
     pub needs: Needs,
     facts_memo: Mutex<HashMap<FactsKey, Facts>>,
@@ -114,6 +118,7 @@ impl Formats {
             broken: Vec::new(),
             blown: AtomicU64::new(0),
             memo: Mutex::default(),
+            doubts_memo: Mutex::default(),
             needs: Needs::default(),
             facts_memo: Mutex::default(),
         };
@@ -123,7 +128,7 @@ impl Formats {
             let mut broken = false;
             for s in &cf.specifications {
                 let check = if budget == 0 {
-                    Check::Unsupported(s.implementation.clone())
+                    Check::Unsupported(s.implementation.clone(), "over_spec_budget")
                 } else {
                     budget -= 1;
                     let pattern = || field(s, "value").and_then(|v| v.as_str()).and_then(Pattern::compile);
@@ -152,7 +157,7 @@ impl Formats {
                                     .and_then(serde_json::Value::as_bool)
                                     .unwrap_or(false),
                             },
-                            None => Check::Unsupported(s.implementation.clone()),
+                            None => Check::Unsupported(s.implementation.clone(), "unknown_language_id"),
                         }),
                         "IndexerFlagSpecification" => int().and_then(|v| u32::try_from(v).ok()).map(Check::Flag),
                         "ReleaseTypeSpecification" if !radarr => {
@@ -165,11 +170,11 @@ impl Formats {
                             }
                             _ => None,
                         },
-                        _ => Some(Check::Unsupported(s.implementation.clone())),
+                        _ => Some(Check::Unsupported(s.implementation.clone(), "not_supported")),
                     };
                     compiled.unwrap_or_else(|| {
                         broken = true;
-                        Check::Unsupported(s.implementation.clone())
+                        Check::Unsupported(s.implementation.clone(), "invalid")
                     })
                 };
                 match &check {
@@ -179,13 +184,14 @@ impl Formats {
                     Check::Year { .. } => out.needs.year = true,
                     _ => {}
                 }
-                if let Check::Unsupported(name) = &check {
+                if let Check::Unsupported(name, _) = &check {
                     match out.unsupported.iter_mut().find(|(n, _)| n == name) {
                         Some((_, c)) => *c += 1,
                         None => out.unsupported.push((name.clone(), 1)),
                     }
                 }
-                let spec = Spec { required: s.required, negate: s.negate, check };
+                let label = format!("{} '{}'", s.implementation, s.name);
+                let spec = Spec { required: s.required, negate: s.negate, check, label };
                 match groups.iter_mut().find(|(impl_, _)| *impl_ == s.implementation) {
                     Some((_, g)) => g.push(spec),
                     None => groups.push((s.implementation.clone(), vec![spec])),
@@ -224,7 +230,7 @@ impl Formats {
     fn spec(&self, s: &Spec, r: &Release<'_>, simple: Option<&str>) -> Tri {
         let q = r.parsed.quality;
         let raw = match &s.check {
-            Check::Unsupported(_) => Tri::Unknown,
+            Check::Unsupported(..) => Tri::Unknown,
             Check::Title(p) => match self.kind {
                 ArrKind::Sonarr => self.pattern(p, r.title),
                 // Radarr matches the title with the movie name replaced (spec §13 P5): sure only
@@ -350,6 +356,88 @@ impl Formats {
     }
 }
 
+/// The conditions that answered unknown, with why, for each format whose answer was unknown.
+pub type Doubts = Arc<[(i64, Vec<SpecDoubt>)]>;
+
+/// One condition of a format that answered unknown for a release, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecDoubt {
+    /// `Implementation 'name'`.
+    pub spec: String,
+    pub why: String,
+}
+
+impl Formats {
+    /// For every format that is unknown for `r`, the conditions that made it so: those that
+    /// answered unknown in a group that answered unknown. Off the judging path (only unsure
+    /// releases are asked about), remembered like the matches.
+    pub fn doubts(&self, r: &Release<'_>) -> Doubts {
+        let key = (r.title.to_owned(), r.size, r.facts.clone());
+        if let Some(hit) = self.doubts_memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return hit.clone();
+        }
+        let simple = (self.kind == ArrKind::Radarr).then(|| simple_title(r.title)).flatten();
+        let simple = simple.as_deref();
+        let mut out = Vec::new();
+        for f in &self.formats {
+            if self.format(f, r, simple) != Tri::Unknown {
+                continue;
+            }
+            let mut specs = Vec::new();
+            for g in &f.groups {
+                let answers: Vec<Tri> = g.iter().map(|s| self.spec(s, r, simple)).collect();
+                let required =
+                    g.iter().zip(&answers).filter(|(s, _)| s.required).fold(Tri::Pass, |a, (_, t)| a.and(*t));
+                let any = answers.iter().fold(Tri::Fail, |a, t| a.or(*t));
+                if required.and(any) != Tri::Unknown {
+                    continue;
+                }
+                for (s, _) in g.iter().zip(&answers).filter(|(_, t)| **t == Tri::Unknown) {
+                    specs.push(SpecDoubt { spec: s.label.clone(), why: self.spec_why(s, r, simple) });
+                }
+            }
+            out.push((f.id, specs));
+        }
+        let out: Doubts = out.into();
+        let mut memo = self.doubts_memo.lock().unwrap_or_else(|e| e.into_inner());
+        if memo.len() >= MEMO_MAX {
+            memo.clear();
+        }
+        memo.insert(key, out.clone());
+        out
+    }
+
+    /// Why a condition that answered unknown did.
+    fn spec_why(&self, s: &Spec, r: &Release<'_>, simple: Option<&str>) -> String {
+        let limit = |p: &Pattern| p.blown().then(|| "pattern_limit".to_owned());
+        match &s.check {
+            Check::Unsupported(_, why) => (*why).to_owned(),
+            Check::Title(p) => limit(p).unwrap_or_else(|| match simple {
+                None if self.kind == ArrKind::Radarr => "no_single_year".to_owned(),
+                _ => "name_changes_match".to_owned(),
+            }),
+            Check::Group(p) => limit(p).unwrap_or_else(|| "no_group".to_owned()),
+            Check::Edition(p) => limit(p).unwrap_or_else(|| "edition_unknown".to_owned()),
+            Check::Source(_) | Check::Resolution(_) | Check::Modifier(_) => match r.parsed.unparsed {
+                Some(u) => format!("quality_unknown:{u}"),
+                None => "quality_unknown".to_owned(),
+            },
+            Check::Size { .. } if r.size == 0 => "no_size".to_owned(),
+            Check::Size { .. } => "size_at_limit".to_owned(),
+            Check::Language { lang, .. } if *lang == ORIGINAL && r.facts.original.is_none() => {
+                "original_language_unknown".to_owned()
+            }
+            Check::Language { .. } => match r.facts.languages_unknown {
+                Some(u) => format!("languages:{}", u.as_str()),
+                None => "languages_unknown".to_owned(),
+            },
+            Check::Flag(_) => "flags_unknown".to_owned(),
+            Check::ReleaseType(_) => "release_type_unknown".to_owned(),
+            Check::Year { .. } => "year_unknown".to_owned(),
+        }
+    }
+}
+
 fn tri(b: bool) -> Tri {
     if b { Tri::Pass } else { Tri::Fail }
 }
@@ -437,6 +525,56 @@ mod tests {
         let f = Formats::build(kind, formats);
         let parsed = quality::parse(title, kind);
         f.evaluate(&Release { title, size, parsed: &parsed, facts }).iter().map(|(_, t)| *t).collect()
+    }
+
+    #[test]
+    fn doubts_name_the_unknown_conditions_and_why() {
+        let formats = [
+            // only the conditions of groups that stayed unknown are named
+            cf(
+                1,
+                serde_json::json!([
+                    spec("ReleaseTitleSpecification", "DVDRip".into(), false, false),
+                    spec("SourceSpecification", 7.into(), false, false)
+                ]),
+            ),
+            // the unknown size cannot matter: the title group fails
+            cf(
+                2,
+                serde_json::json!([spec("ReleaseTitleSpecification", "nomatch".into(), true, false),
+                                     { "implementation": "SizeSpecification", "fields": [
+                                       { "name": "min", "value": 1 }, { "name": "max", "value": 9 }] }]),
+            ),
+            cf(
+                3,
+                serde_json::json!([
+                    spec("ReleaseGroupSpecification", "^GRP$".into(), false, false),
+                    spec("FutureSpecification", 1.into(), false, false)
+                ]),
+            ),
+            cf(4, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)])),
+        ];
+        let f = Formats::build(ArrKind::Sonarr, &formats);
+        let title = "Show.S01E01.DVDRip.XviD";
+        let parsed = quality::parse(title, ArrKind::Sonarr);
+        let facts = Facts { languages_unknown: Some(crate::filter::language::Unsure::NoItem), ..Facts::default() };
+        let r = Release { title, size: 0, parsed: &parsed, facts: &facts };
+        let got: Vec<(i64, Vec<(String, String)>)> = f
+            .doubts(&r)
+            .iter()
+            .map(|(id, d)| (*id, d.iter().map(|s| (s.spec.clone(), s.why.clone())).collect()))
+            .collect();
+        let d = |spec: &str, why: &str| (spec.to_owned(), why.to_owned());
+        assert_eq!(
+            got,
+            vec![
+                (1, vec![d("SourceSpecification ''", "quality_unknown:marker:dvdrip")]),
+                (3, vec![d("ReleaseGroupSpecification ''", "no_group"), d("FutureSpecification ''", "not_supported")]),
+                (4, vec![d("LanguageSpecification ''", "languages:no_item")]),
+            ]
+        );
+        // remembered: the same answer again
+        assert!(Arc::ptr_eq(&f.doubts(&r), &f.doubts(&r)));
     }
 
     #[test]
@@ -581,6 +719,7 @@ mod tests {
         let t = "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP";
         let sure = Facts {
             languages: Some(vec!["German", "English"]),
+            languages_unknown: None,
             original: Some("English"),
             flags: Some(1 | 4),
             release_type: None,

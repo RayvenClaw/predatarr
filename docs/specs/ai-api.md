@@ -80,6 +80,7 @@ Dry runs, as `GET`s of the GUI's previews:
 | `/targets/{id}/preview[?instance=]` | `POST /targets/preview` for the stored target. |
 | `/discovery/rules/{id}/preview` | `POST /discovery/rules/preview` for the stored rule. |
 | `/titles/match?instance=&release=[&media_id=]` | `POST /titles/match`: what the proxy does with one release title. |
+| `/instances/{id}/release-filter/diagnostics[?samples=&recent=]` | AI only: why the release filter kept releases unsure since the start, counted by rule, parser reason, format condition and language reason, with examples (release-filter §7.1). |
 
 The rest mirrors the GUI's read endpoints one to one: instances (with `preflight`, `tags`,
 `assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,

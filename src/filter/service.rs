@@ -12,8 +12,9 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
+use super::diag::{self, Diag, Scope};
 use super::facts::{EpisodeTitle, Facts, Source};
-use super::formats::{Formats, Matches, Release};
+use super::formats::{Doubts, Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
 use super::quality;
@@ -142,6 +143,8 @@ pub struct Explained<'a> {
     /// The item's file, when the upgrade rule applied.
     pub file: Option<&'a FileFacts>,
     pub matches: Matches,
+    /// The unknown conditions of each unknown format.
+    pub doubts: Doubts,
     /// Every judging profile with its score interval and answer (`judge::each`).
     pub profiles: Vec<judge::Answer<'a>>,
     pub verdict: Verdict,
@@ -203,6 +206,8 @@ pub struct Filter {
     state: RwLock<Arc<State>>,
     pending: Mutex<HashMap<(i64, i64), Counts>>,
     recent: Mutex<HashMap<i64, VecDeque<Removal>>>,
+    /// Why releases stayed unsure, per instance since the start (spec §7.1).
+    diag: Mutex<HashMap<i64, Diag>>,
 }
 
 fn rule_index(r: Rule) -> usize {
@@ -485,14 +490,15 @@ impl Inst {
         size: u64,
         media_of: &mut dyn FnMut(&str) -> Option<i64>,
     ) -> Explained<'_> {
-        let (subject, searched) = self.subject(query);
+        let (subject, searched, _) = self.subject(query);
         let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
         let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
         let release = Release { title, size, parsed: &parsed, facts: &facts };
         let matches = self.formats.evaluate(&release);
+        let doubts = self.formats.doubts(&release);
         let verdict = judge::judge(&subject, &self.formats, &release);
         let profiles = judge::each(&subject, &matches, &parsed);
-        Explained { item: item.map(|i| i.media), file: subject.file, matches, profiles, verdict, parsed, facts }
+        Explained { item: item.map(|i| i.media), file: subject.file, matches, doubts, profiles, verdict, parsed, facts }
     }
 
     /// The library item of a title-index media id.
@@ -506,35 +512,43 @@ impl Inst {
 
     /// The profiles and file that judge the releases of `q` (spec §3.1), with the library item
     /// the search names.
-    fn subject(&self, q: &Query) -> (Subject<'_>, Option<Item<'_>>) {
+    fn subject(&self, q: &Query) -> (Subject<'_>, Option<Item<'_>>, Scope) {
         let num = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<u64>().ok());
         let all = || self.in_use.iter().filter_map(|p| self.profiles.get(p)).collect::<Vec<_>>();
         let one = |p: Option<i64>| p.and_then(|p| self.profiles.get(&p)).map(|p| vec![p]);
-        let whole = || (Subject { kind: self.kind, profiles: all(), file: None }, None);
-        if q.kind() != Kind::Search || q.q.is_some() {
-            return whole();
+        let whole = |scope| (Subject { kind: self.kind, profiles: all(), file: None }, None, scope);
+        if q.kind() != Kind::Search {
+            return whole(Scope::Rss);
         }
+        if q.q.is_some() {
+            return whole(Scope::TextSearch);
+        }
+        let with_file =
+            |file: Option<&FileFacts>| if file.is_some() { Scope::ItemWithFile } else { Scope::ItemWithoutFile };
         match self.kind {
             ArrKind::Radarr => {
                 let at = num(&q.tmdbid)
                     .and_then(|t| self.by_tmdb.get(&t))
                     .or_else(|| num(&q.imdbid).and_then(|i| self.by_imdb.get(&i)));
-                let Some(movie) = at.map(|&i| &self.movies[i]) else { return whole() };
-                let Some(profiles) = one(movie.profile) else { return whole() };
+                let Some(movie) = at.map(|&i| &self.movies[i]) else { return whole(Scope::IdNotInLibrary) };
+                let Some(profiles) = one(movie.profile) else { return whole(Scope::ItemWithoutProfile) };
                 let file = movie.file.as_ref().filter(|_| self.upgrades);
-                (Subject { kind: self.kind, profiles, file }, Some(Item { media: &movie.media, titles: None }))
+                let item = Item { media: &movie.media, titles: None };
+                (Subject { kind: self.kind, profiles, file }, Some(item), with_file(file))
             }
             ArrKind::Sonarr => {
                 let Some(series) = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).map(|&i| &self.series[i]) else {
-                    return whole();
+                    return whole(Scope::IdNotInLibrary);
                 };
-                let Some(profiles) = one(series.profile) else { return whole() };
+                let Some(profiles) = one(series.profile) else { return whole(Scope::ItemWithoutProfile) };
                 let episode = num(&q.season)
                     .zip(num(&q.ep))
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
+                let file = file.filter(|_| self.upgrades);
                 let item = Item { media: &series.media, titles: Some(&series.titles) };
-                (Subject { kind: self.kind, profiles, file: file.filter(|_| self.upgrades) }, Some(item))
+                let scope = if episode.is_some() { with_file(file) } else { Scope::SeasonSearch };
+                (Subject { kind: self.kind, profiles, file }, Some(item), scope)
             }
         }
     }
@@ -556,6 +570,7 @@ impl Filter {
             state: RwLock::new(Arc::new(State::default())),
             pending: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
+            diag: Mutex::new(HashMap::new()),
         })
     }
 
@@ -735,8 +750,10 @@ impl Filter {
         if page.releases.is_empty() {
             return Vec::new();
         }
-        let (subject, searched) = inst.subject(query);
+        let (subject, searched, scope) = inst.subject(query);
         let multi = inst.multi_of(indexer_id, feed.torrent);
+        let now = crate::now();
+        let mut unsure = Vec::new();
         let verdicts: Vec<Verdict> = page
             .releases
             .iter()
@@ -745,7 +762,12 @@ impl Filter {
                 let item = searched.or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
                 let (parsed, facts) = inst.read(item, multi, feed.torrent, &r.title, &r.attrs);
                 let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
-                judge::judge(&subject, &inst.formats, &release)
+                let verdict = judge::judge(&subject, &inst.formats, &release);
+                if verdict == (Verdict::Keep { unsure: true }) {
+                    let cx = diag::Context { at: now, indexer_id, scope, item: item.map(|i| i.media.title.as_str()) };
+                    unsure.push(diag::diagnose(&subject, &inst.formats, &inst.custom_formats, &release, &cx));
+                }
+                verdict
             })
             .collect();
         let mut remove: Vec<bool> = verdicts.iter().map(|v| matches!(v, Verdict::Remove { .. })).collect();
@@ -770,7 +792,6 @@ impl Filter {
                 }
             }
         }
-        let now = crate::now();
         let would = inst.mode != FilterMode::On;
         let mut removals = Vec::new();
         let mut marks = Vec::with_capacity(verdicts.len());
@@ -799,6 +820,12 @@ impl Filter {
             }
         }
         self.count(instance_id, now, &c, removals);
+        self.diag
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(instance_id)
+            .or_insert_with(|| Diag::new(now))
+            .page(scope, &c, unsure);
         if !would {
             let mut it = remove.iter();
             page.releases.retain(|_| !it.next().copied().unwrap_or(false));
@@ -825,6 +852,16 @@ impl Filter {
     pub fn recent(&self, instance_id: i64) -> Vec<Removal> {
         let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
         recent.get(&instance_id).map(|l| l.iter().rev().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Why releases of an instance stayed unsure, since the start (spec §7.1); `None` before its
+    /// first judged page. Format and profile names come from the current snapshot.
+    pub fn diagnostics(&self, instance_id: i64, samples: Option<&str>, recent: usize) -> Option<diag::Report> {
+        let inst = self.instance(instance_id);
+        let names: &[CustomFormat] = inst.as_ref().map_or(&[], |i| &i.custom_formats);
+        let profile = |id: i64| inst.as_ref().and_then(|i| i.profiles.get(&id)).map(|p| p.name.clone());
+        let diag = self.diag.lock().unwrap_or_else(|e| e.into_inner());
+        Some(diag.get(&instance_id)?.report(names, &profile, samples, recent))
     }
 
     /// Write the counters. Called every couple of seconds and before they are read back.

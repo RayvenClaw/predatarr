@@ -37,7 +37,7 @@ impl Rule {
 pub enum Verdict {
     /// Removed: every judging profile rejects it; `rule` and `profile` name the first one's reason.
     Remove { rule: Rule, profile: i64 },
-    /// Kept. `unsure`: some rule could not be decided for some profile.
+    /// Kept. `unsure`: no profile wants it for sure, and some profile could not decide a rule.
     Keep { unsure: bool },
 }
 
@@ -83,61 +83,100 @@ fn rank(profile: &QualityProfile, name: &str) -> Option<(usize, bool)> {
     })
 }
 
-/// One profile's verdict: the rule that rejects for sure, or whether something stayed undecided.
-fn one(subject: &Subject<'_>, p: &QualityProfile, parsed: &Parsed, score: (i64, i64)) -> Result<Rule, bool> {
-    let mut unsure = false;
+/// Why one rule could not decide for one profile (spec §7, the diagnostics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QualityDoubt {
+    /// predatarr could not parse the quality for sure (`Parsed::unparsed` says why).
+    Unparsed,
+    /// The parsed quality is not in the profile's list.
+    NotListed,
+}
+
+/// Why the upgrade rule (R3) could not decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UpgradeDoubt {
+    /// The release's quality is unknown or not in the profile.
+    ReleaseQuality,
+    /// The file's quality is not in the profile.
+    FileQuality,
+    /// Equal quality and a PROPER/REPACK/v2: maybe the *arr's revision upgrade.
+    Revision,
+    /// Equal quality, and the score interval straddles the file's score + the minimum step.
+    Score,
+}
+
+/// What a profile that kept a release could not decide. All `None`/`false`: kept for sure.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Doubt {
+    pub quality: Option<QualityDoubt>,
+    /// The score interval straddles `minFormatScore`: some custom format is unknown.
+    pub score: bool,
+    pub upgrade: Option<UpgradeDoubt>,
+}
+
+impl Doubt {
+    pub fn unsure(&self) -> bool {
+        self.quality.is_some() || self.score || self.upgrade.is_some()
+    }
+}
+
+/// One profile's verdict: the rule that rejects for sure, or what stayed undecided.
+fn one(subject: &Subject<'_>, p: &QualityProfile, parsed: &Parsed, score: (i64, i64)) -> Result<Rule, Doubt> {
+    let mut doubt = Doubt::default();
     let quality = parsed.quality.map(|q| q.name(subject.kind));
     let placed = quality.and_then(|n| rank(p, n));
     match placed {
         Some((_, true)) => return Ok(Rule::QualityNotAllowed),
         Some(_) => {}
-        None => unsure = true,
+        None if quality.is_some() => doubt.quality = Some(QualityDoubt::NotListed),
+        None => doubt.quality = Some(QualityDoubt::Unparsed),
     }
     let (low, high) = score;
     if high < p.min_format_score {
         return Ok(Rule::BelowMinFormatScore);
     }
-    unsure |= low < p.min_format_score;
+    doubt.score = low < p.min_format_score;
     if let Some(file) = subject.file {
         match not_an_upgrade(p, file, placed.map(|(r, _)| r), parsed.revised, score) {
-            Some(true) => return Ok(Rule::NotAnUpgrade),
-            Some(false) => {}
-            None => unsure = true,
+            Ok(true) => return Ok(Rule::NotAnUpgrade),
+            Ok(false) => {}
+            Err(why) => doubt.upgrade = Some(why),
         }
     }
-    Err(unsure)
+    Err(doubt)
 }
 
-/// R3 (spec §4.3): `Some(true)` only when the *arr's own upgrade rules surely refuse.
-/// `Some(false)` when they surely do not (a better quality, or a sure score rise), `None` when
-/// predatarr cannot tell.
+/// R3 (spec §4.3): `Ok(true)` only when the *arr's own upgrade rules surely refuse, `Ok(false)`
+/// when they surely do not (a better quality, or a sure score rise), else why predatarr cannot
+/// tell.
 fn not_an_upgrade(
     p: &QualityProfile,
     file: &FileFacts,
     release_rank: Option<usize>,
     revised: bool,
     (low, high): (i64, i64),
-) -> Option<bool> {
+) -> Result<bool, UpgradeDoubt> {
     if !p.upgrade_allowed {
-        return Some(true);
+        return Ok(true);
     }
     if !file.cutoff_not_met && file.cf_score >= p.cutoff_format_score {
-        return Some(true);
+        return Ok(true);
     }
-    let (Some(release), Some((current, _))) = (release_rank, rank(p, &file.quality)) else { return None };
+    let release = release_rank.ok_or(UpgradeDoubt::ReleaseQuality)?;
+    let (current, _) = rank(p, &file.quality).ok_or(UpgradeDoubt::FileQuality)?;
     if release != current {
-        return Some(release < current);
+        return Ok(release < current);
     }
     if revised {
-        return None;
+        return Err(UpgradeDoubt::Revision);
     }
     let needed = file.cf_score.saturating_add(p.min_upgrade_format_score.max(1));
     if high < needed {
-        Some(true)
+        Ok(true)
     } else if low >= needed {
-        Some(false)
+        Ok(false)
     } else {
-        None
+        Err(UpgradeDoubt::Score)
     }
 }
 
@@ -164,11 +203,11 @@ pub fn placement(kind: ArrKind, profile: &QualityProfile, parsed: &Parsed) -> Pl
 }
 
 /// A profile with its score interval for a release and its answer: `Ok` the rule that rejects
-/// for sure, `Err(unsure)` kept.
-pub type Answer<'p> = (&'p QualityProfile, (i64, i64), Result<Rule, bool>);
+/// for sure, `Err(doubt)` kept, with what it could not decide.
+pub type Answer<'p> = (&'p QualityProfile, (i64, i64), Result<Rule, Doubt>);
 
-/// Every judging profile's answer, in `subject` order. `judge` stops at the first keep; this asks
-/// them all.
+/// Every judging profile's answer, in `subject` order. `judge` stops at the first sure keep; this
+/// asks them all.
 pub fn each<'p>(subject: &Subject<'p>, matches: &[(i64, Tri)], parsed: &Parsed) -> Vec<Answer<'p>> {
     subject
         .profiles
@@ -187,18 +226,21 @@ pub fn judge(subject: &Subject<'_>, formats: &Formats, release: &Release<'_>) ->
     }
     let matches = formats.evaluate(release);
     let mut first: Option<(Rule, i64)> = None;
+    let mut unsure = false;
     for p in &subject.profiles {
         match one(subject, p, release.parsed, formats::score(p, &matches)) {
             Ok(rule) => {
                 first.get_or_insert((rule, p.id));
             }
-            // One profile that may want it is enough to keep it.
-            Err(unsure) => return Verdict::Keep { unsure },
+            // One profile that surely wants it keeps it for sure, whatever the others could not
+            // decide: knowing more would not remove it.
+            Err(d) if !d.unsure() => return Verdict::Keep { unsure: false },
+            Err(_) => unsure = true,
         }
     }
     match first {
-        Some((rule, profile)) => Verdict::Remove { rule, profile },
-        None => Verdict::Keep { unsure: true },
+        Some((rule, profile)) if !unsure => Verdict::Remove { rule, profile },
+        _ => Verdict::Keep { unsure: true },
     }
 }
 
@@ -301,6 +343,41 @@ mod tests {
         assert_eq!(removed(verdict(&[&hd], None, t)), Some(Rule::QualityNotAllowed));
         assert_eq!(removed(verdict(&[&hd, &any], None, t)), None);
         assert_eq!(verdict(&[], None, t), Verdict::Keep { unsure: true });
+        // a profile that cannot place the quality is unsure, but one that surely wants the release
+        // keeps it for sure, in any order
+        let mut unlisted = profile(3);
+        unlisted.items.retain(|i| i.quality.as_ref().is_none_or(|q| q.name != "Bluray-720p"));
+        assert_eq!(verdict(&[&unlisted], None, t), Verdict::Keep { unsure: true });
+        assert_eq!(verdict(&[&unlisted, &any], None, t), Verdict::Keep { unsure: false });
+        assert_eq!(verdict(&[&any, &unlisted], None, t), Verdict::Keep { unsure: false });
+        // unsure and rejecting: kept, unsure
+        assert_eq!(verdict(&[&hd, &unlisted], None, t), Verdict::Keep { unsure: true });
+    }
+
+    #[test]
+    fn doubts_say_which_rule_could_not_decide() {
+        let p = profile(1);
+        let answer = |file: Option<&FileFacts>, title: &str| {
+            let subject = Subject { kind: ArrKind::Radarr, profiles: vec![&p], file };
+            let parsed = quality::parse(title, ArrKind::Radarr);
+            let r = Release { title, size: 0, parsed: &parsed, facts: &Facts::default() };
+            each(&subject, &formats().evaluate(&r), &parsed).remove(0).2
+        };
+        let doubt = |quality, score, upgrade| Err(Doubt { quality, score, upgrade });
+        // unknown quality; the group format (score -100) is unknown without a group
+        assert_eq!(answer(None, "Movie.2020.DVDRip"), doubt(Some(QualityDoubt::Unparsed), true, None));
+        assert_eq!(answer(None, "Movie.2020.2160p.WEB-DL.x265-GRP"), doubt(Some(QualityDoubt::NotListed), false, None));
+        assert_eq!(answer(None, "Movie.2020.1080p.BluRay.x264-GRP"), doubt(None, false, None));
+        let low = file("Bluray-1080p", 0, true);
+        let proper = "Movie.2020.PROPER.1080p.BluRay.x264-GRP";
+        assert_eq!(answer(Some(&low), proper), doubt(None, false, Some(UpgradeDoubt::Revision)));
+        let odd = file("Bluray-576p", 0, true);
+        assert_eq!(
+            answer(Some(&odd), "Movie.2020.1080p.BluRay.x264-GRP"),
+            doubt(None, false, Some(UpgradeDoubt::FileQuality))
+        );
+        let unparsed = answer(Some(&low), "Movie.2020.1080p.BluRay.DTS-GRP");
+        assert_eq!(unparsed.unwrap_err().upgrade, Some(UpgradeDoubt::ReleaseQuality));
     }
 
     #[test]

@@ -511,7 +511,7 @@ async fn rules_and_explain_show_how_a_release_is_judged() {
     let e = explain("The.Godfather.1972.1080p.WEB-DL.x264-LQ", None).await;
     assert_eq!(e.body["rule"], "below_min_format_score", "{}", e.raw);
     let p = &e.body["profiles"][0];
-    assert_eq!(p["formats"], json!([{ "id": 1, "name": "LQ", "score": -100, "matched": "pass" }]));
+    assert_eq!(p["formats"], json!([{ "id": 1, "name": "LQ", "score": -100, "matched": "pass", "unknown": [] }]));
     assert_eq!((p["score_low"].as_i64(), p["score_high"].as_i64()), (Some(-100), Some(-100)));
     assert_eq!(p["quality"], "allowed");
 
@@ -527,6 +527,10 @@ async fn rules_and_explain_show_how_a_release_is_judged() {
     assert_eq!(e.body["verdict"], "keep_unsure", "{}", e.raw);
     assert!(e.body["quality"].is_null());
     assert_eq!(e.body["profiles"][0]["quality"], "unknown");
+    // ... and why: no source, no resolution, no group for the LQ format
+    assert_eq!(e.body["quality_unparsed"], "no_source_no_resolution");
+    assert_eq!(e.body["profiles"][0]["doubts"], json!(["quality_unparsed", "score"]));
+    assert_eq!(e.body["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': no_group"]));
 
     let long = "x".repeat(513);
     for bad in [format!("{base}/explain?title="), format!("{base}/explain?title={long}"), format!("{base}/explain")] {
@@ -582,4 +586,78 @@ async fn the_page_walk_stops_after_a_few_pages_or_when_nothing_new_comes() {
     enable(&s, FilterMode::On, true).await;
     assert_eq!(s.api(small).await.status, StatusCode::OK);
     assert_eq!(searches(&s.upstream).await, 2, "one repeated page ends the walk");
+}
+
+#[tokio::test]
+async fn diagnostics_say_why_releases_stayed_unsure() {
+    let s = setup().await;
+    mount_mixed(&s).await;
+    let dvd = "The.Godfather.1972.DVDRip.XviD";
+    answer(&s.upstream, &[("q", "Godfather")], &[rel(&s.upstream.uri(), "t1", dvd)]).await;
+    enable(&s, FilterMode::Log, true).await;
+    let r = s.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let key = r.body["key"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/ai/instances/{}/release-filter/diagnostics", s.instance);
+    let ai = |q: &str| s.app.send(get(&format!("{base}{q}")).header("authorization", &format!("Bearer {key}")));
+    assert_eq!(ai("").await.status, StatusCode::NOT_FOUND, "nothing judged yet");
+
+    // The movie search: the source-less 1080p is no quality the profile lists, so neither R1 nor
+    // the upgrade rule can decide. A text search: the DVDRip parses as nothing and has no group
+    // for the LQ format.
+    s.api(SEARCH).await;
+    let r = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&q=Godfather").await;
+    assert_eq!(titles_of(&r), [dvd]);
+
+    let d = ai("?samples=format:&recent=5").await;
+    assert_eq!(d.status, StatusCode::OK, "{}", d.raw);
+    let b = &d.body;
+    assert_eq!(b["unsure"], 2, "{b}");
+    let scope = &b["scopes"]["item_with_file"];
+    assert_eq!((scope["judged"].as_u64(), scope["removed"].as_u64()), (Some(5), Some(3)), "{b}");
+    assert_eq!((scope["kept_sure"].as_u64(), scope["kept_unsure"].as_u64()), (Some(1), Some(1)), "{b}");
+    assert_eq!(b["scopes"]["text_search"]["kept_unsure"], 1, "{b}");
+    let count = |list: &str, key: &str| {
+        b[list].as_array().unwrap().iter().find(|c| c["key"] == key).and_then(|c| c["count"].as_u64())
+    };
+    for route in ["quality_not_listed", "upgrade_release_quality", "quality_unparsed", "score"] {
+        assert_eq!(count("routes", route), Some(1), "{route}: {b}");
+    }
+    assert_eq!(b["only"], json!([]), "each kept release has two doubts");
+    assert_eq!(b["quality_unparsed"], json!([{ "key": "marker:dvdrip", "count": 1 }]));
+    assert_eq!(b["quality_not_listed"], json!([{ "key": "HDTV-1080p", "count": 1 }]));
+    assert_eq!(b["upgrade"], json!([{ "key": "upgrade_release_quality", "count": 1 }]));
+    assert_eq!(
+        b["formats"],
+        json!([{ "id": 1, "name": "LQ", "unknown": 1, "only": 0,
+                 "conditions": [{ "key": "ReleaseGroupSpecification '': no_group", "count": 1 }] }])
+    );
+    assert_eq!(b["profiles"], json!([{ "id": 1, "name": "HD-1080p", "unsure": 2 }]));
+    // Examples: only the keys asked for, with the profile's answer in full.
+    let keys: Vec<&str> = b["sample_keys"].as_array().unwrap().iter().filter_map(|k| k["key"].as_str()).collect();
+    assert!(keys.contains(&"format:1") && keys.contains(&"quality:marker:dvdrip"), "{keys:?}");
+    assert_eq!(b["samples"].as_object().unwrap().keys().collect::<Vec<_>>(), ["format:1"]);
+    let ex = &b["samples"]["format:1"][0];
+    assert_eq!((ex["title"].as_str(), ex["scope"].as_str()), (Some(dvd), Some("text_search")));
+    assert_eq!(ex["quality_unparsed"], "marker:dvdrip");
+    assert_eq!(ex["profiles"][0]["doubts"], json!(["quality_unparsed", "score"]));
+    assert_eq!(ex["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': no_group"]));
+    let recent: Vec<&str> = b["recent"].as_array().unwrap().iter().filter_map(|r| r["title"].as_str()).collect();
+    assert_eq!(recent, [dvd, "The.Godfather.1972.1080p.x264-GRP"], "newest first");
+    assert_eq!(b["recent"][1]["file"]["quality"], "Bluray-1080p");
+
+    for bad in ["?recent=51", "?limit=3", &format!("?samples={}", "x".repeat(101))] {
+        assert_eq!(ai(bad).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let other = s
+        .app
+        .send(
+            get("/api/v1/ai/instances/9999/release-filter/diagnostics")
+                .header("authorization", &format!("Bearer {key}")),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    // A session cookie does not open the AI API.
+    let r = s.app.send(get(&base).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

@@ -7,7 +7,7 @@ use crate::arr::ArrKind;
 /// Longest title judged; longer ones parse as unknown.
 pub const MAX_TITLE: usize = 512;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     Cam,
     Telesync,
@@ -85,9 +85,70 @@ impl Quality {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub quality: Option<Quality>,
+    /// Why `quality` is unknown, for the filter's diagnostics.
+    pub unparsed: Option<Unparsed>,
     /// A `PROPER`, `REPACK` or `v2`+ marker: possibly the *arr's revision upgrade.
     pub revised: bool,
     pub group: Option<String>,
+}
+
+/// Why the parser left a title's quality unknown (spec §5.2), so the diagnostics can tell which
+/// pattern would decide the most releases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unparsed {
+    /// Over `MAX_TITLE` bytes.
+    TooLong,
+    ControlCharacter,
+    /// A conflict marker (`UNSURE`, `UNSURE_PAIRS` joined by `-`).
+    Marker(&'static str),
+    /// Radarr's `R5`-style regional marker.
+    Regional,
+    /// A `WEB` the *arr may read as something other than WEB-DL.
+    BareWeb,
+    /// `1280x720` in a Radarr title (not probed).
+    WideResolution,
+    /// `4K` without `UHD` after it, or with no source and no other resolution.
+    Lone4k,
+    /// No source marker and no resolution.
+    Nothing,
+    ManyResolutions,
+    ManySources,
+    /// Sonarr's anime `BD` in a title the probe did not cover (Radarr, or not 1080p).
+    LoneBd,
+    /// `BD` beside another source.
+    BdBesideSource,
+    /// CAM or TELESYNC: Sonarr reads them as SDTV or Unknown, Radarr with a resolution differently.
+    CamOrTelesync,
+    /// A Blu-ray without an encode codec (maybe a disk image).
+    BlurayNoCodec,
+    /// A Blu-ray naming AVC or VC-1 (maybe a disk image).
+    BlurayDiskCodec,
+    /// A source without a resolution the table pairs with it (`None`: no resolution at all).
+    NotPaired(Source, Option<u32>),
+}
+
+impl std::fmt::Display for Unparsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLong => f.write_str("too_long"),
+            Self::ControlCharacter => f.write_str("control_character"),
+            Self::Marker(m) => write!(f, "marker:{m}"),
+            Self::Regional => f.write_str("regional"),
+            Self::BareWeb => f.write_str("bare_web"),
+            Self::WideResolution => f.write_str("1280x720"),
+            Self::Lone4k => f.write_str("lone_4k"),
+            Self::Nothing => f.write_str("no_source_no_resolution"),
+            Self::ManyResolutions => f.write_str("many_resolutions"),
+            Self::ManySources => f.write_str("many_sources"),
+            Self::LoneBd => f.write_str("lone_bd"),
+            Self::BdBesideSource => f.write_str("bd_beside_source"),
+            Self::CamOrTelesync => f.write_str("cam_or_telesync"),
+            Self::BlurayNoCodec => f.write_str("bluray_no_codec"),
+            Self::BlurayDiskCodec => f.write_str("bluray_disk_codec"),
+            Self::NotPaired(s, Some(r)) => write!(f, "not_paired:{s:?}:{r}p"),
+            Self::NotPaired(s, None) => write!(f, "not_paired:{s:?}:no_resolution"),
+        }
+    }
 }
 
 const RESOLUTIONS: [(&str, u32); 5] = [("480p", 480), ("576p", 576), ("720p", 720), ("1080p", 1080), ("2160p", 2160)];
@@ -164,8 +225,15 @@ const UNSURE: &[&str] = &[
     "848x480",
     "4kto1080p",
 ];
-const UNSURE_PAIRS: &[(&str, &str)] =
-    &[("web", "rip"), ("br", "disk"), ("raw", "hd"), ("mpeg", "2"), ("hd", "dvd"), ("hd", "ts"), ("hd", "cam")];
+const UNSURE_PAIRS: &[(&str, &str, &str)] = &[
+    ("web", "rip", "web-rip"),
+    ("br", "disk", "br-disk"),
+    ("raw", "hd", "raw-hd"),
+    ("mpeg", "2", "mpeg-2"),
+    ("hd", "dvd", "hd-dvd"),
+    ("hd", "ts", "hd-ts"),
+    ("hd", "cam", "hd-cam"),
+];
 
 /// Video codecs a Blu-ray encode names; a Blu-ray title without one may be a disk image.
 const ENCODES: &[&str] = &["x264", "x265", "h264", "h265", "hevc", "xvid"];
@@ -217,20 +285,33 @@ fn resolution_of(token: &str) -> Option<u32> {
 }
 
 pub fn parse(title: &str, kind: ArrKind) -> Parsed {
-    if title.len() > MAX_TITLE || title.chars().any(char::is_control) {
-        return Parsed::default();
+    let unreadable = if title.len() > MAX_TITLE {
+        Some(Unparsed::TooLong)
+    } else {
+        title.chars().any(char::is_control).then_some(Unparsed::ControlCharacter)
+    };
+    if let Some(why) = unreadable {
+        return Parsed { unparsed: Some(why), ..Parsed::default() };
     }
     let t = tokens(title);
-    Parsed { quality: quality(&t, kind), revised: revised(&t), group: group(title, kind) }
+    let (quality, unparsed) = match quality(&t, kind) {
+        Ok(q) => (Some(q), None),
+        Err(why) => (None, Some(why)),
+    };
+    Parsed { quality, unparsed, revised: revised(&t), group: group(title, kind) }
 }
 
-fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
+fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     let at = |i: usize| t.get(i).map(|x| x.text.as_str());
     let pair = |a: &str, b: &str| t.windows(2).any(|w| w[0].text == a && w[1].text == b);
-    if t.iter().any(|x| UNSURE.contains(&x.text.as_str()) || is_regional(&x.text))
-        || UNSURE_PAIRS.iter().any(|(a, b)| pair(a, b))
-    {
-        return None;
+    if let Some(m) = t.iter().find_map(|x| UNSURE.iter().find(|u| **u == x.text)) {
+        return Err(Unparsed::Marker(m));
+    }
+    if t.iter().any(|x| is_regional(&x.text)) {
+        return Err(Unparsed::Regional);
+    }
+    if let Some((_, _, m)) = UNSURE_PAIRS.iter().find(|(a, b, _)| pair(a, b)) {
+        return Err(Unparsed::Marker(m));
     }
     let mut sources: Vec<Source> = Vec::new();
     let mut add = |s: Source| {
@@ -259,7 +340,7 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
                     bare_web = true;
                     add(Source::WebDl);
                 } else {
-                    return None;
+                    return Err(Unparsed::BareWeb);
                 }
             }
             "webrip" => add(Source::WebRip),
@@ -272,10 +353,10 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
                     resolutions.push(720);
                 }
             }
-            "1280x720" => return None,
+            "1280x720" => return Err(Unparsed::WideResolution),
             "4k" => {
                 if at(i + 1) != Some("uhd") {
-                    return None;
+                    return Err(Unparsed::Lone4k);
                 }
             }
             other => {
@@ -297,24 +378,29 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
     if sources.is_empty() {
         // No source marker: the *arr falls back to the resolution alone (`1080p.x264` and
         // `[Group] Show - 12 (1080p)` are HDTV-1080p, `480p` SDTV), in Radarr and Sonarr alike.
-        let ([r], false) = (&resolutions[..], has_4k) else { return None };
-        return match (*r, bd, kind) {
-            (1080, true, ArrKind::Sonarr) => Some(Quality { source: Source::Bluray, resolution: 1080 }),
-            (_, true, _) => None,
-            (480 | 720 | 1080 | 2160, false, _) => Some(Quality { source: Source::Hdtv, resolution: *r }),
-            _ => None,
+        let r = match (&resolutions[..], has_4k) {
+            ([r], false) => *r,
+            ([], false) => return Err(Unparsed::Nothing),
+            (_, true) => return Err(Unparsed::Lone4k),
+            _ => return Err(Unparsed::ManyResolutions),
+        };
+        return match (r, bd, kind) {
+            (1080, true, ArrKind::Sonarr) => Ok(Quality { source: Source::Bluray, resolution: 1080 }),
+            (_, true, _) => Err(Unparsed::LoneBd),
+            (480 | 720 | 1080 | 2160, false, _) => Ok(Quality { source: Source::Hdtv, resolution: r }),
+            _ => Err(Unparsed::NotPaired(Source::Hdtv, Some(r))),
         };
     }
-    let [source] = sources[..] else { return None };
+    let [source] = sources[..] else { return Err(Unparsed::ManySources) };
     if bd && source != Source::Bluray {
-        return None;
+        return Err(Unparsed::BdBesideSource);
     }
     let resolution = match (&resolutions[..], has_4k) {
         ([], true) => Some(2160),
         ([r], false) => Some(*r),
         ([2160], true) => Some(2160),
         ([], false) => None,
-        _ => return None,
+        _ => return Err(Unparsed::ManyResolutions),
     };
     // `WEB-DL.x264` names no resolution: WEBDL-480p in both *arrs, a bare `WEB.x264` in Sonarr.
     let resolution = match resolution {
@@ -324,14 +410,20 @@ fn quality(t: &[Token], kind: ArrKind) -> Option<Quality> {
     let encoded = t.iter().any(|x| ENCODES.contains(&x.text.as_str()))
         || t.windows(2).any(|w| w[0].text == "h" && matches!(w[1].text.as_str(), "264" | "265"));
     let disk_codec = t.iter().any(|x| matches!(x.text.as_str(), "avc" | "vc1")) || pair("vc", "1");
-    let ok = match source {
-        Source::Cam | Source::Telesync => kind == ArrKind::Radarr && resolution.is_none(),
+    let paired = match source {
+        Source::Cam | Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => true,
+        Source::Cam | Source::Telesync => return Err(Unparsed::CamOrTelesync),
         Source::Remux => matches!(resolution, Some(1080 | 2160)),
-        Source::Bluray => encoded && !disk_codec && matches!(resolution, Some(480 | 576 | 720 | 1080 | 2160)),
+        Source::Bluray if !encoded => return Err(Unparsed::BlurayNoCodec),
+        Source::Bluray if disk_codec => return Err(Unparsed::BlurayDiskCodec),
+        Source::Bluray => matches!(resolution, Some(480 | 576 | 720 | 1080 | 2160)),
         Source::WebDl | Source::WebRip => matches!(resolution, Some(480 | 720 | 1080 | 2160)),
         Source::Hdtv => matches!(resolution, Some(720 | 1080 | 2160)),
     };
-    ok.then(|| Quality { source, resolution: resolution.unwrap_or(0) })
+    if !paired {
+        return Err(Unparsed::NotPaired(source, resolution));
+    }
+    Ok(Quality { source, resolution: resolution.unwrap_or(0) })
 }
 
 /// Radarr's `R[0-9]` regional marker (R5 and the like).
@@ -438,8 +530,39 @@ mod tests {
             assert_eq!(parse(title, ArrKind::Radarr).quality, None, "{title}");
             assert_eq!(parse(title, ArrKind::Sonarr).quality, None, "{title}");
         }
-        assert_eq!(parse(&"a".repeat(MAX_TITLE + 1), ArrKind::Radarr), Parsed::default());
-        assert_eq!(parse("Movie.2020.1080p.BluRay.x264\n-GRP", ArrKind::Radarr), Parsed::default());
+        let long = parse(&"a".repeat(MAX_TITLE + 1), ArrKind::Radarr);
+        assert_eq!(long, Parsed { unparsed: Some(Unparsed::TooLong), ..Parsed::default() });
+        let control = parse("Movie.2020.1080p.BluRay.x264\n-GRP", ArrKind::Radarr);
+        assert_eq!(control, Parsed { unparsed: Some(Unparsed::ControlCharacter), ..Parsed::default() });
+    }
+
+    #[test]
+    fn says_why_a_quality_is_unknown() {
+        use ArrKind::{Radarr as R, Sonarr as S};
+        let why = |t: &str, k| parse(t, k).unparsed.map(|u| u.to_string());
+        for (title, kind, reason) in [
+            ("Movie.2020.720p.WEB-Rip.x264-GRP", R, "marker:web-rip"),
+            ("Movie.2020.DVDRip.XviD-GRP", R, "marker:dvdrip"),
+            ("Movie.2020.R5.LiNE.XviD-GRP", R, "regional"),
+            ("Movie.2020.WEB.x264-GRP", R, "not_paired:WebDl:no_resolution"),
+            ("Movie.2020.WEB-GRP", R, "bare_web"),
+            ("Movie.2020.WEB-DL.1280x720.x264-GRP", R, "1280x720"),
+            ("Movie.2020.4K.x265-GRP", R, "lone_4k"),
+            ("Movie.2020.x264-GRP", R, "no_source_no_resolution"),
+            ("Movie.2020.720p.1080p.BluRay.x264-GRP", R, "many_resolutions"),
+            ("Movie.2020.1080p.BluRay.WEB-DL.x264-GRP", R, "many_sources"),
+            ("[Show] - 03 [BD 720p]", S, "lone_bd"),
+            ("Show.S01E01.BD.1080p.WEB-DL.x264-GRP", S, "bd_beside_source"),
+            ("Movie.2020.HDCAM.x264-GRP", S, "cam_or_telesync"),
+            ("Movie.2020.1080p.BluRay.DTS-GRP", R, "bluray_no_codec"),
+            ("Movie.2020.1080p.BluRay.AVC.x264-GRP", R, "bluray_disk_codec"),
+            ("Movie.2020.HDTV.x264-GRP", R, "not_paired:Hdtv:no_resolution"),
+            ("Show.S01E01.576p.x264-GRP", S, "not_paired:Hdtv:576p"),
+        ] {
+            assert_eq!(parse(title, kind).quality, None, "{title}");
+            assert_eq!(why(title, kind).as_deref(), Some(reason), "{title}");
+        }
+        assert_eq!(why("Movie.2020.1080p.BluRay.x264-GRP", R), None);
     }
 
     #[test]
