@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Button, Chip, Confirm, ErrorState, ui } from "../../components/ui";
+import { Button, Chip, Confirm, cx, ErrorState, ui } from "../../components/ui";
 import { formatCount, formatDuration } from "../../lib/format";
 import s from "./Instances.module.css";
 
@@ -39,7 +39,7 @@ export function DelayPanel({ inst }: { inst: Instance }) {
 
   return (
     <section aria-label="Delay for the wanted language" className={s.stack}>
-      <h2 className={ui.cardTitle}>Delay for the wanted language</h2>
+      <h2 className={cx(ui.cardTitle, ui.flush)}>Delay for the wanted language</h2>
       {p.blocked === "no_language_score" ? (
         <p className={ui.hint}>
           No custom format scores a wanted language yet, so a delay would hold those releases too.

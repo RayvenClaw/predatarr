@@ -291,6 +291,7 @@ function Items() {
         <h2 className={cx(ui.cardTitle, ui.flush)}>Library titles</h2>
         <SearchBox
           id="titles-search"
+          className={s.searchFull}
           label="Search titles"
           placeholder="Search titles…"
           value={typed}
@@ -358,7 +359,7 @@ function Items() {
             aria-busy={searching || undefined}
           >
             {rows.map((it) => (
-              <li key={it.id} className={ui.row}>
+              <li key={it.id} className={cx(ui.row, s.item)}>
                 <span className={ui.rowMain}>
                   <span className={ui.rowTitle}>
                     {it.title}

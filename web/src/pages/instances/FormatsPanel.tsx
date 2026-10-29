@@ -2,7 +2,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Alert, Button, Chip, Confirm, ErrorState, Lang, RelTime, ui } from "../../components/ui";
+import {
+  Alert,
+  Button,
+  Chip,
+  Confirm,
+  cx,
+  ErrorState,
+  Lang,
+  RelTime,
+  ui,
+} from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import s from "./Instances.module.css";
 
@@ -53,7 +63,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
 
   return (
     <section aria-label="Language formats" className={s.stack}>
-      <h2 className={ui.cardTitle}>Language formats</h2>
+      <h2 className={cx(ui.cardTitle, ui.flush)}>Language formats</h2>
       {p.mode === "off" ? (
         <p className={ui.hint}>
           {p.in_sync || p.rows.length === 0 ? (

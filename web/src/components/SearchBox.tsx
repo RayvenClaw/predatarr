@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDebounced } from "../lib/hooks";
-import { ui } from "./ui";
+import { cx, ui } from "./ui";
 
 /**
  * A page's search field. Typing is debounced before `onChange` sees it; `/` focuses it
@@ -12,8 +12,11 @@ export function SearchBox({
   placeholder,
   value,
   onChange,
+  className,
 }: {
   id: string;
+  /** Extra class for the wrapper, e.g. to lift the toolbar width cap. */
+  className?: string;
   label: string;
   placeholder: string;
   value: string;
@@ -34,7 +37,7 @@ export function SearchBox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debounced]);
   return (
-    <div className={ui.search}>
+    <div className={cx(ui.search, className)}>
       <label htmlFor={id} className="visually-hidden">
         {label}
       </label>

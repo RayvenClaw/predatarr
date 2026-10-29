@@ -25,3 +25,9 @@
   color: var(--warn);
   font-weight: 600;
 }
+
+/* A section's heading and the line under it, apart as a card title and its hint are. */
+.head {
+  display: grid;
+  gap: var(--sp-1);
+}

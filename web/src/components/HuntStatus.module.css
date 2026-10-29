@@ -48,10 +48,11 @@
 }
 
 .title {
-  font-size: var(--fs-xs);
+  /* The eyebrow (ui.eyebrow), as the "By status" and "Hunting" labels above it. */
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
   color: var(--text-muted);
   margin-bottom: var(--sp-2);
 }
@@ -59,7 +60,14 @@
 .more {
   text-transform: none;
   letter-spacing: 0;
+  font-size: var(--fs-xs);
   font-weight: 500;
+  text-decoration: none;
+}
+
+/* An arrow link, as "Open findings →": underlined only under the pointer. */
+.more:hover {
+  text-decoration: underline;
 }
 
 .recent {

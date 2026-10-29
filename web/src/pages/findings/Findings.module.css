@@ -84,8 +84,11 @@
 /* Grid */
 
 .scroller {
-  --cols: 2.5rem minmax(12rem, 2.4fr) minmax(5rem, 0.7fr) minmax(9rem, 1.3fr) 6rem 9rem
-    minmax(7rem, 1fr) 7rem 6.5rem;
+  /* The fixed and minimum widths add up to --row-min, which fits a 1280 px window beside the
+     sidebar; anything narrower scrolls sideways. */
+  --cols: 2.5rem minmax(10.5rem, 2.4fr) minmax(5rem, 0.7fr) minmax(9rem, 1.3fr) 5rem 7.5rem
+    minmax(6.5rem, 1fr) 7rem 6rem;
+  --row-min: 59rem;
 
   flex: 1;
   min-height: 0;
@@ -98,7 +101,7 @@
 .row {
   display: grid;
   grid-template-columns: var(--cols);
-  min-width: 63.5rem;
+  min-width: var(--row-min);
   align-items: center;
 }
 
@@ -116,7 +119,7 @@
 
 .body {
   position: relative;
-  min-width: 63.5rem;
+  min-width: var(--row-min);
 }
 
 .narrow .body {
@@ -256,7 +259,7 @@
   min-height: 2.5rem;
   background: var(--surface-2);
   cursor: pointer;
-  min-width: 63.5rem;
+  min-width: var(--row-min);
 }
 
 .narrow .groupRow {
@@ -566,6 +569,16 @@
     display: none;
   }
 
+  /* Under the filters a phone has little height left; the cards still get most of a screen. */
+  .tableCard {
+    min-height: 70dvh;
+  }
+
+  /* The three views fit a 390 px phone without cutting the last one. */
+  .view {
+    padding-inline: var(--sp-2);
+  }
+
   .drawerHero {
     grid-template-columns: 5rem minmax(0, 1fr);
   }
@@ -620,9 +633,12 @@
   gap: var(--sp-2);
 }
 
-/* The quick views read as tabs over the list: the current one underlined in the accent. */
+/* The quick views read as tabs over the list: the current one underlined in the accent. They
+   scroll sideways, and a scrolling box in the page column may shrink to nothing when the page
+   runs past the window (it hid the tabs on phones), so they keep their height. */
 .views {
   display: flex;
+  flex: none;
   gap: var(--sp-1);
   overflow-x: auto;
   border-bottom: 1px solid var(--border);

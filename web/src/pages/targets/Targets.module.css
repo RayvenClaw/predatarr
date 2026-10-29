@@ -9,6 +9,9 @@
   display: grid;
   gap: var(--sp-3);
   min-width: 0;
+  /* Its own width, not the window's, decides the field layout: beside the sidebar and the preview
+     a wide window can leave it phone-narrow. */
+  container-type: inline-size;
 }
 
 /* Name and the target-wide quality settings, side by side where they fit. */
@@ -306,7 +309,7 @@
   }
 }
 
-@media (max-width: 719px) {
+@container (max-width: 43rem) {
   .general {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -335,7 +338,7 @@
   }
 }
 
-@media (max-width: 479px) {
+@container (max-width: 28rem) {
   .general {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -382,8 +385,10 @@
 }
 
 .targetName {
-  font-size: var(--fs-md);
-  font-weight: 600;
+  /* A list row's title (ui.rowTitle), as an instance's name on the Instances page. */
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 

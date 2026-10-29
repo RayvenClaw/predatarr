@@ -168,3 +168,48 @@ describe("paint cost", () => {
     }
   });
 });
+
+describe("findings table", () => {
+  const findings = fs.readFileSync("src/pages/findings/Findings.module.css", "utf8");
+
+  it("is as wide as its columns' minimums, so the last column stays inside the row", () => {
+    const scroller = block(findings, ".scroller");
+    const cols = /--cols:([^;]+);/.exec(scroller)?.[1] ?? "";
+    // A track is a fixed `Nrem` or `minmax(Nrem, …fr)`; its minimum is the first rem value.
+    const tracks = [...cols.matchAll(/minmax\(([\d.]+)rem,[^)]*\)|([\d.]+)rem/g)];
+    expect(tracks).toHaveLength(9);
+    const sum = tracks.reduce((total, m) => total + Number(m[1] ?? m[2]), 0);
+    expect(scroller).toContain(`--row-min: ${sum}rem;`);
+  });
+
+  it("keeps its tabs when the page runs past the window", () => {
+    expect(block(findings, ".views")).toContain("flex: none;");
+  });
+});
+
+describe("layouts that follow their own width", () => {
+  // A tablet with the sidebar leaves these phone-narrow, which a viewport query cannot see.
+  it.each([
+    ["src/pages/targets/Targets.module.css", ".editor"],
+    ["src/pages/library/Library.module.css", ".hero"],
+  ])("%s %s is a size container its narrow rules query", (path, selector) => {
+    const css = fs.readFileSync(path, "utf8");
+    expect(block(css, selector)).toContain("container-type: inline-size;");
+    expect(css).toMatch(/@container \(max-width: [\d.]+rem\)/);
+  });
+});
+
+describe("help panels", () => {
+  it("run as wide as the cards below them and cap only their text", () => {
+    expect(block(ui, ".help")).not.toContain("max-width");
+    expect(block(ui, ".helpBody")).toContain("max-width: 60rem;");
+  });
+});
+
+describe("settings", () => {
+  it("lays out the retention form its card refers to", () => {
+    const css = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");
+    for (const name of [".retentionFields", ".actions"]) expect(css).toContain(`${name} {`);
+    expect(css).toMatch(/\.schedule,\n\.retention \{/);
+  });
+});

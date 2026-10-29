@@ -203,7 +203,7 @@ function SourcesCard() {
   return (
     <Card>
       <h2 className={ui.cardTitle}>Sources</h2>
-      <div className={ui.tableWrap}>
+      <div className={cx(ui.tableWrap, s.sources)}>
         <table className={ui.table}>
           <thead>
             <tr>
@@ -365,7 +365,7 @@ export function DiscoveryPage() {
             </ul>
           )}
         </div>
-        <div className={s.list}>
+        <div className={s.aside}>
           {settings.data && <SettingsCard settings={settings.data} />}
           {settings.isError && (
             <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />

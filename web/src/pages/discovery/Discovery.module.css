@@ -9,7 +9,8 @@
 .statusText,
 .statusActions {
   display: flex;
-  align-items: center;
+  /* The checkbox label has a hint under it: line up on its first line, not its middle. */
+  align-items: baseline;
   gap: var(--sp-3);
   flex-wrap: wrap;
 }
@@ -22,21 +23,11 @@
   outline: none;
 }
 
-.filters {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) auto auto;
-  gap: var(--sp-2);
-}
-
-/* The search fills its column here; beside other toolbar controls it is capped. */
+/* A toolbar (compact controls, as every other filter row): the search takes the room the two
+   selects leave, and they wrap under it when there is none. */
 .filters > :first-child {
+  flex: 1 1 12rem;
   max-width: none;
-}
-
-@media (max-width: 40rem) {
-  .filters {
-    grid-template-columns: 1fr;
-  }
 }
 
 .bulk {
@@ -307,4 +298,17 @@
 .preview ul {
   margin: var(--sp-1) 0;
   padding-left: var(--sp-5);
+}
+
+/* The sources table sits in the narrow side column: three short columns fit without the
+   sideways scroll a wide table gets (the class is doubled to outrank `.tableWrap > .table`). */
+.sources.sources > table {
+  min-width: 0;
+}
+
+/* The side column's cards, spaced as the cards beside them. */
+.aside {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-4);
 }

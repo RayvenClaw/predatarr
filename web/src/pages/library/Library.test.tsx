@@ -97,6 +97,18 @@ describe("library grid", () => {
     await waitFor(() => expect(currentLocation()).toBe("/library"));
   });
 
+  it("marks a filter as active, but not the default sort", async () => {
+    mockApi({
+      "GET /library": { status: 200, body: { items: [SHOW], total: 1, offset: 0 } },
+      "GET /library/facets": { status: 200, body: FACETS },
+    });
+    renderGrid("/library?files=missing");
+    await screen.findByRole("link", { name: /The Show/ });
+    expect(screen.getByRole("combobox", { name: "Files" }).className).toMatch(/activeFilter/);
+    expect(screen.getByRole("combobox", { name: "Type" }).className).not.toMatch(/activeFilter/);
+    expect(screen.getByRole("combobox", { name: "Sort" }).className).not.toMatch(/activeFilter/);
+  });
+
   it("says when nothing matches", async () => {
     mockApi({
       "GET /library": { status: 200, body: { items: [], total: 0, offset: 0 } },

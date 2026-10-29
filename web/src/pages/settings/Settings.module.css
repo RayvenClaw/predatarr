@@ -133,13 +133,29 @@
   margin: 0;
 }
 
-.schedule {
+.schedule,
+.retention {
   display: grid;
   gap: var(--sp-3);
+  /* The card is not a stack: this parts the form from the hint above it. */
+  margin-top: var(--sp-3);
 }
 
-.scheduleFields {
+.scheduleFields,
+.retentionFields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: var(--sp-3) var(--sp-4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* The snapshot status under its schedule form. */
+.schedule + .report {
+  margin-top: var(--sp-4);
 }

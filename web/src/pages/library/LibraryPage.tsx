@@ -189,11 +189,14 @@ function FilterSelect({
   value,
   onChange,
   options,
+  initial = "",
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: readonly (readonly [string, string])[];
+  /** The value that narrows nothing; any other is drawn as an active filter. */
+  initial?: string;
 }) {
   return (
     <label className={ui.inline}>
@@ -202,7 +205,7 @@ function FilterSelect({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={value ? ui.activeFilter : undefined}
+        className={value !== initial ? ui.activeFilter : undefined}
       >
         {options.map(([v, text]) => (
           <option key={v} value={v}>
@@ -333,6 +336,7 @@ export function LibraryPage() {
           <FilterSelect
             label="Sort"
             value={f.sort === "title" ? "title" : f.sort}
+            initial="title"
             onChange={(v) => set("sort", v)}
             options={SORTS}
           />

@@ -294,10 +294,12 @@ export function SmartStatsPage() {
       {a && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
           {a.totals.answers === 0 ? (
-            <EmptyState title={`No answers in the last ${rangeLabel(f.hours)}`}>
-              Answers are counted once Radarr or Sonarr search through predatarr.{" "}
-              <Link to="/indexers/sync">Set up index sync</Link>
-            </EmptyState>
+            <Card>
+              <EmptyState title={`No answers in the last ${rangeLabel(f.hours)}`}>
+                Answers are counted once Radarr or Sonarr search through predatarr.{" "}
+                <Link to="/indexers/sync">Set up index sync</Link>
+              </EmptyState>
+            </Card>
           ) : (
             <>
               <Figures a={a} hours={f.hours} />

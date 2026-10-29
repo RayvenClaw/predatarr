@@ -408,10 +408,10 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
               <UserBox me={me} />
             </Dialog>
           )}
-          <p className={s.brand}>
-            <Logo />
-          </p>
         </span>
+        <p className={s.brand}>
+          <Logo />
+        </p>
         <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
           <svg
             className={s.navIcon}

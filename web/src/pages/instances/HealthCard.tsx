@@ -46,7 +46,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
           </p>
         )}
         {d && d.items.length > 0 && (
-          <ul className={s.stack} aria-label={`${app} health checks`}>
+          <ul className={ui.list} aria-label={`${app} health checks`}>
             {d.items.map((i) => (
               <li key={`${i.source}-${i.message}`}>
                 <Chip tone={TONE[i.type] ?? "warn"}>{TYPE_TEXT[i.type] ?? i.type}</Chip>{" "}

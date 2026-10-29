@@ -25,3 +25,17 @@
 .blocked {
   text-decoration: line-through;
 }
+
+/* A library title and its button: the text takes what is left, so the button stays on the
+   right whatever the length of the alternative title. */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* The search spans the card, as the filters under it do. */
+.searchFull {
+  max-width: none;
+}

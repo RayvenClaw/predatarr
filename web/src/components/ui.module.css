@@ -114,6 +114,12 @@
   flex-wrap: wrap;
 }
 
+/* The title and hint give way before the action beside them drops to a line of its own. */
+.cardHeader > div:first-child {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -247,6 +253,10 @@
 
 .select {
   padding-right: var(--sp-6);
+  /* A long option is cut with an ellipsis rather than mid-letter under the chevron. */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 textarea.input {
@@ -602,7 +612,7 @@ textarea.input {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   gap: var(--sp-3);
 }
 
@@ -761,10 +771,6 @@ textarea.input {
   max-width: 24rem;
 }
 
-.toolbar .search .input {
-  padding: 0 var(--sp-2);
-}
-
 /* iOS zooms the page into any focused field under 16px and stays zoomed; touch screens get 16px. */
 @media (pointer: coarse) {
   .input,
@@ -872,6 +878,8 @@ textarea.input {
 /* Tabs: used for both the Tabs component and plain tablists. */
 .tabs {
   display: flex;
+  /* It scrolls sideways; in a column of a fixed height it must not shrink to nothing. */
+  flex: none;
   gap: var(--sp-1);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -1022,6 +1030,16 @@ textarea.input {
   margin-bottom: var(--sp-3);
 }
 
+.cardTitle a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.cardTitle a:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
 /* A card title inside a stack that already spaces its children. */
 .flush {
   margin-bottom: 0;
@@ -1044,7 +1062,6 @@ textarea.input {
     color-mix(in srgb, var(--accent-soft) 70%, var(--surface)),
     var(--surface) 60%
   );
-  max-width: 60rem;
   margin-top: calc(var(--sp-2) * -1);
 }
 
@@ -1094,6 +1111,8 @@ textarea.input {
 
 .helpBody {
   display: grid;
+  /* The panel runs as wide as the cards below it; its text keeps a readable measure. */
+  max-width: 60rem;
   gap: var(--sp-2);
   padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 1.25rem + var(--sp-2));
   color: var(--text);
@@ -1131,5 +1150,40 @@ textarea.input {
 @media (max-width: 767px) {
   .helpBody {
     padding-left: var(--sp-3);
+  }
+}
+
+/* Phones: figures two by two; an odd last one takes the whole row instead of leaving a hole. */
+@media (max-width: 767px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tiles > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* A toolbar's selects with a visible label stack with one label column, so every select
+     starts at the same edge. */
+  .toolbar > .inline:has(> select):not(:has(> :global(.visually-hidden))) {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .toolbar > .inline select {
+    width: 100%;
+  }
+
+  /* Wrapped under the filters, the end group starts at the same edge as they do. */
+  .toolbarEnd {
+    margin-left: 0;
+  }
+}
+
+/* Four tabs fit a 390 px phone without cutting the last one. */
+@media (max-width: 479px) {
+  .tab {
+    padding-inline: var(--sp-2);
   }
 }

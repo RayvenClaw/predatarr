@@ -471,22 +471,26 @@ export function StatsPage() {
       {stats.data && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
           {list.length === 0 ? (
-            <EmptyState
-              title="No indexers yet"
-              action={
-                <Link className={buttonClass("primary")} to="/indexers">
-                  <span aria-hidden="true">+</span> Add indexer
-                </Link>
-              }
-            >
-              Statistics start with the first search predatarr passes on.
-            </EmptyState>
+            <Card>
+              <EmptyState
+                title="No indexers yet"
+                action={
+                  <Link className={buttonClass("primary")} to="/indexers">
+                    <span aria-hidden="true">+</span> Add indexer
+                  </Link>
+                }
+              >
+                Statistics start with the first search predatarr passes on.
+              </EmptyState>
+            </Card>
           ) : f.indexer !== null && !chosen ? (
-            <EmptyState title="This indexer no longer exists">
-              <Link to={{ search: writeStats({ ...f, indexer: null }, params).toString() }}>
-                Show every indexer
-              </Link>
-            </EmptyState>
+            <Card>
+              <EmptyState title="This indexer no longer exists">
+                <Link to={{ search: writeStats({ ...f, indexer: null }, params).toString() }}>
+                  Show every indexer
+                </Link>
+              </EmptyState>
+            </Card>
           ) : chosen ? (
             <Detail i={chosen} f={f} limitDays={stats.data.limit_days} />
           ) : (

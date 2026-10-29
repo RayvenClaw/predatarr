@@ -197,7 +197,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
       aria-labelledby="outcomes-title"
       aria-busy={dimmed || undefined}
     >
-      <div>
+      <div className={s.head}>
         <h2 id="outcomes-title">Outcomes</h2>
         <p className={ui.hint}>
           What the hunts achieved. Time to fix runs from when predatarr first saw a finding to the

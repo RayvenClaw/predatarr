@@ -379,7 +379,7 @@ function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined })
           </Skeletons>
         )
       ) : (
-        <p>
+        <p className={ui.hint}>
           {status.data.configured ? (
             <>
               Key created <RelTime at={status.data.rotated_at} />

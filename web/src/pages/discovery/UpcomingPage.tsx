@@ -300,7 +300,7 @@ export function UpcomingPage() {
   // Every view shows the same filters and list, over its own decision states.
   const panel = (
     <>
-      <div className={s.filters}>
+      <div className={cx(ui.toolbar, s.filters)}>
         <SearchBox
           id="upcoming-search"
           label="Search titles"
