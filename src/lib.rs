@@ -26,6 +26,7 @@ pub mod settings;
 pub mod testutil;
 pub mod titles;
 pub mod tls;
+pub mod usenet;
 pub mod users;
 pub mod webhook;
 
