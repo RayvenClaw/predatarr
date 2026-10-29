@@ -20,8 +20,18 @@ import s from "./Instances.module.css";
 
 type Assignments = Schemas["Assignments"];
 type Tag = Schemas["TagOut"];
+type SeriesType = Schemas["SeriesType"];
 
 const EXCLUDE = "exclude";
+const SAME = "same";
+const SERIES_TYPES: { type: SeriesType; label: string }[] = [
+  { type: "standard", label: "Standard" },
+  { type: "daily", label: "Daily" },
+  { type: "anime", label: "Anime" },
+];
+/** What makes a tag rule unique: the tag and the series type it is limited to. */
+const ruleKey = (o: { tag_id: number; series_type?: SeriesType | null }) =>
+  `${o.tag_id}:${o.series_type ?? ""}`;
 
 function TargetSelect({
   value,
@@ -85,8 +95,11 @@ function Editor({
   const [note, setNote] = useState("");
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useLeaveGuard(dirty);
-  const usedTags = new Set(draft.overrides.map((o) => o.tag_id));
-  const freeTag = tags.find((t) => !usedTags.has(t.id));
+  const sonarr = inst.kind === "sonarr";
+  const usedRules = new Set(draft.overrides.map(ruleKey));
+  const freeTag = tags.find((t) => !usedRules.has(ruleKey({ tag_id: t.id })));
+  const typeDefault = (type: SeriesType) =>
+    draft.type_defaults?.find((d) => d.series_type === type);
   const tagLabel = (id: number) => tags.find((t) => t.id === id)?.label ?? `tag #${id}`;
 
   const save = useMutation({
@@ -116,7 +129,7 @@ function Editor({
   // disabled (the rule reached an end), blurred (the browser blurs a moved node) or removed.
   const rules = useRef<HTMLElement>(null);
   const addRule = useRef<HTMLButtonElement>(null);
-  const refocus = useRef<{ tag: number; dir: "up" | "down" } | { removed: number } | null>(null);
+  const refocus = useRef<{ tag: string; dir: "up" | "down" } | { removed: number } | null>(null);
   useEffect(() => {
     const to = refocus.current;
     refocus.current = null;
@@ -139,7 +152,7 @@ function Editor({
 
   const move = (i: number, by: number) => {
     const row = draft.overrides[i];
-    if (row) refocus.current = { tag: row.tag_id, dir: by < 0 ? "up" : "down" };
+    if (row) refocus.current = { tag: ruleKey(row), dir: by < 0 ? "up" : "down" };
     update((d) => {
       const o = [...d.overrides];
       const [moved] = o.splice(i, 1);
@@ -174,19 +187,75 @@ function Editor({
           </Field>
         </div>
 
+        {sonarr && (
+          <section aria-labelledby="types-title" className={s.stack}>
+            <div>
+              <h2 id="types-title" className={cx(ui.cardTitle, ui.flush)}>
+                Series types
+              </h2>
+              <p className={ui.hint}>
+                Sonarr's series type picks the target when no tag rule matches. A type left at the
+                default uses the default target.
+              </p>
+            </div>
+            <div className={s.narrowField}>
+              {SERIES_TYPES.map(({ type, label }) => {
+                const own = typeDefault(type);
+                return (
+                  <Field key={type} label={label}>
+                    {(p) => (
+                      <Select
+                        {...p}
+                        value={
+                          own ? (own.target_id == null ? EXCLUDE : String(own.target_id)) : SAME
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          update((d) => {
+                            const rest = (d.type_defaults ?? []).filter(
+                              (x) => x.series_type !== type,
+                            );
+                            if (v === SAME) return { ...d, type_defaults: rest };
+                            const target_id = v === EXCLUDE ? null : Number(v);
+                            return {
+                              ...d,
+                              type_defaults: [...rest, { series_type: type, target_id }],
+                            };
+                          });
+                        }}
+                      >
+                        <option value={SAME}>Same as the default target</option>
+                        <option value={EXCLUDE}>Exclude (do not evaluate)</option>
+                        {targets.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         <section ref={rules} aria-labelledby="overrides-title" className={cx(s.stack, s.tagRules)}>
           <div>
             <h2 id="overrides-title" className={cx(ui.cardTitle, ui.flush)}>
               Tag rules
             </h2>
-            <p className={ui.hint}>Checked top to bottom; the first tag an item carries wins.</p>
+            <p className={ui.hint}>
+              Checked top to bottom; the first tag an item carries wins
+              {sonarr ? ", over the series types above" : ""}.
+            </p>
           </div>
           {draft.overrides.length === 0 ? (
             <p className={ui.hint}>No tag rules.</p>
           ) : (
             <ol className={s.overrides}>
               {draft.overrides.map((o, i) => (
-                <li key={o.tag_id} className={s.override}>
+                <li key={ruleKey(o)} className={s.override}>
                   <span className={s.order} aria-hidden="true">
                     {i + 1}
                   </span>
@@ -202,7 +271,11 @@ function Editor({
                     }}
                   >
                     {tags
-                      .filter((t) => t.id === o.tag_id || !usedTags.has(t.id))
+                      .filter(
+                        (t) =>
+                          t.id === o.tag_id ||
+                          !usedRules.has(ruleKey({ tag_id: t.id, series_type: o.series_type })),
+                      )
                       .map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.label}
@@ -212,6 +285,32 @@ function Editor({
                       <option value={o.tag_id}>{tagLabel(o.tag_id)} (missing)</option>
                     )}
                   </Select>
+                  {sonarr && (
+                    <Select
+                      aria-label={`Series type for rule ${i + 1}`}
+                      value={o.series_type ?? ""}
+                      onChange={(e) => {
+                        const series_type = (e.target.value || null) as SeriesType | null;
+                        update((d) => ({
+                          ...d,
+                          overrides: d.overrides.map((x, j) =>
+                            j === i ? { ...x, series_type } : x,
+                          ),
+                        }));
+                      }}
+                    >
+                      <option value="">Any type</option>
+                      {SERIES_TYPES.filter(
+                        ({ type }) =>
+                          type === o.series_type ||
+                          !usedRules.has(ruleKey({ tag_id: o.tag_id, series_type: type })),
+                      ).map(({ type, label }) => (
+                        <option key={type} value={type}>
+                          {label} only
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   <span className={s.arrow} aria-hidden="true">
                     →
                   </span>
@@ -234,7 +333,7 @@ function Editor({
                       icon
                       variant="ghost"
                       aria-label={`Move ${tagLabel(o.tag_id)} up`}
-                      data-rule={o.tag_id}
+                      data-rule={ruleKey(o)}
                       data-rule-action="up"
                       disabled={i === 0}
                       onClick={() => move(i, -1)}
@@ -246,7 +345,7 @@ function Editor({
                       icon
                       variant="ghost"
                       aria-label={`Move ${tagLabel(o.tag_id)} down`}
-                      data-rule={o.tag_id}
+                      data-rule={ruleKey(o)}
                       data-rule-action="down"
                       disabled={i === draft.overrides.length - 1}
                       onClick={() => move(i, 1)}

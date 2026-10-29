@@ -274,6 +274,7 @@ pub struct ItemFacts {
     pub season: Option<i64>,
     pub episode: Option<i64>,
     pub tags_json: String,
+    pub series_type: Option<String>,
     pub file_json: Option<String>,
     pub original_lang: Option<String>,
     pub quality_profile_id: Option<i64>,
@@ -286,7 +287,7 @@ pub async fn item_facts(
     arr_id: i64,
 ) -> Result<Option<ItemFacts>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, title, season, episode, tags_json, file_json, original_lang, quality_profile_id
+        "SELECT id, title, season, episode, tags_json, series_type, file_json, original_lang, quality_profile_id
          FROM item WHERE instance_id = ? AND kind = ? AND arr_id = ?",
     )
     .bind(instance_id)

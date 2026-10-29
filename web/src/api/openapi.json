@@ -7646,14 +7646,21 @@
               "null"
             ],
             "format": "int64",
-            "description": "Target for items no override matches; `null` excludes them."
+            "description": "Target for items no override and no type default matches; `null` excludes them."
           },
           "overrides": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TagRule"
             },
-            "description": "Checked in order; the first tag the item carries wins."
+            "description": "Checked in order; the first tag the item carries wins. An override limited to a series type\nonly applies to series of that type."
+          },
+          "type_defaults": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeDefault"
+            },
+            "description": "Sonarr: the target of one series type (standard, daily, anime) when no override matches,\nbefore the default. A type not listed uses the default."
           }
         },
         "additionalProperties": false
@@ -7852,6 +7859,13 @@
           },
           "settings": {
             "$ref": "#/components/schemas/InstanceSettings"
+          },
+          "type_defaults": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupTypeDefault"
+            },
+            "description": "Targets for one series type, after the overrides and before the default (Sonarr)."
           }
         },
         "additionalProperties": false
@@ -7923,6 +7937,17 @@
           "tag_id"
         ],
         "properties": {
+          "series_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesType",
+                "description": "Only series of this type (Sonarr); absent for every type."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tag_id": {
             "type": "integer",
             "format": "int64"
@@ -8047,6 +8072,25 @@
               "null"
             ],
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupTypeDefault": {
+        "type": "object",
+        "required": [
+          "series_type"
+        ],
+        "properties": {
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target name; `null` excludes series of this type."
           }
         },
         "additionalProperties": false
@@ -16334,6 +16378,15 @@
           "skip"
         ]
       },
+      "SeriesType": {
+        "type": "string",
+        "description": "What Sonarr calls a series' type; the target an episode gets may depend on it.",
+        "enum": [
+          "standard",
+          "daily",
+          "anime"
+        ]
+      },
       "SessionInfo": {
         "type": "object",
         "required": [
@@ -17281,6 +17334,17 @@
           "tag_id"
         ],
         "properties": {
+          "series_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesType",
+                "description": "Only series of this type (Sonarr); absent or `null` for every type."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tag_id": {
             "type": "integer",
             "format": "int64"
@@ -17752,6 +17816,26 @@
           "fail",
           "unknown"
         ]
+      },
+      "TypeDefault": {
+        "type": "object",
+        "required": [
+          "series_type"
+        ],
+        "properties": {
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "target_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` excludes series of this type."
+          }
+        },
+        "additionalProperties": false
       },
       "UndeterminedAudio": {
         "type": "string",

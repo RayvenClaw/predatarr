@@ -9,7 +9,7 @@ use super::probe::CheckVerdict;
 use super::sync::{
     self, Meta, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records,
 };
-use super::{Deps, Event, Resolver};
+use super::{Deps, Event, Resolver, SeriesType};
 use crate::arr::models::{Command, HistoryRecord, Movie, QualityProfile, QueueStatus, Series};
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::hunts::{self as hdb, Candidate, hunt_state};
@@ -583,7 +583,7 @@ async fn refetch_with(
         if !s.valid() {
             continue;
         }
-        let want = sync::wants_extras(&resolver, &s.tags);
+        let want = sync::wants_extras(&resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
         let (_, res) = fetch_series(client, s, want).await;
         let (s, episodes, files, extras) = res?;
         let (title, shelved) = crate::media::series(&s, &episodes, &files, now);

@@ -25,7 +25,7 @@ use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::loops::{self, LoopImport, UpgradeLoop, Wanted};
 use crate::hunt::preflight::fix_text;
 use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
-use crate::hunt::{Control, Event, Resolved, Resolver};
+use crate::hunt::{Control, Event, Resolved, Resolver, SeriesType};
 use crate::lang::Lang;
 use crate::media::images::image_type;
 use crate::rules::{self, Facts, FileEvidence, Policy, Trace, kinds};
@@ -369,7 +369,7 @@ pub async fn get_item(
     let original = row.original_lang.as_deref().and_then(Lang::parse);
     let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
     let mut wanted = Wanted::default();
-    let (target, trace) = match resolver.resolve(&tag_ids) {
+    let (target, trace) = match resolver.resolve(&tag_ids, SeriesType::of(row.series_type.as_deref())) {
         Resolved::Target(id, def) => {
             wanted.audio = def.preferred_audio_langs(original);
             wanted.subtitles = def.subtitle_wants(original).into_iter().map(|w| w.lang).collect();

@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use serde_json::Value;
 
 use super::sync::{self, Meta, SyncError};
-use super::{Deps, Resolved, Resolver};
+use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::arr::models::Release;
 use crate::arr::{ArrError, ArrKind};
 use crate::db::hunts;
@@ -232,7 +232,7 @@ pub async fn precheck(deps: &Deps, inst: &InstanceRow, item: &ItemRow, now: i64)
     }
     let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
     let resolver = Resolver::load(&deps.db, inst.id).await?;
-    if !matches!(resolver.resolve(&tags), Resolved::Target(..)) {
+    if !matches!(resolver.resolve(&tags, SeriesType::of(item.series_type.as_deref())), Resolved::Target(..)) {
         return Err(CheckError::NoTarget);
     }
     let settings = InstanceSettings::from_db(&inst.settings_json);
@@ -256,7 +256,9 @@ pub async fn check_item(
     precheck(deps, inst, item, now).await?;
     let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
     let resolver = Resolver::load(&deps.db, inst.id).await?;
-    let Resolved::Target(_, target) = resolver.resolve(&tags) else { return Err(CheckError::NoTarget) };
+    let Resolved::Target(_, target) = resolver.resolve(&tags, SeriesType::of(item.series_type.as_deref())) else {
+        return Err(CheckError::NoTarget);
+    };
     let current: Option<FileEvidence> = match item.file_json.as_deref() {
         Some(j) => Some(serde_json::from_str(j).map_err(|_| CheckError::Unreadable)?),
         None => None,

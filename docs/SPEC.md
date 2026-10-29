@@ -143,6 +143,12 @@ to log. Redirects are not followed.
 Assignment, per instance: one default target plus ordered `*arr tag → target` overrides. The first
 matching tag wins. A tag can also map to `exclude`.
 
+On a Sonarr instance a rule can be limited to a series type (`standard`, `daily`, `anime`, as Sonarr
+sets it per series), so anime can have another target than standard series. An item takes the first
+tag override that matches (one limited to a type needs the series to have it), else the default of
+its series type, else the default for every type. A movie, or an episode whose type is not read yet,
+has no type and only matches rules for every type. Radarr instances reject series types.
+
 ### 4.2 Evaluation (`src/rules.rs`, pure, no I/O)
 
 Three-valued (Kleene) logic, so missing data never masquerades as a violation:
@@ -429,8 +435,8 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `api_key` | `id`, `name`, `key_sha256`, `created_at`, `last_used_at` |
 | `instance` | `id`, `kind`, `name`, `base_url`, `api_key_enc`, `allow_http`, `enabled`, `settings_json`, `paused_reason` |
 | `target` | `id`, `name`, `definition_json`, `updated_at` |
-| `assignment` | `instance_id`, `position`, `arr_tag_id` (NULL = default), `target_id` (NULL = exclude) |
-| `item` | `id`, `instance_id`, `kind`, `arr_id`, `series_arr_id`, `season`, `episode`, `title`, `monitored`, `available`, `quality_profile_id`, `original_lang`, `tags_json`, `file_json`, `synced_at`; UNIQUE(`instance_id`,`kind`,`arr_id`) |
+| `assignment` | `instance_id`, `position`, `arr_tag_id` (NULL = default), `series_type` (NULL = every type), `target_id` (NULL = exclude) |
+| `item` | `id`, `instance_id`, `kind`, `arr_id`, `series_arr_id`, `season`, `episode`, `title`, `monitored`, `available`, `quality_profile_id`, `original_lang`, `tags_json`, `series_type`, `file_json`, `synced_at`; UNIQUE(`instance_id`,`kind`,`arr_id`) |
 | `finding` | `item_id` PK, `target_id`, `status`, `kinds` (bitmask: missing 1, quality 2, audio 4, subtitle 8), `inferred`, `blocked_reason`, `trace_json`, `evaluated_at`; INDEX(`status`,`kinds`) |
 | `hunt` | `id`, `instance_id`, `command`, `arr_command_id`, `item_ids_json`, `search_units`, `state`, `created_at`, `dispatched_at`, `finished_at`, `outcome` |
 | `item_hunt` | `item_id` PK, `state`, `attempts`, `last_searched_at`, `cooldown_until`, `ignored_until`, `ignore_reason`, `note` |

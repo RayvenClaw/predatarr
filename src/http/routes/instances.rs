@@ -22,7 +22,7 @@ use crate::http::routes::hunts::{HuntOut, hunt_out};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::{Preflight, PreflightReport};
 use crate::hunt::sync::{Meta, SyncReport, check_status};
-use crate::hunt::{Control, Event, Resolver, RunState};
+use crate::hunt::{Control, Event, Resolver, RunState, SeriesType};
 use crate::lang::Lang;
 use crate::secrets::SecretString;
 use crate::settings::{InstanceSettings, SubtitleFix};
@@ -167,16 +167,32 @@ pub struct TagOut {
 #[serde(deny_unknown_fields)]
 pub struct TagRule {
     pub tag_id: i64,
+    /// Only series of this type (Sonarr); absent or `null` for every type.
+    #[serde(default)]
+    pub series_type: Option<SeriesType>,
     /// `null` excludes items with this tag.
     pub target_id: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct TypeDefault {
+    pub series_type: SeriesType,
+    /// `null` excludes series of this type.
+    pub target_id: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Assignments {
-    /// Target for items no override matches; `null` excludes them.
+    /// Target for items no override and no type default matches; `null` excludes them.
     pub default_target_id: Option<i64>,
-    /// Checked in order; the first tag the item carries wins.
+    /// Sonarr: the target of one series type (standard, daily, anime) when no override matches,
+    /// before the default. A type not listed uses the default.
+    #[serde(default)]
+    pub type_defaults: Vec<TypeDefault>,
+    /// Checked in order; the first tag the item carries wins. An override limited to a series type
+    /// only applies to series of that type.
     pub overrides: Vec<TagRule>,
 }
 
@@ -654,10 +670,26 @@ pub async fn get_assignments(
 ) -> Result<Json<Assignments>, ApiError> {
     let row = load(&st, id).await?;
     let rows = db::assignments(&st.db, row.id).await?;
-    let default_target_id = rows.iter().find(|r| r.arr_tag_id.is_none()).and_then(|r| r.target_id);
-    let overrides =
-        rows.iter().filter_map(|r| r.arr_tag_id.map(|tag_id| TagRule { tag_id, target_id: r.target_id })).collect();
-    Ok(Json(Assignments { default_target_id, overrides }))
+    let default_target_id =
+        rows.iter().find(|r| r.arr_tag_id.is_none() && r.series_type.is_none()).and_then(|r| r.target_id);
+    let type_defaults = rows
+        .iter()
+        .filter(|r| r.arr_tag_id.is_none())
+        .filter_map(|r| {
+            Some(TypeDefault { series_type: SeriesType::of(r.series_type.as_deref())?, target_id: r.target_id })
+        })
+        .collect();
+    let overrides = rows
+        .iter()
+        .filter_map(|r| {
+            r.arr_tag_id.map(|tag_id| TagRule {
+                tag_id,
+                series_type: SeriesType::of(r.series_type.as_deref()),
+                target_id: r.target_id,
+            })
+        })
+        .collect();
+    Ok(Json(Assignments { default_target_id, type_defaults, overrides }))
 }
 
 #[utoipa::path(
@@ -678,22 +710,53 @@ pub async fn put_assignments(
     let targets: Vec<i64> = db::list_targets(&st.db).await?.into_iter().map(|t| t.id).collect();
     let mut seen = Vec::new();
     for rule in &req.overrides {
-        if rule.tag_id <= 0 || seen.contains(&rule.tag_id) {
-            return Err(ApiError::invalid("Tag ids must be positive and listed once."));
+        if rule.tag_id <= 0 || seen.contains(&(rule.tag_id, rule.series_type)) {
+            return Err(ApiError::invalid("Tag ids must be positive and listed once per series type."));
         }
-        seen.push(rule.tag_id);
+        seen.push((rule.tag_id, rule.series_type));
     }
-    let all_targets = req.overrides.iter().filter_map(|r| r.target_id).chain(req.default_target_id);
+    let mut types = Vec::new();
+    for d in &req.type_defaults {
+        if types.contains(&d.series_type) {
+            return Err(ApiError::invalid("A series type is listed once among the type defaults."));
+        }
+        types.push(d.series_type);
+    }
+    if row.kind != "sonarr" && (!types.is_empty() || req.overrides.iter().any(|r| r.series_type.is_some())) {
+        return Err(ApiError::invalid("Only a Sonarr instance has series types."));
+    }
+    let all_targets = req
+        .overrides
+        .iter()
+        .filter_map(|r| r.target_id)
+        .chain(req.type_defaults.iter().filter_map(|d| d.target_id))
+        .chain(req.default_target_id);
     for t in all_targets {
         if !targets.contains(&t) {
             return Err(ApiError::invalid("A referenced target does not exist."));
         }
     }
-    let mut rows: Vec<AssignmentRow> =
-        req.overrides.iter().map(|r| AssignmentRow { arr_tag_id: Some(r.tag_id), target_id: r.target_id }).collect();
-    rows.push(AssignmentRow { arr_tag_id: None, target_id: req.default_target_id });
+    let name = |t: Option<SeriesType>| t.map(|t| t.as_str().to_owned());
+    let mut rows: Vec<AssignmentRow> = req
+        .overrides
+        .iter()
+        .map(|r| AssignmentRow { arr_tag_id: Some(r.tag_id), series_type: name(r.series_type), target_id: r.target_id })
+        .collect();
+    rows.extend(req.type_defaults.iter().map(|d| AssignmentRow {
+        arr_tag_id: None,
+        series_type: name(Some(d.series_type)),
+        target_id: d.target_id,
+    }));
+    rows.push(AssignmentRow { arr_tag_id: None, series_type: None, target_id: req.default_target_id });
     db::set_assignments(&st.db, row.id, &rows).await?;
-    audit(&st, &principal, "assignments_updated", row.id, json!({ "overrides": req.overrides.len() })).await?;
+    audit(
+        &st,
+        &principal,
+        "assignments_updated",
+        row.id,
+        json!({ "overrides": req.overrides.len(), "type_defaults": req.type_defaults.len() }),
+    )
+    .await?;
     st.hunt.evaluate_soon(vec![row.id]).await.map_err(ApiError::internal)?;
     // External subtitles are only fetched for items whose target can use them;
     // a newly assigned target may need them now, not at the next full sync.

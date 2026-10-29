@@ -911,6 +911,7 @@ pub struct BazarrItem {
     pub arr_id: i64,
     pub series_arr_id: Option<i64>,
     pub tags_json: String,
+    pub series_type: Option<String>,
     pub original_lang: Option<String>,
 }
 
@@ -918,8 +919,9 @@ pub async fn bazarr_items(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<Bazar
     if item_ids.is_empty() {
         return Ok(vec![]);
     }
-    let mut q: QueryBuilder<Sqlite> =
-        QueryBuilder::new("SELECT id, kind, arr_id, series_arr_id, tags_json, original_lang FROM item WHERE id IN (");
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
+        "SELECT id, kind, arr_id, series_arr_id, tags_json, series_type, original_lang FROM item WHERE id IN (",
+    );
     let mut sep = q.separated(", ");
     for id in item_ids {
         sep.push_bind(*id);

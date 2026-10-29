@@ -17,7 +17,7 @@ use crate::db::hunts::{self as hdb, BAZARR_COMMAND, BazarrItem, hunt_state};
 use crate::db::library::InstanceRow;
 use crate::db::outcomes;
 use crate::hunt::sync::{self, SyncError};
-use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
+use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::{WantedSub, kinds};
 use crate::secrets::SecretString;
@@ -201,7 +201,7 @@ pub async fn dispatch(
     let mut present: Vec<BazarrItem> = Vec::new();
     for item in items {
         let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
-        let wants: Vec<WantedSub> = match resolver.resolve(&tags) {
+        let wants: Vec<WantedSub> = match resolver.resolve(&tags, SeriesType::of(item.series_type.as_deref())) {
             Resolved::Target(_, target) => target.subtitle_wants(item.original_lang.as_deref().and_then(Lang::parse)),
             _ => vec![],
         };

@@ -85,7 +85,9 @@ async fn items_api_meets_the_latency_budget_at_200k_items() {
     let key = st.key.clone();
     let id =
         lib::insert_instance(&st.db, &new, |id| key.encrypt(b"k", &lib::api_key_aad(id)), 1).await.unwrap().unwrap();
-    lib::set_assignments(&st.db, id, &[AssignmentRow { arr_tag_id: None, target_id: Some(target) }]).await.unwrap();
+    lib::set_assignments(&st.db, id, &[AssignmentRow { arr_tag_id: None, series_type: None, target_id: Some(target) }])
+        .await
+        .unwrap();
 
     let t = Instant::now();
     let items: Vec<ItemRecord> = (0..ITEMS).map(record).collect();

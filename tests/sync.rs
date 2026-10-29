@@ -204,3 +204,68 @@ async fn wrong_app_and_old_versions_are_rejected() {
         lib::delete_instance(&app.state.db, id).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn a_series_type_picks_the_target_of_its_episodes() {
+    let app = common::app_with_user(&[]).await;
+    let server = arr::sonarr(false).await;
+    // Series 2 is an anime; priority 1 beats the fixture listing.
+    let mut series = arr::fixture("sonarr", "series");
+    series[0]["seriesType"] = "standard".into();
+    series[1]["seriesType"] = "Anime".into();
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/v3/series"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(series))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let default = lib::list_targets(&app.state.db).await.unwrap()[0].id;
+    let anime_def = serde_json::json!({ "name": "Anime", "accept": [{ "audio": { "any_of": ["jpn"] } }] });
+    let anime = lib::insert_target(&app.state.db, "Anime", &anime_def.to_string(), 1).await.unwrap().unwrap();
+    let rows = |anime_type: Option<&str>| {
+        vec![
+            lib::AssignmentRow { arr_tag_id: None, series_type: anime_type.map(Into::into), target_id: Some(anime) },
+            lib::AssignmentRow { arr_tag_id: None, series_type: None, target_id: Some(default) },
+        ]
+    };
+    lib::set_assignments(&app.state.db, id, &rows(Some("anime"))).await.unwrap();
+    let inst = lib::get_instance(&app.state.db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+
+    let used = || async {
+        sqlx::query_as::<_, (String, Option<String>, Option<i64>)>(
+            "SELECT i.title, i.series_type, f.target_id FROM item i JOIN finding f ON f.item_id = i.id
+             WHERE i.instance_id = ? GROUP BY i.title ORDER BY i.title",
+        )
+        .bind(id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        used().await,
+        [
+            ("Other Show".to_owned(), Some("anime".to_owned()), Some(anime)),
+            ("The Show".to_owned(), Some("standard".to_owned()), Some(default)),
+        ]
+    );
+
+    // Items synced before the column existed take the type from the library browser's copy.
+    sqlx::query("UPDATE item SET series_type = NULL").execute(&app.state.db).await.unwrap();
+    let migration = include_str!("../migrations/0049_assignment_series_type.sql");
+    let backfill = &migration[migration.find("UPDATE item").unwrap()..];
+    sqlx::query(backfill).execute(&app.state.db).await.unwrap();
+    assert_eq!(used().await[0].1.as_deref(), Some("anime"));
+
+    // The rule limited to another type leaves the anime on the default; evaluating again moves it.
+    lib::set_assignments(&app.state.db, id, &rows(Some("daily"))).await.unwrap();
+    app.state.hunt.evaluate_soon(vec![id]).await.unwrap();
+    for _ in 0..100 {
+        if used().await.iter().all(|r| r.2 == Some(default)) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the anime was not moved to the default target: {:?}", used().await);
+}

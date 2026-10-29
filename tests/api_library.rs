@@ -682,3 +682,72 @@ async fn a_sync_that_is_dropped_midway_stops_showing_as_syncing() {
     drop(sync);
     assert!(!c.app.state.hunt.run_state(id).syncing, "a dropped sync is no longer shown as running");
 }
+
+#[tokio::test]
+async fn assignments_by_series_type_are_stored_validated_and_read_back() {
+    let c = Ctx::new().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let sonarr = c
+        .post(
+            "/api/v1/instances",
+            json!({ "kind": "sonarr", "name": "Sonarr", "base_url": "http://127.0.0.1:1", "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    assert_eq!(sonarr.status, StatusCode::CREATED, "{}", sonarr.raw);
+    let id = sonarr.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/instances/{id}/assignments");
+    let put = |body: Value| c.send(Method::PUT, &path, body);
+
+    let body = json!({
+        "default_target_id": target,
+        "type_defaults": [{ "series_type": "anime", "target_id": null }],
+        "overrides": [
+            { "tag_id": 5, "series_type": "anime", "target_id": target },
+            { "tag_id": 5, "series_type": "standard", "target_id": null },
+            { "tag_id": 5, "target_id": target },
+        ],
+    });
+    let saved = put(body.clone()).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.raw);
+    let read = c.get(&path).await.body;
+    assert_eq!(read["default_target_id"], target);
+    assert_eq!(read["type_defaults"], body["type_defaults"]);
+    assert_eq!(read["overrides"][0]["series_type"], "anime");
+    assert_eq!(read["overrides"][2]["series_type"], Value::Null, "no type is every type");
+
+    // Old clients that know no series types keep working.
+    let plain = put(json!({ "default_target_id": target, "overrides": [] })).await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.raw);
+    assert_eq!(c.get(&path).await.body["type_defaults"], json!([]));
+
+    for bad in [
+        json!({ "default_target_id": null, "overrides": [{ "tag_id": 1, "series_type": "movie", "target_id": null }] }),
+        json!({ "default_target_id": null, "overrides": [
+            { "tag_id": 1, "series_type": "anime", "target_id": null },
+            { "tag_id": 1, "series_type": "anime", "target_id": null }] }),
+        json!({ "default_target_id": null, "overrides": [],
+                "type_defaults": [{ "series_type": "daily", "target_id": null }, { "series_type": "daily", "target_id": null }] }),
+        json!({ "default_target_id": null, "overrides": [],
+                "type_defaults": [{ "series_type": "daily", "target_id": 424242 }] }),
+    ] {
+        assert_eq!(put(bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // Radarr has no series types.
+    let radarr = c
+        .post(
+            "/api/v1/instances",
+            json!({ "kind": "radarr", "name": "Radarr", "base_url": "http://127.0.0.1:2", "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    let rid = radarr.body["id"].as_i64().unwrap();
+    let r = c
+        .send(
+            Method::PUT,
+            &format!("/api/v1/instances/{rid}/assignments"),
+            json!({ "default_target_id": null, "overrides": [],
+                    "type_defaults": [{ "series_type": "anime", "target_id": target }] }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}

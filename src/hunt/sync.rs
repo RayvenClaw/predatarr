@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
-use super::{Deps, Resolved, Resolver};
+use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::arr::models::{
     ArrIndexer, CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile, MediaManagement, Movie,
     QualityProfile, Series, SystemStatus, Tag, poster_path, subtitles_for,
@@ -298,8 +298,8 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
 }
 
 /// Whether the item's target could be satisfied by external subtitle files.
-pub(crate) fn wants_extras(resolver: &Resolver, tags: &[i64]) -> bool {
-    matches!(resolver.resolve(tags), Resolved::Target(_, t) if t.wants_external_subs())
+pub(crate) fn wants_extras(resolver: &Resolver, tags: &[i64], series_type: Option<SeriesType>) -> bool {
+    matches!(resolver.resolve(tags, series_type), Resolved::Target(_, t) if t.wants_external_subs())
 }
 
 /// Movie files asked for per `GET /api/v3/moviefile` call (the ids go into the query string).
@@ -352,7 +352,7 @@ pub(crate) fn movie_record(
     if let Some(f) = &mut file {
         reuse_extras(f, prev, now);
         if f.external_subs.is_none()
-            && let Resolved::Target(_, target) = resolver.resolve(&m.tags)
+            && let Resolved::Target(_, target) = resolver.resolve(&m.tags, None)
             && target.wants_external_subs()
         {
             let facts = rules::Facts {
@@ -418,6 +418,7 @@ pub(crate) fn series_records(
     let sort_title = s.sort_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| s.title.to_lowercase());
     let poster = poster_path(&s.images);
     let added = parse_time(s.added.as_deref());
+    let series_type = SeriesType::of(s.info.series_type.as_deref());
     episodes
         .into_iter()
         .map(|ep| {
@@ -447,6 +448,7 @@ pub(crate) fn series_records(
                 original_lang: original_lang.clone(),
                 original_lang_raw: original_lang_raw.clone(),
                 tags: s.tags.clone(),
+                series_type: series_type.map(|t| t.as_str().to_owned()),
                 poster_path: poster.clone(),
                 added_at: added,
                 air_date: air,
@@ -593,7 +595,7 @@ async fn sonarr(
     progress.set_phase("episodes", series.len());
 
     let jobs = series.into_iter().map(|s| {
-        let want = wants_extras(resolver, &s.tags);
+        let want = wants_extras(resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
         fetch_series(client, s, want)
     });
     let mut stream = stream::iter(jobs).buffer_unordered(settings.http_concurrency as usize);

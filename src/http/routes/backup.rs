@@ -40,6 +40,7 @@ use crate::discover::settings::DiscoverySettings;
 use crate::http::auth::Principal;
 use crate::http::routes::indexers::{Protocol, SyncLevel};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::hunt::SeriesType;
 use crate::indexers::service::PREFETCH_MINUTES;
 use crate::indexers::sync::Level;
 use crate::rules::TargetDef;
@@ -68,7 +69,18 @@ pub struct BackupTarget {
 #[serde(deny_unknown_fields)]
 pub struct BackupOverride {
     pub tag_id: i64,
+    /// Only series of this type (Sonarr); absent for every type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_type: Option<SeriesType>,
     /// Target name; `null` excludes items with this tag.
+    pub target: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupTypeDefault {
+    pub series_type: SeriesType,
+    /// Target name; `null` excludes series of this type.
     pub target: Option<String>,
 }
 
@@ -83,6 +95,9 @@ pub struct BackupInstance {
     pub settings: InstanceSettings,
     /// Target name for items no override matches; `null` excludes them.
     pub default_target: Option<String>,
+    /// Targets for one series type, after the overrides and before the default (Sonarr).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_defaults: Vec<BackupTypeDefault>,
     pub overrides: Vec<BackupOverride>,
     /// Index sync settings. A restore never changes an instance's level: it never starts writing
     /// to an instance on its own, and a sync that is on here keeps running with its own address.
@@ -256,10 +271,27 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         instances.push(BackupInstance {
             kind: ArrKind::parse(&row.kind).ok_or(ApiError::INTERNAL)?,
             settings: InstanceSettings::from_db(&row.settings_json),
-            default_target: rows.iter().find(|r| r.arr_tag_id.is_none()).and_then(|r| name_of(r.target_id)),
+            default_target: rows
+                .iter()
+                .find(|r| r.arr_tag_id.is_none() && r.series_type.is_none())
+                .and_then(|r| name_of(r.target_id)),
+            type_defaults: rows
+                .iter()
+                .filter(|r| r.arr_tag_id.is_none())
+                .filter_map(|r| {
+                    let series_type = SeriesType::of(r.series_type.as_deref())?;
+                    Some(BackupTypeDefault { series_type, target: name_of(r.target_id) })
+                })
+                .collect(),
             overrides: rows
                 .iter()
-                .filter_map(|r| r.arr_tag_id.map(|tag_id| BackupOverride { tag_id, target: name_of(r.target_id) }))
+                .filter_map(|r| {
+                    r.arr_tag_id.map(|tag_id| BackupOverride {
+                        tag_id,
+                        series_type: SeriesType::of(r.series_type.as_deref()),
+                        target: name_of(r.target_id),
+                    })
+                })
                 .collect(),
             indexer_sync: idb::get_sync(&st.db, row.id).await?.map(|r| BackupSync {
                 level: Level::parse(&r.level).into(),
@@ -386,7 +418,8 @@ struct PlannedInstance {
     name: String,
     settings_json: String,
     default_target: Option<String>,
-    overrides: Vec<(i64, Option<String>)>,
+    type_defaults: Vec<(SeriesType, Option<String>)>,
+    overrides: Vec<(i64, Option<SeriesType>, Option<String>)>,
     sync: Option<BackupSync>,
 }
 
@@ -432,12 +465,24 @@ fn plan(
         }
         let mut tags = HashSet::new();
         for o in &inst.overrides {
-            if o.tag_id <= 0 || !tags.insert(o.tag_id) {
-                return Err(ApiError::invalid("Tag ids must be positive and listed once."));
+            if o.tag_id <= 0 || !tags.insert((o.tag_id, o.series_type)) {
+                return Err(ApiError::invalid("Tag ids must be positive and listed once per series type."));
             }
         }
-        let referenced =
-            inst.overrides.iter().filter_map(|o| o.target.as_deref()).chain(inst.default_target.as_deref());
+        let typed = inst.overrides.iter().any(|o| o.series_type.is_some()) || !inst.type_defaults.is_empty();
+        if typed && inst.kind != ArrKind::Sonarr {
+            return Err(ApiError::invalid("Only a Sonarr instance has series types."));
+        }
+        let mut types = HashSet::new();
+        if !inst.type_defaults.iter().all(|d| types.insert(d.series_type)) {
+            return Err(ApiError::invalid("A series type is listed once among the type defaults."));
+        }
+        let referenced = inst
+            .overrides
+            .iter()
+            .filter_map(|o| o.target.as_deref())
+            .chain(inst.type_defaults.iter().filter_map(|d| d.target.as_deref()))
+            .chain(inst.default_target.as_deref());
         for name in referenced {
             if !seen.contains(&name.to_lowercase()) {
                 return Err(ApiError::invalid("A referenced target is not part of the backup."));
@@ -483,7 +528,8 @@ fn plan(
             name: row.name.clone(),
             settings_json: serde_json::to_string(&inst.settings).map_err(ApiError::internal)?,
             default_target: inst.default_target,
-            overrides: inst.overrides.into_iter().map(|o| (o.tag_id, o.target)).collect(),
+            type_defaults: inst.type_defaults.into_iter().map(|d| (d.series_type, d.target)).collect(),
+            overrides: inst.overrides.into_iter().map(|o| (o.tag_id, o.series_type, o.target)).collect(),
             sync: inst.indexer_sync,
         });
     }
@@ -710,9 +756,18 @@ async fn apply(
         let mut rows: Vec<AssignmentRow> = inst
             .overrides
             .iter()
-            .map(|(tag, target)| AssignmentRow { arr_tag_id: Some(*tag), target_id: id_of(target) })
+            .map(|(tag, series_type, target)| AssignmentRow {
+                arr_tag_id: Some(*tag),
+                series_type: series_type.map(|t| t.as_str().to_owned()),
+                target_id: id_of(target),
+            })
             .collect();
-        rows.push(AssignmentRow { arr_tag_id: None, target_id: id_of(&inst.default_target) });
+        rows.extend(inst.type_defaults.iter().map(|(series_type, target)| AssignmentRow {
+            arr_tag_id: None,
+            series_type: Some(series_type.as_str().to_owned()),
+            target_id: id_of(target),
+        }));
+        rows.push(AssignmentRow { arr_tag_id: None, series_type: None, target_id: id_of(&inst.default_target) });
         db::set_assignments_in(&mut tx, inst.id, &rows).await?;
         if let Some(sync) = &inst.sync {
             // The level never changes: a restore never starts writing to an instance by itself, and

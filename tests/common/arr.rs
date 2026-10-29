@@ -175,8 +175,8 @@ pub async fn add_instance(state: &AppState, kind: &str, url: &str) -> i64 {
         &state.db,
         id,
         &[
-            AssignmentRow { arr_tag_id: Some(2), target_id: None },
-            AssignmentRow { arr_tag_id: None, target_id: Some(target) },
+            AssignmentRow { arr_tag_id: Some(2), series_type: None, target_id: None },
+            AssignmentRow { arr_tag_id: None, series_type: None, target_id: Some(target) },
         ],
     )
     .await

@@ -224,11 +224,13 @@ pub async fn delete_target(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct AssignmentRow {
     pub arr_tag_id: Option<i64>,
+    /// `standard`, `daily` or `anime`; `None` applies to every series type.
+    pub series_type: Option<String>,
     pub target_id: Option<i64>,
 }
 
 pub async fn assignments(db: &SqlitePool, instance_id: i64) -> Result<Vec<AssignmentRow>, sqlx::Error> {
-    sqlx::query_as("SELECT arr_tag_id, target_id FROM assignment WHERE instance_id = ? ORDER BY position")
+    sqlx::query_as("SELECT arr_tag_id, series_type, target_id FROM assignment WHERE instance_id = ? ORDER BY position")
         .bind(instance_id)
         .fetch_all(db)
         .await
@@ -248,13 +250,16 @@ pub async fn set_assignments_in(
 ) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM assignment WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
     for (position, row) in rows.iter().enumerate() {
-        sqlx::query("INSERT INTO assignment (instance_id, position, arr_tag_id, target_id) VALUES (?, ?, ?, ?)")
-            .bind(instance_id)
-            .bind(position as i64)
-            .bind(row.arr_tag_id)
-            .bind(row.target_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO assignment (instance_id, position, arr_tag_id, series_type, target_id) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(instance_id)
+        .bind(position as i64)
+        .bind(row.arr_tag_id)
+        .bind(&row.series_type)
+        .bind(row.target_id)
+        .execute(&mut *tx)
+        .await?;
     }
     Ok(())
 }
@@ -279,6 +284,8 @@ pub struct ItemRecord {
     pub original_lang: Option<String>,
     pub original_lang_raw: Option<String>,
     pub tags: Vec<i64>,
+    /// Sonarr's type of the episode's series (`standard`, `daily`, `anime`).
+    pub series_type: Option<String>,
     pub file_json: Option<String>,
     pub poster_path: Option<String>,
     pub added_at: Option<i64>,
@@ -422,8 +429,8 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
-                               quality_name, synced_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               quality_name, series_type, synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
                series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
                title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
@@ -432,17 +439,18 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                original_lang_raw = excluded.original_lang_raw, tags_json = excluded.tags_json,
                file_json = excluded.file_json, poster_path = excluded.poster_path, added_at = excluded.added_at,
                air_date = excluded.air_date, audio_langs = excluded.audio_langs, sub_langs = excluded.sub_langs,
-               quality_name = excluded.quality_name, synced_at = excluded.synced_at
+               quality_name = excluded.quality_name, series_type = excluded.series_type,
+               synced_at = excluded.synced_at
              WHERE (item.series_arr_id, item.season, item.episode, item.title, item.episode_title, item.year,
                     item.sort_title, item.monitored, item.available, item.quality_profile_id, item.original_lang,
                     item.original_lang_raw, item.tags_json, item.file_json, item.poster_path, item.added_at,
-                    item.air_date, item.audio_langs, item.sub_langs, item.quality_name)
+                    item.air_date, item.audio_langs, item.sub_langs, item.quality_name, item.series_type)
                IS NOT (excluded.series_arr_id, excluded.season, excluded.episode, excluded.title,
                     excluded.episode_title, excluded.year, excluded.sort_title, excluded.monitored,
                     excluded.available, excluded.quality_profile_id, excluded.original_lang,
                     excluded.original_lang_raw, excluded.tags_json, excluded.file_json, excluded.poster_path,
                     excluded.added_at, excluded.air_date, excluded.audio_langs, excluded.sub_langs,
-                    excluded.quality_name)",
+                    excluded.quality_name, excluded.series_type)",
         )
         .bind(instance_id)
         .bind(it.kind)
@@ -467,6 +475,7 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(&it.audio_langs)
         .bind(&it.sub_langs)
         .bind(&it.quality_name)
+        .bind(&it.series_type)
         .bind(now)
         .execute(bulk.conn().await?)
         .await?;
@@ -487,12 +496,13 @@ pub struct EvalRow {
     pub quality_profile_id: Option<i64>,
     pub original_lang: Option<String>,
     pub tags_json: String,
+    pub series_type: Option<String>,
     pub file_json: Option<String>,
 }
 
 pub async fn eval_rows(db: &SqlitePool, instance_id: i64) -> Result<Vec<EvalRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, file_json
+        "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, series_type, file_json
          FROM item WHERE instance_id = ?",
     )
     .bind(instance_id)
@@ -508,7 +518,7 @@ pub async fn eval_rows_for(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<Eval
     let mut out = Vec::with_capacity(item_ids.len());
     for chunk in item_ids.chunks(ID_CHUNK) {
         let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, file_json
+            "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, series_type, file_json
              FROM item WHERE id IN (",
         );
         let mut sep = q.separated(", ");

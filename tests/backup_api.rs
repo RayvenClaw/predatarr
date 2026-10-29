@@ -115,7 +115,7 @@ async fn restore_recreates_targets_and_assignments_on_a_fresh_install() {
     assert_eq!(r.body["instances_restored"], json!(["radarr"]), "{}", r.raw);
     let a = fresh.get(&format!("/api/v1/instances/{id}/assignments")).await.body;
     assert!(a["default_target_id"].is_i64());
-    assert_eq!(a["overrides"], json!([{ "tag_id": 2, "target_id": null }]));
+    assert_eq!(a["overrides"], json!([{ "tag_id": 2, "series_type": null, "target_id": null }]));
 }
 
 #[tokio::test]
@@ -639,4 +639,47 @@ async fn stored_snapshots_are_written_rotated_served_and_deleted() {
     for action in ["snapshot_started", "snapshot_downloaded", "snapshot_deleted"] {
         assert!(audit.contains(&action.to_owned()), "{action} missing from {audit:?}");
     }
+}
+
+async fn sonarr_instance(c: &Ctx, name: &str) -> i64 {
+    let body = json!({ "kind": "sonarr", "name": name, "base_url": "http://127.0.0.1:1", "api_key": ARR_KEY, "allow_http": true });
+    c.send(Method::POST, "/api/v1/instances", body).await.body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn series_type_assignments_survive_a_backup() {
+    let source = Ctx::new().await;
+    let target = source
+        .send(
+            Method::POST,
+            "/api/v1/targets",
+            json!({ "name": "Anime", "accept": [{ "audio": { "any_of": ["jpn"] } }] }),
+        )
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    let id = sonarr_instance(&source, "Sonarr").await;
+    let assignments = json!({
+        "default_target_id": target,
+        "type_defaults": [{ "series_type": "anime", "target_id": target }, { "series_type": "daily", "target_id": null }],
+        "overrides": [{ "tag_id": 4, "series_type": "anime", "target_id": null }],
+    });
+    let put = source.send(Method::PUT, &format!("/api/v1/instances/{id}/assignments"), assignments.clone()).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    let export = source.get("/api/v1/backup/config").await.body;
+    assert_eq!(export["instances"][0]["type_defaults"].as_array().unwrap().len(), 2);
+
+    let fresh = Ctx::new().await;
+    let fid = sonarr_instance(&fresh, "sonarr").await;
+    let r = fresh.send(Method::POST, "/api/v1/backup/config", export.clone()).await;
+    assert_eq!(r.body["instances_restored"], json!(["sonarr"]), "{}", r.raw);
+    let back = fresh.get(&format!("/api/v1/instances/{fid}/assignments")).await.body;
+    assert_eq!(back["type_defaults"], assignments["type_defaults"]);
+    assert_eq!(back["overrides"], assignments["overrides"]);
+
+    // A Radarr backup cannot carry series types.
+    let mut bad = export;
+    bad["instances"][0]["kind"] = "radarr".into();
+    assert_eq!(fresh.send(Method::POST, "/api/v1/backup/config", bad).await.status, StatusCode::BAD_REQUEST);
 }

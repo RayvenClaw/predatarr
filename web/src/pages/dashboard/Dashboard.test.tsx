@@ -407,7 +407,7 @@ describe("getting started", () => {
       "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
       "GET /instances/3/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /stats": { status: 200, body: [counts(3, 0)] },
     });
@@ -438,7 +438,7 @@ describe("getting started", () => {
       "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
       "GET /instances/3/assignments": {
         status: 200,
-        body: { default_target_id: 1, overrides: [] },
+        body: { default_target_id: 1, type_defaults: [], overrides: [] },
       },
       "GET /stats": {
         status: 200,

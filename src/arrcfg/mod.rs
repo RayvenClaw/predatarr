@@ -10,7 +10,7 @@ use crate::arr::models::LanguageRef;
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::arrcfg as db;
 use crate::db::library::{self as lib, InstanceRow};
-use crate::hunt::{Deps, Resolved, Resolver};
+use crate::hunt::{Deps, Resolved, Resolver, SeriesType};
 use crate::lang::Lang;
 use crate::settings::InstanceSettings;
 
@@ -115,9 +115,9 @@ pub struct Report {
 async fn wanted(deps: &Deps, instance_id: i64) -> Result<Vec<formats::Wanted>, Error> {
     let resolver = Resolver::load(&deps.db, instance_id).await?;
     let mut counts: HashMap<(i64, Lang), i64> = HashMap::new();
-    for (profile_id, tags_json, n) in db::profile_tag_counts(&deps.db, instance_id).await? {
+    for (profile_id, tags_json, series_type, n) in db::profile_tag_counts(&deps.db, instance_id).await? {
         let tags: Vec<i64> = serde_json::from_str(&tags_json).unwrap_or_default();
-        if let Resolved::Target(_, t) = resolver.resolve(&tags) {
+        if let Resolved::Target(_, t) = resolver.resolve(&tags, SeriesType::of(series_type.as_deref())) {
             // `$original` is no language of its own (spec §12 D1).
             for lang in t.preferred_audio_langs(None) {
                 *counts.entry((profile_id, lang)).or_default() += n;

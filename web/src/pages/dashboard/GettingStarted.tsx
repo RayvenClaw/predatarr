@@ -66,7 +66,12 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
   if (!instances.data || targets.isPending || assignments.some((a) => a.isPending)) return null;
   const unassigned = list.find((_, n) => {
     const a = assignments[n]?.data;
-    return a && a.default_target_id == null && a.overrides.length === 0;
+    return (
+      a &&
+      a.default_target_id == null &&
+      a.overrides.length === 0 &&
+      (a.type_defaults ?? []).every((d) => d.target_id == null)
+    );
   });
   const unsynced = list.find((i) => !i.last_sync.at);
   const steps: Step[] = [

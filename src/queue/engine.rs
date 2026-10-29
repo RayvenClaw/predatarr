@@ -18,7 +18,7 @@ use crate::db::library::{self as lib, InstanceRow};
 use crate::db::queue::{self as qdb, ActionRow, NewAction, SeenRow, state};
 use crate::filter::language;
 use crate::hunt::sync::{Meta, SyncError, parse_each};
-use crate::hunt::{Deps, Event, Resolved, Resolver, cycle, evaluate};
+use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::FileEvidence;
 use crate::settings::{InstanceSettings, QueueMode};
@@ -419,7 +419,10 @@ async fn judge_file(
         };
         fe.items.push(ItemRef { id: item.id, arr_id, title: item_title(&item) });
         let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
-        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(Some("no_target")) };
+        let series_type = SeriesType::of(item.series_type.as_deref());
+        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags, series_type) else {
+            return Ok(Some("no_target"));
+        };
         let current: Option<FileEvidence> = item.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
         if item.file_json.is_some() && current.is_none() {
             return Ok(Some("item_unreadable"));
@@ -461,7 +464,10 @@ async fn precheck(deps: &Deps, inst: &InstanceRow, ctx: &Ctx, kind: ArrKind, g: 
             return Ok(Precheck::Unknown);
         };
         let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
-        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags) else { return Ok(Precheck::Unknown) };
+        let series_type = SeriesType::of(item.series_type.as_deref());
+        let Resolved::Target(_, target) = ctx.resolver.resolve(&tags, series_type) else {
+            return Ok(Precheck::Unknown);
+        };
         // The item has a file to be compared with; one without is filled by any download.
         let Some(file_json) = item.file_json.as_deref() else { return Ok(Precheck::Keep) };
         let Ok(current) = serde_json::from_str::<FileEvidence>(file_json) else { return Ok(Precheck::Unknown) };

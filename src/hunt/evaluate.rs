@@ -2,7 +2,7 @@
 
 use super::preflight::Preflight;
 use super::sync::Meta;
-use super::{Deps, Resolved, Resolver};
+use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::BoxError;
 use crate::db::library::{self as db, EvalRow, FindingRecord};
 use crate::db::outcomes::Cause;
@@ -70,7 +70,7 @@ pub fn compute(rows: &[EvalRow], resolver: &Resolver, preflight: &Preflight, pol
         };
         let original = row.original_lang.as_deref().and_then(Lang::parse);
         let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
-        let (target_id, finding, target) = match resolver.resolve(&tags) {
+        let (target_id, finding, target) = match resolver.resolve(&tags, SeriesType::of(row.series_type.as_deref())) {
             Resolved::Target(id, def) => (Some(id), rules::evaluate(Some(def), &facts, policy), Some(def)),
             Resolved::Excluded => (None, rules::evaluate(None, &facts, policy), None),
             Resolved::Unassigned => (None, Finding::excluded("no_target"), None),
@@ -118,6 +118,7 @@ mod tests {
                 quality_profile_id: Some(1),
                 original_lang: Some("eng".into()),
                 tags_json: "[]".into(),
+                series_type: None,
                 file_json: Some(file.clone()),
             })
             .collect()

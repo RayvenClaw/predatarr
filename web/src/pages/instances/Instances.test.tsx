@@ -565,7 +565,7 @@ describe("instances pages", () => {
       "GET /instances": { status: 200, body: [INST] },
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": { status: 200, body: [] },
       "GET /targets": { status: 200, body: [] },
@@ -1396,12 +1396,83 @@ describe("Bazarr connection", () => {
 });
 
 describe("assignments", () => {
+  it("sets a target per series type on a Sonarr instance and limits a tag rule to one", async () => {
+    const sonarr = instance({ id: 7, name: "Shows", kind: "sonarr" });
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [sonarr] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: 1, type_defaults: [], overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [{ id: 4, label: "kids" }] },
+      "GET /targets": {
+        status: 200,
+        body: [
+          { id: 1, name: "German household", definition: {}, used_by: [7] },
+          { id: 2, name: "Japanese original", definition: {}, used_by: [] },
+        ],
+      },
+      "PUT /instances/{id}/assignments": (req) => ({ status: 200, body: req.body }),
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    const anime = await screen.findByLabelText<HTMLSelectElement>("Anime");
+    expect(anime.value).toBe("same");
+    expect(screen.getByLabelText<HTMLSelectElement>("Daily").value).toBe("same");
+    fireEvent.change(anime, { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "exclude" } });
+    fireEvent.click(screen.getByRole("button", { name: "+ Add tag rule" }));
+    fireEvent.change(screen.getByLabelText("Series type for rule 1"), {
+      target: { value: "anime" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    await screen.findByText("Assignments saved. Findings are re-evaluated.");
+    const [put] = api.find("PUT", "/instances/7/assignments");
+    expect(put?.body).toEqual({
+      default_target_id: 1,
+      type_defaults: [
+        { series_type: "anime", target_id: 2 },
+        { series_type: "daily", target_id: null },
+      ],
+      overrides: [{ tag_id: 4, series_type: "anime", target_id: 1 }],
+    });
+    // Back to the default target drops the type's own entry.
+    fireEvent.change(screen.getByLabelText("Anime"), { target: { value: "same" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    await screen.findByText("Assignments saved. Findings are re-evaluated.");
+    expect(api.find("PUT", "/instances/7/assignments")[1]?.body).toMatchObject({
+      type_defaults: [{ series_type: "daily", target_id: null }],
+    });
+  });
+
+  it("offers no series types on a Radarr instance", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [{ id: 4, label: "kids" }] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    await screen.findByLabelText("Default target");
+    expect(screen.queryByLabelText("Anime")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add tag rule" }));
+    expect(screen.queryByLabelText("Series type for rule 1")).toBeNull();
+  });
+
   it("shows a failed save in the save bar", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [INST] },
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": { status: 200, body: [] },
       "GET /targets": {
@@ -1432,7 +1503,7 @@ describe("assignments", () => {
       "GET /instances": { status: 200, body: [INST] },
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": { status: 200, body: [] },
       "GET /targets": { status: 200, body: [] },
@@ -1457,7 +1528,7 @@ describe("assignments", () => {
       "GET /instances": { status: 200, body: [INST] },
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": { status: 200, body: [] },
       // Saving refreshes the targets (their usage changed); that refresh fails.
@@ -1470,7 +1541,7 @@ describe("assignments", () => {
           : { status: 502, body: apiError("internal") },
       "PUT /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: 1, overrides: [] },
+        body: { default_target_id: 1, type_defaults: [], overrides: [] },
       },
     });
     renderPage(<InstanceDetailPage />, {
@@ -1493,6 +1564,7 @@ describe("assignments", () => {
         status: 200,
         body: {
           default_target_id: null,
+          type_defaults: [],
           overrides: [
             { tag_id: 1, target_id: null },
             { tag_id: 2, target_id: null },
@@ -1542,7 +1614,7 @@ describe("assignments", () => {
         "GET /instances": { status: 200, body: [{ ...INST, last_sync }] },
         "GET /instances/{id}/assignments": {
           status: 200,
-          body: { default_target_id: null, overrides: [] },
+          body: { default_target_id: null, type_defaults: [], overrides: [] },
         },
         "GET /instances/{id}/tags": { status: 200, body: [] },
         "GET /targets": { status: 200, body: [] },
@@ -1575,7 +1647,7 @@ describe("assignments", () => {
       }),
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       // The sync stores the *arr's tags before it sets its time.
       "GET /instances/{id}/tags": () => ({
@@ -1626,7 +1698,7 @@ describe("assignments", () => {
         }),
         "GET /instances/{id}/assignments": {
           status: 200,
-          body: { default_target_id: null, overrides: [] },
+          body: { default_target_id: null, type_defaults: [], overrides: [] },
         },
         "GET /instances/{id}/tags": () =>
           synced && broken
@@ -1698,7 +1770,7 @@ describe("assignments", () => {
       }),
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": () => ({
         status: 200,
@@ -1743,13 +1815,13 @@ describe("assignments", () => {
       "GET /instances": { status: 200, body: [INST] },
       "GET /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: null, overrides: [] },
+        body: { default_target_id: null, type_defaults: [], overrides: [] },
       },
       "GET /instances/{id}/tags": { status: 200, body: [] },
       "GET /targets": { status: 200, body: [{ ...target, definition: {}, used_by: 0 }] },
       "PUT /instances/{id}/assignments": {
         status: 200,
-        body: { default_target_id: 1, overrides: [] },
+        body: { default_target_id: 1, type_defaults: [], overrides: [] },
       },
     });
     renderPage(<InstanceDetailPage />, {

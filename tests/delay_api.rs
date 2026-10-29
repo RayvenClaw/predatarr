@@ -103,8 +103,8 @@ async fn setup() -> Setup {
         &app.state.db,
         instance,
         &[
-            AssignmentRow { arr_tag_id: Some(3), target_id: Some(target) },
-            AssignmentRow { arr_tag_id: None, target_id: Some(target) },
+            AssignmentRow { arr_tag_id: Some(3), series_type: None, target_id: Some(target) },
+            AssignmentRow { arr_tag_id: None, series_type: None, target_id: Some(target) },
         ],
     )
     .await

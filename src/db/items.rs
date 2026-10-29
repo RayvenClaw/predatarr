@@ -106,6 +106,7 @@ pub struct ItemRow {
     pub original_lang: Option<String>,
     pub original_lang_raw: Option<String>,
     pub tags_json: String,
+    pub series_type: Option<String>,
     pub file_json: Option<String>,
     pub poster_path: Option<String>,
     pub added_at: Option<i64>,
@@ -141,7 +142,7 @@ fn push_status(qb: &mut QueryBuilder<'_, Sqlite>, now: i64) {
 
 const SELECT: &str = "SELECT i.id, i.instance_id, n.name AS instance_name, n.kind AS instance_kind, i.kind, i.arr_id, \
     i.series_arr_id, i.season, i.episode, i.title, i.episode_title, i.year, i.sort_title, i.monitored, i.available, \
-    i.quality_profile_id, i.original_lang, i.original_lang_raw, i.tags_json, i.file_json, i.poster_path, \
+    i.quality_profile_id, i.original_lang, i.original_lang_raw, i.tags_json, i.series_type, i.file_json, i.poster_path, \
     i.added_at, i.air_date, i.quality_name, ";
 
 const FROM: &str = " FROM item i JOIN instance n ON n.id = i.instance_id \

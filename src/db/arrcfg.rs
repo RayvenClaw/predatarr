@@ -107,12 +107,15 @@ pub async fn formats_failed(db: &SqlitePool, instance_id: i64, error: &str, now:
     Ok(())
 }
 
-/// `(quality profile id, tags JSON, items)` of the instance, for working out which profiles' items
+/// `(quality profile id, tags JSON, series type, items)` of the instance, for working out which profiles' items
 /// want which languages.
-pub async fn profile_tag_counts(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64, String, i64)>, sqlx::Error> {
+pub async fn profile_tag_counts(
+    db: &SqlitePool,
+    instance_id: i64,
+) -> Result<Vec<(i64, String, Option<String>, i64)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT quality_profile_id, tags_json, COUNT(*) FROM item WHERE instance_id = ? AND quality_profile_id IS NOT NULL
-         GROUP BY quality_profile_id, tags_json",
+        "SELECT quality_profile_id, tags_json, series_type, COUNT(*) FROM item WHERE instance_id = ? AND quality_profile_id IS NOT NULL
+         GROUP BY quality_profile_id, tags_json, series_type",
     )
     .bind(instance_id)
     .fetch_all(db)

@@ -2296,11 +2296,19 @@ export interface components {
         Assignments: {
             /**
              * Format: int64
-             * @description Target for items no override matches; `null` excludes them.
+             * @description Target for items no override and no type default matches; `null` excludes them.
              */
             default_target_id?: number | null;
-            /** @description Checked in order; the first tag the item carries wins. */
+            /**
+             * @description Checked in order; the first tag the item carries wins. An override limited to a series type
+             *     only applies to series of that type.
+             */
             overrides: components["schemas"]["TagRule"][];
+            /**
+             * @description Sonarr: the target of one series type (standard, daily, anime) when no override matches,
+             *     before the default. A type not listed uses the default.
+             */
+            type_defaults?: components["schemas"]["TypeDefault"][];
         };
         AudioRule: {
             all_of?: string[] | null;
@@ -2358,6 +2366,8 @@ export interface components {
             name: string;
             overrides: components["schemas"]["BackupOverride"][];
             settings: components["schemas"]["InstanceSettings"];
+            /** @description Targets for one series type, after the overrides and before the default (Sonarr). */
+            type_defaults?: components["schemas"]["BackupTypeDefault"][];
         };
         /** @description One instance's use of an indexer. */
         BackupLink: {
@@ -2376,6 +2386,7 @@ export interface components {
             tags?: string[];
         };
         BackupOverride: {
+            series_type?: components["schemas"]["SeriesType"] | null;
             /** Format: int64 */
             tag_id: number;
             /** @description Target name; `null` excludes items with this tag. */
@@ -2414,6 +2425,11 @@ export interface components {
             tmdb_id?: number | null;
             /** Format: int64 */
             tvdb_id?: number | null;
+        };
+        BackupTypeDefault: {
+            series_type: components["schemas"]["SeriesType"];
+            /** @description Target name; `null` excludes series of this type. */
+            target?: string | null;
         };
         BazarrOut: {
             allow_http: boolean;
@@ -5613,6 +5629,11 @@ export interface components {
         };
         /** @enum {string} */
         SequelMode: "library_only" | "filter" | "skip";
+        /**
+         * @description What Sonarr calls a series' type; the target an episode gets may depend on it.
+         * @enum {string}
+         */
+        SeriesType: "standard" | "daily" | "anime";
         SessionInfo: {
             /** Format: int64 */
             created_at: number;
@@ -5958,6 +5979,7 @@ export interface components {
             rank: number;
         };
         TagRule: {
+            series_type?: components["schemas"]["SeriesType"] | null;
             /** Format: int64 */
             tag_id: number;
             /**
@@ -6119,6 +6141,14 @@ export interface components {
         };
         /** @enum {string} */
         Tri: "pass" | "fail" | "unknown";
+        TypeDefault: {
+            series_type: components["schemas"]["SeriesType"];
+            /**
+             * Format: int64
+             * @description `null` excludes series of this type.
+             */
+            target_id?: number | null;
+        };
         /** @enum {string} */
         UndeterminedAudio: "unknown" | "assume_original" | "fail";
         Unsupported: {

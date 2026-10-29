@@ -46,8 +46,42 @@ pub enum Resolved<'a> {
     Unassigned,
 }
 
-/// `(tag, target)`: `tag` None is the default; `target` None means exclude.
-type Rule = (Option<i64>, Option<(i64, Arc<TargetDef>)>);
+/// What Sonarr calls a series' type; the target an episode gets may depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SeriesType {
+    Standard,
+    Daily,
+    Anime,
+}
+
+impl SeriesType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Daily => "daily",
+            Self::Anime => "anime",
+        }
+    }
+
+    /// Sonarr's spelling (any case); anything else is no type.
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Standard, Self::Daily, Self::Anime].into_iter().find(|t| t.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    /// [`parse`](Self::parse) of a stored or announced value that may be missing.
+    pub fn of(s: Option<&str>) -> Option<Self> {
+        s.and_then(Self::parse)
+    }
+}
+
+/// One assignment: `tag` None is a default; `series_type` None applies to every type; `target`
+/// None means exclude.
+struct Rule {
+    tag: Option<i64>,
+    series_type: Option<SeriesType>,
+    target: Option<(i64, Arc<TargetDef>)>,
+}
 
 #[derive(Default)]
 pub struct Resolver {
@@ -70,32 +104,39 @@ impl Resolver {
         let rules = db::assignments(db, instance_id)
             .await?
             .into_iter()
-            .map(|a| (a.arr_tag_id, a.target_id.and_then(|id| targets.get(&id).map(|t| (id, t.clone())))))
+            .map(|a| Rule {
+                tag: a.arr_tag_id,
+                series_type: a.series_type.as_deref().and_then(SeriesType::parse),
+                target: a.target_id.and_then(|id| targets.get(&id).map(|t| (id, t.clone()))),
+            })
             .collect();
         Ok(Self { rules })
     }
 
     /// A resolver that assigns `target` to everything (tests, previews).
     pub fn single(target_id: i64, target: TargetDef) -> Self {
-        Self { rules: vec![(None, Some((target_id, Arc::new(target))))] }
+        Self { rules: vec![Rule { tag: None, series_type: None, target: Some((target_id, Arc::new(target))) }] }
     }
 
-    /// First matching tag override wins; then the default.
-    pub fn resolve(&self, tags: &[i64]) -> Resolved<'_> {
+    /// The first tag override that matches wins (one limited to a series type needs the item to
+    /// have it); then the default of the item's series type; then the default for every type.
+    pub fn resolve(&self, tags: &[i64], series_type: Option<SeriesType>) -> Resolved<'_> {
+        let of_type = |r: &Rule| r.series_type.is_none() || r.series_type == series_type;
         let rule = self
             .rules
             .iter()
-            .find(|(tag, _)| tag.is_some_and(|t| tags.contains(&t)))
-            .or_else(|| self.rules.iter().find(|(tag, _)| tag.is_none()));
+            .find(|r| r.tag.is_some_and(|t| tags.contains(&t)) && of_type(r))
+            .or_else(|| self.rules.iter().find(|r| r.tag.is_none() && r.series_type.is_some() && of_type(r)))
+            .or_else(|| self.rules.iter().find(|r| r.tag.is_none() && r.series_type.is_none()));
         match rule {
-            Some((_, Some((id, def)))) => Resolved::Target(*id, def),
-            Some((_, None)) => Resolved::Excluded,
+            Some(Rule { target: Some((id, def)), .. }) => Resolved::Target(*id, def),
+            Some(_) => Resolved::Excluded,
             None => Resolved::Unassigned,
         }
     }
 
     pub fn targets(&self) -> impl Iterator<Item = &TargetDef> {
-        self.rules.iter().filter_map(|(_, t)| t.as_ref().map(|(_, d)| d.as_ref()))
+        self.rules.iter().filter_map(|r| r.target.as_ref().map(|(_, d)| d.as_ref()))
     }
 }
 
@@ -823,3 +864,75 @@ impl Supervisor {
 
 /// How often a busy worker (command outstanding or planned) checks back.
 const POLL_SECS: i64 = 5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def(name: &str) -> Arc<TargetDef> {
+        Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "name": name, "accept": [{ "audio": { "any_of": ["deu"] } }]
+            }))
+            .unwrap(),
+        )
+    }
+
+    /// `(tag, series type, target id)`; target 0 excludes.
+    fn resolver(rules: &[(Option<i64>, Option<SeriesType>, i64)]) -> Resolver {
+        let rules = rules
+            .iter()
+            .map(|&(tag, series_type, id)| Rule {
+                tag,
+                series_type,
+                target: (id != 0).then(|| (id, def(&format!("t{id}")))),
+            })
+            .collect();
+        Resolver { rules }
+    }
+
+    fn id(r: &Resolver, tags: &[i64], t: Option<SeriesType>) -> Option<i64> {
+        match r.resolve(tags, t) {
+            Resolved::Target(id, _) => Some(id),
+            Resolved::Excluded => Some(0),
+            Resolved::Unassigned => None,
+        }
+    }
+
+    #[test]
+    fn the_series_type_picks_the_default() {
+        use SeriesType::{Anime, Daily, Standard};
+        let r = resolver(&[(None, Some(Anime), 2), (None, Some(Daily), 0), (None, None, 1)]);
+        assert_eq!(id(&r, &[], Some(Anime)), Some(2));
+        assert_eq!(id(&r, &[], Some(Daily)), Some(0), "a type can be excluded");
+        assert_eq!(id(&r, &[], Some(Standard)), Some(1), "a type without its own target uses the default");
+        assert_eq!(id(&r, &[], None), Some(1), "a movie, or an episode not read yet, uses the default");
+    }
+
+    #[test]
+    fn a_tag_override_beats_the_type_default_and_may_be_limited_to_a_type() {
+        use SeriesType::{Anime, Standard};
+        let r = resolver(&[(Some(7), Some(Anime), 3), (Some(8), None, 4), (None, Some(Anime), 2), (None, None, 1)]);
+        assert_eq!(id(&r, &[7], Some(Anime)), Some(3));
+        assert_eq!(id(&r, &[7], Some(Standard)), Some(1), "tag 7 is for anime only");
+        assert_eq!(id(&r, &[7], None), Some(1));
+        assert_eq!(id(&r, &[8], Some(Anime)), Some(4), "an override for every type wins over the type default");
+        assert_eq!(id(&r, &[8], Some(Standard)), Some(4));
+        assert_eq!(id(&r, &[9], Some(Anime)), Some(2));
+    }
+
+    #[test]
+    fn without_a_default_a_type_without_a_rule_is_unassigned() {
+        let r = resolver(&[(None, Some(SeriesType::Anime), 2)]);
+        assert_eq!(id(&r, &[], Some(SeriesType::Anime)), Some(2));
+        assert_eq!(id(&r, &[], Some(SeriesType::Standard)), None);
+    }
+
+    #[test]
+    fn series_types_are_read_as_sonarr_spells_them() {
+        assert_eq!(SeriesType::parse("Anime"), Some(SeriesType::Anime));
+        assert_eq!(SeriesType::of(Some(" daily ")), Some(SeriesType::Daily));
+        assert_eq!(SeriesType::of(Some("other")), None);
+        assert_eq!(SeriesType::of(None), None);
+    }
+}
