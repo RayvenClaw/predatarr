@@ -131,3 +131,68 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
 | M4 | Player: Play button, watch page, controls, codec check, progress, errors |
 | M5 | Hardening: fuzz, resource limits, security review, e2e, rollout behind a feature flag |
 | v1.1 | Pure-Rust AC3, E-AC3, DTS-core decoders with FLAC output |
+
+## 6. M1 in detail (written before the code)
+
+### 6.1 NNTP client (`usenet::client`)
+
+- `Connection<S>` is generic over `AsyncRead + AsyncWrite + Unpin`, so tests use in-memory streams
+  and the mock server; `connect_tls` is the only constructor the application uses and it refuses
+  anything but TLS with verification on (bundled Mozilla roots, plus an optional extra CA file per
+  provider for private servers).
+- Opening: read the greeting (`200`/`201`; `400` = service unavailable), then `AUTHINFO USER` and
+  `AUTHINFO PASS` (`381` → `281`). A `481`/`482`/`502` is a credential error, which is not retried
+  and trips the provider's circuit breaker at once.
+- `bodies(ids)` pipelines up to `depth` `BODY` commands (1–4, per provider) and returns one result
+  per id, in order. Per-article results: `Ok(raw body)`, `NotFound` (`430`), or a connection error.
+  After a connection error or an unexpected status the connection is `broken` and every later id of
+  that batch gets the error; the pool drops broken connections.
+- Timeouts: connect 10 s, status line 15 s, body stall 15 s (time since the last byte, not a total).
+  A body is capped at 4 MiB unstuffed.
+- `stat(id)` and `date()` (keepalive) use the same machinery.
+
+### 6.2 Providers, pool and scheduler
+
+- A **provider** has: name, host, port (default 563), username, password, `max_connections`,
+  `pipeline_depth`, `priority` (0 = primary, 1 = backup), `enabled`, optional extra CA (PEM).
+- **Pool** per provider. Permits = `max_connections` (a semaphore, so the cap holds under any
+  concurrency). Idle connections are reused (LIFO) and dropped after 60 s idle or when broken. The
+  circuit breaker opens after 5 consecutive connection failures (immediately on a credential error)
+  and stays open 30 s, growing to 5 min; then one probe connection is allowed (half-open).
+- **Scheduler** `Fetcher::article(id, priority) -> Result<Bytes, ArticleError>`:
+  1. cache hit → return;
+  2. coalesce with an identical in-flight request;
+  3. for each provider in priority order (primaries before backups): up to 3 attempts with 0.2 s /
+     0.6 s backoff plus jitter on connection errors, each on a fresh connection; `430` skips to the
+     next provider at once;
+  4. decode yEnc; a CRC error counts as a failed attempt and moves to the next provider;
+  5. every provider failed → `Missing` (the reader zero-fills and counts it).
+  Priorities: `Blocking` > `Readahead` > `Background`. A waiting `Blocking` request takes the next
+  free permit before any `Readahead` one. Dropping a request's future cancels it.
+- **Hedging** (later in M1): a `Blocking` request that is slower than 2× the provider's p95 is
+  repeated on another connection; the first answer wins.
+- **Cache**: `Bytes` per message id, LRU, capped by total bytes (default 256 MiB). Entries are
+  `Arc`-shared, never copied.
+
+### 6.3 Mock NNTP server (`usenet::mock`, test support)
+
+Serves articles from an in-memory store over any stream. Fault injection per message id and per
+connection: `430`, close after N bytes, stall, corrupt a byte (CRC fails), answer with a wrong
+code, fail authentication, count open connections and the peak (to prove the cap). The server is
+the reference for client, pool and scheduler tests, and later for the end-to-end stream tests.
+
+### 6.4 Provider settings
+
+- Table `usenet_provider` (migration 0049 or the next free number):
+  `id, name UNIQUE, host, port, username, password_enc BLOB, max_connections, pipeline_depth,
+  priority, enabled, ca_pem, created_at, updated_at`. The password is sealed with the instance key
+  (AAD `usenet_provider:<id>:password`) and is never returned by the API.
+- API (admin only, session or API key like the other settings): `GET/POST /api/v1/usenet/providers`,
+  `PATCH/DELETE /api/v1/usenet/providers/{id}`, `POST …/{id}/test` (connect, log in, `DATE`, fetch
+  nothing; reports login time and round trip). `GET /api/v1/usenet/guide` returns the connection
+  guide of §3 with the configured numbers.
+- Validation: name 1–64 chars; host a DNS name or IP, no scheme or path; port 1–65535; username and
+  password 1–256 printable characters; `max_connections` 1–100; `pipeline_depth` 1–4; the host must
+  not resolve to loopback or link-local unless the existing private-address rule allows it.
+- The global stream limits (`stream_max_total`, `stream_max_per_user`, cache size) are settings with
+  the defaults of §2.4.

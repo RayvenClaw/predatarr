@@ -1,0 +1,269 @@
+//! An in-memory NNTP server for tests (docs/specs/streaming.md §6.3): serves articles over any
+//! stream and injects the faults the client, pool and scheduler must survive. Test support only.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex};
+
+use super::yenc;
+
+/// What the server does instead of serving an article.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer `430`.
+    Missing,
+    /// Answer with a status the client does not expect.
+    WrongCode,
+    /// Send this many bytes of the answer, then close the connection.
+    CutAfter(usize),
+    /// Never answer.
+    Stall,
+}
+
+#[derive(Default)]
+pub struct Stats {
+    /// Connections open right now.
+    pub open: AtomicUsize,
+    /// Most connections open at once.
+    pub peak: AtomicUsize,
+    /// Connections accepted.
+    pub accepted: AtomicUsize,
+    /// `BODY` answers sent in full.
+    pub bodies: AtomicUsize,
+    /// Most command lines that arrived in a single read (shows pipelining).
+    pub max_batch: AtomicUsize,
+}
+
+#[derive(Default)]
+pub struct MockServer {
+    articles: Mutex<HashMap<String, Vec<u8>>>,
+    faults: Mutex<HashMap<String, Fault>>,
+    auth: Mutex<Option<(String, String)>>,
+    greeting: AtomicU16,
+    pub stats: Stats,
+}
+
+impl MockServer {
+    pub fn new() -> Arc<Self> {
+        let s = MockServer::default();
+        s.greeting.store(200, Ordering::Relaxed);
+        Arc::new(s)
+    }
+
+    /// Stores the raw (undotted) article body under a message id.
+    pub fn add_article(&self, id: &str, body: Vec<u8>) {
+        self.articles.lock().unwrap().insert(id.to_owned(), body);
+    }
+
+    /// Stores a yEnc part of a file.
+    /// `part` is (part number, total parts).
+    pub fn add_part(&self, id: &str, name: &str, file_size: u64, part: (u32, u32), begin: u64, data: &[u8]) {
+        self.add_article(id, yenc::encode(name, file_size, part.0, Some(part.1), begin, data, 128));
+    }
+
+    pub fn fault(&self, id: &str, f: Fault) {
+        self.faults.lock().unwrap().insert(id.to_owned(), f);
+    }
+
+    pub fn clear_fault(&self, id: &str) {
+        self.faults.lock().unwrap().remove(id);
+    }
+
+    pub fn require_auth(&self, user: &str, pass: &str) {
+        *self.auth.lock().unwrap() = Some((user.to_owned(), pass.to_owned()));
+    }
+
+    pub fn set_greeting(&self, code: u16) {
+        self.greeting.store(code, Ordering::Relaxed);
+    }
+
+    /// A new connection to this server: the returned end is the client's.
+    pub fn connect(self: &Arc<Self>) -> DuplexStream {
+        let (client, server) = duplex(1 << 20);
+        tokio::spawn(Arc::clone(self).serve(server));
+        client
+    }
+
+    pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(self: Arc<Self>, mut io: S) {
+        struct Open(Arc<MockServer>);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0.stats.open.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let now = self.stats.open.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stats.peak.fetch_max(now, Ordering::SeqCst);
+        self.stats.accepted.fetch_add(1, Ordering::SeqCst);
+        let _guard = Open(Arc::clone(&self));
+
+        let code = self.greeting.load(Ordering::Relaxed);
+        if io.write_all(format!("{code} mock ready\r\n").as_bytes()).await.is_err() {
+            return;
+        }
+        let required = self.auth.lock().unwrap().clone();
+        let mut authed = required.is_none();
+        let mut user: Option<String> = None;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut tmp = [0u8; 8192];
+        loop {
+            let n = match io.read(&mut tmp).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&tmp[..n]);
+            let mut lines = 0usize;
+            while let Some(i) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                lines += 1;
+                let text = String::from_utf8_lossy(&line).trim_end().to_owned();
+                let reply = self.handle(&text, required.as_ref(), &mut authed, &mut user);
+                match reply {
+                    Reply::Line(s) => {
+                        if io.write_all(format!("{s}\r\n").as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                    Reply::Body(wire) => {
+                        if io.write_all(&wire).await.is_err() {
+                            return;
+                        }
+                        self.stats.bodies.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Reply::Cut(wire) => {
+                        let _ = io.write_all(&wire).await;
+                        let _ = io.flush().await;
+                        return;
+                    }
+                    Reply::Stall => std::future::pending::<()>().await,
+                    Reply::Close => return,
+                }
+            }
+            self.stats.max_batch.fetch_max(lines, Ordering::SeqCst);
+        }
+    }
+
+    fn handle(
+        &self,
+        line: &str,
+        required: Option<&(String, String)>,
+        authed: &mut bool,
+        user: &mut Option<String>,
+    ) -> Reply {
+        let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match verb.to_ascii_uppercase().as_str() {
+            "AUTHINFO" => {
+                let (sub, arg) = rest.split_once(' ').unwrap_or((rest, ""));
+                match (sub.to_ascii_uppercase().as_str(), required) {
+                    ("USER", Some(_)) => {
+                        *user = Some(arg.to_owned());
+                        Reply::Line("381 password required".into())
+                    }
+                    ("PASS", Some((u, p))) => {
+                        if user.as_deref() == Some(u.as_str()) && arg == p {
+                            *authed = true;
+                            Reply::Line("281 welcome".into())
+                        } else {
+                            Reply::Line("481 authentication failed".into())
+                        }
+                    }
+                    ("USER", None) => Reply::Line("281 no login needed".into()),
+                    _ => Reply::Line("501 syntax".into()),
+                }
+            }
+            "BODY" | "STAT" => {
+                if !*authed {
+                    return Reply::Line("480 authentication required".into());
+                }
+                let id = rest.trim().trim_start_matches('<').trim_end_matches('>');
+                let fault = self.faults.lock().unwrap().get(id).copied();
+                let body = self.articles.lock().unwrap().get(id).cloned();
+                let is_body = verb.eq_ignore_ascii_case("BODY");
+                match (fault, body) {
+                    (Some(Fault::Missing), _) | (None, None) => Reply::Line(format!("430 no such article <{id}>")),
+                    (Some(Fault::WrongCode), _) => Reply::Line("500 boom".into()),
+                    (Some(Fault::Stall), _) => Reply::Stall,
+                    (Some(Fault::CutAfter(n)), Some(b)) => {
+                        let mut wire = wire_body(id, &b);
+                        wire.truncate(n);
+                        Reply::Cut(wire)
+                    }
+                    (Some(Fault::CutAfter(_)), None) => Reply::Close,
+                    (None, Some(b)) if is_body => Reply::Body(wire_body(id, &b)),
+                    (None, Some(_)) => Reply::Line(format!("223 0 <{id}>")),
+                }
+            }
+            "DATE" => Reply::Line("111 20260101000000".into()),
+            "QUIT" => Reply::Close,
+            _ => Reply::Line("500 unknown command".into()),
+        }
+    }
+}
+
+enum Reply {
+    Line(String),
+    Body(Vec<u8>),
+    Cut(Vec<u8>),
+    Stall,
+    Close,
+}
+
+/// `222` status, the dot-stuffed body and the terminator.
+fn wire_body(id: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = format!("222 0 <{id}> body follows\r\n").into_bytes();
+    for line in body.split_inclusive(|&b| b == b'\n') {
+        if line.first() == Some(&b'.') {
+            out.push(b'.');
+        }
+        out.extend_from_slice(line);
+    }
+    if !out.ends_with(b"\n") {
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b".\r\n");
+    out
+}
+
+/// A [`Dialer`](super::pool::Dialer) that connects to a [`MockServer`], for pool and fetcher tests.
+pub struct MockDialer {
+    pub server: Arc<MockServer>,
+    pub auth: Option<(String, String)>,
+    pub timeouts: super::client::Timeouts,
+    /// While set, dialing fails with an I/O error.
+    pub fail: std::sync::atomic::AtomicBool,
+    /// Time every dial takes.
+    pub delay: Mutex<std::time::Duration>,
+}
+
+impl MockDialer {
+    pub fn new(server: &Arc<MockServer>) -> Self {
+        MockDialer {
+            server: Arc::clone(server),
+            auth: None,
+            timeouts: super::client::Timeouts {
+                status: std::time::Duration::from_millis(300),
+                stall: std::time::Duration::from_millis(300),
+            },
+            fail: std::sync::atomic::AtomicBool::new(false),
+            delay: Mutex::new(std::time::Duration::ZERO),
+        }
+    }
+}
+
+impl super::pool::Dialer for MockDialer {
+    type Stream = DuplexStream;
+
+    async fn dial(&self) -> Result<super::client::Connection<DuplexStream>, super::client::ClientError> {
+        let delay = *self.delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(super::client::ClientError::Io(std::io::ErrorKind::ConnectionRefused));
+        }
+        let auth = self.auth.as_ref().map(|(u, p)| (u.as_str(), p.as_str()));
+        super::client::Connection::open(self.server.connect(), auth, self.timeouts).await
+    }
+}
