@@ -334,6 +334,17 @@ In the GUI, **Settings → Backup** has all of it:
   stay encrypted under the secret key, so back up the secret key file as well (a restore from the
   snapshot needs both) and keep the two apart. Preparing the file may take up to 2 minutes on a
   large database. Each snapshot download is recorded in the audit log.
+- **Scheduled snapshots** writes the same database snapshot into `/data/backups` on a schedule,
+  as `predatarr-<UTC date>-<time>Z.db`, and after each one deletes the snapshots past what you
+  keep. By default it runs every night at 03:17 UTC and keeps 7. The schedule is a cron expression
+  (`minute hour day month weekday`, or `@daily`, `@weekly`, `@monthly`) in your time zone, given
+  as an offset from UTC like the quiet hours, so daylight saving time needs a change by hand. It
+  runs at most once an hour. Keep a number of snapshots, all younger than a number of days, or both;
+  the newest one is never deleted. A run missed while predatarr was down happens once at the next
+  start. *Take a snapshot now* writes one at once, and each stored snapshot can be downloaded or
+  deleted. Only files with a snapshot's name are ever listed, served or deleted. The folder is on
+  the data volume, next to the database: mount another volume at `/data/backups` (writable by the
+  container's user) to keep the snapshots off that disk. The secret key file is not in them.
 - **Restore a configuration** takes such a `.json` file (up to 4 MiB) and first runs it as a dry
   run: it shows what applying it would change, and what it leaves out, before anything changes.
   *Apply this backup* then applies exactly the previewed file, after a confirmation, and lists what
@@ -342,13 +353,16 @@ In the GUI, **Settings → Backup** has all of it:
   password or session changes. Instances and indexers missing here are listed as left out: add
   them with their API key, then restore again.
 
-For scripted backups, the same three API endpoints (session cookie or `X-Api-Key`):
+For scripted backups, the same API endpoints (session cookie or `X-Api-Key`):
 
 | Endpoint | What it gives you |
 |---|---|
 | `GET /api/v1/backup/config` | JSON with targets, per-instance settings and tag assignments, discovery settings and rules. No API keys, password hashes or sessions, so it is safe to keep in git. |
 | `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. The file may be up to 4 MiB (every other request body is limited to 64 KiB). |
 | `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions, predatarr API keys and the indexer cache. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
+| `GET, PUT /api/v1/backup/schedule` | The snapshot schedule (`enabled`, `cron`, `utc_offset`, `keep_count`, `keep_days`), the next and last run, and the stored snapshots. |
+| `POST /api/v1/backup/snapshots` | Writes a stored snapshot now, in the background (202; 409 `snapshot_running` while one is written). |
+| `GET, DELETE /api/v1/backup/snapshots/{name}` | Downloads or deletes a stored snapshot. |
 
 ```sh
 curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:8080/api/v1/backup/database -o predatarr.db

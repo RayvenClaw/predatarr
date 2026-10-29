@@ -472,3 +472,164 @@ async fn unknown_indexers_and_instances_are_reported_and_bad_values_change_nothi
     twice["indexers"][0]["links"].as_array_mut().unwrap().push(link);
     assert_eq!(c.send(Method::POST, "/api/v1/backup/config", twice).await.status, StatusCode::BAD_REQUEST);
 }
+
+/// Wait until no stored snapshot is being written, and return the schedule.
+async fn settled(c: &Ctx) -> Value {
+    for _ in 0..400 {
+        let r = c.get("/api/v1/backup/schedule").await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        if r.body["running"] == false {
+            return r.body;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the snapshot never finished");
+}
+
+fn names(schedule: &Value) -> Vec<String> {
+    schedule["snapshots"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_owned()).collect()
+}
+
+#[tokio::test]
+async fn the_snapshot_schedule_is_validated_and_saved() {
+    let c = Ctx::new().await;
+    let r = c.get("/api/v1/backup/schedule").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        r.body["settings"],
+        json!({ "enabled": true, "cron": "17 3 * * *", "utc_offset": 0, "keep_count": 7, "keep_days": null })
+    );
+    assert_eq!(r.body["snapshots"], json!([]));
+    assert!(r.body["dir"].as_str().unwrap().ends_with("/backups"));
+    let now = predatarr::now();
+    let next = r.body["next_run_at"].as_i64().unwrap();
+    assert!(next > now && next <= now + 86_400, "{next}");
+
+    for bad in [
+        json!({ "cron": "*/5 * * * *" }),
+        json!({ "cron": "0 3 30 2 *" }),
+        json!({ "cron": "0 3 * *" }),
+        json!({ "utc_offset": 900 }),
+        json!({ "keep_count": 0 }),
+        json!({ "keep_days": 5000 }),
+        json!({ "keep_count": null, "keep_days": null }),
+        json!({ "enabled": "yes" }),
+        json!({ "keep": 3 }),
+    ] {
+        let r = c.send(Method::PUT, "/api/v1/backup/schedule", bad.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    assert_eq!(c.get("/api/v1/backup/schedule").await.body["settings"]["cron"], "17 3 * * *");
+
+    // Sundays 04:30 at UTC+02:00, kept for 30 days.
+    let weekly =
+        json!({ "enabled": true, "cron": " 30 4 * * sun ", "utc_offset": 120, "keep_count": null, "keep_days": 30 });
+    let r = c.send(Method::PUT, "/api/v1/backup/schedule", weekly).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["settings"]["cron"], "30 4 * * sun");
+    let next = r.body["next_run_at"].as_i64().unwrap();
+    let local = time::OffsetDateTime::from_unix_timestamp(next + 7200).unwrap();
+    assert_eq!((local.weekday(), local.hour(), local.minute()), (time::Weekday::Sunday, 4, 30));
+    assert!(next > now && next <= now + 7 * 86_400);
+    assert_eq!(c.get("/api/v1/backup/schedule").await.body["settings"]["keep_days"], 30);
+
+    let off = c.send(Method::PUT, "/api/v1/backup/schedule", json!({ "enabled": false })).await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.raw);
+    assert_eq!(off.body["next_run_at"], Value::Null);
+    assert!(c.app.audit_actions().await.contains(&"snapshot_schedule_changed".to_owned()));
+}
+
+#[tokio::test]
+async fn stored_snapshots_are_written_rotated_served_and_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let c = Ctx::new().await;
+    c.app.add_user("second", PASSWORD).await;
+    let r = c.send(Method::PUT, "/api/v1/backup/schedule", json!({ "keep_count": 2 })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    // What is in the directory already: an old snapshot, a file of the user's, and a link that
+    // looks like a snapshot. Only the first is predatarr's to rotate.
+    let dir = c._data.path().join("backups");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("predatarr-20200101-000000Z.db"), b"old").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
+    std::os::unix::fs::symlink(dir.join("notes.txt"), dir.join("predatarr-20200102-000000Z.db")).unwrap();
+    std::fs::write(dir.join(".partial-crashed.db"), b"half").unwrap();
+    let before = settled(&c).await;
+    assert_eq!(names(&before), ["predatarr-20200101-000000Z.db"]);
+
+    // A snapshot being written: another is refused, and so is deleting one.
+    let busy = predatarr::backup::begin().unwrap();
+    let r = c.send(Method::POST, "/api/v1/backup/snapshots", json!({})).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "snapshot_running"), "{}", r.raw);
+    let r = c.send(Method::DELETE, "/api/v1/backup/snapshots/predatarr-20200101-000000Z.db", json!({})).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.raw);
+    drop(busy);
+
+    for _ in 0..3 {
+        let r = c.send(Method::POST, "/api/v1/backup/snapshots", json!({})).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+        settled(&c).await;
+    }
+    let after = settled(&c).await;
+    assert_eq!(after["last_error"], Value::Null, "{after}");
+    assert!(after["last_ok_at"].as_i64().unwrap() >= after["last_run_at"].as_i64().unwrap());
+    let kept = names(&after);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept.iter().all(|n| n.starts_with("predatarr-20") && !n.starts_with("predatarr-2020")), "{kept:?}");
+    // Newest first.
+    let at: Vec<i64> =
+        after["snapshots"].as_array().unwrap().iter().map(|s| s["created_at"].as_i64().unwrap()).collect();
+    assert!(at[0] >= at[1]);
+    assert_eq!(after["last_bytes"].as_u64(), after["snapshots"][0]["bytes"].as_u64());
+
+    // The user's file, the link and its target are untouched; the crashed partial is gone.
+    let mut on_disk: Vec<String> =
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    on_disk.sort();
+    let mut want = vec!["notes.txt".to_owned(), "predatarr-20200102-000000Z.db".to_owned()];
+    want.extend(kept.iter().cloned());
+    want.sort();
+    assert_eq!(on_disk, want);
+    assert_eq!(std::fs::read(dir.join("notes.txt")).unwrap(), b"mine");
+    // Private whatever the folder allows: a mounted volume keeps its own mode.
+    assert_eq!(std::fs::metadata(dir.join(&kept[0])).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // A stored snapshot downloads as a scrubbed SQLite file.
+    let r = c.get(&format!("/api/v1/backup/snapshots/{}", kept[0])).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.bytes.starts_with(b"SQLite format 3\0"));
+    assert_eq!(r.headers["content-disposition"], format!("attachment; filename=\"{}\"", kept[0]));
+    let copy = c._data.path().join("stored-copy.db");
+    std::fs::write(&copy, &r.bytes).unwrap();
+    let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&copy).read_only(true);
+    let db = sqlx::SqlitePool::connect_with(opts).await.unwrap();
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session").fetch_one(&db).await.unwrap();
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user").fetch_one(&db).await.unwrap();
+    assert_eq!((sessions, users), (0, 2));
+
+    // Only snapshot names are served or deleted: no link, no other file, no path.
+    for name in [
+        "predatarr-20200102-000000Z.db",
+        "notes.txt",
+        "..%2Fpredatarr.db",
+        "predatarr-20990101-000000Z.db",
+        "%2Fetc%2Fpasswd",
+    ] {
+        let r = c.get(&format!("/api/v1/backup/snapshots/{name}")).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{name}: {}", r.raw);
+        let r = c.send(Method::DELETE, &format!("/api/v1/backup/snapshots/{name}"), json!({})).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{name}: {}", r.raw);
+    }
+    assert!(dir.join("notes.txt").exists() && c._data.path().join("predatarr.db").exists());
+
+    let r = c.send(Method::DELETE, &format!("/api/v1/backup/snapshots/{}", kept[1]), json!({})).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    assert_eq!(names(&settled(&c).await), [kept[0].clone()]);
+
+    let audit = c.app.audit_actions().await;
+    for action in ["snapshot_started", "snapshot_downloaded", "snapshot_deleted"] {
+        assert!(audit.contains(&action.to_owned()), "{action} missing from {audit:?}");
+    }
+}

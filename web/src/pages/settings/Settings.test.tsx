@@ -82,6 +82,24 @@ const RETENTION = {
   audit_days: null,
 };
 
+const SNAPSHOT = {
+  name: "predatarr-20261029-031700Z.db",
+  bytes: 150_000_000,
+  created_at: 1_793_243_820,
+};
+
+const SCHEDULE = {
+  settings: { enabled: true, cron: "17 3 * * *", utc_offset: 0, keep_count: 7, keep_days: null },
+  dir: "/data/backups",
+  next_run_at: 4_000_000_000,
+  running: false,
+  last_run_at: 1_793_243_820,
+  last_ok_at: 1_793_243_830,
+  last_error: null,
+  last_bytes: 150_000_000,
+  snapshots: [SNAPSHOT],
+};
+
 function server(extra = {}) {
   return mockApi({
     "GET /auth/me": { status: 200, body: ME },
@@ -95,6 +113,7 @@ function server(extra = {}) {
     "GET /api-keys": { status: 200, body: [] },
     "GET /ai-keys": { status: 200, body: [] },
     "GET /retention": { status: 200, body: RETENTION },
+    "GET /backup/schedule": { status: 200, body: SCHEDULE },
     "GET /audit": (c) => ({
       status: 200,
       body: c.url.searchParams.get("before")
@@ -561,6 +580,107 @@ describe("settings page", () => {
     });
   });
 
+  it("shows the snapshot schedule, refuses what the server would and saves a change", async () => {
+    const api = server({
+      "PUT /backup/schedule": (c: Call) => ({
+        status: 200,
+        body: { ...SCHEDULE, settings: c.body },
+      }),
+    });
+    renderPage(<SettingsPage />);
+    const form = await screen.findByRole("form", { name: "Snapshot schedule" });
+    const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
+    expect(cron.value).toBe("17 3 * * *");
+    expect((within(form).getByLabelText("Your time zone") as HTMLInputElement).value).toBe(
+      "UTC+00:00",
+    );
+    const count = within(form).getByLabelText("Keep at most (snapshots)") as HTMLInputElement;
+    expect(count.value).toBe("7");
+
+    // Keeping everything forever is refused before anything is sent.
+    fireEvent.change(count, { target: { value: "" } });
+    fireEvent.change(within(form).getByLabelText("Your time zone"), { target: { value: "+25" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save schedule" }));
+    expect(
+      await within(form).findByText("Keep a number of snapshots, an age, or both."),
+    ).toBeTruthy();
+    expect(within(form).getByText("Enter an offset like +02:00.")).toBeTruthy();
+    expect(api.find("PUT", "/backup/schedule")).toHaveLength(0);
+
+    fireEvent.click(within(form).getByRole("button", { name: "Sundays at 04:30" }));
+    expect(cron.value).toBe("30 4 * * 0");
+    expect(
+      within(form).getByRole("button", { name: "Sundays at 04:30" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.change(within(form).getByLabelText("Your time zone"), {
+      target: { value: "+02:00" },
+    });
+    fireEvent.change(within(form).getByLabelText("Delete after (days)"), {
+      target: { value: "60" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save schedule" }));
+    expect(await within(form).findByText("Saved")).toBeTruthy();
+    expect(api.find("PUT", "/backup/schedule")[0]?.body).toEqual({
+      enabled: true,
+      cron: "30 4 * * 0",
+      utc_offset: 120,
+      keep_count: null,
+      keep_days: 60,
+    });
+  });
+
+  it("lists the stored snapshots, takes one now and deletes one", async () => {
+    const api = server({
+      "POST /backup/snapshots": { status: 202, body: { ...SCHEDULE, running: true } },
+      "DELETE /backup/snapshots/predatarr-20261029-031700Z.db": { status: 204 },
+    });
+    renderPage(<SettingsPage />);
+    const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
+    const table = await within(card).findByRole("table", { name: "Snapshots" });
+    expect(within(table).getByText(SNAPSHOT.name)).toBeTruthy();
+    expect(within(table).getByText(formatDateTime(SNAPSHOT.created_at))).toBeTruthy();
+    // A plain link, so the browser streams the file to disk.
+    const link = within(table).getByRole("link", { name: `Download ${SNAPSHOT.name}` });
+    expect(link.getAttribute("href")).toMatch(
+      /\/api\/v1\/backup\/snapshots\/predatarr-20261029-031700Z\.db$/,
+    );
+    expect(link.getAttribute("download")).toBe(SNAPSHOT.name);
+    expect(within(card).getByText("/data/backups")).toBeTruthy();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Take a snapshot now" }));
+    expect(await within(card).findByText("Writing a snapshot…")).toBeTruthy();
+    expect(api.find("POST", "/backup/snapshots")).toHaveLength(1);
+
+    fireEvent.click(within(table).getByRole("button", { name: `Delete ${SNAPSHOT.name}` }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete this snapshot?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete snapshot" }));
+    await waitFor(() =>
+      expect(api.find("DELETE", "/backup/snapshots/predatarr-20261029-031700Z.db")).toHaveLength(1),
+    );
+  });
+
+  it("says why the last snapshot failed and when none is scheduled", async () => {
+    server({
+      "GET /backup/schedule": {
+        status: 200,
+        body: {
+          ...SCHEDULE,
+          settings: { ...SCHEDULE.settings, enabled: false },
+          next_run_at: null,
+          last_error: "disk_full",
+          snapshots: [],
+        },
+      },
+    });
+    renderPage(<SettingsPage />);
+    const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
+    expect(
+      await within(card).findByText("The last snapshot failed: the disk is full."),
+    ).toBeTruthy();
+    expect(within(card).getByText("Off")).toBeTruthy();
+    expect(within(card).getByText("No snapshot has been written yet.")).toBeTruthy();
+  });
+
   it("marks the current session and pages the audit log with before=", async () => {
     const api = server();
     renderApp("/settings");
@@ -634,8 +754,8 @@ describe("settings page", () => {
     await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(auditLoads));
     expect(saved[1]?.name).toMatch(/^predatarr-\d{4}-\d{2}-\d{2}\.db$/);
     expect(await saved[1]?.blob?.text()).toBe("SQLite format 3\0pages");
-    // The links never stay in the page, and their URLs are freed afterwards.
-    expect(document.querySelector("a[download]")).toBeNull();
+    // The links never stay in the card, and their URLs are freed afterwards.
+    expect(card.querySelector("a[download]")).toBeNull();
     expect(revoke).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(revoke.mock.calls.map(([u]) => u)).toEqual(saved.map((f) => f.href));

@@ -22,6 +22,7 @@ import {
 import { formatDateTime } from "../../lib/format";
 import { BackupCard } from "./BackupCard";
 import { RetentionCard } from "./RetentionCard";
+import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
@@ -692,6 +693,7 @@ export function SettingsPage() {
         <KeysCard kind={API_KEYS} />
         <KeysCard kind={AI_KEYS} />
         <BackupCard />
+        <SnapshotScheduleCard />
         <RetentionCard />
         <AuditCard />
       </div>

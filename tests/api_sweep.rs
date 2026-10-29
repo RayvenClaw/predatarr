@@ -9,6 +9,9 @@ use common::*;
 /// Streams never finish, so a oneshot call would hang.
 /// The snapshot needs a real data directory and database file; tests/backup_api.rs covers it.
 const STREAMS: &[&str] = &["/api/v1/events", "/api/v1/backup/database"];
+/// Writes a snapshot into the data directory, which an in-memory install has none of;
+/// tests/backup_api.rs covers it.
+const NEEDS_DISK: &[(&str, &str)] = &[("post", "/api/v1/backup/snapshots")];
 /// Calls that end the credentials the sweep itself uses.
 const SELF_DESTRUCTIVE: &[(&str, &str)] =
     &[("post", "/api/v1/auth/logout"), ("delete", "/api/v1/sessions/{id}"), ("delete", "/api/v1/api-keys/{id}")];
@@ -30,7 +33,8 @@ async fn no_endpoint_answers_5xx_for_an_empty_install() {
     let cookie = app.login().await;
     let mut checked = 0;
     for (method, path) in operations() {
-        if STREAMS.contains(&path.as_str()) || SELF_DESTRUCTIVE.contains(&(method.as_str(), path.as_str())) {
+        let op = (method.as_str(), path.as_str());
+        if STREAMS.contains(&path.as_str()) || SELF_DESTRUCTIVE.contains(&op) || NEEDS_DISK.contains(&op) {
             continue;
         }
         let m: Method = method.to_uppercase().parse().unwrap();

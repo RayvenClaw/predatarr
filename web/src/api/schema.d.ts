@@ -198,6 +198,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backup/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The snapshot schedule, what the last snapshot did and the snapshots kept. */
+        get: operations["get_schedule"];
+        /**
+         * Replace the snapshot schedule (a field left out takes its default). The schedule counts from
+         *     now; snapshots the new settings no longer keep go after the next snapshot.
+         */
+        put: operations["put_schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write a snapshot into the backups directory now, then delete what the settings no longer keep.
+         *     Runs in the background: the schedule reports when it is done.
+         */
+        post: operations["take_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/snapshots/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a stored snapshot. */
+        get: operations["download_snapshot"];
+        put?: never;
+        post?: never;
+        /** Delete a stored snapshot. */
+        delete: operations["delete_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cache": {
         parameters: {
             query?: never;
@@ -4742,6 +4801,40 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description When snapshots are written and how many are kept. */
+        Schedule: {
+            /**
+             * @description When, in local time: five cron fields (minute hour day-of-month month day-of-week) or
+             *     `@daily`, `@weekly`, `@monthly`, `@yearly`, `@hourly`. At most once an hour.
+             * @default 17 3 * * *
+             */
+            cron: string;
+            /**
+             * @description Write snapshots on the schedule.
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Keep at most this many snapshots (1–1000); `null` sets no count.
+             * @default 7
+             */
+            keep_count: number | null;
+            /**
+             * Format: int64
+             * @description Delete snapshots older than this many days (1–3650); `null` sets no age. The newest
+             *     snapshot is always kept.
+             * @default null
+             */
+            keep_days: number | null;
+            /**
+             * Format: int32
+             * @description Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00. A fixed offset:
+             *     daylight saving time needs a change by hand.
+             * @default 0
+             */
+            utc_offset: number;
+        };
         /** @enum {string} */
         Sdh: "include" | "exclude";
         /** @enum {string} */
@@ -4771,6 +4864,38 @@ export interface components {
              *     `no_title` (it cannot search by the ids sent and the item is not in the library).
              */
             reason: string;
+        };
+        SnapshotSchedule: {
+            /** @description Where the snapshots are written, inside the container. */
+            dir: string;
+            /** Format: int64 */
+            last_bytes?: number | null;
+            /**
+             * @description Why the last one failed: `disk_full` or `failed` (details are in the log). `null` when it
+             *     worked.
+             */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description When the last stored snapshot that worked finished.
+             */
+            last_ok_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the last stored snapshot was started, by the schedule or by hand.
+             */
+            last_run_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the next scheduled snapshot is written (Unix seconds); a time already past means at
+             *     once. `null` while the schedule is off.
+             */
+            next_run_at?: number | null;
+            /** @description A snapshot is being written now. */
+            running: boolean;
+            settings: components["schemas"]["Schedule"];
+            /** @description The snapshots in the directory, newest first. */
+            snapshots: components["schemas"]["Stored"][];
         };
         SonarrDest: {
             /** Format: int64 */
@@ -4925,6 +5050,18 @@ export interface components {
         };
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
+        /** @description A stored snapshot. */
+        Stored: {
+            /** Format: int64 */
+            bytes: number;
+            /**
+             * Format: int64
+             * @description When it was written (Unix seconds), from its name.
+             */
+            created_at: number;
+            /** @description The file name in the backups directory, e.g. `predatarr-20261029-031700Z.db`. */
+            name: string;
+        };
         SubCategoryOut: {
             /** Format: int32 */
             id: number;
@@ -5687,6 +5824,148 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    get_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotSchedule"];
+                };
+            };
+        };
+    };
+    put_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Schedule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotSchedule"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    take_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotSchedule"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A SQLite database file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

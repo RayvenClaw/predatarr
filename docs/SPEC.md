@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6) | notifications, Prometheus `/metrics`, declarative instance config | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
@@ -484,6 +484,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET, PUT /retention` | How many days each kind of record is kept (§7.3). |
+| `GET, PUT /backup/schedule` · `POST /backup/snapshots` · `GET, DELETE /backup/snapshots/{name}` | Database snapshots written into `<data dir>/backups` on a cron schedule (five fields in a fixed UTC offset, at most hourly; `src/backup/cron.rs`) and rotated by count and/or age, never the newest; one at a time, under the same lock as the snapshot download. A run missed while down happens once after the start. |
 | `GET, POST, DELETE /ai-keys` · `GET /ai/…` | Read-only keys for AI agents and the read-only API they open (own credentials, GET only). See [specs/ai-api.md](specs/ai-api.md). |
 | `GET /openapi.json` | |
 
@@ -644,7 +645,7 @@ types are generated from `/openapi.json` by `openapi-typescript` into `web/src/a
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |
-| Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), audit log |
+| Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), scheduled snapshots (schedule, retention, take now, download, delete), audit log |
 
 ### 9.3 Requirements
 

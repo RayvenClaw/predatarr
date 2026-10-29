@@ -451,6 +451,166 @@
         }
       }
     },
+    "/api/v1/backup/schedule": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "The snapshot schedule, what the last snapshot did and the snapshots kept.",
+        "operationId": "get_schedule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotSchedule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Replace the snapshot schedule (a field left out takes its default). The schedule counts from\nnow; snapshots the new settings no longer keep go after the next snapshot.",
+        "operationId": "put_schedule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schedule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotSchedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backup/snapshots": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Write a snapshot into the backups directory now, then delete what the settings no longer keep.\nRuns in the background: the schedule reports when it is done.",
+        "operationId": "take_snapshot",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotSchedule"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backup/snapshots/{name}": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Download a stored snapshot.",
+        "operationId": "download_snapshot",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A SQLite database file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Delete a stored snapshot.",
+        "operationId": "delete_snapshot",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cache": {
       "get": {
         "tags": [
@@ -13880,6 +14040,47 @@
           }
         }
       },
+      "Schedule": {
+        "type": "object",
+        "description": "When snapshots are written and how many are kept.",
+        "properties": {
+          "cron": {
+            "type": "string",
+            "description": "When, in local time: five cron fields (minute hour day-of-month month day-of-week) or\n`@daily`, `@weekly`, `@monthly`, `@yearly`, `@hourly`. At most once an hour.",
+            "default": "17 3 * * *"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Write snapshots on the schedule.",
+            "default": true
+          },
+          "keep_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Keep at most this many snapshots (1–1000); `null` sets no count.",
+            "default": 7
+          },
+          "keep_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Delete snapshots older than this many days (1–3650); `null` sets no age. The newest\nsnapshot is always kept.",
+            "default": null
+          },
+          "utc_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00. A fixed offset:\ndaylight saving time needs a change by hand.",
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "Sdh": {
         "type": "string",
         "enum": [
@@ -13953,6 +14154,73 @@
           "reason": {
             "type": "string",
             "description": "`rss_off` (the link's RSS is off), `search_off` (its searches are off), `categories` (the\nlink has none of the categories asked for), `unsupported` (the indexer offers no such search),\n`no_title` (it cannot search by the ids sent and the item is not in the library)."
+          }
+        }
+      },
+      "SnapshotSchedule": {
+        "type": "object",
+        "required": [
+          "settings",
+          "dir",
+          "running",
+          "snapshots"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Where the snapshots are written, inside the container."
+          },
+          "last_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last one failed: `disk_full` or `failed` (details are in the log). `null` when it\nworked."
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the last stored snapshot that worked finished."
+          },
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the last stored snapshot was started, by the schedule or by hand."
+          },
+          "next_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next scheduled snapshot is written (Unix seconds); a time already past means at\nonce. `null` while the schedule is off."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "A snapshot is being written now."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Schedule"
+          },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Stored"
+            },
+            "description": "The snapshots in the directory, newest first."
           }
         }
       },
@@ -14340,6 +14608,31 @@
           "unknown",
           "ok"
         ]
+      },
+      "Stored": {
+        "type": "object",
+        "description": "A stored snapshot.",
+        "required": [
+          "name",
+          "bytes",
+          "created_at"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was written (Unix seconds), from its name."
+          },
+          "name": {
+            "type": "string",
+            "description": "The file name in the backups directory, e.g. `predatarr-20261029-031700Z.db`."
+          }
+        }
       },
       "SubCategoryOut": {
         "type": "object",

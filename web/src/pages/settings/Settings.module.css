@@ -132,3 +132,14 @@
   display: inline;
   margin: 0;
 }
+
+.schedule {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.scheduleFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--sp-3) var(--sp-4);
+}

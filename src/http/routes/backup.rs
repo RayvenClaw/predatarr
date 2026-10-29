@@ -1,12 +1,13 @@
-//! `/backup`: a secret-free configuration export, a restore for it, and a
-//! database snapshot download.
+//! `/backup`: a secret-free configuration export, a restore for it, a database
+//! snapshot download, and the snapshots written on a schedule.
 //!
 //! The configuration export holds targets, per-instance settings and tag
 //! assignments, the indexers and their links and sync settings (no keys, no outbound
 //! proxies), and the discovery settings and rules. It never holds an API key,
 //! password hash or session, so it is safe to keep in a repository. Restore
 //! applies it to instances that already exist (matched by name): predatarr can't
-//! recreate an instance without its API key. The snapshot is the whole SQLite
+//! recreate an instance without its API key. The snapshot (downloaded, or written on a
+//! schedule into `<data dir>/backups`, `crate::backup`) is the whole SQLite
 //! database minus sessions, predatarr API keys and the indexer cache; the *arr API
 //! keys in it stay encrypted under the secret key file, which must be backed up
 //! separately.
@@ -14,22 +15,21 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::Path as FsPath;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::ConnectOptions;
-use sqlx::sqlite::SqliteConnectOptions;
 use tokio::io::AsyncReadExt;
 use tracing::Instrument;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::arr::ArrKind;
+use crate::backup::{self, Schedule, Stored};
 use crate::db::auth::audit;
 use crate::db::discover as disc_db;
 use crate::db::indexers as idb;
@@ -847,32 +847,6 @@ async fn apply(
     Ok(report)
 }
 
-/// One snapshot at a time: each is a full copy of the database on disk.
-static SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Copy the live database into `dest` and strip what must not leave the host (sessions and
-/// predatarr API and AI key hashes) and what is worthless in a backup: the indexer cache, which
-/// refills on its own and can be most of the file. The deleted rows must not linger in free pages:
-/// the copy keeps the live file's `auto_vacuum = INCREMENTAL` (`db::open`), so `incremental_vacuum`
-/// gives them all back without the temporary files a `VACUUM` writes (the root filesystem is
-/// read-only). A file still in the old mode falls back to `VACUUM`.
-async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
-    let dest_str = dest.to_str().ok_or(ApiError::INTERNAL)?;
-    sqlx::query("VACUUM INTO ?").bind(dest_str).execute(&st.db).await?;
-    let mut conn = SqliteConnectOptions::new().filename(dest).connect().await?;
-    sqlx::query("DELETE FROM session").execute(&mut conn).await?;
-    sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
-    sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
-    sqlx::query("DELETE FROM cache_body").execute(&mut conn).await?;
-    sqlx::query("DELETE FROM cache_entry").execute(&mut conn).await?;
-    sqlx::query("DELETE FROM file_cache").execute(&mut conn).await?;
-    let mode: i64 = sqlx::query_scalar("PRAGMA auto_vacuum").fetch_one(&mut conn).await?;
-    let vacuum = if mode == 2 { "PRAGMA incremental_vacuum" } else { "VACUUM" };
-    sqlx::query(vacuum).execute(&mut conn).await?;
-    sqlx::Connection::close(conn).await?;
-    Ok(())
-}
-
 /// Download a consistent snapshot of the SQLite database. It excludes sessions,
 /// predatarr API keys and the indexer cache; the *arr API keys in it are encrypted
 /// under the secret key file, so a restore needs that file too.
@@ -881,7 +855,7 @@ async fn snapshot_to(st: &AppState, dest: &FsPath) -> Result<(), ApiError> {
     responses((status = 200, content_type = "application/octet-stream", description = "A SQLite database file")),
 )]
 pub async fn download_database(State(st): State<AppState>, principal: Principal) -> Result<Response, ApiError> {
-    let _one_at_a_time = SNAPSHOT.lock().await;
+    let _one_at_a_time = backup::SNAPSHOT.lock().await;
     let dir = st.cfg.data_dir.join(TMP_DIR);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(ApiError::internal)?;
     // Leftovers from a crash between creating a snapshot and unlinking it.
@@ -889,7 +863,7 @@ pub async fn download_database(State(st): State<AppState>, principal: Principal)
         let _ = std::fs::remove_file(entry.path());
     }
     let path = dir.join(format!("{}.db", random_token()));
-    let result = snapshot_to(&st, &path).await;
+    let result = backup::snapshot_to(&st.db, &path).await.map_err(ApiError::from);
     let file = match result {
         Ok(()) => tokio::fs::File::open(&path).await.map_err(ApiError::internal),
         Err(e) => Err(e),
@@ -900,6 +874,11 @@ pub async fn download_database(State(st): State<AppState>, principal: Principal)
     let size = file.metadata().await.map_err(ApiError::internal)?.len();
 
     audit(&st.db, crate::now(), &principal.actor(), "database_downloaded", None, json!({ "bytes": size })).await?;
+    send_file(file, size, &format!("predatarr-{}.db", crate::now()))
+}
+
+/// `file` as an attachment called `name`, streamed in chunks.
+fn send_file(file: tokio::fs::File, size: u64, name: &str) -> Result<Response, ApiError> {
     let stream = futures_util::stream::unfold(file, |mut file| async move {
         let mut buf = vec![0u8; CHUNK];
         match file.read(&mut buf).await {
@@ -911,11 +890,140 @@ pub async fn download_database(State(st): State<AppState>, principal: Principal)
             Err(e) => Some((Err(e), file)),
         }
     });
-    let disposition = format!("attachment; filename=\"predatarr-{}.db\"", crate::now());
     Response::builder()
         .header(CONTENT_TYPE, "application/octet-stream")
-        .header(CONTENT_DISPOSITION, disposition)
+        .header(CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))
         .header("content-length", size)
         .body(Body::from_stream(stream))
         .map_err(ApiError::internal)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SnapshotSchedule {
+    pub settings: Schedule,
+    /// Where the snapshots are written, inside the container.
+    pub dir: String,
+    /// When the next scheduled snapshot is written (Unix seconds); a time already past means at
+    /// once. `null` while the schedule is off.
+    pub next_run_at: Option<i64>,
+    /// A snapshot is being written now.
+    pub running: bool,
+    /// When the last stored snapshot was started, by the schedule or by hand.
+    pub last_run_at: Option<i64>,
+    /// When the last stored snapshot that worked finished.
+    pub last_ok_at: Option<i64>,
+    /// Why the last one failed: `disk_full` or `failed` (details are in the log). `null` when it
+    /// worked.
+    pub last_error: Option<String>,
+    pub last_bytes: Option<i64>,
+    /// The snapshots in the directory, newest first.
+    pub snapshots: Vec<Stored>,
+}
+
+async fn schedule_out(st: &AppState) -> Result<SnapshotSchedule, ApiError> {
+    let state = backup::State::load(&st.db).await?;
+    let now = crate::now();
+    let data_dir = st.cfg.data_dir.clone();
+    let snapshots = tokio::task::spawn_blocking(move || backup::list(&data_dir)).await?.map_err(ApiError::internal)?;
+    Ok(SnapshotSchedule {
+        next_run_at: state.next_run(now),
+        running: backup::running(),
+        dir: backup::dir(&st.cfg.data_dir).display().to_string(),
+        settings: state.schedule,
+        last_run_at: state.last_run_at,
+        last_ok_at: state.last_ok_at,
+        last_error: state.last_error,
+        last_bytes: state.last_bytes,
+        snapshots,
+    })
+}
+
+/// The snapshot schedule, what the last snapshot did and the snapshots kept.
+#[utoipa::path(
+    get, path = "/api/v1/backup/schedule", tag = "backup", responses((status = 200, body = SnapshotSchedule)),
+)]
+pub async fn get_schedule(State(st): State<AppState>, _: Principal) -> Result<Json<SnapshotSchedule>, ApiError> {
+    Ok(Json(schedule_out(&st).await?))
+}
+
+/// Replace the snapshot schedule (a field left out takes its default). The schedule counts from
+/// now; snapshots the new settings no longer keep go after the next snapshot.
+#[utoipa::path(
+    put, path = "/api/v1/backup/schedule", tag = "backup", request_body = Schedule,
+    responses((status = 200, body = SnapshotSchedule), (status = 400, body = ErrorBody)),
+)]
+pub async fn put_schedule(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(mut next): ApiJson<Schedule>,
+) -> Result<Json<SnapshotSchedule>, ApiError> {
+    next.validate().map_err(ApiError::invalid)?;
+    next.cron = next.cron.trim().to_owned();
+    let now = crate::now();
+    backup::save(&st.db, &next, now).await?;
+    audit(&st.db, now, &principal.actor(), "snapshot_schedule_changed", None, json!(next)).await?;
+    Ok(Json(schedule_out(&st).await?))
+}
+
+/// Write a snapshot into the backups directory now, then delete what the settings no longer keep.
+/// Runs in the background: the schedule reports when it is done.
+#[utoipa::path(
+    post, path = "/api/v1/backup/snapshots", tag = "backup",
+    responses((status = 202, body = SnapshotSchedule), (status = 409, body = ErrorBody)),
+)]
+pub async fn take_snapshot(
+    State(st): State<AppState>,
+    principal: Principal,
+) -> Result<(StatusCode, Json<SnapshotSchedule>), ApiError> {
+    let Some(running) = backup::begin() else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "snapshot_running", "A snapshot is already being written."));
+    };
+    audit(&st.db, crate::now(), &principal.actor(), "snapshot_started", None, json!({})).await?;
+    let (db, data_dir) = (st.db.clone(), st.cfg.data_dir.clone());
+    // On its own task: it outlives the request, and the result lands in the schedule's state.
+    tokio::spawn(async move { backup::run(&db, &data_dir, running).await }.in_current_span());
+    Ok((StatusCode::ACCEPTED, Json(schedule_out(&st).await?)))
+}
+
+const NO_SNAPSHOT: ApiError = ApiError::new(StatusCode::NOT_FOUND, "not_found", "There is no such snapshot.");
+
+/// Download a stored snapshot.
+#[utoipa::path(
+    get, path = "/api/v1/backup/snapshots/{name}", tag = "backup", params(("name" = String, Path)),
+    responses(
+        (status = 200, content_type = "application/octet-stream", description = "A SQLite database file"),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+pub async fn download_snapshot(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    let path = backup::path_of(&st.cfg.data_dir, &name).ok_or(NO_SNAPSHOT)?;
+    let file = tokio::fs::File::open(&path).await.map_err(|_| NO_SNAPSHOT)?;
+    let size = file.metadata().await.map_err(ApiError::internal)?.len();
+    audit(&st.db, crate::now(), &principal.actor(), "snapshot_downloaded", Some(&name), json!({ "bytes": size }))
+        .await?;
+    send_file(file, size, &name)
+}
+
+/// Delete a stored snapshot.
+#[utoipa::path(
+    delete, path = "/api/v1/backup/snapshots/{name}", tag = "backup", params(("name" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn delete_snapshot(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    // Not while one is written: its rotation could be deleting the same file.
+    let Some(_running) = backup::begin() else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "snapshot_running", "A snapshot is being written."));
+    };
+    let path = backup::path_of(&st.cfg.data_dir, &name).ok_or(NO_SNAPSHOT)?;
+    std::fs::remove_file(&path).map_err(ApiError::internal)?;
+    audit(&st.db, crate::now(), &principal.actor(), "snapshot_deleted", Some(&name), json!({})).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
