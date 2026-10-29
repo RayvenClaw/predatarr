@@ -28,6 +28,7 @@ pub mod titles;
 pub mod tls;
 pub mod usenet;
 pub mod users;
+pub mod vfs;
 pub mod webhook;
 
 /// The error of work whose failure is only logged or reported as a 500. `?` converts any error

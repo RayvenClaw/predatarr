@@ -1,0 +1,272 @@
+//! A posted file as a [`ReadAt`]: reads are turned into article fetches through the layout.
+//!
+//! Articles nobody can deliver are zero-filled and counted in [`Gaps`], so playback glitches
+//! instead of stopping. After each read the next `readahead` parts are fetched in the background;
+//! prefetches from an earlier window that the new one no longer covers (after a seek) are stopped.
+
+use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::future::{BoxFuture, join_all};
+
+use super::layout::{FileLayout, Span};
+use super::read::{ReadAt, ReadError, clamp_read};
+use crate::usenet::fetch::Fetcher;
+use crate::usenet::pool::{Dialer, Priority};
+
+/// What could not be delivered, for the UI and the diagnostics endpoint.
+#[derive(Debug, Default)]
+pub struct Gaps {
+    /// Articles zero-filled because no provider had them.
+    pub missing_articles: AtomicU64,
+    /// Articles zero-filled because providers could not be asked.
+    pub unavailable_articles: AtomicU64,
+    /// Zero-filled bytes returned to readers.
+    pub bytes: AtomicU64,
+}
+
+pub struct ArticleFile<D: Dialer> {
+    fetcher: Arc<Fetcher<D>>,
+    layout: FileLayout,
+    readahead: u32,
+    window: Mutex<Option<RangeInclusive<u32>>>,
+    pub gaps: Arc<Gaps>,
+}
+
+impl<D: Dialer> ArticleFile<D> {
+    /// `readahead` = parts to prefetch beyond a read.
+    pub fn new(fetcher: Arc<Fetcher<D>>, layout: FileLayout, readahead: u32) -> Self {
+        ArticleFile { fetcher, layout, readahead, window: Mutex::new(None), gaps: Arc::new(Gaps::default()) }
+    }
+
+    pub fn layout(&self) -> &FileLayout {
+        &self.layout
+    }
+
+    /// Moves the readahead window to follow a read that ended in `last_part`.
+    fn advance_window(&self, last_part: u32) {
+        let from = last_part.saturating_add(1);
+        let to = last_part.saturating_add(self.readahead);
+        let new = from..=to;
+        let old = self.window.lock().unwrap_or_else(PoisonError::into_inner).replace(new.clone());
+        if let Some(old) = old {
+            for (n, id) in self.layout.ids_between(*old.start(), *old.end()) {
+                if !new.contains(&n) {
+                    self.fetcher.cancel(id);
+                }
+            }
+        }
+        for (_, id) in self.layout.ids_between(from, to) {
+            self.fetcher.prefetch(id);
+        }
+    }
+
+    async fn fetch_span(&self, span: &Span<'_>) -> Result<Option<Arc<crate::usenet::fetch::Article>>, ReadError> {
+        let Some(id) = span.id else {
+            self.gaps.missing_articles.fetch_add(1, Ordering::Relaxed);
+            return Ok(None);
+        };
+        match self.fetcher.article(id, Priority::Blocking).await {
+            Ok(a) => {
+                self.layout.check(span.part, a.begin, a.data.len())?;
+                Ok(Some(a))
+            }
+            Err(crate::usenet::fetch::FetchError::Missing) => {
+                self.gaps.missing_articles.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            }
+            Err(crate::usenet::fetch::FetchError::Unavailable) => {
+                self.gaps.unavailable_articles.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            }
+        }
+    }
+}
+
+impl<D: Dialer> ReadAt for ArticleFile<D> {
+    fn len(&self) -> u64 {
+        self.layout.size()
+    }
+
+    fn read_at<'a>(&'a self, off: u64, buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>> {
+        Box::pin(async move {
+            let n = clamp_read(off, buf.len(), self.layout.size());
+            if n == 0 {
+                return Ok(0);
+            }
+            let spans = self.layout.plan(off, n as u64);
+            // All the articles this read needs, at once.
+            let articles = join_all(spans.iter().map(|s| self.fetch_span(s))).await;
+            for (span, article) in spans.iter().zip(articles) {
+                let len = usize::try_from(span.len).map_err(|_| ReadError::Corrupt("span"))?;
+                let end = span.dest.checked_add(len).ok_or(ReadError::Corrupt("span"))?;
+                let dest = buf.get_mut(span.dest..end).ok_or(ReadError::Corrupt("span"))?;
+                match article? {
+                    Some(a) => {
+                        let from = usize::try_from(span.part_off).map_err(|_| ReadError::Corrupt("span"))?;
+                        let src = a.data.get(from..from.checked_add(len).ok_or(ReadError::Corrupt("span"))?);
+                        dest.copy_from_slice(src.ok_or(ReadError::Corrupt("article shorter than its layout"))?);
+                    }
+                    None => {
+                        dest.fill(0);
+                        self.gaps.bytes.fetch_add(span.len, Ordering::Relaxed);
+                    }
+                }
+            }
+            if let Some(last) = spans.last() {
+                self.advance_window(last.part);
+            }
+            Ok(n)
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::usenet::fetch::{FetchConfig, ProviderSlot};
+    use crate::usenet::mock::{Fault, MockDialer, MockServer};
+    use crate::usenet::nzb::Segment;
+    use crate::usenet::pool::{Pool, PoolConfig};
+
+    const PART: usize = 1000;
+    const SIZE: usize = 9500;
+
+    fn file_bytes() -> Vec<u8> {
+        (0..SIZE as u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect()
+    }
+
+    /// A server holding `file_bytes()` posted as 10 parts, and a layout for it.
+    fn setup(skip: &[u32]) -> (Arc<MockServer>, FileLayout, Arc<Fetcher<MockDialer>>) {
+        let data = file_bytes();
+        let s = MockServer::new();
+        let mut segs = Vec::new();
+        for n in 1..=10u32 {
+            if skip.contains(&n) {
+                continue;
+            }
+            let start = (n as usize - 1) * PART;
+            let end = (start + PART).min(SIZE);
+            s.add_part(&format!("p{n}@t"), "movie.mkv", SIZE as u64, (n, 10), start as u64, &data[start..end]);
+            segs.push(Segment { number: n, bytes: 1, id: format!("p{n}@t") });
+        }
+        let layout = FileLayout::new(SIZE as u64, PART as u64, &segs).unwrap();
+        let slot = ProviderSlot {
+            name: "p".into(),
+            pool: Pool::new(
+                MockDialer::new(&s),
+                PoolConfig { open_base: Duration::from_millis(50), ..PoolConfig::new(4) },
+            ),
+        };
+        let fetcher = Fetcher::new(
+            vec![slot],
+            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 1 << 20 },
+        );
+        (s, layout, fetcher)
+    }
+
+    async fn read(f: &impl ReadAt, off: u64, n: usize) -> Vec<u8> {
+        let mut b = vec![0xEE; n];
+        let got = f.read_at(off, &mut b).await.unwrap();
+        b.truncate(got);
+        b
+    }
+
+    #[tokio::test]
+    async fn random_reads_equal_the_original_file() {
+        let (_s, layout, fetcher) = setup(&[]);
+        let f = ArticleFile::new(fetcher, layout, 3);
+        let data = file_bytes();
+        let mut s = 11u64;
+        for _ in 0..150 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let off = s % 10_000;
+            let n = (s >> 24) as usize % 2500;
+            let end = (off as usize + n).min(SIZE);
+            let want: &[u8] = if off as usize >= SIZE { &[] } else { &data[off as usize..end] };
+            assert_eq!(read(&f, off, n).await, want, "off {off} n {n}");
+        }
+        assert_eq!(f.gaps.bytes.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_missing_article_is_zero_filled_and_counted() {
+        let (_s, layout, fetcher) = setup(&[3]);
+        let f = ArticleFile::new(fetcher, layout, 0);
+        let data = file_bytes();
+        let got = read(&f, 1500, 2000).await;
+        assert_eq!(&got[..500], &data[1500..2000]);
+        assert!(got[500..1500].iter().all(|&b| b == 0), "part 3 is a gap");
+        assert_eq!(&got[1500..], &data[3000..3500]);
+        assert_eq!(f.gaps.bytes.load(Ordering::Relaxed), 1000);
+        assert_eq!(f.gaps.missing_articles.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn an_article_that_every_provider_lacks_is_a_gap_too() {
+        let (s, layout, fetcher) = setup(&[]);
+        s.fault("p2@t", Fault::Missing);
+        let f = ArticleFile::new(fetcher, layout, 0);
+        let got = read(&f, 900, 300).await;
+        assert!(got[100..].iter().all(|&b| b == 0));
+        assert_eq!(f.gaps.missing_articles.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn an_article_that_does_not_fit_the_layout_is_an_error() {
+        let (s, layout, fetcher) = setup(&[]);
+        // Part 2 is posted with the wrong offset.
+        s.add_part("p2@t", "movie.mkv", SIZE as u64, (2, 10), 5, &[1u8; PART]);
+        let f = ArticleFile::new(fetcher, layout, 0);
+        let mut b = vec![0u8; 100];
+        assert!(f.read_at(1000, &mut b).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn reading_prefetches_the_next_parts() {
+        let (s, layout, fetcher) = setup(&[]);
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 3);
+        read(&f, 0, 500).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        for n in 2..=4 {
+            assert!(fetcher.cached(&format!("p{n}@t")).is_some(), "part {n} is ahead of the playhead");
+        }
+        assert!(fetcher.cached("p5@t").is_none());
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn a_seek_stops_prefetches_the_new_window_does_not_cover() {
+        let (s, layout, fetcher) = setup(&[]);
+        // Part 3 stalls, so its prefetch stays in flight until cancelled.
+        s.fault("p3@t", Fault::Stall);
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 2);
+        read(&f, 0, 500).await; // window: parts 2..=3
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        read(&f, 8200, 500).await; // seek to part 9: window 10..=11
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        s.clear_fault("p3@t");
+        // The stalled prefetch is gone: a new request fetches part 3 afresh and quickly.
+        let a = tokio::time::timeout(Duration::from_secs(2), fetcher.article("p3@t", Priority::Blocking))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.begin, 2000);
+    }
+
+    #[tokio::test]
+    async fn empty_and_out_of_range_reads_return_zero() {
+        let (_s, layout, fetcher) = setup(&[]);
+        let f = ArticleFile::new(fetcher, layout, 0);
+        assert!(read(&f, 0, 0).await.is_empty());
+        assert!(read(&f, SIZE as u64, 10).await.is_empty());
+        assert!(read(&f, u64::MAX, 10).await.is_empty());
+        assert_eq!(f.len(), SIZE as u64);
+    }
+}

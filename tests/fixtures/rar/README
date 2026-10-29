@@ -1,0 +1,8 @@
+Real RAR archives from the libarchive test suite
+(https://github.com/libarchive/libarchive, libarchive/test/*.rar.uu, BSD-2-Clause),
+uudecoded unchanged. They check the header parser in src/vfs/rar.rs against archives that
+RARLAB's tools wrote, not only against the test-side writer.
+
+  test_read_format_rar5_stored.rar            RAR5, one stored file (helloworld.txt)
+  test_read_format_rar_noeof.rar              RAR4, one stored file, no end-of-archive block
+  test_read_format_rar5_multiarchive.part0N   RAR5 multi-volume, compressed (must be refused)

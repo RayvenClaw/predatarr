@@ -196,3 +196,100 @@ the reference for client, pool and scheduler tests, and later for the end-to-end
   not resolve to loopback or link-local unless the existing private-address rule allows it.
 - The global stream limits (`stream_max_total`, `stream_max_per_user`, cache size) are settings with
   the defaults of §2.4.
+
+## 7. M2 in detail (written before the code)
+
+### 7.1 One random-access abstraction
+
+Everything between an article and the video demuxer is a `ReadAt`:
+
+```rust
+trait ReadAt: Send + Sync {
+    fn len(&self) -> u64;
+    // Fills `buf` from `off`; returns min(buf.len(), len - off). 0 at or past the end.
+    fn read_at<'a>(&'a self, off: u64, buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>>;
+}
+```
+
+Contract: a read is **complete or an error**. Data that cannot be had (an article missing on every
+provider) is zero-filled and counted in `Gaps`; it is not an error, because playback should glitch,
+not stop. Only structural failures are errors (`Corrupt`: an article does not fit the layout;
+`Io`).
+
+Three implementations cover every source layout:
+
+1. `ArticleFile`: one posted file, `FileLayout` + `Fetcher`.
+2. `Composite`: a list of extents `(source, start_in_source, len)`. A **split file** (`.001`,
+   `.002`) is whole sources in order; a **RAR inner file** is slices of the volumes' data areas.
+   `Slice` is the one-extent case.
+3. In-memory bytes, for tests and already-fetched headers.
+
+### 7.2 `FileLayout`
+
+Built from the NZB file's segments and one probe (the first article: `=ybegin size`, `=ypart`
+gives the part size). Part `n` covers `[(n-1)·P, min(n·P, size))`. `plan(off, len)` returns the
+spans a read needs: `(segment id | gap, offset in part, length, offset in buffer)`. A segment
+number the NZB lacks is a gap. Every article actually fetched is checked against the formula
+(`begin`, `data.len()`); a mismatch is `Corrupt`, not silently trusted.
+
+Readahead: after a read ending in part `k`, parts `k+1..k+W` are fetched at `Readahead` priority
+(W from the stream's bitrate, default 8). A seek cancels prefetches outside the new window.
+
+### 7.3 RAR
+
+Only what streaming needs: headers of RAR 4.x and 5.x volumes, **stored** (method 0) files.
+
+- RAR5: signature `52 61 72 21 1A 07 01 00`; blocks `CRC32(4) size(vint) type(vint) flags(vint)
+  [extra size] [data size] …`; file header gives name, unpacked size, compression info (method),
+  `split_before`/`split_after`, data CRC. End-of-archive header has "next volume" flag.
+- RAR4: signature `52 61 72 21 1A 07 00`; headers `crc(2) type(1) flags(2) size(2)`, file header
+  `0x74` with pack/unpack size (+ high 32 bits with the LARGE flag), method `0x30` = stored.
+- Refused with a reason: any method but stored, encrypted data or headers, solid archives, a file
+  that does not continue in the next volume as the flags say, a size that overflows or exceeds
+  its volume. Each header length is checked against the bytes actually available.
+- Output: for the first media file found (largest by size), a `Composite` of extents, one per
+  volume that holds a piece of it. Volumes are ordered by their part number (`.partNN.rar` / `.rNN`).
+
+### 7.4 Finding the media file
+
+`detect` looks at the first bytes of each NZB file, not at its name (names are often
+obfuscated): RAR4/5, EBML (`1A 45 DF A3`, MKV/WebM), `ftyp` at offset 4 (MP4), PAR2 (`PAR2\0PKT`),
+else "other". Sets: plain media file; RAR volumes (ordered by volume number from the headers,
+not the names); split files (names as the fallback order). PAR2 packets (file description) give
+real file names, and the 16 KiB hash of each file, so obfuscated posts can be matched and ordered.
+
+### 7.5 Health check
+
+Before playback: `STAT` the first and last article of every selected file and a sample of ≈2 % of
+the rest (at least 8, at most 200 per file), then a throughput probe (fetch 4 consecutive
+articles from the middle). The result is `ok`, `degraded` (gaps present, listing how many) or
+`failed` (a critical piece missing: first/last article of a media volume, or the share of missing
+sampled articles over 10 %), plus the measured MB/s, which the UI compares to the bitrate.
+
+### 7.6 Release assembly (`vfs::release`, `vfs::detect`)
+
+Input: an `Nzb` and a `Fetcher`. Output: one `ReadAt` over the media file plus what is known about
+it, or a reason it cannot be played.
+
+1. **Probe** the lowest-numbered listed segment of every file, in parallel (bounded to the pool).
+   The decoded article gives the file size (`=ybegin size`), the real name, the part number and the
+   part size (the article's own length, when it is not the last part; otherwise another segment is
+   probed). Its first bytes are kept for step 2. A file whose probe fails everywhere is dropped and
+   reported.
+2. **Sniff** the first bytes (`detect::sniff`): RAR4/5, EBML, MP4 (`ftyp`), PAR2, 7z, ZIP, AVI, else
+   other. PAR2 and "other" files are ignored; 7z, ZIP and AVI are named in the refusal if nothing
+   playable is left.
+3. **Plain media**: the largest EBML/MP4 file wins; its `ArticleFile` is the result.
+4. **RAR volumes**: ordered by the volume rank in the name (`.part01.rar`, `.rar` then `.r00`,
+   `.r01`…), then by the volume number RAR5 records, then NZB order. Each volume's headers are read
+   through its `ArticleFile`; `assemble` chains the pieces; the largest inner file that sniffs as
+   EBML/MP4 wins and becomes a `Composite` over the volumes.
+5. **Split files** (`.001`, `.002`…, first piece sniffs as media): `Composite::concat`.
+
+Deferred: matching obfuscated RAR4 volumes to their order through PAR2 file descriptions (needs an
+MD5 of each file's first 16 KiB). RAR5 carries its volume numbers, and the common RAR4 posts keep
+their names or their NZB order, so these cases are the exception.
+
+Errors name the reason shown to the user: `NoMedia` (lists what was found), `Unsupported`
+(compressed/encrypted/solid RAR, 7z, ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
+missing), `Corrupt`.

@@ -1,0 +1,433 @@
+//! From an NZB to one seekable media file (docs/specs/streaming.md §7.6): probe every file, tell
+//! them apart by their first bytes, and open the media file directly, inside RAR volumes, or
+//! across split pieces.
+
+use std::sync::Arc;
+
+use futures_util::stream::{self, StreamExt};
+
+use super::article_file::{ArticleFile, Gaps};
+use super::detect::{self, Kind};
+use super::layout::FileLayout;
+use super::rar::{self, RarError, Volume};
+use super::read::{Composite, ReadAt};
+use crate::usenet::fetch::Fetcher;
+use crate::usenet::nzb::{Nzb, NzbFile};
+use crate::usenet::pool::{Dialer, Priority};
+
+/// Files probed at once.
+const PROBE_PARALLEL: usize = 16;
+/// Bytes of a file kept to recognise it.
+const HEAD_LEN: usize = 16;
+/// Segments tried to learn a file's size and part size.
+const PROBE_TRIES: usize = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReleaseError {
+    /// Nothing playable; lists what the release holds.
+    #[error("no playable video found (found: {})", .0.join(", "))]
+    NoMedia(Vec<String>),
+    /// A container or option this streamer does not handle.
+    #[error("not supported: {0}")]
+    Unsupported(String),
+    /// Part of the release cannot be read from any provider.
+    #[error("incomplete release: {0}")]
+    Incomplete(String),
+    #[error("corrupt release: {0}")]
+    Corrupt(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+    pub kind: Kind,
+}
+
+/// The playable media file of a release.
+pub struct Release {
+    pub name: String,
+    pub kind: Kind,
+    pub media: Arc<dyn ReadAt>,
+    /// What could not be delivered, per posted file.
+    pub gaps: Vec<Arc<Gaps>>,
+    /// Every file of the NZB that could be probed.
+    pub files: Vec<FileInfo>,
+}
+
+/// A split file: its name without the number, and its pieces by number.
+type SplitSet<'a, D> = (String, Vec<(u64, &'a Probed<D>)>);
+
+struct Probed<D: Dialer> {
+    nzb_index: usize,
+    /// Names the post gives: from the subject and from the yEnc header.
+    names: Vec<String>,
+    size: u64,
+    kind: Kind,
+    file: Arc<ArticleFile<D>>,
+}
+
+impl<D: Dialer> Probed<D> {
+    fn name(&self) -> &str {
+        self.names.first().map_or("(unnamed)", String::as_str)
+    }
+
+    fn rank(&self) -> Option<u64> {
+        self.names.iter().find_map(|n| detect::rar_volume_rank(n))
+    }
+}
+
+async fn probe<D: Dialer>(
+    fetcher: &Arc<Fetcher<D>>,
+    index: usize,
+    file: &NzbFile,
+    readahead: u32,
+) -> Option<Probed<D>> {
+    let mut size = None;
+    let mut part_size = None;
+    let mut head: Vec<u8> = Vec::new();
+    let mut yenc_name = String::new();
+    for seg in file.segments.iter().take(PROBE_TRIES) {
+        let Ok(a) = fetcher.article(&seg.id, Priority::Blocking).await else { continue };
+        size = Some(a.file_size);
+        yenc_name.clone_from(&a.name);
+        if a.begin == 0 {
+            head = a.data.iter().take(HEAD_LEN).copied().collect();
+        }
+        let len = a.data.len() as u64;
+        let is_last = a.begin.checked_add(len) == Some(a.file_size);
+        if a.begin == 0 && is_last {
+            part_size = Some(a.file_size); // a single-part file
+        } else if !is_last {
+            part_size = Some(len); // a full part
+        }
+        if part_size.is_some() && !head.is_empty() {
+            break;
+        }
+    }
+    let layout = FileLayout::new(size?, part_size?, &file.segments).ok()?;
+    let size = layout.size();
+    let mut names: Vec<String> = file.name_from_subject().map(str::to_owned).into_iter().collect();
+    if !yenc_name.is_empty() && !names.contains(&yenc_name) {
+        names.push(yenc_name);
+    }
+    Some(Probed {
+        nzb_index: index,
+        names,
+        size,
+        kind: detect::sniff(&head),
+        file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead)),
+    })
+}
+
+/// Finds the playable media file of `nzb`.
+pub async fn assemble<D: Dialer>(
+    nzb: &Nzb,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+) -> Result<Release, ReleaseError> {
+    let probed: Vec<Probed<D>> = stream::iter(nzb.files.iter().enumerate())
+        .map(|(i, f)| probe(fetcher, i, f, readahead))
+        .buffered(PROBE_PARALLEL)
+        .filter_map(|p| async move { p })
+        .collect()
+        .await;
+    if probed.is_empty() {
+        return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
+    }
+    let files: Vec<FileInfo> =
+        probed.iter().map(|p| FileInfo { name: p.name().to_owned(), size: p.size, kind: p.kind }).collect();
+    let gaps: Vec<Arc<Gaps>> = probed.iter().map(|p| Arc::clone(&p.file.gaps)).collect();
+    let done = |name: String, kind: Kind, media: Arc<dyn ReadAt>| Release {
+        name,
+        kind,
+        media,
+        gaps: gaps.clone(),
+        files: files.clone(),
+    };
+
+    let mut found: Vec<String> = Vec::new();
+
+    // A RAR set holds the film; a plain media file next to it is a sample.
+    let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
+    if !rars.is_empty() {
+        match from_rar(&rars).await? {
+            Ok((name, kind, media)) => return Ok(done(name, kind, media)),
+            Err(inner) => found.extend(inner),
+        }
+    }
+
+    // Split pieces of a media file: movie.mkv.001, .002, …
+    let mut sets: Vec<SplitSet<D>> = Vec::new();
+    for p in &probed {
+        if let Some((stem, n)) = p.names.iter().find_map(|n| detect::split_part(n)) {
+            match sets.iter_mut().find(|(s, _)| *s == stem) {
+                Some((_, v)) => v.push((n, p)),
+                None => sets.push((stem, vec![(n, p)])),
+            }
+        }
+    }
+    let mut best: Option<(u64, Release)> = None;
+    for (stem, mut pieces) in sets {
+        pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
+        if pieces.first().is_some_and(|(_, p)| p.kind.is_media()) {
+            let kind = pieces.first().map_or(Kind::Other, |(_, p)| p.kind);
+            let sources: Vec<Arc<dyn ReadAt>> =
+                pieces.iter().map(|(_, p)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
+            let joined = Composite::concat(sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+            let size = joined.len();
+            if best.as_ref().is_none_or(|(s, _)| size > *s) {
+                best = Some((size, done(stem, kind, Arc::new(joined))));
+            }
+        }
+    }
+
+    // Plain media files.
+    for p in probed.iter().filter(|p| p.kind.is_media()) {
+        if best.as_ref().is_none_or(|(s, _)| p.size > *s) {
+            best = Some((p.size, done(p.name().to_owned(), p.kind, Arc::clone(&p.file) as Arc<dyn ReadAt>)));
+        }
+    }
+    if let Some((_, release)) = best {
+        return Ok(release);
+    }
+
+    if let Some(what) = probed.iter().find_map(|p| p.kind.unsupported_name()) {
+        return Err(ReleaseError::Unsupported(format!("the release is a {what}")));
+    }
+    found.extend(probed.iter().filter(|p| !matches!(p.kind, Kind::Par2 | Kind::Rar)).map(|p| p.name().to_owned()));
+    Err(ReleaseError::NoMedia(found))
+}
+
+/// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
+/// archive holds when none of it is playable.
+async fn from_rar<D: Dialer>(
+    rars: &[&Probed<D>],
+) -> Result<Result<(String, Kind, Arc<dyn ReadAt>), Vec<String>>, ReleaseError> {
+    let mut ordered: Vec<&Probed<D>> = rars.to_vec();
+    ordered.sort_by_key(|p| (p.rank().unwrap_or(u64::MAX), p.nzb_index));
+
+    let mut volumes: Vec<(&Probed<D>, Volume)> = Vec::with_capacity(ordered.len());
+    for p in ordered {
+        match rar::read_volume(p.file.as_ref()).await {
+            Ok(v) => volumes.push((p, v)),
+            Err(RarError::Unsupported(m)) => return Err(ReleaseError::Unsupported(m.to_owned())),
+            Err(e) => return Err(ReleaseError::Incomplete(format!("RAR volume {} cannot be read ({e})", p.name()))),
+        }
+    }
+    // RAR5 records volume numbers (the first volume has none): they beat any naming.
+    if volumes.iter().any(|(_, v)| v.number.is_some()) {
+        volumes.sort_by_key(|(p, v)| (v.number.unwrap_or(0), p.nzb_index));
+    }
+    let headers: Vec<Volume> = volumes.iter().map(|(_, v)| v.clone()).collect();
+    let inner = rar::assemble(&headers).map_err(|e| match e {
+        RarError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
+        RarError::MissingVolume => ReleaseError::Incomplete("a RAR volume is missing".into()),
+        other => ReleaseError::Corrupt(other.to_string()),
+    })?;
+
+    let sources: Vec<Arc<dyn ReadAt>> = volumes.iter().map(|(p, _)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
+    let mut names = Vec::new();
+    let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
+    for file in inner {
+        names.push(file.name.clone());
+        let opened = file.open(&sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let mut head = [0u8; HEAD_LEN];
+        let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let kind = detect::sniff(head.get(..got).unwrap_or_default());
+        if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| file.size > *s) {
+            best = Some((file.size, file.name.clone(), kind, Arc::new(opened)));
+        }
+    }
+    Ok(match best {
+        Some((_, name, kind, media)) => Ok((name, kind, media)),
+        None => Err(names),
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::usenet::fetch::{FetchConfig, ProviderSlot};
+    use crate::usenet::mock::{Fault, MockDialer, MockServer};
+    use crate::usenet::pool::{Pool, PoolConfig};
+    use crate::vfs::testkit::*;
+
+    fn fetcher(s: &Arc<MockServer>) -> Arc<Fetcher<MockDialer>> {
+        let slot = ProviderSlot {
+            name: "p".into(),
+            pool: Pool::new(
+                MockDialer::new(s),
+                PoolConfig { open_base: Duration::from_millis(50), ..PoolConfig::new(6) },
+            ),
+        };
+        Fetcher::new(vec![slot], FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 8 << 20 })
+    }
+
+    async fn read_all(r: &Release) -> Vec<u8> {
+        let mut b = vec![0u8; r.media.len() as usize];
+        assert_eq!(r.media.read_at(0, &mut b).await.unwrap(), b.len());
+        b
+    }
+
+    /// A film in `n` stored RAR5 volumes, posted under `names`.
+    fn rar_release(s: &Arc<MockServer>, film: &[u8], names: &[&str], part: usize) -> Vec<NzbFile> {
+        let n = names.len();
+        let cut = film.len().div_ceil(n);
+        let mut files = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let piece = &film[(i * cut).min(film.len())..((i + 1) * cut).min(film.len())];
+            let p = piece5("Film.2020.mkv", film.len() as u64, piece, i > 0, i + 1 < n);
+            let vol = volume5(if i == 0 { None } else { Some(i as u64) }, &[p], i + 1 < n);
+            files.push(post_file(s, &format!("v{i}-"), name, &vol, part));
+        }
+        files
+    }
+
+    fn piece5<'a>(name: &'a str, unpacked: u64, data: &'a [u8], before: bool, after: bool) -> Piece5<'a> {
+        piece(name, unpacked, data, before, after)
+    }
+
+    fn nzb(files: Vec<NzbFile>) -> Nzb {
+        Nzb { files }
+    }
+
+    #[tokio::test]
+    async fn a_plain_mkv_is_found_among_other_files() {
+        let s = MockServer::new();
+        let film = fake_mkv(5000);
+        let nzb = nzb(vec![
+            post_file(&s, "n-", "movie.nfo", b"just text, nothing to play here", 700),
+            post_file(&s, "m-", "movie.mkv", &film, 700),
+            post_file(&s, "p-", "movie.par2", b"PAR2\0PKT and so on....", 700),
+        ]);
+        let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+        assert_eq!((r.name.as_str(), r.kind), ("movie.mkv", Kind::Ebml));
+        assert_eq!(read_all(&r).await, film);
+        assert_eq!(r.files.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_film_inside_stored_rar_volumes_is_found_and_read_back() {
+        let s = MockServer::new();
+        let film = fake_mkv(6000);
+        let nzb = nzb(rar_release(&s, &film, &["Film.part1.rar", "Film.part2.rar", "Film.part3.rar"], 700));
+        let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+        assert_eq!((r.name.as_str(), r.kind), ("Film.2020.mkv", Kind::Ebml));
+        assert_eq!(read_all(&r).await, film);
+        // And at random offsets.
+        let mut b = vec![0u8; 900];
+        r.media.read_at(2750, &mut b).await.unwrap();
+        assert_eq!(b, film[2750..3650]);
+    }
+
+    #[tokio::test]
+    async fn volumes_are_ordered_by_name_even_when_the_nzb_lists_them_shuffled() {
+        let s = MockServer::new();
+        let film = fake_mkv(4500);
+        let mut files = rar_release(&s, &film, &["Film.part1.rar", "Film.part2.rar", "Film.part3.rar"], 700);
+        files.reverse();
+        let r = assemble(&nzb(files), &fetcher(&s), 0).await.unwrap();
+        assert_eq!(read_all(&r).await, film);
+    }
+
+    #[tokio::test]
+    async fn obfuscated_rar5_volumes_are_ordered_by_their_recorded_numbers() {
+        let s = MockServer::new();
+        let film = fake_mkv(4500);
+        let mut files = rar_release(&s, &film, &["a8f3k2", "q9z1x7", "m3n5b6"], 700);
+        files.swap(0, 2);
+        files.swap(0, 1);
+        let r = assemble(&nzb(files), &fetcher(&s), 0).await.unwrap();
+        assert_eq!(read_all(&r).await, film);
+    }
+
+    #[tokio::test]
+    async fn a_rar_set_wins_over_a_sample() {
+        let s = MockServer::new();
+        let film = fake_mkv(3000);
+        let mut files = rar_release(&s, &film, &["Film.part1.rar", "Film.part2.rar"], 700);
+        files.push(post_file(&s, "s-", "sample.mkv", &fake_mkv(5000), 700));
+        let r = assemble(&nzb(files), &fetcher(&s), 0).await.unwrap();
+        assert_eq!(r.name, "Film.2020.mkv");
+    }
+
+    #[tokio::test]
+    async fn a_missing_volume_is_reported_as_incomplete() {
+        let s = MockServer::new();
+        let mut files = rar_release(&s, &fake_mkv(4500), &["Film.part1.rar", "Film.part2.rar", "Film.part3.rar"], 700);
+        files.remove(2);
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert!(matches!(e, ReleaseError::Incomplete(_)), "{e}");
+    }
+
+    #[tokio::test]
+    async fn compressed_and_encrypted_archives_are_refused_with_a_reason() {
+        let s = MockServer::new();
+        let data = fake_mkv(2000);
+        let mut p = piece("Film.mkv", 2000, &data, false, false);
+        p.method = 3;
+        let files = vec![post_file(&s, "c-", "Film.rar", &volume5(None, &[p], false), 700)];
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert!(matches!(&e, ReleaseError::Unsupported(m) if m.contains("compressed")), "{e}");
+    }
+
+    #[tokio::test]
+    async fn split_media_pieces_are_joined_in_order() {
+        let s = MockServer::new();
+        let film = fake_mkv(3500);
+        let files = vec![
+            post_file(&s, "b-", "Film.mkv.002", &film[1200..2400], 700),
+            post_file(&s, "c-", "Film.mkv.003", &film[2400..], 700),
+            post_file(&s, "a-", "Film.mkv.001", &film[..1200], 700),
+        ];
+        let r = assemble(&nzb(files), &fetcher(&s), 0).await.unwrap();
+        assert_eq!(r.name, "film.mkv");
+        assert_eq!(read_all(&r).await, film);
+    }
+
+    #[tokio::test]
+    async fn releases_without_playable_media_say_what_they_hold() {
+        let s = MockServer::new();
+        let files = vec![
+            post_file(&s, "t-", "readme.txt", b"hello hello hello hello", 700),
+            post_file(&s, "z-", "x.zip", b"PK\x03\x04 zipped....", 700),
+        ];
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert_eq!(e, ReleaseError::Unsupported("the release is a zip archive".into()));
+        let files = vec![post_file(&s, "t2-", "readme.txt", b"hello hello hello hello", 700)];
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert_eq!(e, ReleaseError::NoMedia(vec!["readme.txt".into()]));
+    }
+
+    #[tokio::test]
+    async fn a_release_nobody_has_is_incomplete() {
+        let s = MockServer::new();
+        let file = post_file(&s, "g-", "movie.mkv", &fake_mkv(3000), 700);
+        for seg in &file.segments {
+            s.fault(&seg.id, Fault::Missing);
+        }
+        let e = assemble(&nzb(vec![file]), &fetcher(&s), 0).await.err().unwrap();
+        assert!(matches!(e, ReleaseError::Incomplete(_)));
+    }
+
+    #[tokio::test]
+    async fn a_media_file_with_a_gap_still_assembles_and_counts_it() {
+        let s = MockServer::new();
+        let film = fake_mkv(3500);
+        let file = post_file(&s, "m-", "movie.mkv", &film, 700);
+        s.fault("m-3@t", Fault::Missing);
+        let r = assemble(&nzb(vec![file]), &fetcher(&s), 0).await.unwrap();
+        let got = read_all(&r).await;
+        assert_eq!(&got[..1400], &film[..1400]);
+        assert!(got[1400..2100].iter().all(|&b| b == 0));
+        assert_eq!(&got[2100..], &film[2100..]);
+        assert_eq!(
+            r.gaps.iter().map(|g| g.missing_articles.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>(),
+            1
+        );
+    }
+}

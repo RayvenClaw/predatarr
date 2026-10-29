@@ -27,6 +27,8 @@ use super::yenc;
 /// A decoded article.
 #[derive(Debug)]
 pub struct Article {
+    /// The file name from the yEnc header (often obfuscated).
+    pub name: String,
     /// 1-based part number.
     pub part: u32,
     pub total: Option<u32>,
@@ -142,6 +144,14 @@ impl<D: Dialer> Fetcher<D> {
         self.cache.get(id)
     }
 
+    /// Starts fetching `id` in the background at readahead priority unless it is cached or already
+    /// on its way. Does not wait.
+    pub fn prefetch(self: &Arc<Self>, id: &str) {
+        if !self.cache.contains(id) {
+            drop(self.join_or_start(id, Priority::Readahead));
+        }
+    }
+
     /// Fetches (or finds in the cache) one article.
     pub async fn article(self: &Arc<Self>, id: &str, prio: Priority) -> Result<Arc<Article>, FetchError> {
         if let Some(a) = self.cache.get(id) {
@@ -243,6 +253,7 @@ impl<D: Dialer> Fetcher<D> {
                 Some(Ok(raw)) => {
                     return match yenc::decode(&raw) {
                         Ok(part) => Outcome::Got(Arc::new(Article {
+                            name: part.name,
                             part: part.part,
                             total: part.total,
                             file_size: part.file_size,
