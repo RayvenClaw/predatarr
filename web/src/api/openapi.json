@@ -948,6 +948,76 @@
         }
       }
     },
+    "/api/v1/discovery/candidates/{id}/tmdb-suggestions": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_tmdb_suggestions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "AniList id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MovieSuggestion"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/candidates/{id}/tvdb-suggestions": {
       "get": {
         "tags": [
@@ -998,6 +1068,54 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discovery/radarr/{id}/options": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "discovery_radarr_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SonarrOptions"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8106,6 +8224,14 @@
               }
             ]
           },
+          "radarr_movie_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Radarr movie an `add_movie` plan created."
+          },
           "reason": {
             "type": [
               "string",
@@ -8309,6 +8435,14 @@
               "format": "int64"
             },
             "description": "1 – 200 AniList ids."
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`map` of a movie only: the TMDB movie id."
           },
           "tvdb_id": {
             "type": [
@@ -8693,6 +8827,10 @@
                 "type": "null"
               }
             ]
+          },
+          "movie": {
+            "$ref": "#/components/schemas/MovieEvidence",
+            "description": "TMDB movie ids (movies only). For a movie the TVDB answers above only\nname its franchise's series."
           },
           "prequel": {
             "oneOf": [
@@ -12258,6 +12396,14 @@
             ],
             "format": "int64"
           },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "TMDB movie id (movies only)."
+          },
           "tvdb_id": {
             "type": [
               "integer",
@@ -12288,7 +12434,7 @@
             "items": {
               "$ref": "#/components/schemas/Format"
             },
-            "description": "1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.",
+            "description": "1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL (Sonarr rules), or exactly MOVIE (Radarr rules).",
             "default": [
               "TV",
               "ONA"
@@ -12439,6 +12585,15 @@
           }
         }
       },
+      "MinimumAvailability": {
+        "type": "string",
+        "description": "When Radarr considers an added movie available (Radarr `MovieStatusType`).",
+        "enum": [
+          "announced",
+          "inCinemas",
+          "released"
+        ]
+      },
       "Monitor": {
         "type": "string",
         "description": "Sonarr `MonitorTypes` a rule may use when adding a series.",
@@ -12449,6 +12604,65 @@
           "latestSeason",
           "none"
         ]
+      },
+      "MovieEvidence": {
+        "type": "object",
+        "description": "What each source says a movie's TMDB movie id is. Kometa's list has no\nTMDB field, so it never answers here.",
+        "properties": {
+          "arm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only when ARM calls the entry a `MOVIE`: for shows its `themoviedb` is a TV id.",
+            "default": null
+          },
+          "fribb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only when the entry names exactly one TMDB movie.",
+            "default": null
+          },
+          "manual": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          }
+        }
+      },
+      "MovieSuggestion": {
+        "type": "object",
+        "required": [
+          "tmdb_id",
+          "title",
+          "in_library"
+        ],
+        "properties": {
+          "in_library": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "Order": {
         "type": "string",
@@ -12697,6 +12911,26 @@
                 "format": "int64"
               },
               "tvdb_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Add the movie to Radarr.",
+            "required": [
+              "tmdb_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "add_movie"
+                ]
+              },
+              "tmdb_id": {
                 "type": "integer",
                 "format": "int64"
               }
@@ -13257,6 +13491,42 @@
           "propose",
           "auto"
         ]
+      },
+      "RadarrDest": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "root_folder",
+          "quality_profile_id"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minimum_availability": {
+            "$ref": "#/components/schemas/MinimumAvailability"
+          },
+          "quality_profile_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "root_folder": {
+            "type": "string"
+          },
+          "search_on_add": {
+            "type": "boolean",
+            "description": "Search for the movie right after adding."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Radarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add."
+          }
+        },
+        "additionalProperties": false
       },
       "RefreshIn": {
         "type": "object",
@@ -13939,10 +14209,9 @@
       },
       "RuleDef": {
         "type": "object",
-        "description": "A stored rule's definition (everything but id and position).",
+        "description": "A stored rule's definition (everything but id and position). It points at\nexactly one destination: `sonarr` for shows, or `radarr` for movies.",
         "required": [
-          "name",
-          "sonarr"
+          "name"
         ],
         "properties": {
           "action": {
@@ -13957,8 +14226,26 @@
           "name": {
             "type": "string"
           },
+          "radarr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RadarrDest",
+                "description": "Movies: `match.formats` must be exactly `[\"MOVIE\"]`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sonarr": {
-            "$ref": "#/components/schemas/SonarrDest"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SonarrDest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -14028,7 +14315,7 @@
           },
           "library_known": {
             "type": "boolean",
-            "description": "False if the Sonarr library hasn't been loaded yet (sequel checks assume \"not in library\")."
+            "description": "False if the destination's library hasn't been loaded yet (sequel checks assume \"not in library\")."
           },
           "samples": {
             "type": "array",
@@ -14636,6 +14923,7 @@
       },
       "SonarrOptions": {
         "type": "object",
+        "description": "Root folders, quality profiles and tags of a Sonarr or Radarr instance.",
         "required": [
           "root_folders",
           "quality_profiles",

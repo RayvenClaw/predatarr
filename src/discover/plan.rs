@@ -1,5 +1,5 @@
-//! What to do in Sonarr for a matched, mapped candidate (spec §6.1) and the
-//! decision state machine (§6.4). Pure: the library snapshot is an input.
+//! What to do in Sonarr or Radarr for a matched, mapped candidate (spec §6.1)
+//! and the decision state machine (§6.4). Pure: the library snapshot is an input.
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +38,36 @@ impl Library {
     }
 }
 
+/// The parts of one Radarr movie the planner needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibMovie {
+    pub id: i64,
+    pub tmdb_id: i64,
+    pub title: String,
+    pub monitored: bool,
+}
+
+/// A snapshot of one Radarr instance: movies by TMDB id, plus the TMDB ids on
+/// its exclusion list.
+#[derive(Debug, Clone, Default)]
+pub struct MovieLibrary {
+    pub movies: HashMap<i64, LibMovie>,
+    pub excluded: HashSet<i64>,
+}
+
+impl MovieLibrary {
+    pub fn has(&self, tmdb_id: i64) -> bool {
+        self.movies.contains_key(&tmdb_id)
+    }
+}
+
+/// The library of a rule's destination.
+#[derive(Debug, Clone, Copy)]
+pub enum Libs<'a> {
+    Sonarr(&'a Library),
+    Radarr(&'a MovieLibrary),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Plan {
@@ -47,15 +77,23 @@ pub enum Plan {
     MonitorSeason { series_id: i64, tvdb_id: i64, season: i64 },
     /// Set `monitorNewItems: all` on an existing series (season not on TVDB yet).
     EnsureNewItems { series_id: i64, tvdb_id: i64 },
+    /// Add the movie to Radarr.
+    AddMovie { tmdb_id: i64 },
 }
 
 impl Plan {
-    pub fn tvdb_id(&self) -> i64 {
+    /// The TVDB series a Sonarr plan is about (None for a movie).
+    pub fn tvdb_id(&self) -> Option<i64> {
         match self {
             Self::AddSeries { tvdb_id }
             | Self::MonitorSeason { tvdb_id, .. }
-            | Self::EnsureNewItems { tvdb_id, .. } => *tvdb_id,
+            | Self::EnsureNewItems { tvdb_id, .. } => Some(*tvdb_id),
+            Self::AddMovie { .. } => None,
         }
+    }
+
+    pub fn is_add(&self) -> bool {
+        matches!(self, Self::AddSeries { .. } | Self::AddMovie { .. })
     }
 }
 
@@ -85,6 +123,27 @@ pub fn resolve(tvdb_id: i64, season: Option<i64>, lib: &Library) -> (Resolution,
         None => Resolution::Act(Plan::EnsureNewItems { series_id: s.id, tvdb_id }),
     };
     (res, warnings)
+}
+
+/// A movie: add it unless Radarr has it or excludes it. predatarr never
+/// re-monitors a movie someone unmonitored.
+pub fn resolve_movie(tmdb_id: i64, lib: &MovieLibrary) -> Resolution {
+    if lib.excluded.contains(&tmdb_id) {
+        return Resolution::Skip("excluded_in_radarr");
+    }
+    match lib.movies.get(&tmdb_id) {
+        None => Resolution::Act(Plan::AddMovie { tmdb_id }),
+        Some(m) if m.monitored => Resolution::Skip("already_in_radarr"),
+        Some(_) => Resolution::Skip("unmonitored_in_radarr"),
+    }
+}
+
+/// Resolve a mapping against the destination's library.
+pub fn resolve_in(mapping: &Mapping, lib: Libs<'_>) -> Option<(Resolution, Vec<&'static str>)> {
+    match lib {
+        Libs::Sonarr(l) => Some(resolve(mapping.tvdb_id?, mapping.season, l)),
+        Libs::Radarr(l) => Some((resolve_movie(mapping.tmdb_id?, l), vec![])),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -169,23 +228,22 @@ impl Decision {
 }
 
 /// Decide a candidate that matched a rule (spec §5.2, §6).
-pub fn decide(c: &Candidate, action: Action, mapping: &Mapping, lib: &Library, expired: bool) -> Decision {
+pub fn decide(c: &Candidate, action: Action, mapping: &Mapping, lib: Libs<'_>, expired: bool) -> Decision {
     match mapping.confidence {
         Confidence::Unmapped if expired => return Decision::new(State::Expired, None),
         Confidence::Unmapped => return Decision::new(State::Unmapped, None),
-        // A human must pick the series: proposal without a plan.
+        // A human must pick the series or film: proposal without a plan.
         Confidence::Conflict => return Decision::new(State::Proposed, Some("conflict")),
         Confidence::Confirmed | Confidence::Inferred => {}
     }
-    let Some(tvdb_id) = mapping.tvdb_id else { return Decision::new(State::Unmapped, None) };
-    let (res, warnings) = resolve(tvdb_id, mapping.season, lib);
+    let Some((res, warnings)) = resolve_in(mapping, lib) else { return Decision::new(State::Unmapped, None) };
     match res {
         Resolution::Skip(reason) => Decision { warnings, ..Decision::new(State::Skipped, Some(reason)) },
         Resolution::Act(plan) => {
             let trusted = match mapping.confidence {
                 Confidence::Confirmed => true,
-                // A prequel-inferred franchise may only touch a series that exists.
-                Confidence::Inferred => !matches!(plan, Plan::AddSeries { .. }),
+                // An inferred mapping may only touch what exists: never add a series or a movie.
+                Confidence::Inferred => !plan.is_add(),
                 _ => false,
             };
             // Fallback sources lack the data rules filter on: always a human call.
@@ -262,10 +320,10 @@ mod tests {
     fn decide_gates_auto_add() {
         let l = lib();
         let c = candidate(1);
-        let d = decide(&c, Action::Add, &mapped(999, Some(1)), &l, false);
+        let d = decide(&c, Action::Add, &mapped(999, Some(1)), Libs::Sonarr(&l), false);
         assert_eq!((d.state, d.auto), (State::Proposed, true));
         assert_eq!(d.plan, Some(Plan::AddSeries { tvdb_id: 999 }));
-        assert!(!decide(&c, Action::Propose, &mapped(999, Some(1)), &l, false).auto);
+        assert!(!decide(&c, Action::Propose, &mapped(999, Some(1)), Libs::Sonarr(&l), false).auto);
 
         // Inferred via prequel: existing series yes, new series no.
         let via_prequel = |tvdb| {
@@ -274,12 +332,12 @@ mod tests {
                 ..Default::default()
             })
         };
-        let d = decide(&c, Action::Add, &via_prequel(424536), &l, false);
+        let d = decide(&c, Action::Add, &via_prequel(424536), Libs::Sonarr(&l), false);
         assert_eq!(
             (d.state, d.auto, d.plan.clone()),
             (State::Proposed, true, Some(Plan::EnsureNewItems { series_id: 1, tvdb_id: 424536 }))
         );
-        let d = decide(&c, Action::Add, &via_prequel(999), &l, false);
+        let d = decide(&c, Action::Add, &via_prequel(999), Libs::Sonarr(&l), false);
         assert_eq!((d.state, d.auto), (State::Proposed, false));
 
         // Conflicts, unmapped, expiry, skips.
@@ -288,18 +346,66 @@ mod tests {
             kometa: Some(Answer { tvdb_id: 2, season: None }),
             ..Default::default()
         });
-        let d = decide(&c, Action::Add, &conflict, &l, false);
+        let d = decide(&c, Action::Add, &conflict, Libs::Sonarr(&l), false);
         assert_eq!((d.state, d.reason.as_deref(), d.plan, d.auto), (State::Proposed, Some("conflict"), None, false));
         let none = combine(Evidence::default());
-        assert_eq!(decide(&c, Action::Add, &none, &l, false).state, State::Unmapped);
-        assert_eq!(decide(&c, Action::Add, &none, &l, true).state, State::Expired);
-        let d = decide(&c, Action::Add, &mapped(400003, None), &l, false);
+        assert_eq!(decide(&c, Action::Add, &none, Libs::Sonarr(&l), false).state, State::Unmapped);
+        assert_eq!(decide(&c, Action::Add, &none, Libs::Sonarr(&l), true).state, State::Expired);
+        let d = decide(&c, Action::Add, &mapped(400003, None), Libs::Sonarr(&l), false);
         assert_eq!((d.state, d.reason.as_deref()), (State::Skipped, Some("excluded_in_sonarr")));
 
         // Kitsu/Jikan candidates are never auto-added.
         let mut k = candidate(2);
         k.source = Source::Kitsu;
-        assert!(!decide(&k, Action::Add, &mapped(999, None), &l, false).auto);
+        assert!(!decide(&k, Action::Add, &mapped(999, None), Libs::Sonarr(&l), false).auto);
+    }
+
+    #[test]
+    fn movies_are_added_or_left_alone() {
+        let mut l = MovieLibrary::default();
+        for (id, tmdb, monitored) in [(1, 916224, true), (2, 500, false)] {
+            l.movies.insert(tmdb, LibMovie { id, tmdb_id: tmdb, title: format!("Movie {id}"), monitored });
+        }
+        l.excluded.insert(372058);
+        assert_eq!(resolve_movie(1, &l), Resolution::Act(Plan::AddMovie { tmdb_id: 1 }));
+        assert_eq!(resolve_movie(916224, &l), Resolution::Skip("already_in_radarr"));
+        assert_eq!(resolve_movie(500, &l), Resolution::Skip("unmonitored_in_radarr"));
+        assert_eq!(resolve_movie(372058, &l), Resolution::Skip("excluded_in_radarr"));
+
+        let mut c = candidate(1);
+        c.format = crate::discover::model::Format::Movie;
+        let movie = |arm: Option<i64>, fribb: Option<i64>| {
+            crate::discover::mapping::combine_movie(Evidence {
+                movie: crate::discover::mapping::MovieEvidence { manual: None, arm, fribb },
+                ..Default::default()
+            })
+        };
+        let d = decide(&c, Action::Add, &movie(Some(1), None), Libs::Radarr(&l), false);
+        assert_eq!((d.state, d.auto, d.plan), (State::Proposed, true, Some(Plan::AddMovie { tmdb_id: 1 })));
+        // Fribb alone is inferred: a human adds the film.
+        let d = decide(&c, Action::Add, &movie(None, Some(1)), Libs::Radarr(&l), false);
+        assert_eq!((d.state, d.auto), (State::Proposed, false));
+        let d = decide(&c, Action::Add, &movie(Some(1), Some(2)), Libs::Radarr(&l), false);
+        assert_eq!((d.state, d.reason.as_deref(), d.plan), (State::Proposed, Some("conflict"), None));
+        let d = decide(&c, Action::Add, &movie(Some(372058), None), Libs::Radarr(&l), false);
+        assert_eq!((d.state, d.reason.as_deref()), (State::Skipped, Some("excluded_in_radarr")));
+        assert_eq!(decide(&c, Action::Add, &movie(None, None), Libs::Radarr(&l), false).state, State::Unmapped);
+        // A movie's TVDB franchise answer is not a mapping for Radarr.
+        let franchise_only = combine_movie_with_tvdb();
+        assert_eq!(decide(&c, Action::Add, &franchise_only, Libs::Radarr(&l), false).state, State::Unmapped);
+        assert_eq!(franchise_only.franchise_tvdb(), Some(424536));
+        assert!(Plan::AddMovie { tmdb_id: 1 }.tvdb_id().is_none() && Plan::AddMovie { tmdb_id: 1 }.is_add());
+        assert_eq!(
+            serde_json::to_value(Plan::AddMovie { tmdb_id: 7 }).unwrap(),
+            serde_json::json!({ "kind": "add_movie", "tmdb_id": 7 })
+        );
+    }
+
+    fn combine_movie_with_tvdb() -> Mapping {
+        crate::discover::mapping::combine_movie(Evidence {
+            arm: Some(Answer { tvdb_id: 424536, season: Some(0) }),
+            ..Default::default()
+        })
     }
 
     #[test]

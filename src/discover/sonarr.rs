@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::plan::{LibSeries, Library, Plan};
-use super::rules::SonarrDest;
+use super::rules::{Dest, SonarrDest};
 use crate::arr::{ArrClient, ArrError};
 
 const MAX_STR: usize = 4096;
@@ -121,9 +121,10 @@ pub async fn options(client: &ArrClient) -> Result<Options, ArrError> {
     })
 }
 
-/// Check a rule's destination against the live instance.
-pub fn check_dest(dest: &SonarrDest, opts: &Options) -> Result<(), &'static str> {
-    if !opts.root_folders.iter().any(|r| r == &dest.root_folder) {
+/// Check a rule's destination against the live instance (Sonarr or Radarr:
+/// both serve root folders and quality profiles the same way).
+pub fn check_dest(dest: &Dest<'_>, opts: &Options) -> Result<(), &'static str> {
+    if !opts.root_folders.iter().any(|r| r == dest.root_folder) {
         return Err("root_folder_missing");
     }
     if !opts.quality_profiles.iter().any(|(id, _)| *id == dest.quality_profile_id) {
@@ -140,6 +141,9 @@ pub enum ActError {
     /// Sonarr refused the write (4xx); the body's first message is logged.
     #[error("Sonarr rejected the change: {0}")]
     Rejected(String),
+    /// Radarr refused the write (4xx).
+    #[error("Radarr rejected the change: {0}")]
+    RadarrRejected(String),
     #[error("{0}")]
     Precondition(&'static str),
 }
@@ -149,6 +153,7 @@ impl ActError {
         match self {
             Self::Arr(e) => e.code(),
             Self::Rejected(_) => "sonarr_rejected",
+            Self::RadarrRejected(_) => "radarr_rejected",
             Self::Precondition(c) => c,
         }
     }
@@ -175,7 +180,13 @@ pub async fn lookup(client: &ArrClient, tvdb_id: i64) -> Result<Lookup, ActError
 }
 
 /// Tag ids for `labels`, creating missing tags (POST /tag, never retried).
-async fn tag_ids(client: &ArrClient, labels: &[String], existing: &[(i64, String)]) -> Result<Vec<i64>, ActError> {
+/// `rejected` wraps the *arr's refusal (`ActError::Rejected` for Sonarr).
+pub(super) async fn tag_ids(
+    client: &ArrClient,
+    labels: &[String],
+    existing: &[(i64, String)],
+    rejected: fn(String) -> ActError,
+) -> Result<Vec<i64>, ActError> {
     let mut ids = Vec::new();
     for label in labels {
         if let Some((id, _)) = existing.iter().find(|(_, l)| l.eq_ignore_ascii_case(label)) {
@@ -188,7 +199,7 @@ async fn tag_ids(client: &ArrClient, labels: &[String], existing: &[(i64, String
             .then(|| serde_json::from_slice::<Value>(&body).ok()?["id"].as_i64())
             .flatten()
             .filter(|&id| id > 0)
-            .ok_or_else(|| ActError::Rejected(first_message(&body)))?;
+            .ok_or_else(|| rejected(first_message(&body)))?;
         ids.push(id);
     }
     Ok(ids)
@@ -201,8 +212,15 @@ pub async fn add_body(
     dest: &SonarrDest,
     opts: &Options,
 ) -> Result<Value, ActError> {
-    check_dest(dest, opts).map_err(ActError::Precondition)?;
-    let tags = tag_ids(client, &dest.tags, &opts.tags).await?;
+    let shared = Dest {
+        kind: crate::arr::ArrKind::Sonarr,
+        instance_id: dest.instance_id,
+        root_folder: &dest.root_folder,
+        quality_profile_id: dest.quality_profile_id,
+        tags: &dest.tags,
+    };
+    check_dest(&shared, opts).map_err(ActError::Precondition)?;
+    let tags = tag_ids(client, &dest.tags, &opts.tags, ActError::Rejected).await?;
     let obj = series.as_object_mut().ok_or(ActError::Precondition("tvdb_not_found"))?;
     obj.remove("id");
     obj.remove("path");
@@ -264,7 +282,7 @@ pub async fn modify(client: &ArrClient, plan: &Plan) -> Result<(), ActError> {
         Plan::MonitorSeason { series_id, tvdb_id, .. } | Plan::EnsureNewItems { series_id, tvdb_id } => {
             (*series_id, *tvdb_id)
         }
-        Plan::AddSeries { .. } => return Err(ActError::Precondition("wrong_plan")),
+        Plan::AddSeries { .. } | Plan::AddMovie { .. } => return Err(ActError::Precondition("wrong_plan")),
     };
     let path = format!("/api/v3/series/{series_id}");
     let original: Value = client.get(&path, &[]).await?;
@@ -323,7 +341,7 @@ pub fn changed_paths(a: &Value, b: &Value) -> Vec<String> {
     out
 }
 
-/// The first validation message of a Sonarr 4xx body, bounded, for logs.
+/// The first validation message of a Sonarr or Radarr 4xx body, bounded, for logs.
 pub fn first_message(body: &[u8]) -> String {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let msg = v

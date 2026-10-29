@@ -4,17 +4,20 @@ import { Button, Checkbox, ErrorText, Field, Modal, Select, ui } from "../../com
 import { formatCount } from "../../lib/format";
 import {
   GENRES,
+  MIN_AVAILABILITY_LABEL,
   MONITOR_LABEL,
   SERIES_FORMATS,
   FORMAT_LABEL,
   blankRule,
   reasonText,
   splitList,
+  toDefinition,
   toDraft,
+  type DestKind,
   type RuleDraft,
   type RuleOut,
 } from "./model";
-import { usePreviewRule, useSaveRule, useSonarrOptions } from "./queries";
+import { useArrOptions, usePreviewRule, useSaveRule } from "./queries";
 import { wholeText } from "../indexers/queries";
 import s from "./Discovery.module.css";
 
@@ -52,23 +55,27 @@ function listError(list: string[]): string | undefined {
   return undefined;
 }
 
+const ARR_NAME: Record<DestKind, string> = { sonarr: "Sonarr", radarr: "Radarr" };
+
 /** Client-side checks mirroring the server's (it re-validates everything). */
 export function ruleErrors(def: RuleDraft): Record<string, string> {
   const e: Record<string, string> = {};
   const name = def.name.trim();
   if (name === "" || name.length > 64) e.name = "Use 1–64 characters.";
-  if (def.match.formats.length === 0) e.formats = "Pick at least one format.";
+  if (def.kind === "sonarr" && def.match.formats.length === 0)
+    e.formats = "Pick at least one format.";
   if (!wholeIn(def.match.min_popularity, 0, POPULARITY_MAX))
     e.popularity = wholeText(0, POPULARITY_MAX);
   if (def.match.countries.length > COUNTRIES_MAX)
     e.countries = `Use at most ${COUNTRIES_MAX} countries.`;
   else if (def.match.countries.some((c) => !/^[A-Z]{2}$/.test(c)))
     e.countries = "Use two-letter country codes such as JP, CN, KR.";
-  if (!def.sonarr.instance_id) e.instance = "Pick a Sonarr instance.";
-  if (!def.sonarr.root_folder) e.root = "Pick a root folder.";
-  if (!def.sonarr.quality_profile_id) e.profile = "Pick a quality profile.";
-  if (def.sonarr.tags.length > TAGS_MAX) e.tags = `Use at most ${TAGS_MAX} tags.`;
-  else if (def.sonarr.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
+  const dest = def[def.kind];
+  if (!dest.instance_id) e.instance = `Pick a ${ARR_NAME[def.kind]} instance.`;
+  if (!dest.root_folder) e.root = "Pick a root folder.";
+  if (!dest.quality_profile_id) e.profile = "Pick a quality profile.";
+  if (dest.tags.length > TAGS_MAX) e.tags = `Use at most ${TAGS_MAX} tags.`;
+  else if (dest.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
     e.tags = "Tags use a–z, 0–9 and hyphens only.";
   const lists = listError(def.match.tags.exclude_any) ?? listError(def.match.tags.include_any);
   if (lists) e.lists = lists;
@@ -87,14 +94,18 @@ export function RuleEditor({
   onOpenChange: (open: boolean) => void;
 }) {
   const instances = useInstances();
-  const sonarrs = (instances.data ?? []).filter((i) => i.kind === "sonarr");
   const [def, setDef] = useState<RuleDraft>(() => (rule ? toDraft(rule.definition) : blankRule(0)));
+  const kind = def.kind;
+  const arr = ARR_NAME[kind];
+  const candidates = (instances.data ?? []).filter((i) => i.kind === kind);
   const [order, setOrder] = useState(String(rule?.position ?? 0));
   const [popularity, setPopularity] = useState(String(def.match.min_popularity));
   const [titleExclude, setTitleExclude] = useState(def.match.title_exclude.join(", "));
   const [tagExclude, setTagExclude] = useState(def.match.tags.exclude_any.join(", "));
   const [countries, setCountries] = useState(def.match.countries.join(", "));
+  // Tags per destination, so switching between shows and movies keeps both.
   const [sonarrTags, setSonarrTags] = useState(def.sonarr.tags.join(", "));
+  const [radarrTags, setRadarrTags] = useState(def.radarr.tags.join(", "));
   const [touched, setTouched] = useState(false);
   // Everything the user can change, as opened. The folder and profile a new rule takes from
   // Sonarr's options are derived below, so their arrival does not count as an edit.
@@ -106,14 +117,20 @@ export function RuleEditor({
     tagExclude,
     countries,
     sonarrTags,
+    radarrTags,
   ]);
   const [opened] = useState(editable);
-  // A new rule defaults to the first Sonarr and its first folder/profile, derived at render.
-  const instanceId = def.sonarr.instance_id || sonarrs[0]?.id || 0;
-  const options = useSonarrOptions(instanceId);
-  const rootFolder = def.sonarr.root_folder || (rule ? "" : (options.data?.root_folders[0] ?? ""));
+  // A new destination defaults to the first instance of its kind and its first folder/profile,
+  // derived at render. A stored rule's own destination is never filled in behind the user.
+  const dest = def[kind];
+  const stored = !!rule && toDraft(rule.definition).kind === kind;
+  const instanceId = dest.instance_id || candidates[0]?.id || 0;
+  const options = useArrOptions(kind, instanceId);
+  const rootFolder = dest.root_folder || (stored ? "" : (options.data?.root_folders[0] ?? ""));
   const profileId =
-    def.sonarr.quality_profile_id || (rule ? 0 : (options.data?.quality_profiles[0]?.id ?? 0));
+    dest.quality_profile_id || (stored ? 0 : (options.data?.quality_profiles[0]?.id ?? 0));
+  const tagsText = kind === "radarr" ? radarrTags : sonarrTags;
+  const setTagsText = kind === "radarr" ? setRadarrTags : setSonarrTags;
   const save = useSaveRule();
   const preview = usePreviewRule();
   const formId = useId();
@@ -128,6 +145,11 @@ export function RuleEditor({
     form.current?.querySelector<HTMLElement>(invalid)?.focus();
   }, [refused]);
 
+  const chosen = {
+    instance_id: instanceId,
+    root_folder: rootFolder,
+    quality_profile_id: profileId,
+  };
   // Text fields are parsed into the definition on every keystroke.
   const full: RuleDraft = {
     ...def,
@@ -138,13 +160,8 @@ export function RuleEditor({
       min_popularity: numberOf(popularity),
       tags: { ...def.match.tags, exclude_any: splitList(tagExclude) },
     },
-    sonarr: {
-      ...def.sonarr,
-      instance_id: instanceId,
-      root_folder: rootFolder,
-      quality_profile_id: profileId,
-      tags: splitList(sonarrTags),
-    },
+    sonarr: { ...def.sonarr, tags: splitList(sonarrTags), ...(kind === "sonarr" ? chosen : {}) },
+    radarr: { ...def.radarr, tags: splitList(radarrTags), ...(kind === "radarr" ? chosen : {}) },
   };
   const position = numberOf(order);
   const defErrors = ruleErrors(full);
@@ -157,6 +174,13 @@ export function RuleEditor({
     setDef((d) => ({ ...d, match: { ...d.match, ...patch } }));
   const setSonarr = (patch: Partial<RuleDraft["sonarr"]>) =>
     setDef((d) => ({ ...d, sonarr: { ...d.sonarr, ...patch } }));
+  const setRadarr = (patch: Partial<RuleDraft["radarr"]>) =>
+    setDef((d) => ({ ...d, radarr: { ...d.radarr, ...patch } }));
+  const setDest = (patch: {
+    instance_id?: number;
+    root_folder?: string;
+    quality_profile_id?: number;
+  }) => (kind === "radarr" ? setRadarr(patch) : setSonarr(patch));
   const exclude = def.match.genres.exclude_any;
 
   const submit = () => {
@@ -166,19 +190,20 @@ export function RuleEditor({
       return;
     }
     save.mutate(
-      { id: rule?.id, position, definition: { ...full, name: full.name.trim() } },
+      { id: rule?.id, position, definition: toDefinition({ ...full, name: full.name.trim() }) },
       { onSuccess: () => onOpenChange(false) },
     );
   };
-  // What a preview depends on: the match, and the Sonarr library sequels are checked against.
-  const previewed = (d: { match?: unknown; sonarr: { instance_id: number } }) =>
-    JSON.stringify([d.match, d.sonarr.instance_id]);
-  const previewStale = !!preview.variables && previewed(preview.variables) !== previewed(full);
+  // What a preview depends on: the match, and the library sequels are checked against.
+  const sent = toDefinition(full);
+  const previewed = (d: typeof sent) =>
+    JSON.stringify([d.match, d.sonarr?.instance_id, d.radarr?.instance_id]);
+  const previewStale = !!preview.variables && previewed(preview.variables) !== previewed(sent);
   // The server checks the definition before previewing it; the order does not matter there.
   const runPreview = () => {
     setTouched(true);
     if (Object.keys(defErrors).length > 0) setRefused((n) => n + 1);
-    else preview.mutate(full);
+    else preview.mutate(sent);
   };
 
   return (
@@ -189,7 +214,7 @@ export function RuleEditor({
       busy={save.isPending}
       wide
       title={rule ? `Edit “${rule.definition.name}”` : "New discovery rule"}
-      description="Which upcoming shows match, and what happens in Sonarr."
+      description="Which upcoming shows or films match, and what happens in Sonarr or Radarr."
       footer={
         <>
           <Button onClick={runPreview} busy={preview.isPending}>
@@ -245,7 +270,32 @@ export function RuleEditor({
         </div>
         <Checkbox label="Enabled" checked={def.enabled} onChange={(enabled) => set({ enabled })} />
 
-        <Fieldset legend="When a show matches">
+        <Fieldset legend="What it finds">
+          <label className={s.radio}>
+            <input
+              type="radio"
+              name="kind"
+              checked={kind === "sonarr"}
+              onChange={() => set({ kind: "sonarr" })}
+            />
+            <span>
+              <strong>Shows</strong> (TV, ONA, OVA…), added to Sonarr
+            </span>
+          </label>
+          <label className={s.radio}>
+            <input
+              type="radio"
+              name="kind"
+              checked={kind === "radarr"}
+              onChange={() => set({ kind: "radarr" })}
+            />
+            <span>
+              <strong>Movies</strong>, added to Radarr
+            </span>
+          </label>
+        </Fieldset>
+
+        <Fieldset legend={kind === "radarr" ? "When a film matches" : "When a show matches"}>
           <label className={s.radio}>
             <input
               type="radio"
@@ -265,13 +315,16 @@ export function RuleEditor({
               onChange={() => set({ action: "add" })}
             />
             <span>
-              <strong>Add it to Sonarr automatically</strong> (only with a confirmed TVDB mapping,
-              within the daily cap)
+              <strong>Add it to {arr} automatically</strong> (only with a confirmed{" "}
+              {kind === "radarr" ? "TMDB" : "TVDB"} mapping, within the daily cap)
             </span>
           </label>
         </Fieldset>
 
-        <Fieldset legend="Sonarr">
+        <Fieldset legend={arr}>
+          {instances.isSuccess && candidates.length === 0 && (
+            <p className={ui.hint}>Add a {arr} instance first; this rule sends to it.</p>
+          )}
           <div className={s.editorRow}>
             <Field label="Instance" error={show("instance")}>
               {(p) => (
@@ -279,7 +332,7 @@ export function RuleEditor({
                   {...p}
                   value={instanceId || ""}
                   onChange={(e) =>
-                    setSonarr({
+                    setDest({
                       instance_id: Number(e.target.value),
                       root_folder: "",
                       quality_profile_id: 0,
@@ -287,7 +340,7 @@ export function RuleEditor({
                   }
                 >
                   <option value="">Choose…</option>
-                  {sonarrs.map((i) => (
+                  {candidates.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.name}
                     </option>
@@ -300,7 +353,7 @@ export function RuleEditor({
                 <Select
                   {...p}
                   value={rootFolder}
-                  onChange={(e) => setSonarr({ root_folder: e.target.value })}
+                  onChange={(e) => setDest({ root_folder: e.target.value })}
                 >
                   <option value="">Choose…</option>
                   {options.data?.root_folders.map((r) => (
@@ -316,7 +369,7 @@ export function RuleEditor({
                 <Select
                   {...p}
                   value={profileId || ""}
-                  onChange={(e) => setSonarr({ quality_profile_id: Number(e.target.value) })}
+                  onChange={(e) => setDest({ quality_profile_id: Number(e.target.value) })}
                 >
                   <option value="">Choose…</option>
                   {options.data?.quality_profiles.map((q) => (
@@ -329,71 +382,124 @@ export function RuleEditor({
             </Field>
           </div>
           <ErrorText error={options.error} />
-          <div className={s.editorRow}>
-            <Field
-              label="Monitor"
-              hint="For new series. Sequels only get their new season monitored."
-            >
-              {(p) => (
-                <Select
-                  {...p}
-                  value={def.sonarr.monitor}
-                  onChange={(e) =>
-                    setSonarr({ monitor: e.target.value as RuleDraft["sonarr"]["monitor"] })
-                  }
+          {kind === "sonarr" ? (
+            <>
+              <div className={s.editorRow}>
+                <Field
+                  label="Monitor"
+                  hint="For new series. Sequels only get their new season monitored."
                 >
-                  {Object.entries(MONITOR_LABEL).map(([k, l]) => (
-                    <option key={k} value={k}>
-                      {l}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field
-              label="Sonarr tags"
-              hint="Comma-separated; created if missing."
-              error={show("tags")}
-            >
-              {(p) => (
-                <input
-                  {...p}
-                  className={ui.input}
-                  value={sonarrTags}
-                  onChange={(e) => setSonarrTags(e.target.value)}
-                />
-              )}
-            </Field>
-          </div>
-          <Checkbox
-            label="Season folders"
-            checked={def.sonarr.season_folder}
-            onChange={(season_folder) => setSonarr({ season_folder })}
-          />
-          <Checkbox
-            label="Search for aired episodes right after adding"
-            checked={def.sonarr.search_on_add}
-            onChange={(search_on_add) => setSonarr({ search_on_add })}
-          />
+                  {(p) => (
+                    <Select
+                      {...p}
+                      value={def.sonarr.monitor}
+                      onChange={(e) =>
+                        setSonarr({ monitor: e.target.value as RuleDraft["sonarr"]["monitor"] })
+                      }
+                    >
+                      {Object.entries(MONITOR_LABEL).map(([k, l]) => (
+                        <option key={k} value={k}>
+                          {l}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                <Field
+                  label="Sonarr tags"
+                  hint="Comma-separated; created if missing."
+                  error={show("tags")}
+                >
+                  {(p) => (
+                    <input
+                      {...p}
+                      className={ui.input}
+                      value={tagsText}
+                      onChange={(e) => setTagsText(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              <Checkbox
+                label="Season folders"
+                checked={def.sonarr.season_folder}
+                onChange={(season_folder) => setSonarr({ season_folder })}
+              />
+              <Checkbox
+                label="Search for aired episodes right after adding"
+                checked={def.sonarr.search_on_add}
+                onChange={(search_on_add) => setSonarr({ search_on_add })}
+              />
+            </>
+          ) : (
+            <>
+              <div className={s.editorRow}>
+                <Field
+                  label="Minimum availability"
+                  hint="When Radarr starts looking for a release."
+                >
+                  {(p) => (
+                    <Select
+                      {...p}
+                      value={def.radarr.minimum_availability}
+                      onChange={(e) =>
+                        setRadarr({
+                          minimum_availability: e.target
+                            .value as RuleDraft["radarr"]["minimum_availability"],
+                        })
+                      }
+                    >
+                      {Object.entries(MIN_AVAILABILITY_LABEL).map(([k, l]) => (
+                        <option key={k} value={k}>
+                          {l}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                <Field
+                  label="Radarr tags"
+                  hint="Comma-separated; created if missing."
+                  error={show("tags")}
+                >
+                  {(p) => (
+                    <input
+                      {...p}
+                      className={ui.input}
+                      value={tagsText}
+                      onChange={(e) => setTagsText(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              <Checkbox
+                label="Search for the movie right after adding"
+                checked={def.radarr.search_on_add}
+                onChange={(search_on_add) => setRadarr({ search_on_add })}
+              />
+            </>
+          )}
         </Fieldset>
 
-        <Fieldset legend="Which shows">
-          <div
-            className={s.checkRow}
-            role="group"
-            aria-label="Formats"
-            aria-describedby={show("formats") ? `${formId}-formats` : undefined}
-            data-invalid={show("formats") ? "" : undefined}
-          >
-            {SERIES_FORMATS.map((f) => (
-              <Checkbox
-                key={f}
-                label={FORMAT_LABEL[f] ?? f}
-                checked={def.match.formats.includes(f)}
-                onChange={() => setMatch({ formats: toggle(def.match.formats, f) as Formats })}
-              />
-            ))}
-          </div>
+        <Fieldset legend={kind === "radarr" ? "Which films" : "Which shows"}>
+          {kind === "sonarr" && (
+            <div
+              className={s.checkRow}
+              role="group"
+              aria-label="Formats"
+              aria-describedby={show("formats") ? `${formId}-formats` : undefined}
+              data-invalid={show("formats") ? "" : undefined}
+            >
+              {SERIES_FORMATS.map((f) => (
+                <Checkbox
+                  key={f}
+                  label={FORMAT_LABEL[f] ?? f}
+                  checked={def.match.formats.includes(f)}
+                  onChange={() => setMatch({ formats: toggle(def.match.formats, f) as Formats })}
+                />
+              ))}
+            </div>
+          )}
           {show("formats") && (
             <p id={`${formId}-formats`} className={ui.errorText}>
               {show("formats")}
@@ -437,7 +543,9 @@ export function RuleEditor({
                   }
                 >
                   <option value="library_only">
-                    Only sequels of shows in Sonarr (any popularity)
+                    {kind === "radarr"
+                      ? "Only films of shows in Sonarr or films in Radarr (any popularity)"
+                      : "Only sequels of shows in Sonarr (any popularity)"}
                   </option>
                   <option value="filter">Treat like new shows</option>
                   <option value="skip">Never</option>
@@ -495,7 +603,8 @@ export function RuleEditor({
             {previewStale && <p>Changed since this preview. Preview again for current counts.</p>}
             <strong>
               {formatCount(preview.data.counts.find((c) => c.key === "match")?.count ?? 0)} of{" "}
-              {formatCount(preview.data.candidates)} known shows match.
+              {formatCount(preview.data.candidates)} known {kind === "radarr" ? "titles" : "shows"}{" "}
+              match.
             </strong>
             <ul>
               {preview.data.counts
@@ -517,7 +626,7 @@ export function RuleEditor({
             )}
             {!preview.data.library_known && (
               <p className={ui.hint}>
-                Sonarr hasn't been read yet, so sequels count as not in your library.
+                {arr} hasn't been read yet, so sequels count as not in your library.
               </p>
             )}
           </div>

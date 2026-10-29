@@ -2,7 +2,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, unwrap, type Schemas } from "../../api/client";
 import { plural } from "../../lib/format";
-import type { RuleDef } from "./model";
+import type { DestKind, RuleDef } from "./model";
 
 export { dkeys, useDiscoveryStatus, type CandidateFilter } from "./status";
 import { dkeys, type CandidateFilter } from "./status";
@@ -67,14 +67,25 @@ export function useDiscoverySettings() {
 }
 
 export function useSonarrOptions(instanceId: number) {
+  return useArrOptions("sonarr", instanceId);
+}
+
+/** Root folders, quality profiles and tags of the Sonarr or Radarr a rule points at. */
+export function useArrOptions(kind: DestKind, instanceId: number) {
   return useQuery({
+    // Instance ids are unique across kinds, so the id alone keys the answer.
     queryKey: dkeys.options(instanceId),
     queryFn: ({ signal }) =>
       unwrap(
-        api.GET("/api/v1/discovery/sonarr/{id}/options", {
-          params: { path: { id: instanceId } },
-          signal,
-        }),
+        kind === "radarr"
+          ? api.GET("/api/v1/discovery/radarr/{id}/options", {
+              params: { path: { id: instanceId } },
+              signal,
+            })
+          : api.GET("/api/v1/discovery/sonarr/{id}/options", {
+              params: { path: { id: instanceId } },
+              signal,
+            }),
       ),
     enabled: instanceId > 0,
     staleTime: 60_000,
@@ -87,6 +98,22 @@ export function useSuggestions(id: number, instanceId: number, enabled: boolean)
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/discovery/candidates/{id}/tvdb-suggestions", {
+          params: { path: { id }, query: { instance_id: instanceId } },
+          signal,
+        }),
+      ),
+    enabled: enabled && instanceId > 0,
+    staleTime: Infinity,
+  });
+}
+
+/** TMDB films Radarr's lookup finds by a movie's title. */
+export function useMovieSuggestions(id: number, instanceId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...dkeys.suggestions(id, instanceId), "tmdb"],
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/discovery/candidates/{id}/tmdb-suggestions", {
           params: { path: { id }, query: { instance_id: instanceId } },
           signal,
         }),

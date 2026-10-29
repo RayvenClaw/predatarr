@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::model::{Candidate, Format, NAME_MAX, Source};
+use crate::arr::ArrKind;
 
 pub const MAX_RULES: usize = 32;
 const LIST_MAX: usize = 32;
@@ -58,7 +59,8 @@ pub const SOURCES: &[&str] = &[
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SequelMode {
-    /// A sequel matches only if its franchise is in Sonarr; taste filters are skipped.
+    /// A sequel matches only if its franchise is in Sonarr (for a movie: or the
+    /// film is in Radarr); taste filters are skipped.
     #[default]
     LibraryOnly,
     /// Sequels are filtered like new shows.
@@ -126,7 +128,7 @@ impl Default for TagFilter {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Match {
-    /// 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.
+    /// 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL (Sonarr rules), or exactly MOVIE (Radarr rules).
     pub formats: Vec<Format>,
     /// ISO 3166-1 alpha-2 codes; empty = any country.
     pub countries: Vec<String>,
@@ -185,7 +187,44 @@ fn yes() -> bool {
     true
 }
 
-/// A stored rule's definition (everything but id and position).
+/// When Radarr considers an added movie available (Radarr `MovieStatusType`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MinimumAvailability {
+    Announced,
+    InCinemas,
+    #[default]
+    Released,
+}
+
+impl MinimumAvailability {
+    pub fn as_radarr(self) -> &'static str {
+        match self {
+            Self::Announced => "announced",
+            Self::InCinemas => "inCinemas",
+            Self::Released => "released",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RadarrDest {
+    pub instance_id: i64,
+    pub root_folder: String,
+    pub quality_profile_id: i64,
+    /// Radarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add.
+    #[serde(default = "default_tags")]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub minimum_availability: MinimumAvailability,
+    /// Search for the movie right after adding.
+    #[serde(default)]
+    pub search_on_add: bool,
+}
+
+/// A stored rule's definition (everything but id and position). It points at
+/// exactly one destination: `sonarr` for shows, or `radarr` for movies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleDef {
@@ -196,7 +235,55 @@ pub struct RuleDef {
     pub matcher: Match,
     #[serde(default)]
     pub action: Action,
-    pub sonarr: SonarrDest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sonarr: Option<SonarrDest>,
+    /// Movies: `match.formats` must be exactly `["MOVIE"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radarr: Option<RadarrDest>,
+}
+
+/// The instance a rule writes to, and the parts of its destination both kinds share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dest<'a> {
+    pub kind: ArrKind,
+    pub instance_id: i64,
+    pub root_folder: &'a str,
+    pub quality_profile_id: i64,
+    pub tags: &'a [String],
+}
+
+impl RuleDef {
+    /// The rule's destination. A validated rule has exactly one; a stored rule
+    /// with neither reads as Sonarr instance 0, which is never found.
+    pub fn dest(&self) -> Dest<'_> {
+        match (&self.sonarr, &self.radarr) {
+            (_, Some(r)) => Dest {
+                kind: ArrKind::Radarr,
+                instance_id: r.instance_id,
+                root_folder: &r.root_folder,
+                quality_profile_id: r.quality_profile_id,
+                tags: &r.tags,
+            },
+            (Some(s), None) => Dest {
+                kind: ArrKind::Sonarr,
+                instance_id: s.instance_id,
+                root_folder: &s.root_folder,
+                quality_profile_id: s.quality_profile_id,
+                tags: &s.tags,
+            },
+            (None, None) => {
+                Dest { kind: ArrKind::Sonarr, instance_id: 0, root_folder: "", quality_profile_id: 0, tags: &[] }
+            }
+        }
+    }
+
+    pub fn instance_id(&self) -> i64 {
+        self.dest().instance_id
+    }
+
+    pub fn is_movie(&self) -> bool {
+        self.radarr.is_some()
+    }
 }
 
 fn names_ok(list: &[String], max: usize) -> bool {
@@ -223,8 +310,18 @@ impl RuleDef {
             return Err("name must be 1–64 characters without control characters.");
         }
         let m = &self.matcher;
-        if m.formats.is_empty() || m.formats.len() > 5 || !m.formats.iter().all(|f| f.is_series()) {
-            return Err("match.formats must hold 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.");
+        match (&self.sonarr, &self.radarr) {
+            (Some(_), None) => {
+                if m.formats.is_empty() || m.formats.len() > 5 || !m.formats.iter().all(|f| f.is_series()) {
+                    return Err("match.formats must hold 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL for a Sonarr rule.");
+                }
+            }
+            (None, Some(_)) => {
+                if m.formats != [Format::Movie] {
+                    return Err("match.formats must be [\"MOVIE\"] for a Radarr rule.");
+                }
+            }
+            _ => return Err("A rule needs exactly one destination: sonarr (shows) or radarr (movies)."),
         }
         if m.countries.len() > COUNTRIES_MAX
             || !m.countries.iter().all(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()))
@@ -256,18 +353,31 @@ impl RuleDef {
         if !names_ok(&m.title_exclude, LIST_MAX) {
             return Err("match.title_exclude holds at most 32 entries of 1–64 characters.");
         }
-        let s = &self.sonarr;
+        let s = self.dest();
+        let movie = self.is_movie();
         if s.instance_id <= 0 || s.quality_profile_id <= 0 {
-            return Err("sonarr.instance_id and sonarr.quality_profile_id must be positive.");
+            return Err(if movie {
+                "radarr.instance_id and radarr.quality_profile_id must be positive."
+            } else {
+                "sonarr.instance_id and sonarr.quality_profile_id must be positive."
+            });
         }
         if s.root_folder.trim().is_empty()
             || s.root_folder.len() > ROOT_FOLDER_MAX
             || s.root_folder.chars().any(char::is_control)
         {
-            return Err("sonarr.root_folder must be 1–1024 characters.");
+            return Err(if movie {
+                "radarr.root_folder must be 1–1024 characters."
+            } else {
+                "sonarr.root_folder must be 1–1024 characters."
+            });
         }
         if s.tags.len() > TAGS_MAX || !s.tags.iter().all(|t| valid_tag_label(t)) {
-            return Err("sonarr.tags holds at most 8 labels of 1–32 characters a-z, 0-9 or '-'.");
+            return Err(if movie {
+                "radarr.tags holds at most 8 labels of 1–32 characters a-z, 0-9 or '-'."
+            } else {
+                "sonarr.tags holds at most 8 labels of 1–32 characters a-z, 0-9 or '-'."
+            });
         }
         Ok(())
     }
@@ -491,9 +601,13 @@ pub(crate) mod tests {
         }))
         .unwrap();
         assert_eq!(def.action, Action::Propose);
-        assert_eq!(def.sonarr.monitor, Monitor::Future);
-        assert_eq!(def.sonarr.tags, ["predatarr-discover"]);
-        assert!(def.sonarr.season_folder && !def.sonarr.search_on_add && def.enabled);
+        let sonarr = def.sonarr.as_ref().unwrap();
+        assert_eq!(sonarr.monitor, Monitor::Future);
+        assert_eq!(sonarr.tags, ["predatarr-discover"]);
+        assert!(sonarr.season_folder && !sonarr.search_on_add && def.enabled);
+        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (ArrKind::Sonarr, 1, false));
+        // A stored Sonarr rule serializes as before: no `radarr` key.
+        assert!(serde_json::to_value(&def).unwrap().get("radarr").is_none());
 
         let bad: Vec<Edit> = vec![
             Box::new(|v| v["name"] = "".into()),
@@ -511,9 +625,69 @@ pub(crate) mod tests {
             Box::new(|v| v["sonarr"]["tags"] = serde_json::json!(["Has Space"])),
             Box::new(|v| v["sonarr"]["monitor"] = "pilot".into()),
             Box::new(|v| v["action"] = "delete".into()),
+            Box::new(|v| v["match"]["formats"] = serde_json::json!(["TV", "MOVIE"])),
+            // No destination, or both.
+            Box::new(|v| {
+                v.as_object_mut().unwrap().remove("sonarr");
+            }),
+            Box::new(|v| {
+                v["radarr"] = serde_json::json!({ "instance_id": 2, "root_folder": "/m", "quality_profile_id": 1 })
+            }),
         ];
         for (i, edit) in bad.into_iter().enumerate() {
             assert!(rule(edit).is_err(), "case {i}");
         }
+    }
+
+    fn movie_rule(edit: impl FnOnce(&mut serde_json::Value)) -> Result<RuleDef, &'static str> {
+        let mut v = serde_json::json!({
+            "name": "Anime films",
+            "match": { "formats": ["MOVIE"] },
+            "radarr": { "instance_id": 2, "root_folder": "/movies/anime", "quality_profile_id": 4 }
+        });
+        edit(&mut v);
+        let def: RuleDef = serde_json::from_value(v).map_err(|_| "parse")?;
+        def.validate().map(|()| def)
+    }
+
+    #[test]
+    fn radarr_rules() {
+        let def = movie_rule(|_| {}).unwrap();
+        let r = def.radarr.as_ref().unwrap();
+        assert_eq!((r.minimum_availability, r.search_on_add), (MinimumAvailability::Released, false));
+        assert_eq!(r.tags, ["predatarr-discover"]);
+        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (ArrKind::Radarr, 2, true));
+        assert!(serde_json::to_value(&def).unwrap().get("sonarr").is_none());
+        assert_eq!(
+            movie_rule(|v| v["radarr"]["minimum_availability"] = "inCinemas".into())
+                .unwrap()
+                .radarr
+                .unwrap()
+                .minimum_availability,
+            MinimumAvailability::InCinemas
+        );
+
+        let bad: Vec<Edit> = vec![
+            Box::new(|v| v["match"]["formats"] = serde_json::json!(["TV"])),
+            Box::new(|v| v["match"]["formats"] = serde_json::json!(["MOVIE", "ONA"])),
+            Box::new(|v| v["radarr"]["instance_id"] = 0.into()),
+            Box::new(|v| v["radarr"]["root_folder"] = "".into()),
+            Box::new(|v| v["radarr"]["tags"] = serde_json::json!(["UPPER"])),
+            Box::new(|v| v["radarr"]["minimum_availability"] = "tba".into()),
+            Box::new(|v| v["radarr"]["monitor"] = "future".into()),
+        ];
+        for (i, edit) in bad.into_iter().enumerate() {
+            assert!(movie_rule(edit).is_err(), "case {i}");
+        }
+
+        // A movie rule matches films only, and the sequel modes apply as for shows.
+        let mut c = candidate(5);
+        c.format = Format::Movie;
+        assert_eq!(evaluate(&def.matcher, &c, false), Ok(()));
+        c.prequels = vec![4];
+        assert_eq!(evaluate(&def.matcher, &c, false), Err("sequel_not_in_library"));
+        assert_eq!(evaluate(&def.matcher, &c, true), Ok(()));
+        c.format = Format::Tv;
+        assert_eq!(evaluate(&def.matcher, &c, true), Err("format"));
     }
 }

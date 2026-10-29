@@ -43,6 +43,8 @@ impl ListName {
 #[derive(Debug, Default)]
 pub struct IdList {
     pub by_anilist: HashMap<i64, Answer>,
+    /// AniList id → TMDB movie id (Fribb only: Kometa's list has no TMDB field).
+    pub movie_by_anilist: HashMap<i64, i64>,
     /// MAL id → AniList id (Jikan fallback).
     pub mal_to_anilist: HashMap<i64, i64>,
     /// Entries in the file, mapped or not (the truncation guard compares these).
@@ -76,6 +78,10 @@ struct KometaEntry {
 
 #[derive(Deserialize)]
 struct FribbEntry {
+    #[serde(default, rename = "type")]
+    kind: Option<Value>,
+    #[serde(default)]
+    themoviedb_id: Option<Value>,
     #[serde(default)]
     anilist_id: Option<Value>,
     #[serde(default)]
@@ -84,6 +90,19 @@ struct FribbEntry {
     tvdb_id: Option<Value>,
     #[serde(default)]
     season: Option<Value>,
+}
+
+/// A Fribb `MOVIE` entry's TMDB movie: `"themoviedb_id": {"movie": [916224]}`.
+/// An entry naming several films (a trilogy under one AniDB id) is ambiguous.
+fn fribb_movie(e: &FribbEntry) -> Option<i64> {
+    if e.kind.as_ref().and_then(Value::as_str) != Some("MOVIE") {
+        return None;
+    }
+    match e.themoviedb_id.as_ref()?.get("movie")? {
+        Value::Array(ids) if ids.len() == 1 => model::opt_id(int(ids.first())),
+        v @ Value::Number(_) => model::opt_id(int(Some(v))),
+        _ => None,
+    }
 }
 
 /// Parse a downloaded list. The whole file must parse.
@@ -104,6 +123,9 @@ pub fn parse(name: ListName, bytes: &[u8]) -> Result<IdList, String> {
             for e in &arr {
                 let season = e.season.as_ref().and_then(|s| int(s.get("tvdb")));
                 list.add(int(e.anilist_id.as_ref()), int(e.mal_id.as_ref()), int(e.tvdb_id.as_ref()), season);
+                if let (Some(a), Some(tmdb)) = (model::opt_id(int(e.anilist_id.as_ref())), fribb_movie(e)) {
+                    list.movie_by_anilist.entry(a).or_insert(tmdb);
+                }
             }
         }
     }
@@ -178,6 +200,20 @@ mod tests {
         let f = parse(ListName::Fribb, fribb).unwrap();
         assert_eq!(f.entries, 3);
         assert_eq!(f.by_anilist[&209939], Answer { tvdb_id: 424536, season: Some(3) });
+        assert!(f.movie_by_anilist.is_empty(), "TV entries name TMDB TV ids, never movies");
+
+        // Movie entries as Fribb has them on 2026-10-29.
+        let movies = br#"[
+            {"type":"MOVIE","anidb_id":17041,"anilist_id":142770,"mal_id":50594,"themoviedb_id":{"movie":[916224]}},
+            {"type":"MOVIE","anidb_id":2,"anilist_id":7,"themoviedb_id":{"movie":[73529,73530]}},
+            {"type":"MOVIE","anidb_id":3,"anilist_id":8,"themoviedb_id":{"movie":5}},
+            {"type":"TV","anidb_id":4,"anilist_id":9,"themoviedb_id":{"movie":[6]}}
+        ]"#;
+        let m = parse(ListName::Fribb, movies).unwrap();
+        assert_eq!(m.movie_by_anilist.get(&142770), Some(&916224));
+        assert_eq!(m.movie_by_anilist.get(&7), None, "several films: ambiguous");
+        assert_eq!(m.movie_by_anilist.get(&8), Some(&5));
+        assert_eq!(m.movie_by_anilist.get(&9), None);
 
         assert!(parse(ListName::Fribb, b"[]").is_err());
         assert!(parse(ListName::Fribb, b"{}").is_err());

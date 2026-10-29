@@ -11,20 +11,28 @@ export type RuleOut = Schemas["RuleOut"];
 export type DiscoverySettings = Schemas["DiscoverySettings"];
 export type Match = Schemas["Match"];
 export type SonarrDest = Required<Schemas["SonarrDest"]>;
+export type RadarrDest = Required<Schemas["RadarrDest"]>;
+export type DestKind = "sonarr" | "radarr";
 
-/** A rule with every server default filled in (the generated type marks them optional). */
+/**
+ * A rule with every server default filled in (the generated type marks them optional). Both
+ * destinations are kept while editing, so switching between shows and movies loses nothing;
+ * `toDefinition` sends only the one `kind` names.
+ */
 export interface RuleDraft {
   name: string;
   enabled: boolean;
   action: "propose" | "add";
   match: Match;
+  kind: DestKind;
   sonarr: SonarrDest;
+  radarr: RadarrDest;
 }
 
 export const STATE_LABEL: Record<DecisionState, string> = {
   pending: "Pending",
   filtered_out: "Filtered out",
-  unmapped: "Not on TVDB yet",
+  unmapped: "Not mapped yet",
   expired: "Gave up mapping",
   skipped: "Nothing to do",
   proposed: "Proposed",
@@ -58,7 +66,7 @@ export const STATE_TONE: Record<
 export const VIEWS = [
   { key: "proposed", label: "To review", states: ["proposed"] },
   { key: "done", label: "Added", states: ["approved", "adding", "added", "season_monitored"] },
-  { key: "waiting", label: "Waiting for TVDB", states: ["unmapped", "pending"] },
+  { key: "waiting", label: "Waiting for a mapping", states: ["unmapped", "pending"] },
   { key: "skipped", label: "Skipped", states: ["skipped", "filtered_out", "expired"] },
   { key: "rejected", label: "Rejected / failed", states: ["rejected", "failed"] },
   { key: "all", label: "All", states: [] },
@@ -79,12 +87,19 @@ export const REASON_LABEL: Record<string, string> = {
   episodes: "Too few episodes",
   sequel: "Sequels are skipped",
   sequel_not_in_library: "Sequel of a show not in Sonarr",
+  radarr_unavailable: "Radarr was unreachable",
+  excluded_in_radarr: "Excluded in Radarr's list exclusions",
+  unmonitored_in_radarr: "Movie is unmonitored in Radarr",
+  already_in_radarr: "Already in Radarr",
+  tmdb_not_found: "Radarr's lookup doesn't know this TMDB id",
+  movie_exists: "Already added in Radarr; reset to re-plan",
+  radarr_rejected: "Radarr rejected the change",
   no_rules: "No discovery rule",
   sonarr_unavailable: "Sonarr was unreachable",
   excluded_in_sonarr: "Excluded in Sonarr's import list exclusions",
   unmonitored_in_sonarr: "Series is unmonitored in Sonarr",
   already_monitored: "Already monitored in Sonarr",
-  conflict: "Sources disagree on the TVDB series: pick one",
+  conflict: "Sources disagree on the TVDB series or TMDB movie: pick one",
   cap_reached: "Auto-add cap reached; review by hand",
   add_unknown: "Sonarr didn't confirm the add; check Sonarr, then retry",
   root_folder_missing: "The rule's root folder no longer exists in Sonarr",
@@ -92,7 +107,7 @@ export const REASON_LABEL: Record<string, string> = {
   tvdb_not_found: "Sonarr's lookup doesn't know this TVDB id",
   series_exists: "Already added in Sonarr; reset to re-plan",
   rule_deleted: "Its rule was deleted",
-  unmapped: "No TVDB mapping",
+  unmapped: "No TVDB or TMDB mapping",
   sonarr_rejected: "Sonarr rejected the change",
   instance_unreachable: "Could not reach Sonarr",
   instance_error: "Sonarr answered with an error",
@@ -119,7 +134,7 @@ export const FORMAT_LABEL: Record<string, string> = {
  */
 export const SOURCE_LABEL: Record<string, string> = {
   anilist: "AniList",
-  arm: "ARM (TVDB mapping)",
+  arm: "ARM (TVDB and TMDB mapping)",
   kometa: "Kometa Anime-IDs",
   fribb: "Fribb anime-lists",
   kitsu: "Kitsu",
@@ -142,7 +157,7 @@ export const RUN_OUTCOME_LABEL: Record<string, string> = {
   failed: "failed",
 };
 
-/** Where a TVDB mapping came from (`Mapping::via`, src/discover/mapping.rs). */
+/** Where a TVDB or TMDB mapping came from (`Mapping::via`, src/discover/mapping.rs). */
 export const VIA_LABEL: Record<string, string> = {
   manual: "Picked by hand",
   arm: "From ARM",
@@ -151,7 +166,7 @@ export const VIA_LABEL: Record<string, string> = {
   prequel: "From its prequel",
 };
 
-/** How sure a TVDB mapping is (`Confidence`, src/discover/mapping.rs). */
+/** How sure a TVDB or TMDB mapping is (`Confidence`, src/discover/mapping.rs). */
 export const CONFIDENCE_LABEL: Record<string, string> = {
   confirmed: "Confirmed",
   inferred: "Inferred",
@@ -195,6 +210,12 @@ export const GENRES = [
   "Thriller",
 ] as const;
 
+export const MIN_AVAILABILITY_LABEL: Record<RadarrDest["minimum_availability"], string> = {
+  announced: "Announced",
+  inCinemas: "In cinemas",
+  released: "Released (recommended)",
+};
+
 export const MONITOR_LABEL: Record<string, string> = {
   future: "Future episodes (recommended)",
   all: "All episodes",
@@ -213,7 +234,7 @@ export function formatPartialDate(d: PartialDate): string {
   return d.day ? `${d.day} ${m} ${d.year}` : `${m} ${d.year}`;
 }
 
-/** What approving will do in Sonarr, in words. */
+/** What approving will do in Sonarr or Radarr, in words. */
 export function planText(plan: Plan | null | undefined): string {
   if (!plan) return "—";
   switch (plan.kind) {
@@ -223,7 +244,14 @@ export function planText(plan: Plan | null | undefined): string {
       return `Monitor season ${plan.season}`;
     case "ensure_new_items":
       return "Monitor new seasons";
+    case "add_movie":
+      return `Add movie (TMDB ${plan.tmdb_id})`;
   }
+}
+
+/** Which *arr approving a plan writes to. */
+export function planArr(plan: Plan | null | undefined): "Sonarr" | "Radarr" {
+  return plan?.kind === "add_movie" ? "Radarr" : "Sonarr";
 }
 
 export function reasonText(code: string | null | undefined): string | undefined {
@@ -232,6 +260,7 @@ export function reasonText(code: string | null | undefined): string | undefined 
 }
 
 export function mappingText(m: Candidate["mapping"]): string {
+  if (m?.tmdb_id != null) return `TMDB ${m.tmdb_id}`;
   if (!m || m.tvdb_id == null) return m?.confidence === "conflict" ? "Conflict" : "Unmapped";
   const season = m.season != null ? ` · S${m.season}` : "";
   return `TVDB ${m.tvdb_id}${season}`;
@@ -277,6 +306,7 @@ export function blankRule(instanceId: number, rootFolder = "", profileId = 0): R
     name: "",
     enabled: true,
     action: "propose",
+    kind: "sonarr",
     match: {
       formats: ["TV", "ONA"],
       countries: ["JP"],
@@ -297,7 +327,26 @@ export function blankRule(instanceId: number, rootFolder = "", profileId = 0): R
       season_folder: true,
       search_on_add: false,
     },
+    radarr: {
+      instance_id: 0,
+      root_folder: "",
+      quality_profile_id: 0,
+      tags: ["predatarr-discover"],
+      minimum_availability: "released",
+      search_on_add: false,
+    },
   };
+}
+
+/** Movie rules match films only; show rules keep the formats picked for them. */
+export const MOVIE_FORMATS: Match["formats"] = ["MOVIE"];
+
+/** The definition to send: only the chosen destination, and films only for Radarr. */
+export function toDefinition(d: RuleDraft): RuleDef {
+  const { kind, sonarr, radarr, ...rest } = d;
+  return kind === "radarr"
+    ? { ...rest, match: { ...rest.match, formats: MOVIE_FORMATS }, radarr }
+    : { ...rest, sonarr };
 }
 
 /** "a, b ,, c" → ["a", "b", "c"]. */
@@ -308,22 +357,45 @@ export function splitList(text: string): string[] {
     .filter((t) => t !== "");
 }
 
+/** The instance a stored rule writes to. */
+export function ruleInstance(def: RuleDef): number {
+  return def.radarr?.instance_id ?? def.sonarr?.instance_id ?? 0;
+}
+
 /** Fill the server's defaults into a stored rule. */
 export function toDraft(def: RuleDef): RuleDraft {
-  const blank = blankRule(def.sonarr.instance_id);
+  const blank = blankRule(0);
+  const son = def.sonarr;
+  const rad = def.radarr;
   return {
     name: def.name,
     enabled: def.enabled ?? true,
     action: def.action ?? "propose",
-    match: def.match ?? blank.match,
-    sonarr: {
-      instance_id: def.sonarr.instance_id,
-      root_folder: def.sonarr.root_folder,
-      quality_profile_id: def.sonarr.quality_profile_id,
-      tags: def.sonarr.tags ?? blank.sonarr.tags,
-      monitor: def.sonarr.monitor ?? "future",
-      season_folder: def.sonarr.season_folder ?? true,
-      search_on_add: def.sonarr.search_on_add ?? false,
-    },
+    // A movie rule's formats are fixed; switching it to shows starts from the show defaults.
+    match: rad
+      ? { ...(def.match ?? blank.match), formats: blank.match.formats }
+      : (def.match ?? blank.match),
+    kind: rad ? "radarr" : "sonarr",
+    sonarr: son
+      ? {
+          instance_id: son.instance_id,
+          root_folder: son.root_folder,
+          quality_profile_id: son.quality_profile_id,
+          tags: son.tags ?? blank.sonarr.tags,
+          monitor: son.monitor ?? "future",
+          season_folder: son.season_folder ?? true,
+          search_on_add: son.search_on_add ?? false,
+        }
+      : blank.sonarr,
+    radarr: rad
+      ? {
+          instance_id: rad.instance_id,
+          root_folder: rad.root_folder,
+          quality_profile_id: rad.quality_profile_id,
+          tags: rad.tags ?? blank.radarr.tags,
+          minimum_availability: rad.minimum_availability ?? "released",
+          search_on_add: rad.search_on_add ?? false,
+        }
+      : blank.radarr,
   };
 }

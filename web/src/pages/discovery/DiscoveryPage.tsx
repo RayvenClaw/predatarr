@@ -23,6 +23,7 @@ import {
   SEASONS_AHEAD_MAX,
   SOURCE_ERROR_LABEL,
   SOURCE_LABEL,
+  ruleInstance,
   toDraft,
   type DiscoverySettings,
   type RuleOut,
@@ -162,7 +163,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           onEdit={edited}
         />
         <NumberSetting
-          label="Sonarr changes per day"
+          label="Sonarr and Radarr changes per day"
           hint="Approvals count too."
           value={settings.max_adds_per_day}
           min={1}
@@ -275,11 +276,11 @@ function RuleRow({
               </button>
             </h2>
             <span className={ui.hint}>
-              #{rule.position} · {d.match.formats.join(", ")}
+              #{rule.position} · {d.kind === "radarr" ? "MOVIE" : d.match.formats.join(", ")}
               {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
               {d.match.min_popularity > 0 &&
                 ` · ≥ ${formatCount(d.match.min_popularity)} AniList users`}{" "}
-              → {instanceName} {d.sonarr.root_folder}
+              → {instanceName} {d[d.kind].root_folder}
             </span>
           </div>
           <div className={s.rowChips}>
@@ -297,7 +298,7 @@ function RuleRow({
                 </Button>
               }
               title={`Delete “${d.name}”?`}
-              description="Shows it matched stay as they are; nothing in Sonarr changes."
+              description={`What it matched stays as it is; nothing in ${d.kind === "radarr" ? "Radarr" : "Sonarr"} changes.`}
               confirmLabel="Delete rule"
               onConfirm={() => del.mutateAsync(rule.id)}
             />
@@ -312,7 +313,8 @@ export function DiscoveryPage() {
   const rules = useRules();
   const settings = useDiscoverySettings();
   const instances = useInstances();
-  const sonarrs = (instances.data ?? []).filter((i) => i.kind === "sonarr");
+  // Rules send shows to Sonarr and films to Radarr: either kind is enough to start.
+  const arrs = instances.data ?? [];
   const [editing, setEditing] = useState<RuleOut | null | "new">(null);
   const instanceName = (id: number) => instances.data?.find((i) => i.id === id)?.name ?? `#${id}`;
 
@@ -322,20 +324,16 @@ export function DiscoveryPage() {
         crumbs={[{ label: "Upcoming anime", to: "/upcoming" }]}
         title="Discovery"
         help={HELP.discovery}
-        description="Rules that find upcoming anime on AniList and send them to Sonarr."
+        description="Rules that find upcoming anime on AniList and send shows to Sonarr, films to Radarr."
         actions={
-          <Button
-            variant="primary"
-            disabled={sonarrs.length === 0}
-            onClick={() => setEditing("new")}
-          >
+          <Button variant="primary" disabled={arrs.length === 0} onClick={() => setEditing("new")}>
             <span aria-hidden="true">+</span> New rule
           </Button>
         }
       />
-      {instances.isSuccess && sonarrs.length === 0 && (
+      {instances.isSuccess && arrs.length === 0 && (
         <Alert tone="info" icon="i">
-          Add a Sonarr instance first; discovery rules send shows to it.
+          Add a Sonarr or Radarr instance first; discovery rules send shows and films to them.
         </Alert>
       )}
       <div className={s.discoveryGrid}>
@@ -360,7 +358,7 @@ export function DiscoveryPage() {
                 <RuleRow
                   key={r.id}
                   rule={r}
-                  instanceName={instanceName(r.definition.sonarr.instance_id)}
+                  instanceName={instanceName(ruleInstance(r.definition))}
                   onEdit={() => setEditing(r)}
                 />
               ))}

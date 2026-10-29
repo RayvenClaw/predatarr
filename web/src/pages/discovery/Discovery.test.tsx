@@ -7,7 +7,16 @@ import { instance } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { currentLocation, renderApp, renderPage } from "../../test/render";
-import { formatPartialDate, planText, quarters, toDraft, type Candidate } from "./model";
+import {
+  formatPartialDate,
+  mappingText,
+  planText,
+  quarters,
+  toDefinition,
+  toDraft,
+  type Candidate,
+  type RuleDef,
+} from "./model";
 import {
   useCandidate,
   useCandidates,
@@ -180,6 +189,27 @@ describe("model", () => {
     expect(d.action).toBe("propose");
     expect(d.sonarr.tags).toEqual(["predatarr-discover"]);
     expect(d.match.sequels).toBe("library_only");
+    expect(d.kind).toBe("sonarr");
+
+    // A movie rule keeps its Radarr destination and sends only that.
+    const m = toDraft({
+      name: "films",
+      radarr: { instance_id: 1, root_folder: "/m", quality_profile_id: 6 },
+    });
+    expect(m.kind).toBe("radarr");
+    expect(m.radarr.minimum_availability).toBe("released");
+    const sent = toDefinition(m);
+    expect(sent.sonarr).toBeUndefined();
+    expect(sent.match?.formats).toEqual(["MOVIE"]);
+    expect(sent.radarr?.instance_id).toBe(1);
+    // Switched to shows, it sends Sonarr and the show formats.
+    const shows = toDefinition({ ...m, kind: "sonarr" });
+    expect(shows.radarr).toBeUndefined();
+    expect(shows.match?.formats).toEqual(["TV", "ONA"]);
+    expect(planText({ kind: "add_movie", tmdb_id: 7 })).toBe("Add movie (TMDB 7)");
+    expect(
+      mappingText({ tvdb_id: null, season: null, tmdb_id: 7, via: "arm", confidence: "confirmed" }),
+    ).toBe("TMDB 7");
   });
 });
 
@@ -290,7 +320,7 @@ describe("wording", () => {
     });
     renderUpcoming("/upcoming?show=1");
     expect(await screen.findByText("Last run cut short", {}, LOAD)).toBeTruthy();
-    expect(screen.getByText(/1,200 of 2,500 Sonarr changes today/)).toBeTruthy();
+    expect(screen.getByText(/1,200 of 2,500 Sonarr and Radarr changes today/)).toBeTruthy();
     expect(screen.getByText("Via Kitsu")).toBeTruthy();
     expect(screen.getByText(/12 episodes · Madhouse · 50,000 AniList users/)).toBeTruthy();
     expect(screen.getByText(/TV · 1 episode · Madhouse$/)).toBeTruthy();
@@ -842,12 +872,12 @@ describe("upcoming page", () => {
     });
 
   it("counts one episode or season as one", async () => {
-    const movie = { ...conflict, format: "MOVIE", episodes: 1 };
+    const special = { ...conflict, format: "SPECIAL", episodes: 1 };
     conflictServer({
-      "GET /discovery/candidates": { status: 200, body: { items: [movie], next_cursor: null } },
+      "GET /discovery/candidates": { status: 200, body: { items: [special], next_cursor: null } },
       "GET /discovery/candidates/{id}": {
         status: 200,
-        body: { ...movie, synonyms: [], prequels: [], trace: [], evidence: {} },
+        body: { ...special, synonyms: [], prequels: [], trace: [], evidence: {} },
       },
     });
     renderApp("/upcoming");
@@ -908,6 +938,117 @@ describe("upcoming page", () => {
     );
     await settle();
     expect(api.find("GET", "/discovery/candidates/3/tvdb-suggestions")).toHaveLength(1);
+  });
+
+  it("maps a film to TMDB from a Radarr suggestion and adds it to Radarr", async () => {
+    const film = candidate(4, "Fresh Film", {
+      format: "MOVIE",
+      episodes: 1,
+      mapping: { tvdb_id: null, season: null, tmdb_id: null, via: "none", confidence: "unmapped" },
+      decision: {
+        state: "unmapped",
+        reason: null,
+        rule_id: 1,
+        instance_id: 1,
+        plan: null,
+        sonarr_series_id: null,
+        radarr_movie_id: null,
+        warnings: [],
+        updated_at: 1,
+      },
+    });
+    const api = server({
+      "GET /discovery/candidates": { status: 200, body: { items: [film], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...film,
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: { movie: { manual: null, arm: null, fribb: null } },
+        },
+      },
+      "GET /discovery/candidates/{id}/tmdb-suggestions": {
+        status: 200,
+        body: [{ tmdb_id: 940001, title: "Fresh Film", year: 2027, in_library: false }],
+      },
+    });
+    renderApp("/upcoming");
+    expect(await screen.findByText("Unmapped", undefined, LOAD)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Fresh Film" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByRole("heading", { name: "TMDB mapping" })).toBeTruthy();
+    expect(within(sheet).queryByRole("button", { name: "Find on TVDB by title" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Find on TMDB by title" }));
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Fresh Film (2027)" }));
+    // The lookup goes to the Radarr instance (id 1), not the Sonarr one.
+    expect(
+      api
+        .find("GET", "/discovery/candidates/4/tmdb-suggestions")[0]
+        ?.url.searchParams.get("instance_id"),
+    ).toBe("1");
+    expect((within(sheet).getByLabelText("TMDB movie id") as HTMLInputElement).value).toBe(
+      "940001",
+    );
+    fireEvent.click(within(sheet).getByRole("button", { name: "Use this mapping" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(1));
+    expect(api.find("POST", "/discovery/actions")[0]?.body).toEqual({
+      action: "map",
+      ids: [4],
+      tmdb_id: 940001,
+    });
+  });
+
+  it("offers to add a planned film to Radarr", async () => {
+    const film = candidate(4, "Planned Film", {
+      format: "MOVIE",
+      mapping: {
+        tvdb_id: null,
+        season: null,
+        tmdb_id: 916224,
+        via: "arm",
+        confidence: "confirmed",
+      },
+      decision: {
+        state: "proposed",
+        reason: null,
+        rule_id: 1,
+        instance_id: 1,
+        plan: { kind: "add_movie", tmdb_id: 916224 },
+        sonarr_series_id: null,
+        radarr_movie_id: null,
+        warnings: [],
+        updated_at: 1,
+      },
+    });
+    const api = server({
+      "GET /discovery/candidates": { status: 200, body: { items: [film], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...film,
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: { movie: { manual: null, arm: 916224, fribb: null } },
+        },
+      },
+    });
+    renderApp("/upcoming");
+    expect(await screen.findByText("Will: Add movie (TMDB 916224)", undefined, LOAD)).toBeTruthy();
+    expect(screen.getByText("TMDB 916224")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Planned Film" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText("TMDB 916224 · From ARM · Confirmed")).toBeTruthy();
+    expect(within(sheet).getByText("ARM: TMDB 916224")).toBeTruthy();
+    expect(within(sheet).queryByRole("button", { name: "Use this mapping" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add to Radarr" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/actions")).toHaveLength(1));
+    expect(api.find("POST", "/discovery/actions")[0]?.body).toEqual({
+      action: "approve",
+      ids: [4],
+    });
   });
 
   it("marks a native title with the language of the show's country", async () => {
@@ -1031,6 +1172,60 @@ describe("discovery page", () => {
       monitor: "future",
     });
     expect(body.definition.match).toMatchObject({ countries: ["JP"], title_exclude: ["recap"] });
+  });
+
+  it("creates a movie rule for Radarr with films only", async () => {
+    const api = server({
+      "GET /discovery/radarr/{id}/options": {
+        status: 200,
+        body: {
+          root_folders: ["/movies/anime"],
+          quality_profiles: [{ id: 6, name: "HD-1080p" }],
+          tags: [],
+        },
+      },
+      "POST /discovery/rules": (c: Call) => ({
+        status: 201,
+        body: {
+          id: 1,
+          position: 0,
+          definition: (c.body as { definition: unknown }).definition,
+          updated_at: 1,
+        },
+      }),
+    });
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "New rule" }, LOAD);
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Anime films" } });
+    fireEvent.click(within(dialog).getByLabelText(/Movies/));
+    // Radarr's own folders and settings; no show formats or season options.
+    await within(dialog).findByRole("option", { name: "/movies/anime" });
+    expect(within(dialog).getByRole("group", { name: "Radarr" })).toBeTruthy();
+    expect(within(dialog).queryByRole("group", { name: "Formats" })).toBeNull();
+    expect(within(dialog).queryByLabelText("Season folders")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Minimum availability"), {
+      target: { value: "inCinemas" },
+    });
+    fireEvent.click(within(dialog).getByLabelText(/Add it to Radarr automatically/));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+    const body = api.find("POST", "/discovery/rules")[0]?.body as { definition: RuleDef };
+    const def = body.definition;
+    expect(def.sonarr).toBeUndefined();
+    expect(def.radarr).toEqual({
+      instance_id: 1,
+      root_folder: "/movies/anime",
+      quality_profile_id: 6,
+      tags: ["predatarr-discover"],
+      minimum_availability: "inCinemas",
+      search_on_add: false,
+    });
+    expect(def.match?.formats).toEqual(["MOVIE"]);
+    expect(def.action).toBe("add");
+    expect(api.find("GET", "/discovery/radarr/1/options").length).toBeGreaterThan(0);
   });
 
   it("opens a new rule on its name and creates it on Enter there", async () => {

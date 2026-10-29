@@ -369,6 +369,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/discovery/candidates/{id}/tmdb-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_tmdb_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/candidates/{id}/tvdb-suggestions": {
         parameters: {
             query?: never;
@@ -377,6 +393,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["discovery_tvdb_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discovery/radarr/{id}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discovery_radarr_options"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2416,6 +2448,11 @@ export interface components {
             /** Format: int64 */
             instance_id?: number | null;
             plan?: components["schemas"]["Plan"] | null;
+            /**
+             * Format: int64
+             * @description The Radarr movie an `add_movie` plan created.
+             */
+            radarr_movie_id?: number | null;
             reason?: string | null;
             /** Format: int64 */
             rule_id?: number | null;
@@ -2471,6 +2508,11 @@ export interface components {
             action: components["schemas"]["DiscoveryAction"];
             /** @description 1 – 200 AniList ids. */
             ids: number[];
+            /**
+             * Format: int64
+             * @description `map` of a movie only: the TMDB movie id.
+             */
+            tmdb_id?: number | null;
             /**
              * Format: int64
              * @description `map` only.
@@ -2639,6 +2681,11 @@ export interface components {
             fribb?: components["schemas"]["Answer"] | null;
             kometa?: components["schemas"]["Answer"] | null;
             manual?: components["schemas"]["Answer"] | null;
+            /**
+             * @description TMDB movie ids (movies only). For a movie the TVDB answers above only
+             *     name its franchise's series.
+             */
+            movie?: components["schemas"]["MovieEvidence"];
             prequel?: components["schemas"]["PrequelAnswer"] | null;
         };
         /** @description How the filter judges one release, and why (spec §8). */
@@ -4098,6 +4145,11 @@ export interface components {
             confidence: components["schemas"]["Confidence"];
             /** Format: int64 */
             season?: number | null;
+            /**
+             * Format: int64
+             * @description TMDB movie id (movies only).
+             */
+            tmdb_id?: number | null;
             /** Format: int64 */
             tvdb_id?: number | null;
             via: string;
@@ -4111,7 +4163,7 @@ export interface components {
              */
             countries: string[];
             /**
-             * @description 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL.
+             * @description 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL (Sonarr rules), or exactly MOVIE (Radarr rules).
              * @default [
              *       "TV",
              *       "ONA"
@@ -4190,10 +4242,46 @@ export interface components {
             name: string;
         };
         /**
+         * @description When Radarr considers an added movie available (Radarr `MovieStatusType`).
+         * @enum {string}
+         */
+        MinimumAvailability: "announced" | "inCinemas" | "released";
+        /**
          * @description Sonarr `MonitorTypes` a rule may use when adding a series.
          * @enum {string}
          */
         Monitor: "future" | "all" | "firstSeason" | "latestSeason" | "none";
+        /**
+         * @description What each source says a movie's TMDB movie id is. Kometa's list has no
+         *     TMDB field, so it never answers here.
+         */
+        MovieEvidence: {
+            /**
+             * Format: int64
+             * @description Only when ARM calls the entry a `MOVIE`: for shows its `themoviedb` is a TV id.
+             * @default null
+             */
+            arm: number | null;
+            /**
+             * Format: int64
+             * @description Only when the entry names exactly one TMDB movie.
+             * @default null
+             */
+            fribb: number | null;
+            /**
+             * Format: int64
+             * @default null
+             */
+            manual: number | null;
+        };
+        MovieSuggestion: {
+            in_library: boolean;
+            title: string;
+            /** Format: int64 */
+            tmdb_id: number;
+            /** Format: int64 */
+            year?: number | null;
+        };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
         OutcomeSummary: {
@@ -4301,6 +4389,11 @@ export interface components {
             series_id: number;
             /** Format: int64 */
             tvdb_id: number;
+        } | {
+            /** @enum {string} */
+            kind: "add_movie";
+            /** Format: int64 */
+            tmdb_id: number;
         };
         PlannedAction: {
             /** @description `create`, `update` or `delete`. */
@@ -4491,6 +4584,18 @@ export interface components {
          * @enum {string}
          */
         QueueMode: "off" | "propose" | "auto";
+        RadarrDest: {
+            /** Format: int64 */
+            instance_id: number;
+            minimum_availability?: components["schemas"]["MinimumAvailability"];
+            /** Format: int64 */
+            quality_profile_id: number;
+            root_folder: string;
+            /** @description Search for the movie right after adding. */
+            search_on_add?: boolean;
+            /** @description Radarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add. */
+            tags?: string[];
+        };
         RefreshIn: {
             /** @description `imdb` or `wikidata`. */
             source: string;
@@ -4785,13 +4890,17 @@ export interface components {
             removed: number;
             settings: components["schemas"]["Retention"];
         };
-        /** @description A stored rule's definition (everything but id and position). */
+        /**
+         * @description A stored rule's definition (everything but id and position). It points at
+         *     exactly one destination: `sonarr` for shows, or `radarr` for movies.
+         */
         RuleDef: {
             action?: components["schemas"]["Action"];
             enabled?: boolean;
             match?: components["schemas"]["Match"];
             name: string;
-            sonarr: components["schemas"]["SonarrDest"];
+            radarr?: components["schemas"]["RadarrDest"] | null;
+            sonarr?: components["schemas"]["SonarrDest"] | null;
         };
         RuleIn: {
             definition: components["schemas"]["RuleDef"];
@@ -4816,7 +4925,7 @@ export interface components {
         RulePreview: {
             candidates: number;
             counts: components["schemas"]["DiscoveryCount"][];
-            /** @description False if the Sonarr library hasn't been loaded yet (sequel checks assume "not in library"). */
+            /** @description False if the destination's library hasn't been loaded yet (sequel checks assume "not in library"). */
             library_known: boolean;
             samples: components["schemas"]["DiscoveryPreviewSample"][];
         };
@@ -5056,6 +5165,7 @@ export interface components {
             /** @description Sonarr tag labels (`^[a-z0-9-]{1,32}$`); missing ones are created on first add. */
             tags?: string[];
         };
+        /** @description Root folders, quality profiles and tags of a Sonarr or Radarr instance. */
         SonarrOptions: {
             quality_profiles: components["schemas"]["IdName"][];
             root_folders: string[];
@@ -6380,6 +6490,54 @@ export interface operations {
             };
         };
     };
+    discovery_tmdb_suggestions: {
+        parameters: {
+            query: {
+                instance_id: number;
+            };
+            header?: never;
+            path: {
+                /** @description AniList id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieSuggestion"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     discovery_tvdb_suggestions: {
         parameters: {
             query: {
@@ -6411,6 +6569,43 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discovery_radarr_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SonarrOptions"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

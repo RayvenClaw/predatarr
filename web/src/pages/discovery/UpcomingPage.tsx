@@ -87,8 +87,8 @@ function StatusBar() {
                 "Automatic checks are off"
               )}
               {" · "}
-              {formatCount(st.writes_last_24h)} of {formatCount(st.max_adds_per_day)} Sonarr changes
-              today
+              {formatCount(st.writes_last_24h)} of {formatCount(st.max_adds_per_day)} Sonarr and
+              Radarr changes today
             </span>
           </>
         )}
@@ -195,7 +195,10 @@ export function UpcomingPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   // What a bulk action acts on: the ticked shows still listed. One ticked while a new search
   // loaded, or one a refresh moved out of this view, is off the screen and out of it.
-  const picked = items.filter((i) => selected.has(i.anilist_id)).map((i) => i.anilist_id);
+  const pickedItems = items.filter((i) => selected.has(i.anilist_id));
+  const picked = pickedItems.map((i) => i.anilist_id);
+  // Films go to Radarr, shows to Sonarr; a mixed selection goes to both.
+  const arrs = [...new Set(pickedItems.map((i) => (i.format === "MOVIE" ? "Radarr" : "Sonarr")))];
   const action = useDiscoveryAction();
   // What the last bulk action did, shown where the bar was: the selection, and the bar with it,
   // is gone after an action.
@@ -281,7 +284,7 @@ export function UpcomingPage() {
           setNote(
             `${BULK_VERB[kind]} ${plural(r.affected.length, "show")}.` +
               (left > 0
-                ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB pick first.`
+                ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB or TMDB pick first.`
                 : ""),
           );
           // Only the shows sent: ones ticked since, under a new view or filter, stay ticked.
@@ -340,7 +343,7 @@ export function UpcomingPage() {
             busy={action.isPending}
             onClick={() => bulk("approve")}
           >
-            Add to Sonarr
+            Add to {arrs.sort().reverse().join(" and ")}
           </Button>
           <Button size="sm" disabled={action.isPending} onClick={() => bulk("reject")}>
             Reject
@@ -444,7 +447,7 @@ export function UpcomingPage() {
       <PageHeader
         title="Upcoming anime"
         help={HELP.upcoming}
-        description="Announced shows that match your discovery rules. Pick what goes to Sonarr."
+        description="Announced shows and films that match your discovery rules. Pick what goes to Sonarr or Radarr."
       />
       <StatusBar />
       <Tabs

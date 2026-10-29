@@ -151,9 +151,15 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
     assert!(endpoints.len() >= 50);
     // Live reads the mock *arr has no routes for, and endpoints that need a query parameter, a
     // Sonarr instance (instance 1 is a Radarr) or a proxy address (the sync preview).
-    let live = ["/preflight", "/tags", "/delay", "/extra-files", "/webhook/preview"];
-    let needs_more =
-        ["/tvdb-suggestions", "/titles/match", "/discovery/sonarr/1/options", "/indexer-sync/preview", "/explain"];
+    let live = ["/preflight", "/tags", "/delay", "/extra-files", "/webhook/preview", "/discovery/radarr/1/options"];
+    let needs_more = [
+        "/tvdb-suggestions",
+        "/tmdb-suggestions",
+        "/titles/match",
+        "/discovery/sonarr/1/options",
+        "/indexer-sync/preview",
+        "/explain",
+    ];
     for e in endpoints {
         let path = e["path"].as_str().unwrap().replace("{id}", "1");
         let r = app.send(bearer(&path, &key)).await;
@@ -193,6 +199,7 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         ("/api/v1/ai/discovery/rules/1/preview", StatusCode::NOT_FOUND),
         ("/api/v1/ai/discovery/sonarr/1/options", StatusCode::BAD_REQUEST),
         ("/api/v1/ai/discovery/candidates/1/tvdb-suggestions?instance_id=1", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/discovery/candidates/1/tmdb-suggestions?instance_id=1", StatusCode::NOT_FOUND),
         ("/api/v1/ai/titles/match?instance=1&release=x", StatusCode::CONFLICT),
         ("/api/v1/ai/titles/match?instance=1", StatusCode::BAD_REQUEST),
     ] {

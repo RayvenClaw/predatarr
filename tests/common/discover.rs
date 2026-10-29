@@ -358,3 +358,162 @@ pub async fn decision(state: &AppState, anilist_id: i64) -> (String, Option<Stri
     let d = predatarr::db::discover::get_decision(&state.db, anilist_id).await.unwrap().unwrap();
     (d.state, d.reason)
 }
+
+// ---- fake Radarr -------------------------------------------------------------
+
+/// Radarr 6.4.4's discovery surface, shaped like the 2026-10-29 probe.
+pub struct FakeRadarr {
+    pub movies: Vec<Value>,
+    pub excluded: Vec<i64>,
+    /// TMDB id → title its metadata lookup knows.
+    pub known: HashMap<i64, String>,
+    pub tags: Vec<(i64, String)>,
+    pub posts: Vec<Value>,
+    pub post_mode: PostMode,
+    next_id: i64,
+}
+
+impl Default for FakeRadarr {
+    fn default() -> Self {
+        Self {
+            movies: vec![],
+            excluded: vec![],
+            known: HashMap::new(),
+            tags: vec![],
+            posts: vec![],
+            post_mode: PostMode::Ok,
+            next_id: 500,
+        }
+    }
+}
+
+pub type SharedRadarr = Arc<Mutex<FakeRadarr>>;
+
+pub fn movie(id: i64, tmdb: i64, monitored: bool) -> Value {
+    json!({ "id": id, "tmdbId": tmdb, "title": format!("Movie {tmdb}"), "monitored": monitored,
+            "path": format!("/movies/anime/Movie {tmdb}"), "qualityProfileId": 1, "tags": [] })
+}
+
+impl FakeRadarr {
+    fn lookup_resource(&self, tmdb: i64) -> Option<Value> {
+        if let Some(m) = self.movies.iter().find(|m| m["tmdbId"] == tmdb) {
+            return Some(m.clone());
+        }
+        let title = self.known.get(&tmdb)?;
+        // A film Radarr doesn't have comes back with `id: null`.
+        Some(json!({ "id": null, "tmdbId": tmdb, "title": title, "year": 2027, "images": [],
+                     "folder": title, "monitored": false, "minimumAvailability": "released" }))
+    }
+
+    fn create(&mut self, body: &Value) -> Value {
+        self.next_id += 1;
+        let mut m = body.clone();
+        m["id"] = json!(self.next_id);
+        m.as_object_mut().unwrap().remove("addOptions");
+        self.movies.push(m.clone());
+        m
+    }
+}
+
+struct RadarrResponder(SharedRadarr);
+
+impl Respond for RadarrResponder {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let mut s = self.0.lock().unwrap();
+        let q: HashMap<String, String> = req.url.query_pairs().into_owned().collect();
+        let ok = |v: Value| ResponseTemplate::new(200).set_body_json(v);
+        match (req.method.as_str(), req.url.path()) {
+            ("GET", "/api/v3/movie") => ok(json!(s.movies)),
+            ("GET", "/api/v3/exclusions") => ok(json!(
+                s.excluded
+                    .iter()
+                    .map(|t| json!({ "id": t, "tmdbId": t, "movieTitle": "x", "movieYear": 2020 }))
+                    .collect::<Vec<_>>()
+            )),
+            ("GET", "/api/v3/rootfolder") => ok(json!([{ "id": 1, "path": "/movies/anime" }])),
+            ("GET", "/api/v3/qualityprofile") => ok(json!([{ "id": 4, "name": "HD-1080p" }])),
+            ("GET", "/api/v3/tag") => {
+                ok(json!(s.tags.iter().map(|(id, l)| json!({ "id": id, "label": l })).collect::<Vec<_>>()))
+            }
+            ("POST", "/api/v3/tag") => {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let id = s.tags.len() as i64 + 1;
+                s.tags.push((id, body["label"].as_str().unwrap().to_owned()));
+                ResponseTemplate::new(201).set_body_json(json!({ "id": id, "label": body["label"] }))
+            }
+            ("GET", "/api/v3/movie/lookup") => {
+                let term = q.get("term").cloned().unwrap_or_default();
+                match term.strip_prefix("tmdb:").and_then(|t| t.parse::<i64>().ok()) {
+                    Some(tmdb) => ok(json!(s.lookup_resource(tmdb).into_iter().collect::<Vec<_>>())),
+                    None => ok(json!(
+                        s.known
+                            .keys()
+                            .filter_map(|t| s.lookup_resource(*t))
+                            .filter(|r| r["title"].as_str().unwrap().to_lowercase().contains(&term.to_lowercase()))
+                            .collect::<Vec<_>>()
+                    )),
+                }
+            }
+            ("POST", "/api/v3/movie") => {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                s.posts.push(body.clone());
+                match s.post_mode {
+                    PostMode::Ok => {
+                        let created = s.create(&body);
+                        ResponseTemplate::new(201).set_body_json(created)
+                    }
+                    PostMode::CreatedButFails => {
+                        s.create(&body);
+                        ResponseTemplate::new(503)
+                    }
+                    PostMode::AlreadyAdded => {
+                        if !s.movies.iter().any(|m| m["tmdbId"] == body["tmdbId"]) {
+                            s.create(&body);
+                        }
+                        ResponseTemplate::new(400).set_body_json(json!([{
+                            "propertyName": "TmdbId", "errorMessage": "This movie has already been added",
+                            "severity": "error", "errorCode": "MovieExistsValidator"
+                        }]))
+                    }
+                }
+            }
+            _ => ResponseTemplate::new(404),
+        }
+    }
+}
+
+pub async fn radarr() -> (MockServer, SharedRadarr) {
+    let server = MockServer::start().await;
+    let shared: SharedRadarr = Arc::default();
+    Mock::given(path_regex("^/api/v3/")).respond_with(RadarrResponder(shared.clone())).mount(&server).await;
+    (server, shared)
+}
+
+/// A movie rule pointed at Radarr `instance_id`.
+pub fn movie_rule(instance_id: i64, action: &str) -> Value {
+    json!({
+        "name": format!("Anime films ({action})"),
+        "match": { "formats": ["MOVIE"], "countries": ["JP"], "min_popularity": 5000, "sequels": "library_only" },
+        "action": action,
+        "radarr": { "instance_id": instance_id, "root_folder": "/movies/anime", "quality_profile_id": 4 }
+    })
+}
+
+/// An AniList film.
+pub fn film(id: i64, title: &str) -> Value {
+    let mut m = media(id, title);
+    m["format"] = json!("MOVIE");
+    m["episodes"] = json!(1);
+    m
+}
+
+pub fn arm_movie(anilist: i64, tmdb: Option<i64>) -> Value {
+    json!({ "anidb": 1, "anilist": anilist, "kitsu": null, "myanimelist": null, "media": "MOVIE",
+            "themoviedb": tmdb, "themoviedb-season": null, "thetvdb": null, "thetvdb-season": null })
+}
+
+impl Sources {
+    pub fn map_movie(&mut self, anilist: i64, tmdb: Option<i64>) {
+        self.arm.insert(("anilist".into(), anilist), arm_movie(anilist, tmdb));
+    }
+}

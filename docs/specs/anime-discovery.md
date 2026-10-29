@@ -1,11 +1,13 @@
 # predatarr — feature spec: upcoming anime discovery
 
-Draft 0.2 · 2026-10-18 · status: implemented on `m4-discover` (backend, API, GUI) · extends [SPEC.md](../SPEC.md) · milestone M4
+Draft 0.3 · 2026-10-29 · status: implemented (backend, API, GUI); anime movies → Radarr added 2026-10-29 (§5.3, §6.5) · extends [SPEC.md](../SPEC.md) · milestone M4
 
 predatarr watches free anime metadata APIs for **upcoming** shows: announced or premiering within
 a window. It filters them with user **discovery rules**, maps each one to a TheTVDB series and
 season, and then either proposes it for approval or adds it to Sonarr as an `anime` series. For a
-new season of a series already in Sonarr, it monitors that season instead.
+new season of a series already in Sonarr, it monitors that season instead. Announced **films** go
+the same way to Radarr: a movie rule maps each one to a TMDB movie and proposes or adds it (§5.3,
+§6.5).
 
 - **Why:** Sonarr's built-in AniList and MyAnimeList import lists sync a list that the user
   curates by hand. Nothing in the *arr stack answers "add next season's anime that match my taste,
@@ -13,17 +15,17 @@ new season of a series already in Sonarr, it monitors that season instead.
   model each season as a separate entry, TVDB models them as seasons of one series, and Sonarr
   only knows TVDB.
 - **Principle:** predatarr only adds and monitors. It never deletes, unmonitors or changes the
-  type, profile or path of anything in Sonarr. It never auto-adds on a title match, only on an ID
-  mapping (§5).
+  type, profile or path of anything in Sonarr or Radarr. It never auto-adds on a title match, only
+  on an ID mapping (§5).
 
 ## 1. Scope
 
 | | M4 | Later | Never |
 |---|---|---|---|
 | Sources | AniList (primary), Kitsu (fallback), Jikan (opt-in fallback) | TVmaze air-date cross-check | Scraping sites with no API (LiveChart, AnimeSchedule web); AniDB HTTP API (§3.3) |
-| Media | TV, TV_SHORT, ONA, OVA, SPECIAL → Sonarr | MOVIE → Radarr | Adult entries (`isAdult`) |
+| Media | TV, TV_SHORT, ONA, OVA, SPECIAL → Sonarr; MOVIE → Radarr (2026-10-29) | — | Adult entries (`isAdult`) |
 | ID mapping | ARM API, then the Kometa and Fribb offline lists, then a prequel walk | User-submitted mapping overrides exported upstream | Title-search auto-add |
-| Actions | Add series; monitor a new season of an existing series; approval queue | Notifications on new proposals | Delete, unmonitor or retype anything in Sonarr; grab releases |
+| Actions | Add series; monitor a new season of an existing series; add a movie; approval queue | Notifications on new proposals | Delete, unmonitor or retype anything in Sonarr or Radarr; grab releases |
 | Search | `search_on_add` off by default; the hunt engine (SPEC §5) covers missing episodes after airing | — | — |
 
 ## 2. Glossary
@@ -180,7 +182,7 @@ run.
 
 | Field | Values | Default |
 |---|---|---|
-| `match.formats` | 1–5 of `TV`, `TV_SHORT`, `ONA`, `OVA`, `SPECIAL` | `["TV", "ONA"]` |
+| `match.formats` | Sonarr rules: 1–5 of `TV`, `TV_SHORT`, `ONA`, `OVA`, `SPECIAL`. Radarr rules: exactly `["MOVIE"]` | `["TV", "ONA"]` |
 | `match.countries` | 0–16 ISO alpha-2 codes; empty = any | `["JP"]` |
 | `match.min_popularity` | 0 – 10 000 000 (AniList list-entry count) | `0` |
 | `match.min_episodes` | null or 1 – 10 000; unknown counts pass | `null` |
@@ -196,6 +198,22 @@ run.
 | `sonarr.monitor` | `future`, `all`, `firstSeason`, `latestSeason`, `none` (Sonarr `MonitorTypes`) | `future` |
 | `sonarr.season_folder` | bool | `true` |
 | `sonarr.search_on_add` | bool. Sets `addOptions.searchForMissingEpisodes`. | `false` |
+| `radarr` | instead of `sonarr`, for a **movie rule** (§6.5). A rule has exactly one of the two. | — |
+| `radarr.instance_id`, `.root_folder`, `.quality_profile_id`, `.tags` | as for `sonarr`, checked against the Radarr instance | required / `["predatarr-discover"]` |
+| `radarr.minimum_availability` | `announced`, `inCinemas`, `released` (Radarr `MovieStatusType`) | `released` |
+| `radarr.search_on_add` | bool. Sets `addOptions.searchForMovie`. | `false` |
+
+A movie rule:
+
+```json
+{
+  "name": "Anime films",
+  "match": { "formats": ["MOVIE"], "countries": ["JP"], "min_popularity": 5000, "sequels": "library_only" },
+  "action": "propose",
+  "radarr": { "instance_id": 2, "root_folder": "/movies/anime", "quality_profile_id": 4,
+              "minimum_availability": "released" }
+}
+```
 
 The API wraps a rule as `{ "position": 0, "definition": { … } }`; rules are checked in ascending
 `position`. Limits: ≤ 32 rules, position 0 – 1000, the 64 KiB request cap, and
@@ -235,7 +253,7 @@ rule preview (§7.1) instant.
 5. Otherwise the candidate is **unmapped**. It is retried every run until
    `start_date + unmapped_give_up_days`, then becomes `expired`.
 
-### 5.2 Confidence
+### 5.2 Confidence (shows)
 
 | Confidence | When | Allows `action: add` |
 |---|---|---|
@@ -243,6 +261,32 @@ rule preview (§7.1) instant.
 | `inferred` | Only one offline list has an answer (ARM down or silent), or the prequel walk | yes for an **existing** series. New series → proposal only. |
 | `conflict` | Sources disagree on `tvdb_id` | no. Proposal shows both. |
 | `title_guess` | Shown in the approval UI from `GET /series/lookup?term=<english or romaji title>`; never stored as a mapping until a human picks one | no |
+
+### 5.3 Movies: AniList → TMDB
+
+A film (`format: MOVIE`) maps to a **TMDB movie**, because that is what Radarr adds by. Its TVDB
+answers (§5.1) are still gathered, prequel walk included, but only as evidence of its
+**franchise**: a film whose franchise series is in any Sonarr counts as "in the library" for
+`library_only` sequels (§6.5). The film's own mapping, stored in `anime_mapping.tmdb_id`, comes from
+(stop at the first hit):
+
+1. **Manual override** (`map` with `tmdb_id`, stored in `anime_manual_movie_mapping`).
+2. **ARM**: `themoviedb`, but only when the entry's `media` is `MOVIE`. For shows ARM's
+   `themoviedb` is a TMDB *TV* id (probe 2026-10-29: Frieren S1 `media: TV`, `themoviedb: 209867`,
+   `themoviedb-season: 1`), which Radarr cannot add.
+3. **Fribb**: `themoviedb_id.movie` of a `type: MOVIE` entry, used only when it names exactly one
+   film (`[916224]`); several ids under one AniDB entry (`[73529, 73530, 122662]`) are ambiguous.
+   The Kometa list has no TMDB field (only TVDB, MAL, AniList and some IMDb ids), so it never
+   answers for a film.
+
+There is no prequel walk for the film itself: a prequel names its franchise, not the film.
+
+| Confidence | When | Allows `action: add` |
+|---|---|---|
+| `confirmed` | Manual, or ARM answered (Fribb agreeing or silent) | yes |
+| `inferred` | Fribb alone | no: every movie plan is an add, so a human picks |
+| `conflict` | ARM and Fribb name different films | no. Proposal shows both. |
+| `title_guess` | Shown in the approval UI from Radarr's `GET /movie/lookup?term=<title>` (`tmdb-suggestions`) | no |
 
 ## 6. Acting in Sonarr
 
@@ -318,6 +362,52 @@ items covers episodes and seasons TVDB adds later; fresh anime entries on TVDB a
 when announced. Neither triggers a search. Sonarr's RSS sync grabs the episodes as they air, and
 the hunt engine (SPEC §5) picks up anything RSS missed.
 
+### 6.5 Acting in Radarr (movies)
+
+A rule with a `radarr` destination (§4.3) owns films only. Against a snapshot taken once per run per
+Radarr instance (`GET /movie` and `GET /exclusions`, falling back to `/exclusions/paged` on a 404):
+
+| Situation | Outcome |
+|---|---|
+| `tmdb_id` in `GET /exclusions` | `skipped: excluded_in_radarr` |
+| Movie in Radarr, monitored | `skipped: already_in_radarr` |
+| Movie in Radarr, unmonitored | `skipped: unmonitored_in_radarr`. Never re-monitored. |
+| Not in Radarr | plan `add_movie` |
+
+**Sequels.** A film with an AniList prequel (most films follow a TV season) is a sequel. Under
+`library_only` it matches when the film itself is in the rule's Radarr, or when its franchise's TVDB
+series (from ARM/Kometa/Fribb or the prequel walk, §5.3) is in **any** enabled Sonarr: "films of
+shows I watch". Its taste filters are then skipped, as for shows.
+
+**`add_movie`**, the same way as `add_series` (§6.2):
+
+1. `GET /movie/lookup?term=tmdb:<id>`. Radarr 6.4.4 answers `id: null` for a film it doesn't have
+   and its id for one it has (probed 2026-10-29). An id > 0 means it was added since the snapshot:
+   `failed: movie_exists`, and a reset re-plans it.
+2. Re-check the root folder and quality profile (`GET /rootfolder`, `GET /qualityprofile`; Radarr
+   serves both like Sonarr), create missing tags with `POST /tag`.
+3. Write the decision as `adding`, then `POST /api/v3/movie` with the lookup resource (minus `id`
+   and `path`) plus:
+
+```json
+{
+  "qualityProfileId": 4,
+  "rootFolderPath": "/movies/anime",
+  "monitored": true,
+  "minimumAvailability": "released",
+  "tags": [7],
+  "addOptions": { "monitor": "movieOnly", "searchForMovie": false }
+}
+```
+
+4. Store the returned movie id (in `discovery_decision.sonarr_series_id`, which holds the *arr's id;
+   the API reports it as `radarr_movie_id`) and set `added`. The POST is never retried: an `adding`
+   row is settled by lookup on the next run, and a 400 "This movie has already been added" (Radarr
+   6.4.4's `MovieExistsValidator`) counts as added. Audit: `discovery_movie_added`.
+
+The daily cap (`max_adds_per_day`) counts Sonarr and Radarr writes together. Radarr's write paths
+are `POST /movie` and `POST /tag` only; nothing is ever changed or deleted in Radarr.
+
 ### 6.4 Decision states
 
 ```
@@ -368,8 +458,9 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `discovery_settings` | single row (`id = 1`), `settings_json` |
 | `discovery_rule` | `id`, `position`, `name` UNIQUE, `definition_json` (incl. `enabled`), `updated_at` |
 | `anime_candidate` | `anilist_id` PK, `source`, `payload_json` (normalized §4.2), `start_key` (`FuzzyDateInt`, 0 = undated), `title`, `format`, `first_seen_at`, `fetched_at`; INDEX(`start_key`, `anilist_id`) |
-| `anime_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `via`, `confidence`, `detail_json` (per-source answers), `checked_at`; INDEX(`tvdb_id`) |
+| `anime_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `tmdb_id` (movies, 0042), `via`, `confidence`, `detail_json` (per-source answers; `movie` holds the TMDB ones), `checked_at`; INDEX(`tvdb_id`) |
 | `anime_manual_mapping` | `anilist_id` PK, `tvdb_id`, `tvdb_season`, `set_by`, `set_at` |
+| `anime_manual_movie_mapping` | `anilist_id` PK, `tmdb_id`, `set_by`, `set_at` (0042) |
 | `anime_relation` | `anilist_id` PK, `prequels_json`, `fetched_at` (prequel-walk cache) |
 | `discovery_decision` | `anilist_id` PK, `rule_id`, `instance_id`, `state` (CHECK), `reason`, `plan_json`, `sonarr_series_id`, `warnings_json`, `trace_json`, `decided_by`, `acted_at` (daily cap), `updated_at`; INDEX(`state`, `updated_at`), INDEX(`acted_at`), INDEX(`rule_id`), INDEX(`instance_id`) |
 | `discovery_run` | `id`, `started_at`, `finished_at`, `source`, `outcome` (`ok`, `partial`, `truncated`, `failed`), `report_json` |
@@ -391,21 +482,22 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `POST /discovery/run` | Starts a run now (202). 409 if a run is in progress. |
 | `GET, POST /discovery/rules` · `GET, PUT, DELETE /discovery/rules/{id}` | Validated against §4.3 and the live Sonarr instance (kind, root folder, quality profile). Changes trigger a re-evaluation. |
 | `POST /discovery/rules/preview` | Dry-run of a rule over stored candidates: counts per outcome plus 50 matching samples. No network. Writes nothing. |
-| `GET /discovery/sonarr/{id}/options` | Root folders, quality profiles and tags of a Sonarr instance (rule builder) |
+| `GET /discovery/sonarr/{id}/options` · `GET /discovery/radarr/{id}/options` | Root folders, quality profiles and tags of a Sonarr or Radarr instance (rule builder); 400 for an instance of the other kind |
 | `GET /discovery/candidates` | Filters: `state` (comma list), `rule`, `format`, `mapped`, `q` (title, ≤ 200 chars, LIKE wildcards literal), `from`/`to` (`YYYYMMDD` start-date bounds, for season tabs). Keyset `cursor`; `limit` 1 – 500. |
 | `GET /discovery/candidates/{id}` | Candidate, mapping and per-source evidence, decision and plan, rule trace |
 | `GET /discovery/candidates/{id}/cover` | Proxied cover: fixed hosts, `image/{jpeg,png,webp}` by magic number, ≤ 5 MiB, `Cache-Control: private, max-age=86400` |
 | `GET /discovery/candidates/{id}/tvdb-suggestions?instance_id=` | `title_guess` list via Sonarr `series/lookup`; ≤ 10 results; ≤ 1 call/s (429 otherwise) |
-| `POST /discovery/actions` | `{action: approve\|reject\|reset\|map, ids: [1–200], tvdb_id?, tvdb_season?}`. `approve` takes `proposed` rows with a plan and `failed` rows (retry); a conflict needs `map` first. `map` is single-id only and wins over every source. Approved writes past `max_adds_per_day` wait in `approved`. |
+| `GET /discovery/candidates/{id}/tmdb-suggestions?instance_id=` | The same for films via Radarr `movie/lookup`: `{tmdb_id, title, year, in_library}`; shares the 1 call/s gate |
+| `POST /discovery/actions` | `{action: approve\|reject\|reset\|map, ids: [1–200], tvdb_id?, tvdb_season?, tmdb_id?}`. `map` takes `tvdb_id` (and `tvdb_season`) for a show, `tmdb_id` for a film, never both. `approve` takes `proposed` rows with a plan and `failed` rows (retry); a conflict needs `map` first. `map` is single-id only and wins over every source. Approved writes past `max_adds_per_day` wait in `approved`. |
 | SSE `GET /events` (M2) | `event: discovery.updated`, `data: {"phase": "run_started" \| "run_finished" \| "decisions" \| "settings", "outcome"?}`. Sent when a run starts or finishes, after every Sonarr write, after approve/reject/reset/map and settings changes. The GUI refreshes every `discovery` query on it (coalesced), and on reconnect. |
 
 ### 7.4 Web GUI
 
 | Page | Content |
 |---|---|
-| **Upcoming** (new) | Season tabs (`Fall 2026`, `Winter 2027`, …, `Undated sequels`). Card or table view with cover, title (English, then romaji), start date (partial dates shown as "Jan 2027" or "2027"), format, studio, episodes, popularity, matched rule, mapping chip (`TVDB 424536 · S3` / `inferred` / `conflict` / `unmapped`), state chip with reason text, and an "In Sonarr" badge. Facets stored in the URL. Bulk approve and reject. |
-| Candidate drawer | AniList and MAL links (`rel="noopener noreferrer"`), rule trace ("rule *Seasonal TV*: format ✓ country ✓ popularity 3 100 < 5 000 ✗"), mapping per source, plan preview (the exact Sonarr change), a TVDB picker from `tvdb-suggestions` for unmapped or conflicting entries, and the decision history. |
-| Discovery rules | Builder for §4.3 with genre/tag pickers from AniList's vocabulary, Sonarr root folder, profile and tag pickers loaded live from the instance, and a **live preview** before saving. |
+| **Upcoming** (new) | Season tabs (`Fall 2026`, `Winter 2027`, …, `Undated sequels`). Card or table view with cover, title (English, then romaji), start date (partial dates shown as "Jan 2027" or "2027"), format, studio, episodes, popularity, matched rule, mapping chip (`TVDB 424536 · S3`, `TMDB 916224` for films, / `inferred` / `conflict` / `unmapped`), state chip with reason text, and an "In Sonarr" badge. The bulk button names the *arr the selection goes to. Facets stored in the URL. Bulk approve and reject. |
+| Candidate drawer | AniList and MAL links (`rel="noopener noreferrer"`), rule trace ("rule *Seasonal TV*: format ✓ country ✓ popularity 3 100 < 5 000 ✗"), mapping per source, plan preview (the exact Sonarr or Radarr change), a TVDB picker from `tvdb-suggestions` (films: a TMDB picker from `tmdb-suggestions`) for unmapped or conflicting entries, and the decision history. |
+| Discovery rules | Builder for §4.3: shows (Sonarr) or movies (Radarr), genre/tag pickers from AniList's vocabulary, root folder, profile and tag pickers loaded live from the instance, Radarr's minimum availability, and a **live preview** before saving. |
 | Dashboard | Discovery tile: last and next check, last outcome, counts (to review, added, waiting for TVDB, failed) linking into the Upcoming views, Sonarr changes in the last 24 h versus the cap, failing sources; "Set up discovery" when no rule exists. Hidden if the discovery API can't be loaded. |
 
 ## 8. Security
@@ -458,7 +550,12 @@ Default rule from §4.3 unless stated. "Library" is the Sonarr state served by w
 | new show | ARM 1, Kometa 2 | — | `conflict` → `proposed` with both shown, never auto-added |
 | any | ARM 400003 | 400003 in `importlistexclusion` | `skipped: excluded_in_sonarr` |
 | `isAdult: true` (forced through a mock) | — | — | `filtered_out: adult` |
-| format `MOVIE` | — | — | `filtered_out: format` (Radarr is later) |
+| format `MOVIE`, show rule | — | — | `filtered_out: format` |
+| film, movie rule `propose` (`tests/discover_movies.rs`) | ARM `media: MOVIE`, `themoviedb` 916224 | absent from Radarr | `proposed`, plan `add_movie`; approved → `added`, POST body as §6.5, audit `discovery_movie_added`, nothing sent to Sonarr |
+| film, movie rule `add` | ARM 11 / Fribb alone 12 / ARM 13 vs Fribb 99 | absent | `added` / `proposed` (inferred) / `proposed: conflict` |
+| film | ARM 21 / 22 / 23 | 21 monitored, 22 unmonitored, 23 excluded in Radarr | `skipped: already_in_radarr` / `unmonitored_in_radarr` / `excluded_in_radarr`, no write |
+| film after a TV season, popularity 300 | its prequel maps to TVDB 424536 | 424536 in Sonarr | matches (`library_only`), mapping stays TMDB-only; a film of an unknown franchise → `filtered_out: sequel_not_in_library` |
+| film, POST answers 503 / 400 "already been added" | — | — | `adding` then `added` by lookup with exactly one POST / `added` |
 | genre `Ecchi` | — | — | `filtered_out: genres` |
 | title "… Recap" | — | — | `filtered_out: title_exclude` |
 | `action: add`, 12 eligible, `max_adds_per_run: 10` | — | — | 10 `added`, 2 `proposed` |
@@ -473,13 +570,23 @@ Default rule from §4.3 unless stated. "Library" is the Sonarr state served by w
 | Unit | §4.4 rule table, partial dates and window maths (quarters, year wrap), §5 mapping merge and confidence, plan/decide table, settings ranges, AniList/Kitsu/Jikan/ARM/id-list parsing and bounds, cover-host allowlist, PUT diff check | `docker compose run --rm dev cargo test --lib discover` | done |
 | Integration | §10.1 rows against mock AniList/ARM/id lists and a stateful fake Sonarr: proposals, auto-add body, season monitoring and new-items PUTs, exclusions, prequel walk with relation fetch and cache, conflicts, expiry, caps, unknown POST outcome reconciled (one POST), 400 "already added", type-mismatch warning, rejection stickiness, a run never overwriting a decision made meanwhile, 429 + `Retry-After`, GraphQL `errors` with HTTP 200, Kitsu failover, id lists when ARM is down, truncated list refused | `docker compose run --rm dev cargo test --test discover` | done |
 | Network layer | Body caps, redirects never followed, ETag → 304, `Retry-After` captured | `docker compose run --rm dev cargo test --test discover_net` | done |
-| API | Rules validated against the live Sonarr, both user flows (auto-add, pick from the list), approve/reject/reset/map, TVDB suggestions (1/s), preview counts, listing filters and keyset paging, input bounds, cover proxy refuses non-allowlisted hosts, the Sonarr key never appears in a response | `docker compose run --rm dev cargo test --test discover_api` | done |
+| Movies | §10.1 film rows against a stateful fake Radarr shaped like the 2026-10-29 probe of Radarr 6.4.4 (lookup `id: null`, `MovieExistsValidator` 400, `/exclusions`), plus a fake Sonarr for franchises | `docker compose run --rm dev cargo test --test discover_movies` | done |
+| API | Rules validated against the live Sonarr or Radarr (movie rules: films only, Radarr options, wrong-kind instances refused), TMDB suggestions and `map` with `tmdb_id`, both user flows (auto-add, pick from the list), approve/reject/reset/map, TVDB suggestions (1/s), preview counts, listing filters and keyset paging, input bounds, cover proxy refuses non-allowlisted hosts, the Sonarr key never appears in a response | `docker compose run --rm dev cargo test --test discover_api` | done |
 | HTTP security | Every new route answers 401 without credentials (the existing route-enumeration test reads the OpenAPI document) | `docker compose run --rm dev cargo test --test http_security` | done |
 | Frontend | Upcoming list, bulk approve/reject, mapping, rule editor, settings | `docker compose run --rm web npm test` | see the GUI commit |
 | E2E (online, opt-in) | The real predatarr image and a pinned real Sonarr 4 against the live AniList, ARM and id lists (`tests/e2e_discover.rs`): a run proposes shows; approving one adds it to Sonarr as `anime` with the rule's profile, root folder and created tag (`monitor: future`, `monitorNewItems: all`); a manual mapping onto an existing series' unmonitored season, once approved, monitors exactly that season and changes nothing else; both writes are audited. Not a release gate: it depends on third parties and today's announcements. | `docker compose -f compose.test.yaml run --rm e2e-discover` | done (2026-10-18: 100 fetched, 64 mapped, 60 proposed) |
 | E2E (offline) | The same flow with mocked sources | — | Later; the integration tests cover it against the fake Sonarr |
 
 ### 10.3 Source probe (done for this spec)
+
+Movies (2026-10-29, throwaway containers, then removed): ARM `POST /api/v2/ids` for Suzume (AniList
+142770) answers `media: MOVIE`, `themoviedb: 916224`, `thetvdb: null`; Fribb has 1 393 `movie`
+entries, `{"movie": [372058]}`-shaped, some naming several films; Kometa has no TMDB field. A
+pinned Radarr 6.4.4 (`linuxserver/radarr:version-6.4.4.10685`, the e2e image) answered
+`movie/lookup?term=tmdb:916224` with `id: null`, created the film from the §6.5 body (201,
+`minimumAvailability: released`), refused a second POST with 400 `MovieExistsValidator` "This movie
+has already been added", then looked it up with its id, and served `/exclusions` and
+`/exclusions/paged`.
 
 The reachability, rate-limit, mapping and cover-host facts in §3 come from
 [`anime-discovery-probe.sh`](anime-discovery-probe.sh). It runs in a throwaway Alpine container
@@ -529,6 +636,6 @@ Depends on M1 (Sonarr client, instances). Live updates and the dashboard tile bu
 |---|---|
 | Default `seasons_ahead` | 1 (the next season). Two seasons ahead is mostly unmapped. |
 | Donghua and other non-JP | Excluded by default (`countries: ["JP"]`); users can widen it. |
-| Anime movies → Radarr | Later, with the same pipeline: ARM `themoviedb` → Radarr `movie/lookup?term=tmdb:`. |
+| Anime movies → Radarr | Done 2026-10-29 (§5.3, §6.5): ARM `themoviedb` (MOVIE entries only) or Fribb → Radarr `movie/lookup?term=tmdb:`. |
 | Reliance on ARM (one maintainer, hosted) | Accept it. The offline lists keep discovery working without it, with lower confidence. |
 | Contributing manual mappings upstream | Later. Export as a Kometa `anime_id_edits.json` patch. |

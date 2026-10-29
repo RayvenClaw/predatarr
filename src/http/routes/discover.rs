@@ -22,6 +22,7 @@ use crate::discover::mapping::{Confidence, Evidence};
 use crate::discover::model::{AiringStatus, Candidate, Format, PartialDate, Source, TagRank};
 use crate::discover::net::{self, COVER_CAP, REQUEST_TIMEOUT, cover_allowed};
 use crate::discover::plan::{Plan, State as DState};
+use crate::discover::radarr::{self, MovieSuggestion};
 use crate::discover::rules::{self, MAX_RULES, RuleDef};
 use crate::discover::service::{LIST_STALE_AFTER, RunReport, TraceLine, mapping_from_row, parse_rules};
 use crate::discover::settings::DiscoverySettings;
@@ -80,7 +81,7 @@ pub struct RulePreview {
     pub candidates: usize,
     pub counts: Vec<DiscoveryCount>,
     pub samples: Vec<DiscoveryPreviewSample>,
-    /// False if the Sonarr library hasn't been loaded yet (sequel checks assume "not in library").
+    /// False if the destination's library hasn't been loaded yet (sequel checks assume "not in library").
     pub library_known: bool,
 }
 
@@ -95,6 +96,8 @@ pub struct Titles {
 pub struct MappingOut {
     pub tvdb_id: Option<i64>,
     pub season: Option<i64>,
+    /// TMDB movie id (movies only).
+    pub tmdb_id: Option<i64>,
     pub via: String,
     pub confidence: Confidence,
 }
@@ -107,6 +110,8 @@ pub struct DecisionOut {
     pub instance_id: Option<i64>,
     pub plan: Option<Plan>,
     pub sonarr_series_id: Option<i64>,
+    /// The Radarr movie an `add_movie` plan created.
+    pub radarr_movie_id: Option<i64>,
     pub warnings: Vec<String>,
     pub updated_at: Option<i64>,
 }
@@ -175,13 +180,13 @@ pub struct ListQuery {
 #[derive(Deserialize, ToSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DiscoveryAction {
-    /// Add (or monitor the season) in Sonarr.
+    /// Add (or monitor the season) in Sonarr; add the movie in Radarr.
     Approve,
     /// Never propose again (until reset).
     Reject,
     /// Forget the decision; it is recomputed.
     Reset,
-    /// Set the TVDB series (and season) by hand. One id only.
+    /// Set the TVDB series (and season) by hand, or for a movie the TMDB movie. One id only.
     Map,
 }
 
@@ -195,6 +200,8 @@ pub struct DiscoveryActions {
     pub tvdb_id: Option<i64>,
     /// `map` only: 0 – 1000, or null if unknown.
     pub tvdb_season: Option<i64>,
+    /// `map` of a movie only: the TMDB movie id.
+    pub tmdb_id: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -243,6 +250,7 @@ pub struct IdName {
     pub name: String,
 }
 
+/// Root folders, quality profiles and tags of a Sonarr or Radarr instance.
 #[derive(Serialize, ToSchema)]
 pub struct SonarrOptions {
     pub root_folders: Vec<String>,
@@ -257,6 +265,12 @@ pub struct SuggestQuery {
 }
 
 // ---- helpers ---------------------------------------------------------------
+
+/// What a `map` action points a candidate at.
+enum MapTo {
+    Tvdb(i64),
+    Tmdb(i64),
+}
 
 async fn audit_action(
     st: &AppState,
@@ -273,12 +287,18 @@ fn rule_out(row: db::RuleRow, definition: RuleDef) -> RuleOut {
     RuleOut { id: row.id, position: row.position, definition, updated_at: row.updated_at }
 }
 
-async fn sonarr_client(st: &AppState, instance_id: i64) -> Result<ArrClient, ApiError> {
-    let inst = lib_db::get_instance(&st.db, valid_id(instance_id)?)
-        .await?
-        .ok_or(ApiError::invalid("The Sonarr instance does not exist."))?;
-    if ArrKind::parse(&inst.kind) != Some(ArrKind::Sonarr) {
-        return Err(ApiError::invalid("Discovery rules must point at a Sonarr instance."));
+async fn arr_client(st: &AppState, instance_id: i64, kind: ArrKind) -> Result<ArrClient, ApiError> {
+    let (missing, wrong) = match kind {
+        ArrKind::Sonarr => {
+            ("The Sonarr instance does not exist.", "Show rules and TVDB lookups need a Sonarr instance.")
+        }
+        ArrKind::Radarr => {
+            ("The Radarr instance does not exist.", "Movie rules and TMDB lookups need a Radarr instance.")
+        }
+    };
+    let inst = lib_db::get_instance(&st.db, valid_id(instance_id)?).await?.ok_or(ApiError::invalid(missing))?;
+    if ArrKind::parse(&inst.kind) != Some(kind) {
+        return Err(ApiError::invalid(wrong));
     }
     crate::hunt::sync::client_for(st.hunt.deps(), &inst).map_err(ApiError::internal)
 }
@@ -289,11 +309,15 @@ async fn validate_rule(st: &AppState, req: &RuleIn) -> Result<(), ApiError> {
     if !(0..=1000).contains(&req.position) {
         return Err(ApiError::invalid("position must be 0 – 1000."));
     }
-    let client = sonarr_client(st, req.definition.sonarr.instance_id).await?;
+    let dest = req.definition.dest();
+    let client = arr_client(st, dest.instance_id, dest.kind).await?;
     let opts = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
-    sonarr::check_dest(&req.definition.sonarr, &opts).map_err(|code| match code {
-        "root_folder_missing" => ApiError::invalid("The root folder does not exist in this Sonarr instance."),
-        _ => ApiError::invalid("The quality profile does not exist in this Sonarr instance."),
+    let movie = dest.kind == ArrKind::Radarr;
+    sonarr::check_dest(&dest, &opts).map_err(|code| match (code, movie) {
+        ("root_folder_missing", false) => ApiError::invalid("The root folder does not exist in this Sonarr instance."),
+        ("root_folder_missing", true) => ApiError::invalid("The root folder does not exist in this Radarr instance."),
+        (_, false) => ApiError::invalid("The quality profile does not exist in this Sonarr instance."),
+        (_, true) => ApiError::invalid("The quality profile does not exist in this Radarr instance."),
     })
 }
 
@@ -306,19 +330,24 @@ fn candidate_out(c: &Candidate, row: Option<&ListRow>) -> CandidateOut {
         r.confidence.as_ref().map(|conf| MappingOut {
             tvdb_id: r.tvdb_id,
             season: r.tvdb_season,
+            tmdb_id: r.tmdb_id,
             via: r.via.clone().unwrap_or_default(),
             confidence: Confidence::parse(conf),
         })
     });
     let decision = row.and_then(|r| {
         let state = DState::parse(r.state.as_deref()?)?;
+        let plan: Option<Plan> = r.plan_json.as_deref().and_then(|p| serde_json::from_str(p).ok());
+        // One column holds the *arr's id; the plan says which *arr it is.
+        let movie = matches!(plan, Some(Plan::AddMovie { .. }));
         Some(DecisionOut {
             state,
             reason: r.reason.clone(),
             rule_id: r.rule_id,
             instance_id: r.instance_id,
-            plan: r.plan_json.as_deref().and_then(|p| serde_json::from_str(p).ok()),
-            sonarr_series_id: r.sonarr_series_id,
+            plan,
+            sonarr_series_id: r.sonarr_series_id.filter(|_| !movie),
+            radarr_movie_id: r.sonarr_series_id.filter(|_| movie),
             warnings: r.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default(),
             updated_at: r.updated_at,
         })
@@ -562,12 +591,20 @@ pub async fn preview_rule(
     let (from, _) = window::window(today, s.seasons_ahead, s.lookback_days);
     let candidates = db::candidates_since(&st.db, from).await?;
     let mappings = db::mappings(&st.db).await?;
-    let lib = st.discover.cached_library(req.definition.sonarr.instance_id);
+    let def = &req.definition;
+    let lib = def.sonarr.as_ref().and_then(|d| st.discover.cached_library(d.instance_id));
+    let movies = def.radarr.as_ref().and_then(|d| st.discover.cached_movie_library(d.instance_id));
+    let shows = if def.is_movie() { st.discover.cached_libraries() } else { vec![] };
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut samples = Vec::new();
     for c in &candidates {
-        let tvdb = mapping_from_row(mappings.get(&c.anilist_id)).tvdb_id;
-        let in_library = tvdb.zip(lib.as_ref()).is_some_and(|(t, l)| l.has(t));
+        let m = mapping_from_row(mappings.get(&c.anilist_id));
+        let in_library = if def.is_movie() {
+            m.tmdb_id.zip(movies.as_ref()).is_some_and(|(t, l)| l.has(t))
+                || m.franchise_tvdb().is_some_and(|t| shows.iter().any(|l| l.has(t)))
+        } else {
+            m.tvdb_id.zip(lib.as_ref()).is_some_and(|(t, l)| l.has(t))
+        };
         let result = match rules::evaluate(&req.definition.matcher, c, in_library) {
             Ok(()) => "match".to_owned(),
             Err(miss) => miss.to_owned(),
@@ -581,7 +618,7 @@ pub async fn preview_rule(
         candidates: candidates.len(),
         counts: counts.into_iter().map(|(key, count)| DiscoveryCount { key, count }).collect(),
         samples,
-        library_known: lib.is_some(),
+        library_known: if def.is_movie() { movies.is_some() } else { lib.is_some() },
     }))
 }
 
@@ -594,7 +631,11 @@ pub async fn sonarr_options(
     _: Principal,
     Path(id): Path<i64>,
 ) -> Result<Json<SonarrOptions>, ApiError> {
-    let client = sonarr_client(&st, id).await?;
+    arr_options(&st, id, ArrKind::Sonarr).await
+}
+
+async fn arr_options(st: &AppState, id: i64, kind: ArrKind) -> Result<Json<SonarrOptions>, ApiError> {
+    let client = arr_client(st, id, kind).await?;
     let o = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
     let named = |v: Vec<(i64, String)>| v.into_iter().map(|(id, name)| IdName { id, name }).collect();
     Ok(Json(SonarrOptions {
@@ -602,6 +643,18 @@ pub async fn sonarr_options(
         quality_profiles: named(o.quality_profiles),
         tags: named(o.tags),
     }))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/radarr/{id}/options", tag = "discovery", operation_id = "discovery_radarr_options", params(("id" = i64, Path)),
+    responses((status = 200, body = SonarrOptions), (status = 400, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn radarr_options(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<SonarrOptions>, ApiError> {
+    arr_options(&st, id, ArrKind::Radarr).await
 }
 
 // ---- candidates ------------------------------------------------------------
@@ -744,18 +797,40 @@ pub async fn tvdb_suggestions(
     Query(q): Query<SuggestQuery>,
 ) -> Result<Json<Vec<Suggestion>>, ApiError> {
     let c = load_candidate(&st, id).await?;
-    let client = sonarr_client(&st, q.instance_id).await?;
-    if !st.discover.suggest_allowed() {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too_many_requests",
-            "Wait a second between lookups.",
-        ));
-    }
-    let term: String =
-        c.title_english.clone().or(c.title_romaji.clone()).unwrap_or_else(|| c.title()).chars().take(200).collect();
+    let client = arr_client(&st, q.instance_id, ArrKind::Sonarr).await?;
+    suggest_gate(&st)?;
     let lib = st.discover.cached_library(q.instance_id);
-    let found = sonarr::suggestions(&client, &term, lib.as_deref()).await.map_err(|e| arr_error(&e))?;
+    let found = sonarr::suggestions(&client, &suggest_term(&c), lib.as_deref()).await.map_err(|e| arr_error(&e))?;
+    Ok(Json(found))
+}
+
+fn suggest_gate(st: &AppState) -> Result<(), ApiError> {
+    if st.discover.suggest_allowed() {
+        return Ok(());
+    }
+    Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_requests", "Wait a second between lookups."))
+}
+
+fn suggest_term(c: &Candidate) -> String {
+    c.title_english.clone().or(c.title_romaji.clone()).unwrap_or_else(|| c.title()).chars().take(200).collect()
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/discovery/candidates/{id}/tmdb-suggestions", tag = "discovery", operation_id = "discovery_tmdb_suggestions",
+    params(("id" = i64, Path, description = "AniList id"), SuggestQuery),
+    responses((status = 200, body = [MovieSuggestion]), (status = 404, body = ErrorBody), (status = 429, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn tmdb_suggestions(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<SuggestQuery>,
+) -> Result<Json<Vec<MovieSuggestion>>, ApiError> {
+    let c = load_candidate(&st, id).await?;
+    let client = arr_client(&st, q.instance_id, ArrKind::Radarr).await?;
+    suggest_gate(&st)?;
+    let lib = st.discover.cached_movie_library(q.instance_id);
+    let found = radarr::suggestions(&client, &suggest_term(&c), lib.as_deref()).await.map_err(|e| arr_error(&e))?;
     Ok(Json(found))
 }
 
@@ -774,8 +849,10 @@ pub async fn actions(
     {
         return Err(ApiError::invalid("ids must hold 1–200 AniList ids."));
     }
-    if req.action != DiscoveryAction::Map && (req.tvdb_id.is_some() || req.tvdb_season.is_some()) {
-        return Err(ApiError::invalid("tvdb_id and tvdb_season are for `map` only."));
+    if req.action != DiscoveryAction::Map
+        && (req.tvdb_id.is_some() || req.tvdb_season.is_some() || req.tmdb_id.is_some())
+    {
+        return Err(ApiError::invalid("tvdb_id, tvdb_season and tmdb_id are for `map` only."));
     }
     let mut ids = req.ids.clone();
     ids.sort_unstable();
@@ -814,15 +891,34 @@ pub async fn actions(
         }
         DiscoveryAction::Map => {
             let [id] = ids.as_slice() else { return Err(ApiError::invalid("map takes exactly one id.")) };
-            let tvdb = req
-                .tvdb_id
-                .filter(|t| (1..=i64::from(i32::MAX)).contains(t))
-                .ok_or(ApiError::invalid("tvdb_id must be a positive id."))?;
-            if req.tvdb_season.is_some_and(|s| !(0..=1000).contains(&s)) {
-                return Err(ApiError::invalid("tvdb_season must be 0 – 1000."));
+            let valid = |v: Option<i64>| v.filter(|t| (1..=i64::from(i32::MAX)).contains(t));
+            // Shape first, then the candidate: a show maps to TVDB, a movie to TMDB.
+            let target = match (req.tvdb_id, req.tmdb_id) {
+                (Some(_), None) => {
+                    let tvdb = valid(req.tvdb_id).ok_or(ApiError::invalid("tvdb_id must be a positive id."))?;
+                    if req.tvdb_season.is_some_and(|s| !(0..=1000).contains(&s)) {
+                        return Err(ApiError::invalid("tvdb_season must be 0 – 1000."));
+                    }
+                    MapTo::Tvdb(tvdb)
+                }
+                (None, Some(_)) if req.tvdb_season.is_none() => {
+                    MapTo::Tmdb(valid(req.tmdb_id).ok_or(ApiError::invalid("tmdb_id must be a positive id."))?)
+                }
+                _ => {
+                    return Err(ApiError::invalid(
+                        "map takes tvdb_id (and tvdb_season) for a show, or tmdb_id for a movie.",
+                    ));
+                }
+            };
+            let c = load_candidate(&st, *id).await?;
+            match (target, c.format == Format::Movie) {
+                (MapTo::Tvdb(tvdb), false) => {
+                    db::set_manual_mapping(&st.db, *id, tvdb, req.tvdb_season, &actor, now).await?
+                }
+                (MapTo::Tmdb(tmdb), true) => db::set_manual_movie_mapping(&st.db, *id, tmdb, &actor, now).await?,
+                (MapTo::Tvdb(_), true) => return Err(ApiError::invalid("A movie maps to a TMDB movie: send tmdb_id.")),
+                (MapTo::Tmdb(_), false) => return Err(ApiError::invalid("Only movies map to TMDB: send tvdb_id.")),
             }
-            load_candidate(&st, *id).await?;
-            db::set_manual_mapping(&st.db, *id, tvdb, req.tvdb_season, &actor, now).await?;
             let from = ["pending", "filtered_out", "unmapped", "expired", "skipped", "proposed", "failed", "rejected"];
             db::transition(&st.db, &[*id], &from, "pending", &actor, now).await?;
             (vec![*id], "discovery_mapped", Control::Reevaluate)
@@ -830,7 +926,8 @@ pub async fn actions(
     };
     let skipped: Vec<i64> = ids.iter().copied().filter(|i| !affected.contains(i)).collect();
     if !affected.is_empty() {
-        let detail = json!({ "ids": affected, "tvdb_id": req.tvdb_id, "tvdb_season": req.tvdb_season });
+        let detail =
+            json!({ "ids": affected, "tvdb_id": req.tvdb_id, "tvdb_season": req.tvdb_season, "tmdb_id": req.tmdb_id });
         audit_action(&st, &principal, name, None, detail).await?;
         st.discover.emit("decisions", None);
         st.discover.trigger(control);

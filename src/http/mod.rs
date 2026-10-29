@@ -348,10 +348,12 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::discover::get_rule, routes::discover::update_rule, routes::discover::delete_rule))
         .routes(routes!(routes::discover::preview_rule))
         .routes(routes!(routes::discover::sonarr_options))
+        .routes(routes!(routes::discover::radarr_options))
         .routes(routes!(routes::discover::list_candidates))
         .routes(routes!(routes::discover::get_candidate))
         .routes(routes!(routes::discover::candidate_cover))
         .routes(routes!(routes::discover::tvdb_suggestions))
+        .routes(routes!(routes::discover::tmdb_suggestions))
         .routes(routes!(routes::discover::actions))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();

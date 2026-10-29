@@ -1,5 +1,5 @@
 //! ARM (anime relations mapper, arm.haglund.dev): AniList/Kitsu/MAL id →
-//! TheTVDB series and season (spec §3.2).
+//! TheTVDB series and season, and for movies the TMDB movie (spec §3.2).
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -35,6 +35,9 @@ pub struct ArmEntry {
     pub myanimelist: Option<i64>,
     pub kitsu: Option<i64>,
     pub tvdb: Option<Answer>,
+    /// TMDB movie id. ARM's `themoviedb` is a TV id for shows, so it is kept
+    /// only for entries whose `media` is `MOVIE`.
+    pub tmdb_movie: Option<i64>,
 }
 
 pub struct Arm<'a> {
@@ -89,6 +92,8 @@ pub fn parse(body: &[u8], expected: usize) -> Result<Vec<Option<ArmEntry>>, Sour
                 myanimelist: model::opt_id(int(o.get("myanimelist"))),
                 kitsu: model::opt_id(int(o.get("kitsu"))),
                 tvdb: Answer::new(int(o.get("thetvdb")), int(o.get("thetvdb-season"))),
+                tmdb_movie: model::opt_id(int(o.get("themoviedb")))
+                    .filter(|_| o.get("media").and_then(Value::as_str) == Some("MOVIE")),
             })
         })
         .collect())
@@ -114,5 +119,20 @@ mod tests {
         assert!(parse(body, 2).is_err());
         assert!(parse(b"{}", 1).is_err());
         assert_eq!(parse(br#"[{"thetvdb":-5}]"#, 1).unwrap()[0].unwrap().tvdb, None);
+    }
+
+    #[test]
+    fn tmdb_only_for_movies() {
+        // Shapes from the 2026-10-29 probe: Suzume, and Frieren whose `themoviedb` is a TV id.
+        let body = br#"[
+            {"anilist":142770,"media":"MOVIE","themoviedb":916224,"themoviedb-season":null,"thetvdb":null,"thetvdb-season":null},
+            {"anilist":154587,"media":"TV","themoviedb":209867,"themoviedb-season":1,"thetvdb":424536,"thetvdb-season":1},
+            {"anilist":1,"themoviedb":5}
+        ]"#;
+        let got = parse(body, 3).unwrap();
+        assert_eq!(got[0].unwrap().tmdb_movie, Some(916224));
+        assert_eq!(got[0].unwrap().tvdb, None);
+        assert_eq!(got[1].unwrap().tmdb_movie, None);
+        assert_eq!(got[2].unwrap().tmdb_movie, None, "unknown media is not trusted");
     }
 }

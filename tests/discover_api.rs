@@ -227,7 +227,7 @@ async fn manual_mapping_resolves_conflicts() {
     let r = c.get("/api/v1/discovery/candidates/3010").await;
     assert_eq!(
         r.body["mapping"],
-        json!({ "tvdb_id": 430010, "season": 1, "via": "manual", "confidence": "confirmed" })
+        json!({ "tvdb_id": 430010, "season": 1, "tmdb_id": null, "via": "manual", "confidence": "confirmed" })
     );
     assert_eq!(r.body["decision"]["state"], "proposed");
     let r = c.post("/api/v1/discovery/actions", json!({ "action": "approve", "ids": [3010] })).await;
@@ -423,4 +423,110 @@ async fn source_health_survives_a_restart() {
     assert_eq!((s["kitsu"]["last_error"].clone(), s["kitsu"]["last_error_at"].clone()), (json!("timeout"), json!(160)));
     // An error of something that is not a source is not pinned on one.
     assert_eq!(s["kometa"]["last_error"], Value::Null, "{s}");
+}
+
+#[tokio::test]
+async fn movie_rules_point_at_radarr_and_films_map_to_tmdb() {
+    let c = Ctx::new().await;
+    let (radarr_server, radarr) = d::radarr().await;
+    let radarr_id = arr::add_instance(&c.app.state, "radarr", &radarr_server.uri()).await;
+    let rule = |name: &str, edit: &dyn Fn(&mut Value)| {
+        let mut def = d::movie_rule(radarr_id, "propose");
+        def["name"] = json!(name);
+        edit(&mut def);
+        json!({ "position": 1, "definition": def })
+    };
+
+    // Validated against the live Radarr, and only for films.
+    let r = c.post("/api/v1/discovery/rules", rule("Films", &|_| {})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert_eq!(r.body["definition"]["radarr"]["minimum_availability"], "released");
+    assert!(r.body["definition"].get("sonarr").is_none());
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let bad: Vec<(&str, Edit)> = vec![
+        ("Root", Box::new(|v| v["radarr"]["root_folder"] = json!("/tv/anime"))),
+        ("Profile", Box::new(|v| v["radarr"]["quality_profile_id"] = json!(1))),
+        ("Shows", Box::new(|v| v["match"]["formats"] = json!(["TV"]))),
+        (
+            "Both",
+            Box::new(|v| {
+                v["sonarr"] = json!({ "instance_id": 1, "root_folder": "/tv/anime", "quality_profile_id": 4 })
+            }),
+        ),
+    ];
+    for (name, edit) in bad {
+        let r = c.post("/api/v1/discovery/rules", rule(name, &*edit)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name}: {}", r.raw);
+    }
+    // A movie rule on the Sonarr instance, and a show rule on the Radarr one, are refused.
+    let r = c.post("/api/v1/discovery/rules", rule("Sonarr", &|v| v["radarr"]["instance_id"] = json!(1))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let mut show = c.rule("propose");
+    show["definition"]["sonarr"]["instance_id"] = json!(radarr_id);
+    assert_eq!(c.post("/api/v1/discovery/rules", show).await.status, StatusCode::BAD_REQUEST);
+
+    let r = c.get(&format!("/api/v1/discovery/radarr/{radarr_id}/options")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["root_folders"], json!(["/movies/anime"]));
+    assert_eq!(c.get("/api/v1/discovery/radarr/1/options").await.status, StatusCode::BAD_REQUEST);
+
+    // A fresh film nobody maps yet: the user picks its TMDB entry.
+    {
+        let mut s = c.sources.lock().unwrap();
+        s.pages = vec![vec![d::film(3020, "Fresh Film"), media(3021, "A Show")]];
+        s.map_movie(3020, None);
+        radarr.lock().unwrap().known.insert(940001, "Fresh Film".into());
+    }
+    c.run().await;
+    let r = c.get("/api/v1/discovery/candidates/3020").await;
+    assert_eq!((r.body["format"].as_str(), r.body["decision"]["state"].as_str()), (Some("MOVIE"), Some("unmapped")));
+    let r = c.get(&format!("/api/v1/discovery/candidates/3020/tmdb-suggestions?instance_id={radarr_id}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body, json!([{ "tmdb_id": 940001, "title": "Fresh Film", "year": 2027, "in_library": false }]));
+    let r = c.get("/api/v1/discovery/candidates/3020/tmdb-suggestions?instance_id=1").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "a Sonarr can't suggest films");
+
+    for bad in [
+        json!({ "action": "map", "ids": [3020], "tvdb_id": 5 }),
+        json!({ "action": "map", "ids": [3020], "tmdb_id": 0 }),
+        json!({ "action": "map", "ids": [3021], "tmdb_id": 5 }),
+        json!({ "action": "approve", "ids": [3020], "tmdb_id": 5 }),
+    ] {
+        let r = c.post("/api/v1/discovery/actions", bad.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "map", "ids": [3020], "tmdb_id": 940001 })).await;
+    assert_eq!(r.body["affected"], json!([3020]), "{}", r.raw);
+    c.app.state.discover.reevaluate().await.unwrap();
+    let r = c.get("/api/v1/discovery/candidates/3020").await;
+    assert_eq!(
+        r.body["mapping"],
+        json!({ "tvdb_id": null, "season": null, "tmdb_id": 940001, "via": "manual", "confidence": "confirmed" })
+    );
+    assert_eq!(r.body["decision"]["plan"], json!({ "kind": "add_movie", "tmdb_id": 940001 }));
+    assert_eq!(r.body["decision"]["state"], "proposed");
+    let r = c.get("/api/v1/discovery/candidates?mapped=true&format=MOVIE").await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{}", r.raw);
+
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "approve", "ids": [3020] })).await;
+    assert_eq!(r.body["affected"], json!([3020]));
+    c.app.state.discover.act().await.unwrap();
+    assert_eq!(c.state_of(3020).await, "added");
+    assert_eq!(radarr.lock().unwrap().posts.len(), 1);
+    assert!(c.sonarr.lock().unwrap().posts.is_empty());
+    let actions = c.app.audit_actions().await;
+    assert!(actions.contains(&"discovery_movie_added".to_owned()), "{actions:?}");
+
+    // The rule preview counts films against the Radarr snapshot.
+    let r = c.post("/api/v1/discovery/rules/preview", json!({ "definition": d::movie_rule(radarr_id, "add") })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["library_known"], true);
+    let counts: Vec<(String, i64)> = r.body["counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["key"].as_str().unwrap().to_owned(), c["count"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(counts, [("format".to_owned(), 1), ("match".to_owned(), 1)], "{}", r.raw);
+    drop(radarr_server);
 }

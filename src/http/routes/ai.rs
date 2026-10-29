@@ -182,7 +182,13 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "instance_id=<Sonarr instance id> (required)",
         "TVDB series the Sonarr lookup suggests for a candidate (live read, one lookup per second).",
     ),
+    (
+        "/discovery/candidates/{id}/tmdb-suggestions",
+        "instance_id=<Radarr instance id> (required)",
+        "TMDB movies the Radarr lookup suggests for a movie candidate (live read, one lookup per second).",
+    ),
     ("/discovery/sonarr/{id}/options", "", "A Sonarr instance's root folders, quality profiles and tags (live read)."),
+    ("/discovery/radarr/{id}/options", "", "A Radarr instance's root folders, quality profiles and tags (live read)."),
     ("/titles", "instance_id, q, status=resolved|gap, limit, offset", "Local language titles (aliases)."),
     ("/titles/{id}", "", "One title with its aliases."),
     (
@@ -265,7 +271,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/discovery/candidates"), get(discover::list_candidates))
         .route(&format!("{BASE}/discovery/candidates/{{id}}"), get(discover::get_candidate))
         .route(&format!("{BASE}/discovery/candidates/{{id}}/tvdb-suggestions"), get(discover::tvdb_suggestions))
+        .route(&format!("{BASE}/discovery/candidates/{{id}}/tmdb-suggestions"), get(discover::tmdb_suggestions))
         .route(&format!("{BASE}/discovery/sonarr/{{id}}/options"), get(discover::sonarr_options))
+        .route(&format!("{BASE}/discovery/radarr/{{id}}/options"), get(discover::radarr_options))
         .route(&format!("{BASE}/titles"), get(titles::list_titles))
         .route(&format!("{BASE}/titles/match"), get(title_match))
         .route(&format!("{BASE}/titles/languages"), get(titles::title_languages))
@@ -464,7 +472,7 @@ async fn index(principal: Principal) -> Json<Value> {
         "key": key,
         "auth": "Authorization: Bearer <ai key>  (or X-Api-Key: <ai key>). Create keys in Settings, AI keys.",
         "notes": [
-            "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options and /discovery/candidates/{id}/tvdb-suggestions.",
+            "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options, /discovery/radarr/{id}/options, /discovery/candidates/{id}/tvdb-suggestions and /discovery/candidates/{id}/tmdb-suggestions.",
             "Previews (/targets/{id}/preview, /discovery/rules/{id}/preview, /titles/match) run the GUI's dry runs against stored definitions; they never apply anything.",
             "Stored credentials (*arr, Bazarr and indexer API keys, outbound proxy URLs, passwords, session tokens) are never returned; only `*_set` flags. Anything that looks like a credential in a log line or error text is replaced by [redacted].",
             "Timestamps are Unix seconds, except log `ts` (Unix milliseconds).",

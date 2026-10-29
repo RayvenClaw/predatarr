@@ -1,6 +1,7 @@
 //! The discovery worker (anime-discovery spec §4–§6, §9): one task runs
 //! fetch → normalize → map → decide → act on a schedule, on demand, and
-//! (act only) after approvals. Sonarr writes happen only here, one at a time.
+//! (act only) after approvals. Sonarr and Radarr writes happen only here, one
+//! at a time.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,7 +20,8 @@ use super::idlists::{self, IdList, ListName};
 use super::mapping::{self, Answer, Confidence, Evidence, Mapping, WALK_MAX_HOPS, WALK_MAX_NODES};
 use super::model::{Candidate, Source};
 use super::net::{self, Endpoints, LIST_CAP, LIST_TIMEOUT, SourceError};
-use super::plan::{self, Library, Plan, Resolution, State};
+use super::plan::{self, Library, Libs, MovieLibrary, Plan, Resolution, State};
+use super::radarr;
 use super::rules::{self, RuleDef};
 use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
@@ -28,7 +30,7 @@ use crate::BoxError;
 use crate::arr::{ArrClient, ArrKind};
 use crate::db::auth::audit;
 use crate::db::discover::{self as db, DecisionRow, MappingRow};
-use crate::db::library::get_instance;
+use crate::db::library::{get_instance, list_instances};
 use crate::hunt::Deps;
 
 const DAY: i64 = 86_400;
@@ -144,16 +146,45 @@ pub struct Discovery {
     running: AtomicBool,
     health: Mutex<SourcesHealth>,
     libraries: Mutex<HashMap<i64, Arc<Library>>>,
+    movie_libraries: Mutex<HashMap<i64, Arc<MovieLibrary>>>,
     suggest_gate: Mutex<Option<Instant>>,
     /// Live updates (`GET /api/v1/events`).
     pub events: broadcast::Sender<DiscoveryEvent>,
 }
 
-/// A Sonarr instance as one run sees it.
+/// A Sonarr or Radarr instance as one run sees it. Only the library of its
+/// own kind is filled.
 struct Target {
     client: ArrClient,
+    kind: ArrKind,
     lib: Library,
+    movies: MovieLibrary,
     options: Option<Options>,
+}
+
+impl Target {
+    fn libs(&self) -> Libs<'_> {
+        match self.kind {
+            ArrKind::Radarr => Libs::Radarr(&self.movies),
+            ArrKind::Sonarr => Libs::Sonarr(&self.lib),
+        }
+    }
+
+    /// Reload the snapshot after a write (best effort).
+    async fn refresh(&mut self) {
+        match self.kind {
+            ArrKind::Radarr => {
+                if let Ok(m) = radarr::library(&self.client).await {
+                    self.movies = m;
+                }
+            }
+            ArrKind::Sonarr => {
+                if let Ok(l) = sonarr::library(&self.client).await {
+                    self.lib = l;
+                }
+            }
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -165,6 +196,7 @@ pub fn mapping_from_row(row: Option<&MappingRow>) -> Mapping {
         Some(r) => Mapping {
             tvdb_id: r.tvdb_id,
             season: r.tvdb_season,
+            tmdb_id: r.tmdb_id,
             via: r.via.clone(),
             confidence: Confidence::parse(&r.confidence),
             evidence: serde_json::from_str(&r.detail_json).unwrap_or_default(),
@@ -178,6 +210,7 @@ fn mapping_row(id: i64, m: &Mapping, now: i64) -> MappingRow {
         anilist_id: id,
         tvdb_id: m.tvdb_id,
         tvdb_season: m.season,
+        tmdb_id: m.tmdb_id,
         via: m.via.clone(),
         confidence: m.confidence.as_str().to_owned(),
         detail_json: serde_json::to_string(&m.evidence).unwrap_or_else(|_| "{}".into()),
@@ -217,6 +250,7 @@ impl Discovery {
             running: AtomicBool::new(false),
             health: Mutex::default(),
             libraries: Mutex::default(),
+            movie_libraries: Mutex::default(),
             suggest_gate: Mutex::default(),
             events: broadcast::channel(64).0,
         })
@@ -339,6 +373,10 @@ impl Discovery {
         self.lists.read().unwrap_or_else(|e| e.into_inner()).get(&name)?.by_anilist.get(&anilist_id).copied()
     }
 
+    fn list_movie(&self, name: ListName, anilist_id: i64) -> Option<i64> {
+        self.lists.read().unwrap_or_else(|e| e.into_inner()).get(&name)?.movie_by_anilist.get(&anilist_id).copied()
+    }
+
     fn mal_to_anilist(&self, mal_id: i64) -> Option<i64> {
         let lists = self.lists.read().unwrap_or_else(|e| e.into_inner());
         ListName::ALL.iter().find_map(|n| lists.get(n)?.mal_to_anilist.get(&mal_id).copied())
@@ -349,7 +387,17 @@ impl Discovery {
         lock(&self.libraries).get(&instance_id).cloned()
     }
 
-    /// At most one TVDB suggestion lookup per second (it hits Sonarr's metadata proxy).
+    /// The last movie snapshot of a Radarr instance (rule previews).
+    pub fn cached_movie_library(&self, instance_id: i64) -> Option<Arc<MovieLibrary>> {
+        lock(&self.movie_libraries).get(&instance_id).cloned()
+    }
+
+    /// Every Sonarr snapshot held (a movie's franchise may be in any of them).
+    pub fn cached_libraries(&self) -> Vec<Arc<Library>> {
+        lock(&self.libraries).values().cloned().collect()
+    }
+
+    /// At most one TVDB or TMDB suggestion lookup per second (it hits the *arr's metadata proxy).
     pub fn suggest_allowed(&self) -> bool {
         let mut gate = lock(&self.suggest_gate);
         let now = Instant::now();
@@ -786,6 +834,7 @@ impl Discovery {
         }
         if have.contains_key(&ListName::Fribb) {
             ev.fribb = self.list_answer(ListName::Fribb, id);
+            ev.movie.fribb = self.list_movie(ListName::Fribb, id);
         }
     }
 
@@ -793,11 +842,13 @@ impl Discovery {
     async fn map_offline(&self, candidates: &[Candidate], now: i64) -> Result<(), BoxError> {
         let stored = db::mappings(&self.deps.db).await?;
         let manual = db::manual_mappings(&self.deps.db).await?;
+        let manual_movies = db::manual_movie_mappings(&self.deps.db).await?;
         for c in candidates {
             let mut ev = mapping_from_row(stored.get(&c.anilist_id)).evidence;
             ev.manual = manual.get(&c.anilist_id).and_then(|&(t, s)| Answer::new(Some(t), s));
+            ev.movie.manual = manual_movies.get(&c.anilist_id).copied();
             self.lists_evidence(c.anilist_id, &mut ev);
-            let m = mapping::combine(ev);
+            let m = mapping::combine_for(c.format, ev);
             db::put_mapping(&self.deps.db, &mapping_row(c.anilist_id, &m, now)).await?;
         }
         Ok(())
@@ -814,6 +865,7 @@ impl Discovery {
     ) -> Result<(), BoxError> {
         let stored = db::mappings(&self.deps.db).await?;
         let manual = db::manual_mappings(&self.deps.db).await?;
+        let manual_movies = db::manual_movie_mappings(&self.deps.db).await?;
         let today = today();
         let fresh = |id: i64| {
             stored
@@ -822,17 +874,24 @@ impl Discovery {
         };
         let need: Vec<i64> = candidates
             .iter()
-            .filter(|c| !fresh(c.anilist_id) && !manual.contains_key(&c.anilist_id) && !expired(c, s, today))
+            .filter(|c| {
+                let manual = manual.contains_key(&c.anilist_id) || manual_movies.contains_key(&c.anilist_id);
+                !fresh(c.anilist_id) && !manual && !expired(c, s, today)
+            })
             .map(|c| c.anilist_id)
             .collect();
         let arm = Arm::new(&self.deps.http, e);
         let mut arm_cache: HashMap<i64, Option<Answer>> = HashMap::new();
+        let mut arm_movies: HashMap<i64, Option<i64>> = HashMap::new();
         let mut arm_ok = true;
         if !need.is_empty() {
             match arm.lookup(IdKind::Anilist, &need).await {
                 Ok(answers) => {
                     self.ok("arm");
-                    arm_cache.extend(need.iter().zip(answers).map(|(id, a)| (*id, a.and_then(|a| a.tvdb))));
+                    for (id, a) in need.iter().zip(answers) {
+                        arm_cache.insert(*id, a.and_then(|a| a.tvdb));
+                        arm_movies.insert(*id, a.and_then(|a| a.tmdb_movie));
+                    }
                 }
                 Err(err) => {
                     self.fail("arm", &err, report);
@@ -846,7 +905,11 @@ impl Discovery {
             if let Some(answer) = arm_cache.get(&c.anilist_id) {
                 ev.arm = *answer;
             }
+            if let Some(answer) = arm_movies.get(&c.anilist_id) {
+                ev.movie.arm = *answer;
+            }
             ev.manual = manual.get(&c.anilist_id).and_then(|&(t, s)| Answer::new(Some(t), s));
+            ev.movie.manual = manual_movies.get(&c.anilist_id).copied();
             self.lists_evidence(c.anilist_id, &mut ev);
             ev.prequel = None;
             if !ev.has_direct() && !c.prequels.is_empty() && !expired(c, s, today) {
@@ -855,8 +918,8 @@ impl Discovery {
                     .await?
                     .map(|(id, a)| mapping::PrequelAnswer { anilist_id: id, tvdb_id: a.tvdb_id, season: a.season });
             }
-            let m = mapping::combine(ev);
-            if m.tvdb_id.is_some() {
+            let m = mapping::combine_for(c.format, ev);
+            if m.tvdb_id.is_some() || m.tmdb_id.is_some() {
                 report.mapped += 1;
             } else {
                 report.unmapped += 1;
@@ -949,22 +1012,33 @@ impl Discovery {
 
     // ---- decide ------------------------------------------------------------
 
-    async fn target(&self, instance_id: i64) -> Option<Target> {
+    /// Load an instance of `kind` (the rule's destination kind): None if it is
+    /// missing, of another kind, off, paused or unreachable.
+    async fn target(&self, instance_id: i64, kind: ArrKind) -> Option<Target> {
         let inst = match get_instance(&self.deps.db, instance_id).await {
             Ok(Some(i)) => i,
             _ => return None,
         };
-        if ArrKind::parse(&inst.kind) != Some(ArrKind::Sonarr) || !inst.enabled || inst.paused_reason.is_some() {
+        if ArrKind::parse(&inst.kind) != Some(kind) || !inst.enabled || inst.paused_reason.is_some() {
             return None;
         }
         let client = crate::hunt::sync::client_for(&self.deps, &inst).ok()?;
-        match sonarr::library(&client).await {
-            Ok(lib) => {
+        let mut target =
+            Target { client, kind, lib: Library::default(), movies: MovieLibrary::default(), options: None };
+        let loaded = match kind {
+            ArrKind::Sonarr => sonarr::library(&target.client).await.map(|lib| {
                 lock(&self.libraries).insert(instance_id, Arc::new(lib.clone()));
-                Some(Target { client, lib, options: None })
-            }
+                target.lib = lib;
+            }),
+            ArrKind::Radarr => radarr::library(&target.client).await.map(|movies| {
+                lock(&self.movie_libraries).insert(instance_id, Arc::new(movies.clone()));
+                target.movies = movies;
+            }),
+        };
+        match loaded {
+            Ok(()) => Some(target),
             Err(e) => {
-                tracing::warn!(instance = instance_id, error = %e, "loading the Sonarr library failed");
+                tracing::warn!(instance = instance_id, kind = kind.as_str(), error = %e, "loading the library failed");
                 None
             }
         }
@@ -983,9 +1057,27 @@ impl Discovery {
         let mappings = db::mappings(&self.deps.db).await?;
         let mut targets: HashMap<i64, Option<Target>> = HashMap::new();
         for (_, def) in &rules {
-            let id = def.sonarr.instance_id;
-            if let std::collections::hash_map::Entry::Vacant(slot) = targets.entry(id) {
-                slot.insert(self.target(id).await);
+            let dest = def.dest();
+            if let std::collections::hash_map::Entry::Vacant(slot) = targets.entry(dest.instance_id) {
+                slot.insert(self.target(dest.instance_id, dest.kind).await);
+            }
+        }
+        // A movie's franchise counts as in the library when any Sonarr has it.
+        let mut shows: Vec<Library> = Vec::new();
+        if rules.iter().any(|(_, d)| d.is_movie()) {
+            for inst in list_instances(&self.deps.db).await? {
+                if ArrKind::parse(&inst.kind) != Some(ArrKind::Sonarr) {
+                    continue;
+                }
+                match targets.get(&inst.id) {
+                    Some(Some(t)) => shows.push(t.lib.clone()),
+                    Some(None) => {}
+                    None => {
+                        if let Some(t) = self.target(inst.id, ArrKind::Sonarr).await {
+                            shows.push(t.lib);
+                        }
+                    }
+                }
             }
         }
         let today = today();
@@ -998,18 +1090,18 @@ impl Discovery {
             let mapping = mapping_from_row(mappings.get(&c.anilist_id));
             let mut trace = Vec::new();
             let mut owner = None;
-            let mut unavailable = false;
+            let mut unavailable = None;
             for (row, def) in &rules {
-                let Some(Some(target)) = targets.get(&def.sonarr.instance_id) else {
+                let Some(Some(target)) = targets.get(&def.instance_id()) else {
                     trace.push(TraceLine {
                         rule_id: row.id,
                         rule: row.name.clone(),
-                        result: "sonarr_unavailable".into(),
+                        result: unavailable_code(def).into(),
                     });
-                    unavailable = true;
+                    unavailable = Some(unavailable_code(def));
                     break;
                 };
-                let in_library = mapping.tvdb_id.is_some_and(|t| target.lib.has(t));
+                let in_library = in_library(&mapping, target, &shows);
                 match rules::evaluate(&def.matcher, c, in_library) {
                     Ok(()) => {
                         trace.push(TraceLine { rule_id: row.id, rule: row.name.clone(), result: "match".into() });
@@ -1028,9 +1120,9 @@ impl Discovery {
                 ..Default::default()
             };
             match owner {
-                None if unavailable => {
+                None if unavailable.is_some() => {
                     d.state = State::Pending.as_str().into();
-                    d.reason = Some("sonarr_unavailable".into());
+                    d.reason = unavailable.map(str::to_owned);
                 }
                 None => {
                     d.state = State::FilteredOut.as_str().into();
@@ -1038,9 +1130,9 @@ impl Discovery {
                 }
                 Some((row, def, target)) => {
                     report.matched += 1;
-                    let out = plan::decide(c, def.action, &mapping, &target.lib, expired(c, s, today));
+                    let out = plan::decide(c, def.action, &mapping, target.libs(), expired(c, s, today));
                     d.rule_id = Some(row.id);
-                    d.instance_id = Some(def.sonarr.instance_id);
+                    d.instance_id = Some(def.instance_id());
                     d.reason = out.reason.clone();
                     d.plan_json = out.plan.as_ref().and_then(|p| serde_json::to_string(p).ok());
                     d.warnings_json = serde_json::to_string(&out.warnings).unwrap_or_else(|_| "[]".into());
@@ -1075,20 +1167,32 @@ impl Discovery {
         // A crash or timeout mid-POST left `adding`: settle it by lookup, never by re-sending.
         for mut d in db::decisions_in_state(&self.deps.db, State::Adding.as_str()).await? {
             let Some(instance_id) = d.instance_id else { continue };
-            let Some(tvdb_id) =
-                d.plan_json.as_deref().and_then(|p| serde_json::from_str::<Plan>(p).ok()).map(|p| p.tvdb_id())
-            else {
+            let Some(plan) = d.plan_json.as_deref().and_then(|p| serde_json::from_str::<Plan>(p).ok()) else {
                 continue;
             };
-            let Some(target) = self.target_cached(&mut targets, instance_id).await else { continue };
-            match sonarr::lookup(&target.client, tvdb_id).await {
-                Ok(Lookup::Exists(id)) => {
+            let kind = if matches!(plan, Plan::AddMovie { .. }) { ArrKind::Radarr } else { ArrKind::Sonarr };
+            let Some(target) = self.target_cached(&mut targets, instance_id, kind).await else { continue };
+            let found = match plan {
+                Plan::AddMovie { tmdb_id } => radarr::lookup(&target.client, tmdb_id).await.map(|l| match l {
+                    radarr::Lookup::Exists(id) => Some(id),
+                    radarr::Lookup::New(_) => None,
+                }),
+                _ => match plan.tvdb_id() {
+                    Some(tvdb_id) => sonarr::lookup(&target.client, tvdb_id).await.map(|l| match l {
+                        Lookup::Exists(id) => Some(id),
+                        Lookup::New(_) => None,
+                    }),
+                    None => continue,
+                },
+            };
+            match found {
+                Ok(Some(id)) => {
                     d.state = State::Added.as_str().into();
                     d.reason = None;
                     d.sonarr_series_id = Some(id);
                     report.added += 1;
                 }
-                Ok(Lookup::New(_)) => {
+                Ok(None) => {
                     d.state = State::Failed.as_str().into();
                     d.reason = Some("add_unknown".into());
                     report.failed += 1;
@@ -1121,18 +1225,20 @@ impl Discovery {
                 self.settle(&mut d, State::Failed, Some("rule_deleted"), now, report).await?;
                 continue;
             };
-            let instance_id = def.sonarr.instance_id;
+            let dest = def.dest();
+            let instance_id = dest.instance_id;
             let mapping = mapping_from_row(mappings.get(&d.anilist_id));
-            let Some(tvdb_id) = mapping.tvdb_id else {
+            let target_id = if def.is_movie() { mapping.tmdb_id } else { mapping.tvdb_id };
+            if target_id.is_none() {
                 self.settle(&mut d, State::Failed, Some("unmapped"), now, report).await?;
                 continue;
-            };
-            let Some(target) = self.target_cached(&mut targets, instance_id).await else {
+            }
+            let Some(target) = self.target_cached(&mut targets, instance_id, dest.kind).await else {
                 // Stays approved; the next run tries again.
-                report.error("sonarr_unavailable");
+                report.error(unavailable_code(def));
                 continue;
             };
-            let (resolution, warnings) = plan::resolve(tvdb_id, mapping.season, &target.lib);
+            let Some((resolution, warnings)) = plan::resolve_in(&mapping, target.libs()) else { continue };
             d.instance_id = Some(instance_id);
             d.warnings_json = serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".into());
             let plan = match resolution {
@@ -1147,6 +1253,10 @@ impl Discovery {
             match self.execute(target, def, &plan, &mut d, now).await {
                 Ok(state) => {
                     let (action, reason) = match state {
+                        State::Added if def.is_movie() => {
+                            report.added += 1;
+                            ("discovery_movie_added", None)
+                        }
                         State::Added => {
                             report.added += 1;
                             ("discovery_series_added", None)
@@ -1164,7 +1274,7 @@ impl Discovery {
                         &actor,
                         action,
                         Some(&format!("anilist:{}", d.anilist_id)),
-                        json!({ "tvdb_id": tvdb_id, "series_id": d.sonarr_series_id, "plan": plan, "instance_id": instance_id }),
+                        audit_detail(&mapping, def, &d, &plan, instance_id, None),
                     )
                     .await?;
                     self.settle(&mut d, state, reason.as_deref(), now, report).await?;
@@ -1177,7 +1287,7 @@ impl Discovery {
                         &actor,
                         "discovery_write_failed",
                         Some(&format!("anilist:{}", d.anilist_id)),
-                        json!({ "tvdb_id": tvdb_id, "code": e.code(), "plan": plan, "instance_id": instance_id }),
+                        audit_detail(&mapping, def, &d, &plan, instance_id, Some(e.code())),
                     )
                     .await?;
                     report.error(e.code());
@@ -1193,11 +1303,12 @@ impl Discovery {
         &self,
         targets: &'a mut HashMap<i64, Option<Target>>,
         id: i64,
+        kind: ArrKind,
     ) -> Option<&'a mut Target> {
         if let std::collections::hash_map::Entry::Vacant(slot) = targets.entry(id) {
-            slot.insert(self.target(id).await);
+            slot.insert(self.target(id, kind).await);
         }
-        targets.get_mut(&id).and_then(Option::as_mut)
+        targets.get_mut(&id).and_then(Option::as_mut).filter(|t| t.kind == kind)
     }
 
     async fn settle(
@@ -1237,9 +1348,7 @@ impl Discovery {
                     // the next run plans against the real series.
                     Lookup::Exists(id) => {
                         d.sonarr_series_id = Some(id);
-                        if let Ok(lib) = sonarr::library(&target.client).await {
-                            target.lib = lib;
-                        }
+                        target.refresh().await;
                         return Err(ActError::Precondition("series_exists"));
                     }
                 };
@@ -1247,7 +1356,8 @@ impl Discovery {
                     target.options = Some(sonarr::options(&target.client).await?);
                 }
                 let opts = target.options.as_ref().ok_or(ActError::Precondition("options_missing"))?;
-                let body = sonarr::add_body(&target.client, series, &def.sonarr, opts).await?;
+                let dest = def.sonarr.as_ref().ok_or(ActError::Precondition("wrong_plan"))?;
+                let body = sonarr::add_body(&target.client, series, dest, opts).await?;
                 // Recorded before the POST: a crash leaves `adding`, which is
                 // reconciled by lookup, never re-sent blind.
                 d.state = State::Adding.as_str().into();
@@ -1257,9 +1367,7 @@ impl Discovery {
                 match sonarr::add(&target.client, &body, *tvdb_id).await? {
                     AddOutcome::Added(id) => {
                         d.sonarr_series_id = Some(id);
-                        if let Ok(lib) = sonarr::library(&target.client).await {
-                            target.lib = lib;
-                        }
+                        target.refresh().await;
                         Ok(State::Added)
                     }
                     AddOutcome::Unknown(e) => {
@@ -1272,11 +1380,83 @@ impl Discovery {
                 d.acted_at = Some(now);
                 sonarr::modify(&target.client, plan).await?;
                 d.sonarr_series_id = Some(*series_id);
-                if let Ok(lib) = sonarr::library(&target.client).await {
-                    target.lib = lib;
-                }
+                target.refresh().await;
                 Ok(State::SeasonMonitored)
+            }
+            Plan::AddMovie { tmdb_id } => {
+                let movie = match radarr::lookup(&target.client, *tmdb_id).await? {
+                    radarr::Lookup::New(movie) => movie,
+                    // Added by hand since the snapshot: the next run skips it.
+                    radarr::Lookup::Exists(id) => {
+                        d.sonarr_series_id = Some(id);
+                        target.refresh().await;
+                        return Err(ActError::Precondition("movie_exists"));
+                    }
+                };
+                if target.options.is_none() {
+                    // Radarr serves root folders, profiles and tags like Sonarr.
+                    target.options = Some(sonarr::options(&target.client).await?);
+                }
+                let opts = target.options.as_ref().ok_or(ActError::Precondition("options_missing"))?;
+                let dest = def.radarr.as_ref().ok_or(ActError::Precondition("wrong_plan"))?;
+                let body = radarr::add_body(&target.client, movie, dest, opts).await?;
+                // Recorded before the POST, as for series: `adding` is settled by lookup.
+                d.state = State::Adding.as_str().into();
+                d.acted_at = Some(now);
+                d.updated_at = now;
+                db::put_decision(&self.deps.db, d).await.map_err(|_| ActError::Precondition("storage_failed"))?;
+                match radarr::add(&target.client, &body, *tmdb_id).await? {
+                    radarr::AddOutcome::Added(id) => {
+                        d.sonarr_series_id = Some(id);
+                        target.refresh().await;
+                        Ok(State::Added)
+                    }
+                    radarr::AddOutcome::Unknown(e) => {
+                        d.reason = Some(e.code().to_owned());
+                        Ok(State::Adding)
+                    }
+                }
             }
         }
     }
+}
+
+/// The trace and reason code when a rule's instance can't be loaded.
+fn unavailable_code(def: &RuleDef) -> &'static str {
+    if def.is_movie() { "radarr_unavailable" } else { "sonarr_unavailable" }
+}
+
+/// Whether a candidate's franchise is in the library, for `library_only`
+/// sequels. A show: its series is in the rule's Sonarr. A movie: the film is in
+/// the rule's Radarr, or its franchise's series is in any Sonarr.
+fn in_library(mapping: &Mapping, target: &Target, shows: &[Library]) -> bool {
+    match target.kind {
+        ArrKind::Sonarr => mapping.tvdb_id.is_some_and(|t| target.lib.has(t)),
+        ArrKind::Radarr => {
+            mapping.tmdb_id.is_some_and(|t| target.movies.has(t))
+                || mapping.franchise_tvdb().is_some_and(|t| shows.iter().any(|l| l.has(t)))
+        }
+    }
+}
+
+/// The audit detail of a discovery write: what it was about and where.
+fn audit_detail(
+    mapping: &Mapping,
+    def: &RuleDef,
+    d: &DecisionRow,
+    plan: &Plan,
+    instance_id: i64,
+    code: Option<&str>,
+) -> serde_json::Value {
+    let mut v = if def.is_movie() {
+        json!({ "tmdb_id": mapping.tmdb_id, "movie_id": d.sonarr_series_id })
+    } else {
+        json!({ "tvdb_id": mapping.tvdb_id, "series_id": d.sonarr_series_id })
+    };
+    v["plan"] = json!(plan);
+    v["instance_id"] = json!(instance_id);
+    if let Some(code) = code {
+        v["code"] = json!(code);
+    }
+    v
 }

@@ -11,21 +11,25 @@ and tracked from search to import.
 
 ## Upcoming anime discovery
 
-predatarr can also find announced anime and add them to Sonarr
-([spec](docs/specs/anime-discovery.md)). Each discovery rule picks one of two modes:
+predatarr can also find announced anime and add them to Sonarr, and announced anime films to
+Radarr ([spec](docs/specs/anime-discovery.md)). Each discovery rule sends either shows to a Sonarr
+or films to a Radarr, and picks one of two modes:
 
 - `propose` (default): matching shows appear on the **Upcoming** page; you tick the ones to add.
 - `add`: matching shows are added automatically, within `max_adds_per_run` / `max_adds_per_day`.
 
-Sequels of series already in Sonarr become "monitor the new season" instead of a new series.
-predatarr only adds and monitors; it never deletes or unmonitors anything in Sonarr.
+Sequels of series already in Sonarr become "monitor the new season" instead of a new series. A
+film is mapped to its TMDB movie (by ARM, or the Fribb list, or picked by hand from Radarr's lookup)
+and added as a monitored movie; under "only sequels of shows I have" a film of a franchise in any
+Sonarr matches. A film only one offline list knows is proposed, never added on its own.
+predatarr only adds and monitors; it never deletes or unmonitors anything in Sonarr or Radarr.
 
 Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly these HTTPS hosts:
 
 | Host | Used for |
 |---|---|
 | `graphql.anilist.co` | Upcoming shows (primary) |
-| `arm.haglund.dev` | AniList → TheTVDB mapping |
+| `arm.haglund.dev` | AniList → TheTVDB (shows) and TMDB (films) mapping |
 | `raw.githubusercontent.com` | Offline mapping lists (Kometa Anime-IDs, Fribb anime-lists) |
 | `kitsu.io` | Fallback source while AniList is down |
 | `api.jikan.moe` | Optional second fallback (off by default) |

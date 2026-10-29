@@ -184,6 +184,8 @@ pub struct MappingRow {
     pub anilist_id: i64,
     pub tvdb_id: Option<i64>,
     pub tvdb_season: Option<i64>,
+    /// Movies only.
+    pub tmdb_id: Option<i64>,
     pub via: String,
     pub confidence: String,
     pub detail_json: String,
@@ -192,7 +194,7 @@ pub struct MappingRow {
 
 pub async fn mappings(db: &SqlitePool) -> Result<HashMap<i64, MappingRow>, sqlx::Error> {
     let rows: Vec<MappingRow> = sqlx::query_as(
-        "SELECT anilist_id, tvdb_id, tvdb_season, via, confidence, detail_json, checked_at FROM anime_mapping",
+        "SELECT anilist_id, tvdb_id, tvdb_season, tmdb_id, via, confidence, detail_json, checked_at FROM anime_mapping",
     )
     .fetch_all(db)
     .await?;
@@ -201,7 +203,8 @@ pub async fn mappings(db: &SqlitePool) -> Result<HashMap<i64, MappingRow>, sqlx:
 
 pub async fn get_mapping(db: &SqlitePool, id: i64) -> Result<Option<MappingRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT anilist_id, tvdb_id, tvdb_season, via, confidence, detail_json, checked_at FROM anime_mapping WHERE anilist_id = ?",
+        "SELECT anilist_id, tvdb_id, tvdb_season, tmdb_id, via, confidence, detail_json, checked_at
+         FROM anime_mapping WHERE anilist_id = ?",
     )
     .bind(id)
     .fetch_optional(db)
@@ -210,15 +213,16 @@ pub async fn get_mapping(db: &SqlitePool, id: i64) -> Result<Option<MappingRow>,
 
 pub async fn put_mapping(db: &SqlitePool, row: &MappingRow) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO anime_mapping (anilist_id, tvdb_id, tvdb_season, via, confidence, detail_json, checked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO anime_mapping (anilist_id, tvdb_id, tvdb_season, tmdb_id, via, confidence, detail_json, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (anilist_id) DO UPDATE SET tvdb_id = excluded.tvdb_id, tvdb_season = excluded.tvdb_season,
-           via = excluded.via, confidence = excluded.confidence, detail_json = excluded.detail_json,
-           checked_at = excluded.checked_at",
+           tmdb_id = excluded.tmdb_id, via = excluded.via, confidence = excluded.confidence,
+           detail_json = excluded.detail_json, checked_at = excluded.checked_at",
     )
     .bind(row.anilist_id)
     .bind(row.tvdb_id)
     .bind(row.tvdb_season)
+    .bind(row.tmdb_id)
     .bind(&row.via)
     .bind(&row.confidence)
     .bind(&row.detail_json)
@@ -250,6 +254,33 @@ pub async fn set_manual_mapping(
     .bind(id)
     .bind(tvdb_id)
     .bind(season)
+    .bind(by)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn manual_movie_mappings(db: &SqlitePool) -> Result<HashMap<i64, i64>, sqlx::Error> {
+    let rows: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT anilist_id, tmdb_id FROM anime_manual_movie_mapping").fetch_all(db).await?;
+    Ok(rows.into_iter().collect())
+}
+
+pub async fn set_manual_movie_mapping(
+    db: &SqlitePool,
+    id: i64,
+    tmdb_id: i64,
+    by: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO anime_manual_movie_mapping (anilist_id, tmdb_id, set_by, set_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (anilist_id) DO UPDATE SET tmdb_id = excluded.tmdb_id, set_by = excluded.set_by,
+           set_at = excluded.set_at",
+    )
+    .bind(id)
+    .bind(tmdb_id)
     .bind(by)
     .bind(now)
     .execute(db)
@@ -299,6 +330,7 @@ pub struct DecisionRow {
     pub state: String,
     pub reason: Option<String>,
     pub plan_json: Option<String>,
+    /// The Sonarr series, or for an `add_movie` plan the Radarr movie.
     pub sonarr_series_id: Option<i64>,
     pub warnings_json: String,
     pub trace_json: String,
@@ -425,6 +457,7 @@ pub struct ListRow {
     pub start_key: i64,
     pub tvdb_id: Option<i64>,
     pub tvdb_season: Option<i64>,
+    pub tmdb_id: Option<i64>,
     pub via: Option<String>,
     pub confidence: Option<String>,
     pub rule_id: Option<i64>,
@@ -456,7 +489,7 @@ pub struct ListFilter {
 
 pub async fn list(db: &SqlitePool, f: &ListFilter) -> Result<Vec<ListRow>, sqlx::Error> {
     let mut q = QueryBuilder::<Sqlite>::new(
-        "SELECT c.anilist_id, c.payload_json, c.start_key, m.tvdb_id, m.tvdb_season, m.via, m.confidence,
+        "SELECT c.anilist_id, c.payload_json, c.start_key, m.tvdb_id, m.tvdb_season, m.tmdb_id, m.via, m.confidence,
                 d.rule_id, d.instance_id, d.state, d.reason, d.plan_json, d.sonarr_series_id, d.warnings_json,
                 d.updated_at
          FROM anime_candidate c
@@ -483,10 +516,10 @@ pub async fn list(db: &SqlitePool, f: &ListFilter) -> Result<Vec<ListRow>, sqlx:
     }
     match f.mapped {
         Some(true) => {
-            q.push(" AND m.tvdb_id IS NOT NULL");
+            q.push(" AND (m.tvdb_id IS NOT NULL OR m.tmdb_id IS NOT NULL)");
         }
         Some(false) => {
-            q.push(" AND m.tvdb_id IS NULL");
+            q.push(" AND m.tvdb_id IS NULL AND m.tmdb_id IS NULL");
         }
         None => {}
     }

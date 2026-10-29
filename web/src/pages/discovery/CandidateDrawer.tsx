@@ -25,11 +25,12 @@ import {
   WARNING_TEXT,
   formatPartialDate,
   mappingText,
+  planArr,
   planText,
   reasonText,
   type CandidateDetail,
 } from "./model";
-import { useCandidate, useDiscoveryAction, useSuggestions } from "./queries";
+import { useCandidate, useDiscoveryAction, useMovieSuggestions, useSuggestions } from "./queries";
 import s from "./Discovery.module.css";
 
 /** The proxied cover, or a placeholder (no cover, or the proxy refused it). */
@@ -78,6 +79,13 @@ const SOURCE_NAMES: [keyof CandidateDetail["evidence"], string][] = [
   ["manual", "Picked by hand"],
   ["arm", "ARM"],
   ["kometa", "Kometa Anime-IDs"],
+  ["fribb", "Fribb anime-lists"],
+];
+
+/** The sources of a film's TMDB id (Kometa's list has none). */
+const MOVIE_SOURCE_NAMES: [keyof NonNullable<CandidateDetail["evidence"]["movie"]>, string][] = [
+  ["manual", "Picked by hand"],
+  ["arm", "ARM"],
   ["fribb", "Fribb anime-lists"],
 ];
 
@@ -196,13 +204,112 @@ function MapPicker({ detail }: { detail: CandidateDetail }) {
   );
 }
 
+/** A film's TMDB pick: from Radarr's title lookup, or typed in. */
+function MovieMapPicker({ detail }: { detail: CandidateDetail }) {
+  const instances = useInstances();
+  const radarrs = (instances.data ?? []).filter((i) => i.kind === "radarr");
+  const [instanceId, setInstanceId] = useState<number>(detail.decision?.instance_id ?? 0);
+  const chosen = instanceId || radarrs[0]?.id || 0;
+  const [asked, setAsked] = useState(false);
+  const suggestions = useMovieSuggestions(detail.anilist_id, chosen, asked);
+  const [tmdb, setTmdb] = useState("");
+  const action = useDiscoveryAction();
+  const tmdbId = Number(tmdb);
+  const valid = Number.isInteger(tmdbId) && tmdbId > 0;
+
+  return (
+    <div className={s.mapPicker}>
+      {radarrs.length > 1 && (
+        <Field label="Look up in">
+          {(p) => (
+            <Select {...p} value={chosen} onChange={(e) => setInstanceId(Number(e.target.value))}>
+              {radarrs.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+      <Button
+        size="sm"
+        disabled={!chosen}
+        busy={suggestions.isFetching}
+        onClick={() => (asked ? void suggestions.refetch() : setAsked(true))}
+      >
+        Find on TMDB by title
+      </Button>
+      {instances.isSuccess && radarrs.length === 0 && (
+        <span className={ui.hint}>Add a Radarr instance to look films up by title.</span>
+      )}
+      {suggestions.isError && <ErrorText error={suggestions.error} />}
+      {suggestions.data && suggestions.data.length === 0 && (
+        <span className={ui.hint}>Radarr found nothing for this title.</span>
+      )}
+      {suggestions.data && suggestions.data.length > 0 && (
+        <ul className={s.suggestions}>
+          {suggestions.data.map((sug) => (
+            <li key={sug.tmdb_id}>
+              <button
+                type="button"
+                className={s.linkButton}
+                onClick={() => setTmdb(String(sug.tmdb_id))}
+              >
+                {sug.title}
+                {sug.year ? ` (${sug.year})` : ""}
+              </button>
+              <span className={ui.hint}>
+                TMDB {sug.tmdb_id}
+                {sug.in_library && " · in Radarr"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={s.mapFields}>
+        <Field label="TMDB movie id">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              inputMode="numeric"
+              value={tmdb}
+              onChange={(e) => setTmdb(e.target.value.replace(/\D/g, "").slice(0, 10))}
+            />
+          )}
+        </Field>
+      </div>
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={!valid}
+        busy={action.isPending}
+        onClick={() => action.mutate({ action: "map", ids: [detail.anilist_id], tmdb_id: tmdbId })}
+      >
+        Use this mapping
+      </Button>
+      {action.isSuccess && (
+        <span className={ui.hint} role="status">
+          Saved. The film is re-planned in a moment.
+        </span>
+      )}
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
 function Body({ detail }: { detail: CandidateDetail }) {
   const d = detail.decision;
   const action = useDiscoveryAction();
   const act = (kind: "approve" | "reject" | "reset") =>
     action.mutate({ action: kind, ids: [detail.anilist_id] });
   const m = detail.mapping;
-  const needsPick = !m || m.tvdb_id == null || m.confidence !== "confirmed";
+  const movie = detail.format === "MOVIE";
+  const mapped = movie ? m?.tmdb_id : m?.tvdb_id;
+  const needsPick = !m || mapped == null || m.confidence !== "confirmed";
+  // The *arr approving writes to: the plan's, or for a film without a plan Radarr.
+  const arr = d?.plan ? planArr(d.plan) : movie ? "Radarr" : "Sonarr";
 
   return (
     <div className={s.drawerBody}>
@@ -246,7 +353,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
             {d.plan && <p>Plan: {planText(d.plan)}</p>}
             {d.state === "approved" && (
               <p className={ui.hint}>
-                Waiting to be added to Sonarr, within the daily cap of changes.
+                Waiting to be added to {arr}, within the daily cap of changes.
               </p>
             )}
             {d.warnings.map((w) => (
@@ -264,7 +371,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
         <div className={s.drawerActions}>
           {(d?.state === "proposed" || d?.state === "failed") && d.plan && (
             <Button variant="primary" busy={action.isPending} onClick={() => act("approve")}>
-              {d.state === "failed" ? "Retry" : "Add to Sonarr"}
+              {d.state === "failed" ? "Retry" : `Add to ${arr}`}
             </Button>
           )}
           {/* An approved show can wait days behind the daily cap; rejecting it cancels that. */}
@@ -297,13 +404,27 @@ function Body({ detail }: { detail: CandidateDetail }) {
         )}
       </Section>
 
-      <Section title="TVDB mapping">
+      <Section title={movie ? "TMDB mapping" : "TVDB mapping"}>
         <p>
           {mappingText(m)}
           {/* A conflict or no mapping says so already; a mapping says where it came from. */}
-          {m?.tvdb_id != null &&
+          {m &&
+            mapped != null &&
             ` · ${label(VIA_LABEL, m.via)} · ${label(CONFIDENCE_LABEL, m.confidence)}`}
         </p>
+        {movie && (
+          <ul className={s.trace}>
+            {MOVIE_SOURCE_NAMES.map(([key, name]) => {
+              const id = detail.evidence.movie?.[key];
+              return (
+                <li key={key}>
+                  {name}: {id != null ? `TMDB ${id}` : "—"}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {movie && <p className={ui.hint}>Its franchise on TVDB, for sequel rules:</p>}
         <ul className={s.trace}>
           {SOURCE_NAMES.map(([key, name]) => {
             const a = detail.evidence[key] as
@@ -323,7 +444,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
             </li>
           )}
         </ul>
-        {needsPick && <MapPicker detail={detail} />}
+        {needsPick && (movie ? <MovieMapPicker detail={detail} /> : <MapPicker detail={detail} />)}
       </Section>
     </div>
   );

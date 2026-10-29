@@ -1,5 +1,6 @@
-//! AniList → TheTVDB mapping and its confidence (anime-discovery spec §5).
-//! `combine` is pure; the service gathers the evidence.
+//! AniList → TheTVDB (shows) and TMDB (movies) mapping and its confidence
+//! (anime-discovery spec §5). `combine` and `combine_movie` are pure; the
+//! service gathers the evidence.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -61,6 +62,18 @@ pub struct PrequelAnswer {
     pub season: Option<i64>,
 }
 
+/// What each source says a movie's TMDB movie id is. Kometa's list has no
+/// TMDB field, so it never answers here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct MovieEvidence {
+    pub manual: Option<i64>,
+    /// Only when ARM calls the entry a `MOVIE`: for shows its `themoviedb` is a TV id.
+    pub arm: Option<i64>,
+    /// Only when the entry names exactly one TMDB movie.
+    pub fribb: Option<i64>,
+}
+
 /// Everything known about one candidate's mapping, per source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Evidence {
@@ -70,16 +83,36 @@ pub struct Evidence {
     pub fribb: Option<Answer>,
     /// The prequel the walk found, and its answer.
     pub prequel: Option<PrequelAnswer>,
+    /// TMDB movie ids (movies only). For a movie the TVDB answers above only
+    /// name its franchise's series.
+    #[serde(default)]
+    pub movie: MovieEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Mapping {
     pub tvdb_id: Option<i64>,
     pub season: Option<i64>,
+    /// TMDB movie id (movies only; `tvdb_id` and `season` stay empty then).
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
     /// `manual`, `arm`, `kometa`, `fribb`, `prequel` or `none`.
     pub via: String,
     pub confidence: Confidence,
     pub evidence: Evidence,
+}
+
+impl Mapping {
+    /// The TVDB series of the candidate's franchise, if any source or the
+    /// prequel walk knows it. A movie's own mapping is to TMDB, but whether
+    /// its franchise is in Sonarr decides `library_only` sequels.
+    pub fn franchise_tvdb(&self) -> Option<i64> {
+        if self.tvdb_id.is_some() {
+            return self.tvdb_id;
+        }
+        let tv = combine(Evidence { movie: MovieEvidence::default(), ..self.evidence.clone() });
+        tv.tvdb_id
+    }
 }
 
 impl Evidence {
@@ -100,6 +133,7 @@ pub fn combine(evidence: Evidence) -> Mapping {
     let mapping = |tvdb_id, season, via: &str, confidence, evidence| Mapping {
         tvdb_id,
         season,
+        tmdb_id: None,
         via: via.to_owned(),
         confidence,
         evidence,
@@ -129,6 +163,36 @@ pub fn combine(evidence: Evidence) -> Mapping {
         return mapping(Some(a.tvdb_id), None, "prequel", Confidence::Inferred, evidence);
     }
     mapping(None, None, "none", Confidence::Unmapped, evidence)
+}
+
+/// A movie's mapping to a TMDB movie: manual > ARM > Fribb. ARM or a manual
+/// pick is `confirmed`; Fribb alone is `inferred`, which never adds a movie
+/// without a human (every movie plan is an add). There is no prequel walk:
+/// a prequel names the franchise, not the film.
+pub fn combine_movie(evidence: Evidence) -> Mapping {
+    let mapping = |tmdb_id, via: &str, confidence, evidence| Mapping {
+        tvdb_id: None,
+        season: None,
+        tmdb_id,
+        via: via.to_owned(),
+        confidence,
+        evidence,
+    };
+    let m = evidence.movie.clone();
+    if let Some(id) = m.manual {
+        return mapping(Some(id), "manual", Confidence::Confirmed, evidence);
+    }
+    match (m.arm, m.fribb) {
+        (Some(a), Some(f)) if a != f => mapping(None, "conflict", Confidence::Conflict, evidence),
+        (Some(a), _) => mapping(Some(a), "arm", Confidence::Confirmed, evidence),
+        (None, Some(f)) => mapping(Some(f), "fribb", Confidence::Inferred, evidence),
+        (None, None) => mapping(None, "none", Confidence::Unmapped, evidence),
+    }
+}
+
+/// The mapping for a candidate of `format`: movies go to TMDB, the rest to TVDB.
+pub fn combine_for(format: super::model::Format, evidence: Evidence) -> Mapping {
+    if format == super::model::Format::Movie { combine_movie(evidence) } else { combine(evidence) }
 }
 
 /// Limits of the prequel walk.
@@ -185,6 +249,35 @@ mod tests {
 
         let u = combine(Evidence::default());
         assert_eq!((u.tvdb_id, u.confidence), (None, Confidence::Unmapped));
+    }
+
+    #[test]
+    fn movie_resolution_and_confidence() {
+        let ev = |manual, arm, fribb| Evidence { movie: MovieEvidence { manual, arm, fribb }, ..Default::default() };
+        let m = combine_movie(ev(Some(9), Some(1), Some(2)));
+        assert_eq!((m.tmdb_id, m.via.as_str(), m.confidence), (Some(9), "manual", Confidence::Confirmed));
+        let m = combine_movie(ev(None, Some(1), Some(1)));
+        assert_eq!((m.tmdb_id, m.via.as_str(), m.confidence), (Some(1), "arm", Confidence::Confirmed));
+        let m = combine_movie(ev(None, None, Some(1)));
+        assert_eq!((m.tmdb_id, m.via.as_str(), m.confidence), (Some(1), "fribb", Confidence::Inferred));
+        let m = combine_movie(ev(None, Some(1), Some(2)));
+        assert_eq!((m.tmdb_id, m.confidence), (None, Confidence::Conflict));
+        let m = combine_movie(ev(None, None, None));
+        assert_eq!((m.tmdb_id, m.confidence), (None, Confidence::Unmapped));
+        assert_eq!((m.tvdb_id, m.season), (None, None));
+
+        // The format picks the target; old stored evidence without `movie` still reads.
+        use crate::discover::model::Format;
+        let both = Evidence {
+            arm: a(5, Some(1)),
+            movie: MovieEvidence { arm: Some(7), ..Default::default() },
+            ..Default::default()
+        };
+        assert_eq!(combine_for(Format::Movie, both.clone()).tmdb_id, Some(7));
+        assert_eq!(combine_for(Format::Tv, both).tvdb_id, Some(5));
+        let old: Evidence =
+            serde_json::from_str(r#"{"manual":null,"arm":null,"kometa":null,"fribb":null,"prequel":null}"#).unwrap();
+        assert_eq!(old.movie, MovieEvidence::default());
     }
 
     #[test]

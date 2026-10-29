@@ -47,9 +47,9 @@ describe("dashboard discovery card", () => {
     expect(screen.getByRole("link", { name: /3\s*Added/ }).getAttribute("href")).toBe(
       "/upcoming?view=done",
     );
-    expect(screen.getByRole("link", { name: /5\s*Waiting for TVDB/ }).getAttribute("href")).toBe(
-      "/upcoming?view=waiting",
-    );
+    expect(
+      screen.getByRole("link", { name: /5\s*Waiting for a mapping/ }).getAttribute("href"),
+    ).toBe("/upcoming?view=waiting");
     // Counts what the tab lists: rejected and failed alike.
     expect(screen.getByRole("link", { name: /7\s*Rejected \/ failed/ }).getAttribute("href")).toBe(
       "/upcoming?view=rejected",
@@ -57,7 +57,7 @@ describe("dashboard discovery card", () => {
     expect(
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),
     ).toBeTruthy();
-    expect(screen.getByText("3 / 25 Sonarr changes in the last 24 h")).toBeTruthy();
+    expect(screen.getByText("3 / 25 Sonarr and Radarr changes in the last 24 h")).toBeTruthy();
     // The last and next check, each with its exact time.
     const when = screen.getByText(/^Checked/);
     expect([...when.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual([

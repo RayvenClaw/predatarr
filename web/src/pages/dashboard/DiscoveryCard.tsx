@@ -122,8 +122,8 @@ export function DiscoveryCard({ className }: { className?: string }) {
             </Alert>
           )}
           <span className={ui.hint}>
-            {formatCount(st.writes_last_24h)} / {formatCount(st.max_adds_per_day)} Sonarr changes in
-            the last 24 h
+            {formatCount(st.writes_last_24h)} / {formatCount(st.max_adds_per_day)} Sonarr and Radarr
+            changes in the last 24 h
           </span>
         </div>
 
