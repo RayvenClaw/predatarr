@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { indexer } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
-import { renderPage } from "../../test/render";
+import { currentLocation, renderPage } from "../../test/render";
 import { arrange, indexerError, SearchPage, type FoundRelease } from "./SearchPage";
 
 function release(over: Partial<FoundRelease> = {}): FoundRelease {
@@ -176,5 +176,84 @@ describe("SearchPage", () => {
     mockApi({ "GET /indexers": { status: 200, body: [indexer({ enabled: false })] } });
     renderSearch();
     expect(await screen.findByText("No enabled indexers")).toBeTruthy();
+  });
+});
+
+describe("playing a Usenet release", () => {
+  function found(status = 200, stream: unknown = { id: "s1", phase: "fetching_nzb" }) {
+    return mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [
+          indexer({ id: 1, name: "NZBs" }),
+          indexer({ id: 2, name: "Tracker", protocol: "torrent" }),
+        ],
+      },
+      "POST /search": {
+        status: 200,
+        body: {
+          releases: [
+            release(),
+            release({
+              indexer_id: 2,
+              title: "Torrent.Release",
+              download: "/api/v1/search/download/2/ffee",
+            }),
+          ],
+          indexers: [
+            {
+              id: 1,
+              name: "NZBs",
+              protocol: "usenet",
+              origin: "miss",
+              error: null,
+              releases: 1,
+              ms: 5,
+            },
+            {
+              id: 2,
+              name: "Tracker",
+              protocol: "torrent",
+              origin: "miss",
+              error: null,
+              releases: 1,
+              ms: 5,
+            },
+          ],
+        },
+      },
+      "POST /stream": { status, body: stream },
+    });
+  }
+
+  async function search() {
+    renderSearch();
+    const form = await screen.findByRole("search", { name: "Manual search" });
+    fireEvent.change(within(form).getByRole("searchbox"), { target: { value: "movie" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Search" }));
+    return screen.findByRole("table");
+  }
+
+  it("starts the stream with the release token and opens the watch page", async () => {
+    const api = found();
+    const table = await search();
+    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
+    await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
+    expect(api.find("POST", "/stream")[0]?.body).toEqual({ indexer: 1, token: "abcd" });
+  });
+
+  it("offers Play on Usenet results only", async () => {
+    found();
+    const table = await search();
+    expect(within(table).getAllByRole("button", { name: /^Play / })).toHaveLength(1);
+    expect(within(table).queryByRole("button", { name: /^Play Torrent/ })).toBeNull();
+  });
+
+  it("shows why a stream could not start and stays on the search", async () => {
+    found(400, apiError("invalid_request", "Set up a Usenet provider in the settings first."));
+    const table = await search();
+    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
+    expect(await screen.findByText("Set up a Usenet provider in the settings first.")).toBeTruthy();
+    expect(currentLocation()).toBe("/indexers/search");
   });
 });

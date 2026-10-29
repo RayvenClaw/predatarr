@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import { CheckMenu } from "../../components/CheckMenu";
 import {
@@ -108,7 +109,15 @@ function IndexerChips({ result }: { result: SearchOut }) {
   );
 }
 
-function ReleaseRow({ r, indexer }: { r: FoundRelease; indexer: string }) {
+function ReleaseRow({ r, indexer, usenet }: { r: FoundRelease; indexer: string; usenet: boolean }) {
+  const navigate = useNavigate();
+  // The release token is the last part of its download link.
+  const token = r.download?.split("/").pop();
+  const play = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/stream", { body: { indexer: r.indexer_id, token: token ?? "" } })),
+    onSuccess: (stream) => void navigate(`/watch/${encodeURIComponent(stream.id)}`),
+  });
   return (
     <tr>
       <th scope="row" className={s.title}>
@@ -131,6 +140,19 @@ function ReleaseRow({ r, indexer }: { r: FoundRelease; indexer: string }) {
           : `${formatCount(r.seeders)}${r.peers !== null && r.peers !== undefined ? ` / ${formatCount(r.peers)}` : ""}`}
       </td>
       <td className={s.get}>
+        {usenet && token && (
+          <>
+            <Button
+              size="sm"
+              busy={play.isPending}
+              onClick={() => play.mutate()}
+              aria-label={`Play ${r.title}`}
+            >
+              Play
+            </Button>{" "}
+            {play.error && <ErrorText error={play.error} />}
+          </>
+        )}
         {r.download && (
           <a href={`${baseUrl()}${r.download}`} download aria-label={`Download ${r.title}`}>
             Download
@@ -191,6 +213,9 @@ export function SearchPage() {
   const result = search.data;
   const rows = result ? arrange(result.releases, filter, sort) : [];
   const resultNames = Object.fromEntries((result?.indexers ?? []).map((ix) => [ix.id, ix.name]));
+  const usenetIds = new Set(
+    (result?.indexers ?? []).filter((ix) => ix.protocol === "usenet").map((ix) => ix.id),
+  );
 
   return (
     <>
@@ -346,6 +371,7 @@ export function SearchPage() {
                         key={`${r.indexer_id}:${r.download ?? `${r.title}:${r.size}`}`}
                         r={r}
                         indexer={resultNames[r.indexer_id] ?? names[String(r.indexer_id)] ?? "?"}
+                        usenet={usenetIds.has(r.indexer_id)}
                       />
                     ))}
                   </tbody>

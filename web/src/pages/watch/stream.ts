@@ -1,0 +1,68 @@
+/** Data and lifecycle of one stream session (docs/specs/streaming.md §12). */
+import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { api, baseUrl, isTransient, unwrap, type Schemas } from "../../api/client";
+
+export type StreamInfo = Schemas["StreamInfo"];
+
+export const streamKey = (id: string) => ["stream", id] as const;
+
+/** While preparing every 500 ms; once ready every 5 s (which also keeps the server's idle reaper away). */
+export const PREPARING_MS = 500;
+export const PLAYING_MS = 5_000;
+
+export function useStream(id: string) {
+  return useQuery({
+    queryKey: streamKey(id),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/stream/{id}", { params: { path: { id } }, signal })),
+    refetchInterval: (q) => {
+      if (q.state.error) return false;
+      const phase = q.state.data?.phase;
+      return phase === "failed" ? false : phase === "ready" ? PLAYING_MS : PREPARING_MS;
+    },
+    // The reaper counts requests, not visibility: a film in a hidden tab or in picture in picture
+    // must keep asking.
+    refetchIntervalInBackground: true,
+    retry: (n, e) => isTransient(e) && n < 5,
+  });
+}
+
+/** `DELETE /stream/{id}`; `keepalive` lets it finish while the page unloads. */
+export function stopStream(id: string) {
+  void fetch(`${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    keepalive: true,
+  }).catch(() => {});
+}
+
+/** How long a page can be gone before its stream is stopped: a quick remount (React's strict mode,
+ * a route change to the same page) must not kill it. */
+export const LEAVE_GRACE_MS = 1_000;
+
+const pending = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Stops the stream when the page is left (route change) or closed (`pagehide`). */
+export function useStopOnLeave(id: string) {
+  useEffect(() => {
+    const waiting = pending.get(id);
+    if (waiting !== undefined) {
+      clearTimeout(waiting);
+      pending.delete(id);
+    }
+    const onHide = () => stopStream(id);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      pending.set(
+        id,
+        setTimeout(() => {
+          pending.delete(id);
+          stopStream(id);
+        }, LEAVE_GRACE_MS),
+      );
+    };
+  }, [id]);
+}

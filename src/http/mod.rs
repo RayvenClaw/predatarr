@@ -59,8 +59,9 @@ const STREAM_PING: Duration = Duration::from_secs(15);
 /// and a target up to these lengths.
 const MAX_HOST: usize = 260;
 const MAX_LOCATION: usize = 4096;
-const CSP: &str =
-    "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+/// `media-src` names `blob:` because the player feeds the video element from a MediaSource, whose URL is
+/// a `blob:` one the page created itself (docs/specs/streaming.md §9.4).
+const CSP: &str = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 #[derive(Clone)]
 pub struct AppState {

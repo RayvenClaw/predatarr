@@ -202,6 +202,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "watch/:id",
+    ...page(
+      () => import("../pages/watch/WatchPage"),
+      (m) => m.WatchPage,
+    ),
+  },
+  {
     path: "settings",
     ...page(
       () => import("../pages/settings/SettingsPage"),

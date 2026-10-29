@@ -1835,6 +1835,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts preparing a release for playback, or returns the stream already running for it. */
+        post: operations["start_stream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How far along a stream is, and what it offers once ready. */
+        get: operations["get_stream"];
+        put?: never;
+        post?: never;
+        /** Stops a stream and frees its connections. */
+        delete: operations["stop_stream"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/index.m3u8": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The HLS media playlist for an audio track. */
+        get: operations["media_playlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/init.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The initialization segment for an audio track. */
+        get: operations["init_segment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/master.m3u8": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The HLS master playlist. */
+        get: operations["master_playlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/seg/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A media segment, built when asked for. `file` is `<n>.m4s`. */
+        get: operations["media_segment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/subs/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document). */
+        get: operations["subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -5955,6 +6075,15 @@ export interface components {
             resolved: number;
             sources: components["schemas"]["SourceOut"][];
         };
+        StartIn: {
+            /**
+             * Format: int64
+             * @description The indexer the release came from (`/search`).
+             */
+            indexer: number;
+            /** @description The release's token from the search result (the same one the download link carries). */
+            token: string;
+        };
         StatDay: {
             /**
              * Format: int64
@@ -6044,6 +6173,73 @@ export interface components {
              */
             created_at: number;
             /** @description The file name in the backups directory, e.g. `predatarr-20261029-031700Z.db`. */
+            name: string;
+        };
+        StreamAudio: {
+            /** Format: int32 */
+            channels: number;
+            codec: string;
+            default: boolean;
+            index: number;
+            language: string;
+            name: string;
+        };
+        /** @description Why a session failed: a fixed code for programs and a text for people. */
+        StreamFailure: {
+            code: string;
+            message: string;
+        };
+        /** @description What the pre-playback check found, for the player to show. */
+        StreamHealth: {
+            /**
+             * Format: double
+             * @description The film's average bitrate, megabytes per second.
+             */
+            bitrate_mbps: number;
+            /**
+             * Format: double
+             * @description Measured download speed, megabytes per second.
+             */
+            mbps: number;
+            missing: number;
+            sampled: number;
+            /** @description Measured speed is below what playback needs. */
+            slow: boolean;
+            /** @description `ok` or `degraded` (a failed check never reaches `ready`). */
+            verdict: string;
+        };
+        StreamInfo: {
+            failure?: components["schemas"]["StreamFailure"] | null;
+            id: string;
+            phase: string;
+            ready?: components["schemas"]["StreamReady"] | null;
+        };
+        StreamReady: {
+            audio: components["schemas"]["StreamAudio"][];
+            /** Format: int64 */
+            duration_ms: number;
+            /** Format: int64 */
+            gap_bytes: number;
+            health: components["schemas"]["StreamHealth"];
+            /** Format: int32 */
+            height: number;
+            /** Format: int64 */
+            missing_articles: number;
+            release_name: string;
+            segments: number;
+            subtitles: components["schemas"]["StreamSubtitle"][];
+            /** Format: int64 */
+            unavailable_articles: number;
+            video_codec: string;
+            video_range: string;
+            /** Format: int32 */
+            width: number;
+        };
+        StreamSubtitle: {
+            default: boolean;
+            forced: boolean;
+            index: number;
+            language: string;
             name: string;
         };
         SubCategoryOut: {
@@ -10909,6 +11105,287 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            /** @description Not a Usenet release, or no usable Usenet provider is set up */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The release link expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream limit is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stop_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    media_playlist: {
+        parameters: {
+            query?: {
+                /** @description Index into the session's audio list; absent = video only. */
+                audio?: number | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.apple.mpegurl": unknown;
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    init_segment: {
+        parameters: {
+            query?: {
+                /** @description Index into the session's audio list; absent = video only. */
+                audio?: number | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    master_playlist: {
+        parameters: {
+            query?: {
+                /** @description Index into the session's audio list; absent = video only. */
+                audio?: number | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.apple.mpegurl": unknown;
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    media_segment: {
+        parameters: {
+            query?: {
+                /** @description Index into the session's audio list; absent = video only. */
+                audio?: number | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+                /** @description `<n>.m4s` */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    subtitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description `<k>.m3u8` or `<k>.vtt` */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

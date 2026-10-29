@@ -1,0 +1,204 @@
+/**
+ * `/watch/:id`: the page of one stream (docs/specs/streaming.md §12). It polls the session, runs
+ * the codec check, offers to resume, and hands the playing part to the player.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router";
+import { ApiError, errorMessage } from "../../api/client";
+import { buttonClass, Button, Card, EmptyState, Loading, PageHeader } from "../../components/ui";
+import { formatBytes } from "../../lib/format";
+import {
+  audioName,
+  browserSupports,
+  checkPlayability,
+  type Playability,
+  type Ready,
+  type Supported,
+} from "./codec";
+import { Player } from "./Player";
+import { clock, loadPosition } from "./resume";
+import { useStopOnLeave, useStream, type StreamInfo } from "./stream";
+import s from "./Watch.module.css";
+
+const PHASES = [
+  ["fetching_nzb", "Getting the release file from the indexer"],
+  ["probing", "Looking at the files on Usenet"],
+  ["checking", "Checking that the articles are there"],
+  ["opening", "Reading the video"],
+] as const;
+
+const BACK = "/indexers/search";
+
+function BackLink({ label = "Back to the search" }: { label?: string }) {
+  return (
+    <Link to={BACK} className={buttonClass()}>
+      {label}
+    </Link>
+  );
+}
+
+function Preparing({ phase }: { phase: string }) {
+  const at = PHASES.findIndex(([p]) => p === phase);
+  return (
+    <Card>
+      <ol className={s.phases} aria-label="Getting the stream ready">
+        {PHASES.map(([p, text], i) => (
+          <li
+            key={p}
+            aria-current={i === at ? "step" : undefined}
+            data-state={i < at ? "done" : i === at ? "now" : "next"}
+          >
+            <span aria-hidden="true">{i < at ? "✓" : i === at ? "…" : "·"}</span> {text}
+          </li>
+        ))}
+      </ol>
+      <Loading label="Preparing the stream…" />
+    </Card>
+  );
+}
+
+function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
+  const live = info.ready ?? ready;
+  const h = ready.health;
+  const gaps = live.missing_articles + live.unavailable_articles;
+  return (
+    <div className={s.banners}>
+      {h.verdict === "degraded" && (
+        <p role="status" className={s.banner}>
+          Some articles are missing from your providers ({h.missing} of {h.sampled} checked); expect
+          short glitches.
+        </p>
+      )}
+      {h.slow && (
+        <p role="status" className={s.banner}>
+          Your providers download at {h.mbps.toFixed(1)} MB/s but this film needs about{" "}
+          {h.bitrate_mbps.toFixed(1)} MB/s; expect stalls.
+        </p>
+      )}
+      {gaps > 0 && (
+        <p role="status" className={s.banner}>
+          So far {live.missing_articles} articles were missing and {live.unavailable_articles} could
+          not be fetched ({formatBytes(live.gap_bytes)} skipped).
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Playable({
+  info,
+  ready,
+  supported,
+}: {
+  info: StreamInfo;
+  ready: Ready;
+  supported: Supported;
+}) {
+  const [play, setPlay] = useState<Playability | null>(null);
+  useEffect(() => {
+    let stale = false;
+    void checkPlayability(ready, supported).then((p) => {
+      if (!stale) setPlay(p);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [ready, supported]);
+
+  const saved = useMemo(() => loadPosition(ready.release_name), [ready.release_name]);
+  // undefined: not asked yet; null: start over; number: resume there.
+  const [choice, setChoice] = useState<number | null | undefined>(undefined);
+
+  if (!play) return <Loading label="Checking what this browser can play…" />;
+  if (play.kind === "video") {
+    return (
+      <Card>
+        <h2>This browser cannot play this video</h2>
+        <p>
+          The film is {play.family.name} ({play.codec}). It is sent as it is, without converting it,
+          and this browser has no decoder for it. {play.family.name} usually plays in{" "}
+          {play.family.who}.
+        </p>
+        <BackLink />
+      </Card>
+    );
+  }
+  if (saved !== null && choice === undefined) {
+    return (
+      <Card>
+        <h2>Continue where you stopped?</h2>
+        <div className={s.actions}>
+          <Button variant="primary" onClick={() => setChoice(saved)}>
+            Resume at {clock(saved)}
+          </Button>
+          <Button onClick={() => setChoice(null)}>Start over</Button>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <>
+      <Banners info={info} ready={ready} />
+      {play.fellBackFrom && (
+        <p role="status" className={s.banner}>
+          This browser cannot play the {play.fellBackFrom} sound; another audio track was chosen.
+          Change it in the Audio menu.
+        </p>
+      )}
+      {play.audio === null && ready.audio.length > 0 && (
+        <p role="status" className={s.banner}>
+          No sound: this browser cannot decode {play.missing.join(", ")}.
+        </p>
+      )}
+      <Player id={info.id} ready={ready} initialAudio={play.audio} startAt={choice ?? 0} />
+      <p className={s.meta}>
+        {ready.width}×{ready.height} · {ready.video_codec}
+        {ready.audio[0] && ` · ${audioName(ready.audio[0].codec)}`} · measured{" "}
+        {ready.health.mbps.toFixed(1)} MB/s
+      </p>
+    </>
+  );
+}
+
+export function WatchPage({ supported = browserSupports }: { supported?: Supported }) {
+  const { id = "" } = useParams();
+  const q = useStream(id);
+  useStopOnLeave(id);
+
+  const info = q.data;
+  const title = info?.ready?.release_name ?? "Watch";
+
+  let body;
+  if (q.error) {
+    const gone = q.error instanceof ApiError && q.error.status === 404;
+    body = (
+      <EmptyState
+        title={gone ? "This stream has ended" : "Could not reach the stream"}
+        action={<BackLink />}
+      >
+        {gone
+          ? "Streams stop after a few minutes without a viewer. Start it again from the search."
+          : errorMessage(q.error)}
+      </EmptyState>
+    );
+  } else if (!info) {
+    body = <Loading label="Opening the stream…" />;
+  } else if (info.phase === "failed") {
+    body = (
+      <EmptyState title="This release cannot be streamed" action={<BackLink />}>
+        {info.failure?.message ?? "It could not be prepared."}
+      </EmptyState>
+    );
+  } else if (info.phase === "ready" && info.ready) {
+    body = <Playable info={info} ready={info.ready} supported={supported} />;
+  } else {
+    body = <Preparing phase={info.phase} />;
+  }
+
+  return (
+    <>
+      <PageHeader title={title} actions={<BackLink label="Stop and go back" />} />
+      {body}
+    </>
+  );
+}

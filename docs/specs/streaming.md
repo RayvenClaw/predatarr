@@ -472,3 +472,72 @@ Runs once, before playback starts (§7.5). Input: one target per media-bearing f
 - **Verdict**: `Failed` if the first or last part of any file is missing, or more than 10 % of the
   sampled parts are missing; `Degraded` if anything is missing (or the probe failed); else `Ok`.
   `reasons` lists what was found, in plain words for the UI; `missing` and `sampled` are counts.
+
+## 12. The player (`web/src/pages/watch`, written before the code)
+
+Route `/watch/:id`. The Play button on a Usenet search result posts `{indexer, token}` to
+`POST /api/v1/stream` and navigates here with the session id; a 400 or 429 is shown on the result
+row and nothing navigates.
+
+### 12.1 States
+
+1. **Preparing** (`fetching_nzb → probing → checking → opening`): one line per phase, the current one
+   marked, the finished ones ticked. The page polls `GET /api/v1/stream/{id}` every 500 ms.
+2. **Failed**: the server's `failure.message` (a fixed text, never internals) and a link back to the
+   search. 404 on the poll (the session was reaped or stopped) reads "This stream has ended".
+3. **Cannot play here**: the codec check (below) found nothing this browser can decode.
+4. **Playing**: the player and, above it, the banners.
+
+### 12.2 Codec check
+
+Before any media request the page asks the browser about `video/mp4; codecs="<video>,<audio>"`
+with `MediaSource.isTypeSupported` (and `navigator.mediaCapabilities.decodingInfo` where it
+exists; an `supported: false` there also counts as a no). Video is never transcoded, so:
+
+- Video not decodable: say so, name the family from the codec string (`avc1` H.264, `hvc1`/`hev1`
+  HEVC, `av01` AV1) and who can usually play it (H.264 everywhere; HEVC in Safari and in Chrome or
+  Edge with hardware decoding; AV1 in current Chrome, Edge and Firefox). No player is shown.
+- Video fine, the default audio not (AC-3 and E-AC-3 outside Edge and Safari, FLAC in old
+  browsers): the first audio track the browser can decode is chosen, and the menu says why. If none
+  can be decoded the video plays without sound and the page says which codecs are missing.
+
+### 12.3 Player
+
+A `<video>` fed by hls.js (`master.m3u8?audio=N`); the browser's own HLS only where hls.js is not
+supported (Safari on iOS). Own controls: play/pause, a seek slider with three layers (played, the
+part buffered in the browser, the unplayed rest), elapsed/total time, volume and mute,
+full screen, picture in picture, an audio menu (language, codec, channels) and a subtitle menu
+(off and the tracks, WebVTT through hls.js). Changing audio loads the other playlist at the current
+time; the video does not restart from zero. Keys: space or k play/pause, j and l ±10 s, left and
+right ±5 s, up and down volume, m mute, f full screen.
+
+### 12.4 Status
+
+- `health.verdict = degraded`: "Some articles are missing from your providers; expect short
+  glitches."
+- `health.slow`: "Your providers download at X MB/s but this film needs about Y MB/s; expect
+  stalls."
+- While playing the page keeps polling every 5 s, which also keeps the server's idle reaper away,
+  and shows the live gap counters (articles missing or unavailable, bytes zero-filled).
+- A stalled video (`waiting`) shows "Waiting for Usenet…" over the picture.
+
+### 12.5 Leaving and resuming
+
+Leaving the page (route change, tab close) sends `DELETE /api/v1/stream/{id}` (a `keepalive`
+fetch, so it survives unload), which frees the connections. The playback position is saved every
+few seconds in `localStorage` under the release name; opening the same release offers to resume
+from there ("Resume at 41:12" / "Start over") and applies the choice before playing.
+
+### 12.6 Accessibility
+
+Every control has a visible label or an `aria-label`; the seek bar is a `role="slider"` with
+`aria-valuenow/min/max/valuetext`; focus rings use `:focus-visible`; the status banners are
+`role="status"`.
+
+### 9.4 Content Security Policy
+
+MediaSource plays from a `blob:` URL, which `default-src 'self'` forbids for media (found by the real
+browser test: the video element failed with error 4 and a CSP violation in the console). The policy
+gains exactly `media-src 'self' blob:`; scripts, images, frames, forms and connections are
+unchanged, and `unsafe-inline`/nonces stay out. `blob:` here can only name objects the page itself
+created.

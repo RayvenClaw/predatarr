@@ -37,6 +37,10 @@ async fn the_page_and_everything_else_get_the_same_strict_policy() {
 
     let csp = page.headers["content-security-policy"].to_str().unwrap();
     assert!(csp.contains("default-src 'self'") && !csp.contains("unsafe-inline") && !csp.contains("nonce"), "{csp}");
+    assert!(
+        csp.contains("media-src 'self' blob:") && !csp.contains("script-src") && !csp.contains("connect-src"),
+        "only media may use blob: {csp}"
+    );
     for path in ["/", "/findings", "/assets/app.js", "/api/v1/health"] {
         let r = app.send(get(path)).await;
         assert_eq!(r.headers["content-security-policy"], csp, "{path}");
