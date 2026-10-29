@@ -11,6 +11,7 @@ pub mod fmp4;
 pub mod mkv;
 pub mod playlist;
 pub mod segmenter;
+pub mod vtt;
 
 /// The real Matroska files the tests run against (tests/fixtures/mkv/README).
 #[cfg(test)]

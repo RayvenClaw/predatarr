@@ -152,6 +152,40 @@ impl<D: Dialer> Fetcher<D> {
         }
     }
 
+    /// Whether some provider has `id` (`STAT`), asking primaries before backups. `Ok(false)` only when
+    /// every provider answered that it has not; a provider that could not be asked and no other
+    /// having it is `Unavailable`. A cached article counts as present.
+    pub async fn stat(&self, id: &str) -> Result<bool, FetchError> {
+        if self.cache.contains(id) {
+            return Ok(true);
+        }
+        let mut unavailable = false;
+        for slot in &self.providers {
+            let mut answered = false;
+            for attempt in 0..self.cfg.attempts.max(1) {
+                if attempt > 0 {
+                    self.stats.retries.fetch_add(1, Ordering::Relaxed);
+                    tokio::time::sleep(self.backoff(attempt)).await;
+                }
+                let mut lease = match slot.pool.acquire(Priority::Blocking).await {
+                    Ok(l) => l,
+                    Err(PoolError::Open | PoolError::Dial(ClientError::Auth)) => break,
+                    Err(PoolError::Dial(_)) => continue,
+                };
+                match lease.stat(id).await {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {
+                        answered = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+            }
+            unavailable |= !answered;
+        }
+        if unavailable { Err(FetchError::Unavailable) } else { Ok(false) }
+    }
+
     /// Fetches (or finds in the cache) one article.
     pub async fn article(self: &Arc<Self>, id: &str, prio: Priority) -> Result<Arc<Article>, FetchError> {
         if let Some(a) = self.cache.get(id) {
@@ -436,6 +470,28 @@ mod tests {
         let urgent = f.article("a@t", Priority::Blocking).await.unwrap();
         assert_eq!(urgent.data.len(), 2000);
         assert!(ahead.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn stat_asks_primaries_then_backups_and_tells_missing_from_unavailable() {
+        let primary = server(&[]);
+        let backup = server(&["a@t"]);
+        let f = Fetcher::new(vec![slot("main", &primary, 2), slot("backup", &backup, 2)], fast());
+        assert_eq!(f.stat("a@t").await, Ok(true), "the backup has it");
+        assert_eq!(f.stat("nope@t").await, Ok(false), "430 everywhere");
+        assert_eq!(backup.stats.bodies.load(Ordering::SeqCst), 0, "STAT downloads nothing");
+        // A cached article counts without asking anyone.
+        f.article("a@t", Priority::Blocking).await.unwrap();
+        backup.fault("a@t", Fault::Missing);
+        assert_eq!(f.stat("a@t").await, Ok(true));
+
+        let down = server(&["y@t"]);
+        let p = slot("down", &down, 2);
+        p.pool.dialer_for_test().fail.store(true, Ordering::SeqCst);
+        let g = Fetcher::new(vec![p, slot("b", &primary, 2)], fast());
+        assert_eq!(g.stat("y@t").await, Err(FetchError::Unavailable));
+        let h = Fetcher::new(vec![slot("b", &backup, 2), slot("c", &primary, 2)], fast());
+        assert_eq!(h.stat("zzz@t").await, Ok(false));
     }
 
     /// Random faults on two providers: every article either arrives intact or is reported, and

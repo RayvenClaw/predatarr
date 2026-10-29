@@ -7,6 +7,7 @@
 
 pub mod article_file;
 pub mod detect;
+pub mod health;
 pub mod layout;
 pub mod rar;
 pub mod read;

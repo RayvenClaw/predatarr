@@ -136,6 +136,16 @@ impl Stream {
         }
     }
 
+    /// The file the stream reads from.
+    pub fn source(&self) -> &Arc<dyn ReadAt> {
+        &self.src
+    }
+
+    /// The text tracks that convert to WebVTT.
+    pub fn subtitle_tracks(&self) -> Vec<Track> {
+        self.index.tracks.iter().filter(|t| t.kind == TrackKind::Text && super::vtt::is_supported(t)).cloned().collect()
+    }
+
     pub fn index(&self) -> &MkvIndex {
         &self.index
     }

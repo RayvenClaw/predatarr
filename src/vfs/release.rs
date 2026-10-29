@@ -53,6 +53,16 @@ pub struct Release {
     pub gaps: Vec<Arc<Gaps>>,
     /// Every file of the NZB that could be probed.
     pub files: Vec<FileInfo>,
+    /// The posted files the media bytes come from (the file itself, every RAR volume, every split
+    /// piece), for the health check.
+    pub media_files: Vec<MediaFile>,
+}
+
+/// A posted file that carries part of the media.
+#[derive(Debug, Clone)]
+pub struct MediaFile {
+    pub name: String,
+    pub layout: FileLayout,
 }
 
 /// A split file: its name without the number, and its pieces by number.
@@ -139,13 +149,15 @@ pub async fn assemble<D: Dialer>(
     let files: Vec<FileInfo> =
         probed.iter().map(|p| FileInfo { name: p.name().to_owned(), size: p.size, kind: p.kind }).collect();
     let gaps: Vec<Arc<Gaps>> = probed.iter().map(|p| Arc::clone(&p.file.gaps)).collect();
-    let done = |name: String, kind: Kind, media: Arc<dyn ReadAt>| Release {
+    let done = |name: String, kind: Kind, media: Arc<dyn ReadAt>, media_files: Vec<MediaFile>| Release {
         name,
         kind,
         media,
         gaps: gaps.clone(),
         files: files.clone(),
+        media_files,
     };
+    let media_file = |p: &Probed<D>| MediaFile { name: p.name().to_owned(), layout: p.file.layout().clone() };
 
     let mut found: Vec<String> = Vec::new();
 
@@ -153,7 +165,10 @@ pub async fn assemble<D: Dialer>(
     let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
     if !rars.is_empty() {
         match from_rar(&rars).await? {
-            Ok((name, kind, media)) => return Ok(done(name, kind, media)),
+            Ok((name, kind, media, volumes)) => {
+                let media_files = volumes.iter().map(|p| media_file(p)).collect();
+                return Ok(done(name, kind, media, media_files));
+            }
             Err(inner) => found.extend(inner),
         }
     }
@@ -178,7 +193,8 @@ pub async fn assemble<D: Dialer>(
             let joined = Composite::concat(sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
             let size = joined.len();
             if best.as_ref().is_none_or(|(s, _)| size > *s) {
-                best = Some((size, done(stem, kind, Arc::new(joined))));
+                let media_files = pieces.iter().map(|(_, p)| media_file(p)).collect();
+                best = Some((size, done(stem, kind, Arc::new(joined), media_files)));
             }
         }
     }
@@ -186,7 +202,10 @@ pub async fn assemble<D: Dialer>(
     // Plain media files.
     for p in probed.iter().filter(|p| p.kind.is_media()) {
         if best.as_ref().is_none_or(|(s, _)| p.size > *s) {
-            best = Some((p.size, done(p.name().to_owned(), p.kind, Arc::clone(&p.file) as Arc<dyn ReadAt>)));
+            best = Some((
+                p.size,
+                done(p.name().to_owned(), p.kind, Arc::clone(&p.file) as Arc<dyn ReadAt>, vec![media_file(p)]),
+            ));
         }
     }
     if let Some((_, release)) = best {
@@ -202,9 +221,10 @@ pub async fn assemble<D: Dialer>(
 
 /// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
 /// archive holds when none of it is playable.
-async fn from_rar<D: Dialer>(
-    rars: &[&Probed<D>],
-) -> Result<Result<(String, Kind, Arc<dyn ReadAt>), Vec<String>>, ReleaseError> {
+/// The volumes are returned too: they are the posted files the media comes from.
+type RarMedia<'a, D> = (String, Kind, Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
+
+async fn from_rar<'a, D: Dialer>(rars: &[&'a Probed<D>]) -> Result<Result<RarMedia<'a, D>, Vec<String>>, ReleaseError> {
     let mut ordered: Vec<&Probed<D>> = rars.to_vec();
     ordered.sort_by_key(|p| (p.rank().unwrap_or(u64::MAX), p.nzb_index));
 
@@ -241,7 +261,7 @@ async fn from_rar<D: Dialer>(
         }
     }
     Ok(match best {
-        Some((_, name, kind, media)) => Ok((name, kind, media)),
+        Some((_, name, kind, media)) => Ok((name, kind, media, volumes.iter().map(|(p, _)| *p).collect())),
         None => Err(names),
     })
 }
@@ -430,5 +450,44 @@ mod tests {
             r.gaps.iter().map(|g| g.missing_articles.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn the_posted_files_behind_the_media_are_listed_for_the_health_check() {
+        let s = MockServer::new();
+        let film = fake_mkv(4500);
+        let plain = assemble(
+            &nzb(vec![
+                post_file(&s, "m-", "movie.mkv", &film, 700),
+                post_file(&s, "n-", "movie.nfo", b"text only here", 700),
+            ]),
+            &fetcher(&s),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(plain.media_files.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["movie.mkv"]);
+        assert_eq!(plain.media_files[0].layout.size(), film.len() as u64);
+
+        let rar = assemble(
+            &nzb(rar_release(&s, &film, &["F.part1.rar", "F.part2.rar", "F.part3.rar"], 700)),
+            &fetcher(&s),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rar.media_files.len(), 3, "every volume carries part of the film");
+
+        let split = assemble(
+            &nzb(vec![
+                post_file(&s, "a-", "F.mkv.001", &film[..2000], 700),
+                post_file(&s, "b-", "F.mkv.002", &film[2000..], 700),
+            ]),
+            &fetcher(&s),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(split.media_files.len(), 2);
     }
 }

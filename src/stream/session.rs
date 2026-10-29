@@ -12,13 +12,15 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
+use crate::remux::mkv::{MkvError, Track};
 use crate::remux::segmenter::{Stream, StreamError};
-use crate::remux::{mkv::MkvError, playlist};
+use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::Fetcher;
 use crate::usenet::nzb::Nzb;
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
+use crate::vfs::health::{self, Health, Target, Verdict};
 use crate::vfs::release::{self, ReleaseError};
 
 #[derive(Debug, Clone, Copy)]
@@ -95,6 +97,7 @@ impl From<&StreamError> for Failure {
 enum Phase {
     FetchingNzb,
     Probing,
+    Checking,
     Opening,
     Ready(Arc<Ready>),
     Failed(Failure),
@@ -105,6 +108,7 @@ impl Phase {
         match self {
             Phase::FetchingNzb => "fetching_nzb",
             Phase::Probing => "probing",
+            Phase::Checking => "checking",
             Phase::Opening => "opening",
             Phase::Ready(_) => "ready",
             Phase::Failed(_) => "failed",
@@ -117,6 +121,10 @@ struct Ready {
     release_name: String,
     file_bytes: u64,
     gaps: Vec<Arc<Gaps>>,
+    health: Health,
+    /// Text tracks that convert to WebVTT, and their documents once built.
+    subs: Vec<Track>,
+    vtt: Vec<OnceCell<Result<Arc<String>, ()>>>,
 }
 
 type SegmentCell = Arc<OnceCell<Result<Arc<Vec<u8>>, ()>>>;
@@ -150,7 +158,33 @@ pub struct AudioInfo {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SubtitleInfo {
+    pub index: usize,
+    pub language: String,
+    pub name: String,
+    pub default: bool,
+    pub forced: bool,
+}
+
+/// What the pre-playback check found, for the player to show.
+#[derive(Debug, Serialize)]
+pub struct HealthInfo {
+    /// `ok` or `degraded` (a failed check never reaches `ready`).
+    pub verdict: &'static str,
+    pub missing: usize,
+    pub sampled: usize,
+    /// Measured download speed, megabytes per second.
+    pub mbps: f64,
+    /// The film's average bitrate, megabytes per second.
+    pub bitrate_mbps: f64,
+    /// Measured speed is below what playback needs.
+    pub slow: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ReadyInfo {
+    pub health: HealthInfo,
+    pub subtitles: Vec<SubtitleInfo>,
     pub release_name: String,
     pub duration_ms: u64,
     pub segments: usize,
@@ -188,7 +222,18 @@ impl Session {
             Phase::Failed(f) => info.failure = Some(f.clone()),
             Phase::Ready(r) => {
                 let v = r.stream.video().video.as_ref();
+                let bitrate = r.file_bytes as f64 / (r.stream.duration_ms().max(1) as f64 / 1000.0) / 1_000_000.0;
                 info.ready = Some(ReadyInfo {
+                    health: HealthInfo {
+                        verdict: if r.health.verdict == Verdict::Ok { "ok" } else { "degraded" },
+                        missing: r.health.missing,
+                        sampled: r.health.sampled,
+                        mbps: r.health.mbps,
+                        bitrate_mbps: bitrate,
+                        // Some headroom: a stream that only just keeps up stalls on any hiccup.
+                        slow: r.health.mbps > 0.0 && r.health.mbps < bitrate * 1.2,
+                    },
+                    subtitles: r.subs.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
                     release_name: r.release_name.clone(),
                     duration_ms: r.stream.duration_ms(),
                     segments: r.stream.segment_count(),
@@ -231,7 +276,49 @@ impl Session {
     pub fn master_playlist(&self, audio: Option<usize>) -> Option<String> {
         let r = self.ready()?;
         let audio = audio.filter(|a| *a < r.stream.audio().len());
-        Some(playlist::master_playlist(&playlist::variant_for(&r.stream, r.file_bytes, audio), audio, &[]))
+        let subs: Vec<playlist::SubRendition> = r
+            .subs
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let i = subtitle_info(k, t);
+                playlist::SubRendition {
+                    name: if i.name.is_empty() { format!("Subtitles {}", k.saturating_add(1)) } else { i.name },
+                    language: i.language,
+                    default: i.default,
+                    forced: i.forced,
+                    uri: format!("subs/{k}.m3u8"),
+                }
+            })
+            .collect();
+        Some(playlist::master_playlist(&playlist::variant_for(&r.stream, r.file_bytes, audio), audio, &subs))
+    }
+
+    /// The one-segment playlist of subtitle track `k`.
+    pub fn subtitle_playlist(&self, k: usize) -> Option<String> {
+        let r = self.ready()?;
+        (k < r.subs.len()).then(|| playlist::subtitle_playlist(r.stream.duration_ms(), &format!("{k}.vtt")))
+    }
+
+    /// Subtitle track `k` as a WebVTT document (built once).
+    pub async fn subtitle_vtt(&self, k: usize) -> Option<Result<Arc<String>, ()>> {
+        let r = self.ready()?;
+        let track = r.subs.get(k)?;
+        let cell = r.vtt.get(k)?;
+        let built = cell
+            .get_or_init(|| async {
+                let frames =
+                    vtt::read_frames(r.stream.source().as_ref(), r.stream.index(), track).await.map_err(|e| {
+                        tracing::warn!(session = %self.id, track = k, error = %e, "subtitle track unreadable");
+                    })?;
+                let offset_ms = r.stream.shift_ticks() / 90;
+                vtt::to_webvtt(&frames, track, r.stream.index().timecode_scale, offset_ms).map(Arc::new).map_err(|e| {
+                    tracing::warn!(session = %self.id, track = k, error = %e, "subtitle conversion failed");
+                })
+            })
+            .await
+            .clone();
+        Some(built)
     }
 
     pub fn media_playlist(&self, audio: Option<usize>) -> Option<String> {
@@ -438,20 +525,45 @@ where
             return s.set(Phase::Failed((&e).into()));
         }
     };
+    s.set(Phase::Checking);
+    let targets: Vec<Target<'_>> =
+        release.media_files.iter().map(|m| Target { name: &m.name, layout: &m.layout }).collect();
+    let health = health::check(fetcher, &targets).await;
+    if health.verdict == Verdict::Failed {
+        tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
+        return s.set(Phase::Failed(Failure::new(
+            "incomplete",
+            format!(
+                "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
+                health.missing, health.sampled
+            ),
+        )));
+    }
     s.set(Phase::Opening);
     let file_bytes = release.media.len();
     match Stream::open(Arc::clone(&release.media)).await {
-        Ok(stream) => s.set(Phase::Ready(Arc::new(Ready {
-            stream: Arc::new(stream),
-            release_name: release.name,
-            file_bytes,
-            gaps: release.gaps,
-        }))),
+        Ok(stream) => {
+            let subs = stream.subtitle_tracks();
+            let vtt = subs.iter().map(|_| OnceCell::new()).collect();
+            s.set(Phase::Ready(Arc::new(Ready {
+                stream: Arc::new(stream),
+                release_name: release.name,
+                file_bytes,
+                gaps: release.gaps,
+                health,
+                subs,
+                vtt,
+            })));
+        }
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "video cannot be streamed");
             s.set(Phase::Failed((&e).into()));
         }
     }
+}
+
+fn subtitle_info(index: usize, t: &Track) -> SubtitleInfo {
+    SubtitleInfo { index, language: t.language.clone(), name: t.name.clone(), default: t.default, forced: t.forced }
 }
 
 impl Session {
@@ -598,5 +710,52 @@ mod tests {
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 1);
         assert!(sessions.is_empty() && sessions.get(&s.id, "u").is_none());
+    }
+
+    #[tokio::test]
+    async fn health_and_subtitles_are_part_of_a_ready_session() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
+        let r = wait_ready(&s).await.ready.unwrap();
+        assert_eq!(r.health.verdict, "ok");
+        assert!(r.health.sampled >= 8 && r.health.missing == 0, "{:?}", r.health);
+        assert!(r.health.mbps > 0.0 && r.health.bitrate_mbps > 0.0);
+        assert_eq!(r.subtitles.len(), 1);
+        assert_eq!(r.subtitles[0].language, "und");
+        let master = s.master_playlist(Some(0)).unwrap();
+        assert!(
+            master.contains("TYPE=SUBTITLES")
+                && master.contains("URI=\"subs/0.m3u8\"")
+                && master.contains("SUBTITLES=\"subs\""),
+            "{master}"
+        );
+        assert!(s.subtitle_playlist(0).unwrap().contains("0.vtt"));
+        assert!(s.subtitle_playlist(5).is_none());
+        let vtt = s.subtitle_vtt(0).await.unwrap().unwrap();
+        assert!(vtt.starts_with("WEBVTT"), "{vtt}");
+        assert!(vtt.contains("Hello <i>world</i>") && vtt.contains("Second line\nwith a break"), "{vtt}");
+        assert!(Arc::ptr_eq(&vtt, &s.subtitle_vtt(0).await.unwrap().unwrap()), "built once");
+        assert!(s.subtitle_vtt(3).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_release_that_fails_the_health_check_never_becomes_playable() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let parts = nzb.files[0].segments.len() as u32;
+        let middle: Vec<u32> =
+            crate::vfs::health::sample_parts(parts).into_iter().filter(|&n| n != 1 && n != parts).collect();
+        assert!(middle.len() >= 3);
+        for n in middle.iter().take(3) {
+            srv.fault(&format!("f-{n}@t"), crate::usenet::mock::Fault::Missing);
+        }
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
+        let i = wait_ready(&s).await;
+        assert_eq!(i.phase, "failed");
+        let f = i.failure.unwrap();
+        assert_eq!(f.code, "incomplete");
+        assert!(f.message.contains("checked articles are missing"), "{}", f.message);
+        assert!(s.master_playlist(None).is_none() && s.segment(0, None).await.is_none());
     }
 }

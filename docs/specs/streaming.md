@@ -417,3 +417,41 @@ URLs work in `<video>`/hls.js; the media routes are GET-only and send `Cache-Con
 max-age=3600` for segments and `no-store` for playlists. Errors are the usual envelope with
 generic text. Segment requests honour `Range` only for `init.mp4`/`.vtt` (small); segments are
 served whole. `DELETE` stops a session at once.
+
+## 10. Text subtitles (`remux::vtt`, written before the code)
+
+Each Matroska text track becomes one WebVTT document for the whole film, listed in the master
+playlist as `EXT-X-MEDIA TYPE=SUBTITLES`.
+
+- Codecs: `S_TEXT/UTF8` (SRT text), `S_TEXT/WEBVTT` and `D_WEBVTT/SUBTITLES` (the block holds the
+  cue text, `BlockDuration` the length), `S_TEXT/ASS` and `S_TEXT/SSA` (the text is the last field
+  of the dialogue line; the `Format:` line in CodecPrivate says which field that is). Image tracks
+  (PGS, VobSub) are not text and are not offered.
+- Text is untrusted. Only `<i>`, `<b>` and `<u>` (and their closing tags) survive; `&`, `<` and `>`
+  are escaped otherwise; ASS override blocks `{...}` are removed and `\N`/`\n` become line breaks;
+  `-->` in a cue is broken so it cannot end the timing line; empty cues and cues without a
+  duration are dropped; control characters are removed.
+- Times are `HH:MM:SS.mmm` from the track's timecode scale, plus the stream's video offset
+  (`Stream::shift_ticks / 90` ms) which the caller passes in, so subtitles stay in step with the
+  shifted video timeline.
+- Bounds: at most 100 000 cues and 4 MiB of output; clusters are read only until the byte budget
+  (64 MiB of cluster data) is spent.
+
+## 11. Health check in detail (`vfs::health`, written before the code)
+
+Runs once, before playback starts (§7.5). Input: one target per media-bearing file (its name and
+`FileLayout`; the caller builds them from the `ArticleFile`s of the release), the `Fetcher`.
+
+- **Sample**: for a file of `P` parts, the first and the last part always; plus parts spread evenly
+  between them so that the sample has `clamp(ceil(2 % of P), 8, 200)` parts (never more than `P`).
+  The choice depends only on `P`, so repeated checks ask the same questions.
+- **Question**: `Fetcher::stat(id)` — true if some provider has the article (first the primaries,
+  then the backups; a cached article counts), false if every provider answered `430`,
+  `Unavailable` if a provider could not be asked and none had it (counted as missing, with a
+  reason). A part the NZB does not list is missing without asking. At most 16 questions at once.
+- **Throughput probe**: the middle four parts of the largest file are downloaded at blocking
+  priority at once; MB/s = decoded bytes / wall time. They land in the cache, so the probe is not
+  wasted. If none could be downloaded the verdict is at least `Degraded`.
+- **Verdict**: `Failed` if the first or last part of any file is missing, or more than 10 % of the
+  sampled parts are missing; `Degraded` if anything is missing (or the probe failed); else `Ok`.
+  `reasons` lists what was found, in plain words for the UI; `missing` and `sampled` are counts.
