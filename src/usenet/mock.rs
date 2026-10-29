@@ -267,3 +267,39 @@ impl super::pool::Dialer for MockDialer {
         super::client::Connection::open(self.server.connect(), auth, self.timeouts).await
     }
 }
+
+/// Serves `mock` over TLS on 127.0.0.1 with a certificate for `localhost`. Returns the port and
+/// the certificate (PEM), which a client trusts as its extra CA. Test support.
+pub async fn serve_tls(mock: &Arc<MockServer>) -> (u16, String) {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+    crate::tls::install_provider();
+    let (cert_pem, key_pem) = crate::tls::generate(&["localhost".to_owned()]).unwrap();
+    let certs: Vec<_> = CertificateDer::pem_slice_iter(cert_pem.as_bytes()).collect::<Result<_, _>>().unwrap();
+    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mock = Arc::clone(mock);
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else { return };
+            let acceptor = acceptor.clone();
+            let mock = Arc::clone(&mock);
+            tokio::spawn(async move {
+                if let Ok(tls) = acceptor.accept(tcp).await {
+                    mock.serve(tls).await;
+                }
+            });
+        }
+    });
+    (port, cert_pem)
+}

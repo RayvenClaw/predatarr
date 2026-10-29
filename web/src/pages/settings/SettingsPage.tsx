@@ -23,6 +23,7 @@ import { formatDateTime } from "../../lib/format";
 import { BackupCard } from "./BackupCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
+import { UsenetCard } from "./UsenetCard";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
@@ -673,7 +674,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Your account, sessions, API and AI keys, backups and audit log."
+        description="Your account, sessions, API and AI keys, Usenet providers, backups and audit log."
       />
       <div className={s.grid}>
         {isUser ? (
@@ -694,6 +695,7 @@ export function SettingsPage() {
         <KeysCard kind={AI_KEYS} />
         <BackupCard />
         <SnapshotScheduleCard />
+        <UsenetCard />
         <RetentionCard />
         <AuditCard />
       </div>

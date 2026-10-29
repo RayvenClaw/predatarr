@@ -183,7 +183,7 @@ the reference for client, pool and scheduler tests, and later for the end-to-end
 
 ### 6.4 Provider settings
 
-- Table `usenet_provider` (migration 0049 or the next free number):
+- Table `usenet_provider` (migration 0050):
   `id, name UNIQUE, host, port, username, password_enc BLOB, max_connections, pipeline_depth,
   priority, enabled, ca_pem, created_at, updated_at`. The password is sealed with the instance key
   (AAD `usenet_provider:<id>:password`) and is never returned by the API.
@@ -191,9 +191,25 @@ the reference for client, pool and scheduler tests, and later for the end-to-end
   `PATCH/DELETE /api/v1/usenet/providers/{id}`, `POST …/{id}/test` (connect, log in, `DATE`, fetch
   nothing; reports login time and round trip). `GET /api/v1/usenet/guide` returns the connection
   guide of §3 with the configured numbers.
+- Shapes. A provider is `{id, name, host, port, username, has_password, max_connections,
+  pipeline_depth, priority (0 primary, 1 backup), enabled, has_ca, created_at, updated_at}`; the
+  password and the CA text are accepted on write only (`password`, `ca_pem`; on PATCH an absent
+  `password` keeps the stored one and `ca_pem: null` removes the CA). Names are unique (409
+  `name_taken`). `POST …/test` answers `{ok, login_ms, round_trip_ms, message}`: errors are
+  mapped to a short generic message (could not connect, certificate not trusted, login refused,
+  no answer), the detail goes to the log, never the password. `GET /guide` answers
+  `{providers: [{id,name,priority,max_connections}] (enabled ones), total_connections (enabled
+  primaries), backup_connections, mbps_per_connection, tiers: [{name, mbit_min, mbit_max,
+  connections_min, connections_max, streams}], warning}`; `mbps` is an optional query parameter
+  (0.1–50 MB/s, default 0.75, a typical single-connection rate; the Test button reports a real
+  one later), connections per tier are `ceil(1.5 × Mbit/s ÷ (mbps × 8)) + 2` at the tier's low and
+  high bit rate, and `streams` is `floor(total_connections / connections_max)`. Changing the host,
+  port or user name of a provider needs the password again (400 `password_required`), so a stored
+  password never follows the account to another server.
 - Validation: name 1–64 chars; host a DNS name or IP, no scheme or path; port 1–65535; username and
-  password 1–256 printable characters; `max_connections` 1–100; `pipeline_depth` 1–4; the host must
-  not resolve to loopback or link-local unless the existing private-address rule allows it.
+  password 1–256 printable characters; `max_connections` 1–100; `pipeline_depth` 1–4; `ca_pem` is
+  optional PEM of at most 64 KiB that must parse as certificates. The host may be a local address:
+  the settings are admin-only and a private server (or a test one) is a legitimate use.
 - The global stream limits (`stream_max_total`, `stream_max_per_user`, cache size) are settings with
   the defaults of §2.4.
 

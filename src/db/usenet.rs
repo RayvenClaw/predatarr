@@ -1,0 +1,203 @@
+//! Usenet provider storage (docs/specs/streaming.md §6.4). Every query binds its parameters.
+
+use sqlx::SqlitePool;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProviderRow {
+    pub id: i64,
+    pub name: String,
+    pub host: String,
+    pub port: i64,
+    pub username: String,
+    pub password_enc: Vec<u8>,
+    pub max_connections: i64,
+    pub pipeline_depth: i64,
+    pub priority: i64,
+    pub enabled: bool,
+    pub ca_pem: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The additional authenticated data of a provider's sealed password.
+pub fn password_aad(id: i64) -> Vec<u8> {
+    format!("usenet_provider:{id}:password").into_bytes()
+}
+
+/// The editable fields of a provider.
+pub struct NewProvider<'a> {
+    pub name: &'a str,
+    pub host: &'a str,
+    pub port: i64,
+    pub username: &'a str,
+    pub max_connections: i64,
+    pub pipeline_depth: i64,
+    pub priority: i64,
+    pub enabled: bool,
+    pub ca_pem: Option<&'a str>,
+}
+
+const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at";
+
+pub async fn list(db: &SqlitePool) -> Result<Vec<ProviderRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")).fetch_all(db).await
+}
+
+pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<ProviderRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {COLUMNS} FROM usenet_provider WHERE id = ?")).bind(id).fetch_optional(db).await
+}
+
+pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usenet_provider WHERE name = ? AND id != ?")
+        .bind(name)
+        .bind(except.unwrap_or(0))
+        .fetch_one(db)
+        .await?;
+    Ok(n > 0)
+}
+
+/// Inserts a provider; `seal_password` gets the new id (the AAD needs it) and returns the sealed
+/// password, stored in the same transaction.
+pub async fn insert(
+    db: &SqlitePool,
+    n: &NewProvider<'_>,
+    seal_password: impl FnOnce(i64) -> Vec<u8>,
+    now: i64,
+) -> Result<i64, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO usenet_provider (name, host, port, username, password_enc, max_connections, pipeline_depth,
+            priority, enabled, ca_pem, created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(n.name)
+    .bind(n.host)
+    .bind(n.port)
+    .bind(n.username)
+    .bind(n.max_connections)
+    .bind(n.pipeline_depth)
+    .bind(n.priority)
+    .bind(n.enabled)
+    .bind(n.ca_pem)
+    .bind(now)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE usenet_provider SET password_enc = ? WHERE id = ?")
+        .bind(seal_password(id))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Updates the editable fields; the sealed password changes only when one is given.
+pub async fn update(
+    db: &SqlitePool,
+    id: i64,
+    n: &NewProvider<'_>,
+    password_enc: Option<&[u8]>,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let done = sqlx::query(
+        "UPDATE usenet_provider SET name = ?, host = ?, port = ?, username = ?, max_connections = ?,
+            pipeline_depth = ?, priority = ?, enabled = ?, ca_pem = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(n.name)
+    .bind(n.host)
+    .bind(n.port)
+    .bind(n.username)
+    .bind(n.max_connections)
+    .bind(n.pipeline_depth)
+    .bind(n.priority)
+    .bind(n.enabled)
+    .bind(n.ca_pem)
+    .bind(now)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if done && let Some(enc) = password_enc {
+        sqlx::query("UPDATE usenet_provider SET password_enc = ? WHERE id = ?")
+            .bind(enc)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(done)
+}
+
+pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM usenet_provider WHERE id = ?").bind(id).execute(db).await?.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new(name: &str) -> NewProvider<'_> {
+        NewProvider {
+            name,
+            host: "news.example",
+            port: 563,
+            username: "u",
+            max_connections: 8,
+            pipeline_depth: 2,
+            priority: 0,
+            enabled: true,
+            ca_pem: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn crud_with_a_sealed_password() {
+        let db = crate::db::open_memory().await.unwrap();
+        let id = insert(&db, &new("main"), |id| format!("sealed-{id}").into_bytes(), 10).await.unwrap();
+        let row = get(&db, id).await.unwrap().unwrap();
+        assert_eq!((row.name.as_str(), row.port, row.max_connections, row.enabled), ("main", 563, 8, true));
+        assert_eq!(row.password_enc, format!("sealed-{id}").into_bytes());
+        assert!(name_taken(&db, "main", None).await.unwrap());
+        assert!(!name_taken(&db, "main", Some(id)).await.unwrap());
+
+        let mut upd = new("renamed");
+        upd.priority = 1;
+        upd.ca_pem = Some("PEM");
+        assert!(update(&db, id, &upd, None, 20).await.unwrap());
+        let row = get(&db, id).await.unwrap().unwrap();
+        assert_eq!(
+            (row.name.as_str(), row.priority, row.ca_pem.as_deref(), row.updated_at),
+            ("renamed", 1, Some("PEM"), 20)
+        );
+        assert_eq!(row.password_enc, format!("sealed-{id}").into_bytes(), "unchanged without a new password");
+        assert!(update(&db, id, &upd, Some(b"new"), 30).await.unwrap());
+        assert_eq!(get(&db, id).await.unwrap().unwrap().password_enc, b"new");
+        assert!(!update(&db, 999, &upd, None, 30).await.unwrap());
+
+        let other = insert(&db, &new("a-first"), |_| vec![1], 40).await.unwrap();
+        let names: Vec<_> = list(&db).await.unwrap().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, vec!["a-first", "renamed"], "primaries first, then backups, by name");
+        assert!(delete(&db, other).await.unwrap() && !delete(&db, other).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_schema_refuses_out_of_range_values() {
+        let db = crate::db::open_memory().await.unwrap();
+        for bad in [
+            NewProvider { port: 0, ..new("a") },
+            NewProvider { port: 70000, ..new("b") },
+            NewProvider { max_connections: 0, ..new("c") },
+            NewProvider { max_connections: 101, ..new("d") },
+            NewProvider { pipeline_depth: 5, ..new("e") },
+            NewProvider { priority: 2, ..new("f") },
+            NewProvider { host: "", ..new("g") },
+        ] {
+            assert!(insert(&db, &bad, |_| vec![1], 1).await.is_err());
+        }
+        insert(&db, &new("dup"), |_| vec![1], 1).await.unwrap();
+        assert!(insert(&db, &new("dup"), |_| vec![1], 1).await.is_err(), "names are unique");
+    }
+}

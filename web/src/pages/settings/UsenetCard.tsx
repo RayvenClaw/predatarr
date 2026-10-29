@@ -1,0 +1,592 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { api, ApiError, unwrap, type Schemas } from "../../api/client";
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Chip,
+  Confirm,
+  EmptyState,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  Modal,
+  Select,
+  ui,
+} from "../../components/ui";
+import { plural } from "../../lib/format";
+import { AUDIT } from "./queries";
+import s from "./Usenet.module.css";
+
+type Provider = Schemas["ProviderOut"];
+type TestOut = Schemas["TestOut"];
+
+export const USENET_PROVIDERS = ["usenet", "providers"] as const;
+export const USENET_GUIDE = ["usenet", "guide"] as const;
+
+const NAME_MAX = 64;
+const CRED_MAX = 256;
+const DEFAULT_PORT = "563";
+
+interface Draft {
+  name: string;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  connections: string;
+  depth: string;
+  backup: boolean;
+  enabled: boolean;
+  ca: string;
+  removeCa: boolean;
+}
+
+const EMPTY: Draft = {
+  name: "",
+  host: "",
+  port: DEFAULT_PORT,
+  username: "",
+  password: "",
+  connections: "8",
+  depth: "2",
+  backup: false,
+  enabled: true,
+  ca: "",
+  removeCa: false,
+};
+
+function draftOf(p: Provider): Draft {
+  return {
+    name: p.name,
+    host: p.host,
+    port: String(p.port),
+    username: p.username,
+    password: "",
+    connections: String(p.max_connections),
+    depth: String(p.pipeline_depth),
+    backup: p.priority === 1,
+    enabled: p.enabled,
+    ca: "",
+    removeCa: false,
+  };
+}
+
+const intIn = (v: string, min: number, max: number) => {
+  const n = Number(v);
+  return v.trim() !== "" && Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+};
+
+/** The same limits the server enforces; the server's answer still has the last word. */
+function errorsOf(d: Draft, editing: Provider | undefined) {
+  const name = d.name.trim();
+  const host = d.host.trim();
+  const moved =
+    !!editing &&
+    (host !== editing.host || d.port !== String(editing.port) || d.username !== editing.username);
+  return {
+    name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
+    host:
+      !host || /[\s/@]|:\/\//.test(host) || (host.includes(":") && !host.includes("::"))
+        ? "Use a host name or an IP address, without https://, a port or a path."
+        : undefined,
+    port: intIn(d.port, 1, 65535) === undefined ? "Use a port from 1 to 65535." : undefined,
+    username:
+      !d.username || d.username.length > CRED_MAX ? `Use 1–${CRED_MAX} characters.` : undefined,
+    password:
+      d.password.length > CRED_MAX
+        ? `Use at most ${CRED_MAX} characters.`
+        : !editing && !d.password
+          ? "Enter the account password."
+          : moved && !d.password
+            ? "Enter the password again: the server or user name changed."
+            : undefined,
+    connections:
+      intIn(d.connections, 1, 100) === undefined ? "Use a number from 1 to 100." : undefined,
+  };
+}
+
+function ProviderModal({
+  editing,
+  onClose,
+}: {
+  editing: Provider | undefined;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const initial = editing ? draftOf(editing) : EMPTY;
+  const [draft, setDraft] = useState(initial);
+  const [touched, setTouched] = useState(false);
+  const [serverError, setServerError] = useState<{ field: "name" | "password"; text: string }>();
+  const e = errorsOf(draft, editing);
+  const set = (patch: Partial<Draft>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setServerError(undefined);
+    save.reset();
+  };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = {
+        name: draft.name.trim(),
+        host: draft.host.trim(),
+        port: Number(draft.port),
+        username: draft.username,
+        max_connections: Number(draft.connections),
+        pipeline_depth: Number(draft.depth),
+        priority: draft.backup ? 1 : 0,
+        enabled: draft.enabled,
+      };
+      if (!editing) {
+        return unwrap(
+          api.POST("/api/v1/usenet/providers", {
+            body: { ...body, password: draft.password, ca_pem: draft.ca.trim() || null },
+          }),
+        );
+      }
+      // Only what changed: an untouched password stays as stored.
+      const patch: Schemas["ProviderPatch"] = {};
+      const before = draftOf(editing);
+      if (body.name !== before.name) patch.name = body.name;
+      if (body.host !== before.host) patch.host = body.host;
+      if (body.port !== editing.port) patch.port = body.port;
+      if (body.username !== before.username) patch.username = body.username;
+      if (body.max_connections !== editing.max_connections)
+        patch.max_connections = body.max_connections;
+      if (body.pipeline_depth !== editing.pipeline_depth)
+        patch.pipeline_depth = body.pipeline_depth;
+      if (body.priority !== editing.priority) patch.priority = body.priority;
+      if (body.enabled !== editing.enabled) patch.enabled = body.enabled;
+      if (draft.password) patch.password = draft.password;
+      if (draft.removeCa) patch.ca_pem = null;
+      else if (draft.ca.trim()) patch.ca_pem = draft.ca.trim();
+      return unwrap(
+        api.PATCH("/api/v1/usenet/providers/{id}", {
+          params: { path: { id: editing.id } },
+          body: patch,
+        }),
+      );
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: USENET_PROVIDERS });
+      void qc.invalidateQueries({ queryKey: USENET_GUIDE });
+      void qc.invalidateQueries({ queryKey: AUDIT });
+      onClose();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === "name_taken")
+        setServerError({ field: "name", text: err.message });
+      if (err instanceof ApiError && err.code === "password_required")
+        setServerError({ field: "password", text: err.message });
+    },
+  });
+
+  function submit(ev: FormEvent) {
+    ev.preventDefault();
+    setTouched(true);
+    if (Object.values(e).every((x) => !x)) save.mutate();
+  }
+  const formId = `usenet-form-${editing?.id ?? "new"}`;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const show = <K extends keyof typeof e>(k: K) => (touched ? e[k] : undefined);
+
+  return (
+    <Modal
+      open
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      title={editing ? `Edit “${editing.name}”` : "Add a Usenet provider"}
+      description="Streams are read over TLS only; the certificate is always checked."
+      dirty={dirty}
+      busy={save.isPending}
+      footer={
+        <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
+          {editing ? "Save" : "Add provider"}
+        </Button>
+      }
+    >
+      <form id={formId} className={s.form} onSubmit={submit} noValidate>
+        <Field label="Name" error={serverError?.field === "name" ? serverError.text : show("name")}>
+          {(p) => (
+            <input
+              {...p}
+              data-autofocus
+              className={ui.input}
+              maxLength={NAME_MAX * 2}
+              placeholder="Main"
+              value={draft.name}
+              onChange={(ev) => set({ name: ev.target.value })}
+            />
+          )}
+        </Field>
+        <div className={s.pair}>
+          <Field label="Server" error={show("host")}>
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="news.example.com"
+                value={draft.host}
+                onChange={(ev) => set({ host: ev.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="TLS port" error={show("port")}>
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={draft.port}
+                onChange={(ev) => set({ port: ev.target.value })}
+              />
+            )}
+          </Field>
+        </div>
+        <Field label="User name" error={show("username")}>
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              autoComplete="off"
+              spellCheck={false}
+              value={draft.username}
+              onChange={(ev) => set({ username: ev.target.value })}
+            />
+          )}
+        </Field>
+        <Field
+          label="Password"
+          hint={
+            editing?.has_password
+              ? "A password is stored. Leave this empty to keep it. Changing the server or user name needs it again."
+              : "Stored encrypted. It is never shown again."
+          }
+          error={serverError?.field === "password" ? serverError.text : show("password")}
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              type="password"
+              name="usenet_password"
+              autoComplete="new-password"
+              spellCheck={false}
+              placeholder={editing?.has_password ? "unchanged" : ""}
+              value={draft.password}
+              onChange={(ev) => set({ password: ev.target.value })}
+            />
+          )}
+        </Field>
+        <div className={s.pair}>
+          <Field
+            label="Connections"
+            hint="Count the ones SABnzbd uses on the same account."
+            error={show("connections")}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={draft.connections}
+                onChange={(ev) => set({ connections: ev.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="Requests in flight" hint="Per connection.">
+            {(p) => (
+              <Select {...p} value={draft.depth} onChange={(ev) => set({ depth: ev.target.value })}>
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        <Checkbox
+          label="Backup provider"
+          hint="Only asked for articles the primary providers lack."
+          checked={draft.backup}
+          onChange={(v) => set({ backup: v })}
+        />
+        <Checkbox label="Enabled" checked={draft.enabled} onChange={(v) => set({ enabled: v })} />
+        <Field
+          label="Extra CA certificate (optional)"
+          hint={
+            editing?.has_ca
+              ? "A certificate is stored. Paste a new one to replace it."
+              : "PEM, only for a server with a private certificate."
+          }
+        >
+          {(p) => (
+            <textarea
+              {...p}
+              className={`${ui.input} ${s.pem}`}
+              spellCheck={false}
+              value={draft.ca}
+              onChange={(ev) => set({ ca: ev.target.value, removeCa: false })}
+            />
+          )}
+        </Field>
+        {editing?.has_ca && (
+          <Checkbox
+            label="Remove the stored certificate"
+            checked={draft.removeCa}
+            onChange={(v) => set({ removeCa: v, ca: v ? "" : draft.ca })}
+          />
+        )}
+        <ErrorText
+          error={
+            serverError || (save.error instanceof ApiError && save.error.code === "name_taken")
+              ? undefined
+              : save.error
+          }
+        />
+      </form>
+    </Modal>
+  );
+}
+
+function TestResult({ out }: { out: TestOut }) {
+  return out.ok ? (
+    <Chip tone="ok" icon="✓">
+      Connected · login {out.login_ms} ms · round trip {out.round_trip_ms} ms
+    </Chip>
+  ) : (
+    <Chip tone="danger" icon="✕">
+      {out.message}
+    </Chip>
+  );
+}
+
+function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void }) {
+  const qc = useQueryClient();
+  const test = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/usenet/providers/{id}/test", { params: { path: { id: p.id } } })),
+  });
+  return (
+    <tr>
+      <td>{p.name}</td>
+      <td>
+        <code>
+          {p.host}:{p.port}
+        </code>
+      </td>
+      <td className={s.num}>{p.max_connections}</td>
+      <td>
+        <Chip tone={p.priority === 0 ? "neutral" : "info"}>
+          {p.priority === 0 ? "Primary" : "Backup"}
+        </Chip>{" "}
+        {!p.enabled && <Chip tone="warn">Disabled</Chip>}
+      </td>
+      <td>
+        <div className={s.testResult} aria-live="polite">
+          {test.data && <TestResult out={test.data} />}
+          <ErrorText error={test.error} />
+        </div>
+      </td>
+      <td>
+        <div className={s.rowActions}>
+          <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
+            Test
+          </Button>
+          <Button size="sm" onClick={() => onEdit(p)}>
+            Edit
+          </Button>
+          <Confirm
+            trigger={
+              <Button size="sm" variant="danger">
+                Delete
+              </Button>
+            }
+            title={`Delete “${p.name}”?`}
+            description="Streams stop using this provider. The account itself is not touched."
+            confirmLabel="Delete provider"
+            onConfirm={async () => {
+              try {
+                await unwrap(
+                  api.DELETE("/api/v1/usenet/providers/{id}", { params: { path: { id: p.id } } }),
+                );
+              } finally {
+                void qc.invalidateQueries({ queryKey: AUDIT });
+                await qc.invalidateQueries({ queryKey: USENET_PROVIDERS });
+                await qc.invalidateQueries({ queryKey: USENET_GUIDE });
+              }
+            }}
+          />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** How many connections a number of streams needs, and the shared-account warning. */
+function Guide() {
+  const [speed, setSpeed] = useState("");
+  const n = Number(speed);
+  const mbps = speed.trim() !== "" && Number.isFinite(n) && n >= 0.1 && n <= 50 ? n : undefined;
+  const speedError =
+    speed.trim() !== "" && mbps === undefined ? "Use a speed from 0.1 to 50 MB/s." : undefined;
+  const q = useQuery({
+    queryKey: [...USENET_GUIDE, mbps ?? null],
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/usenet/guide", { params: { query: { mbps } }, signal })),
+    // The numbers stay on screen while a new speed is calculated, so typing is not interrupted.
+    placeholderData: keepPreviousData,
+  });
+  const g = q.data;
+  return (
+    <section className={s.guide} aria-labelledby="usenet-guide-title">
+      <div className={s.guideHead}>
+        <h3 id="usenet-guide-title" className={ui.cardTitle}>
+          How many connections do you need?
+        </h3>
+        <p className={ui.hint}>
+          A stream reads ahead faster than it plays, so each one needs several connections at once:
+          1.5 × its bit rate ÷ the speed of one connection, plus 2 spare.
+        </p>
+      </div>
+      <div className={s.speed}>
+        <Field
+          label="Speed of one connection (MB/s)"
+          hint={`Calculated with ${g?.mbps_per_connection ?? 0.75} MB/s; enter what your provider gives you.`}
+          error={speedError}
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              inputMode="decimal"
+              placeholder="0.75"
+              value={speed}
+              onChange={(ev) => setSpeed(ev.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+      {q.isPending && <Loading />}
+      {q.isError && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}
+      {g && (
+        <>
+          <p>
+            Enabled primary providers give you{" "}
+            <strong>{plural(g.total_connections, "connection")}</strong>
+            {g.backup_connections > 0 &&
+              ` (and ${g.backup_connections} more on backups, used only for missing articles)`}
+            .
+          </p>
+          <div className={ui.tableWrap}>
+            <table className={ui.table} aria-label="Connections per stream">
+              <thead>
+                <tr>
+                  <th scope="col">Quality</th>
+                  <th scope="col">Bit rate</th>
+                  <th scope="col">Connections per stream</th>
+                  <th scope="col">Streams at once</th>
+                </tr>
+              </thead>
+              <tbody>
+                {g.tiers.map((t) => (
+                  <tr key={t.name}>
+                    <td>{t.name}</td>
+                    <td>
+                      {t.mbit_min}–{t.mbit_max} Mbit/s
+                    </td>
+                    <td>
+                      {t.connections_min}–{t.connections_max}
+                    </td>
+                    <td className={s.num}>{t.streams}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Alert tone="warn" icon="!">
+            {g.warning}
+          </Alert>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Settings card: the Usenet servers predatarr streams from. */
+export function UsenetCard() {
+  const [dialog, setDialog] = useState<{ editing: Provider | undefined } | null>(null);
+  const q = useQuery({
+    queryKey: USENET_PROVIDERS,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/usenet/providers", { signal })),
+  });
+  return (
+    <Card aria-labelledby="usenet-title">
+      <div className={ui.cardHeader}>
+        <div>
+          <h2 id="usenet-title" className={ui.cardTitle}>
+            Usenet providers
+          </h2>
+          <p className={ui.hint}>
+            The servers a release is streamed from. Passwords are stored encrypted and never shown
+            again.
+          </p>
+        </div>
+        <Button onClick={() => setDialog({ editing: undefined })}>
+          <span aria-hidden="true">+</span> Add provider
+        </Button>
+      </div>
+      {q.isPending && <Loading />}
+      {q.isError && (
+        <ErrorState
+          title="Could not load the providers"
+          error={q.error}
+          onRetry={() => void q.refetch()}
+        />
+      )}
+      {q.data?.length === 0 && (
+        <EmptyState title="No Usenet provider yet">
+          Add the server of your Usenet account to stream releases from the search page.
+        </EmptyState>
+      )}
+      {q.data && q.data.length > 0 && (
+        <div className={ui.tableWrap}>
+          <table className={ui.table} aria-label="Usenet providers">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Server</th>
+                <th scope="col">Connections</th>
+                <th scope="col">Role</th>
+                <th scope="col">Last test</th>
+                <th scope="col">
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.map((p) => (
+                <ProviderRow key={p.id} p={p} onEdit={(editing) => setDialog({ editing })} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Guide />
+      {dialog && (
+        <ProviderModal
+          key={dialog.editing?.id ?? "new"}
+          editing={dialog.editing}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </Card>
+  );
+}

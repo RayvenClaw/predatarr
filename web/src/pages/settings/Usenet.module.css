@@ -1,0 +1,50 @@
+.form {
+  display: grid;
+  gap: var(--sp-4);
+  max-width: 32rem;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.pem {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  min-height: 6rem;
+  resize: vertical;
+}
+
+.testResult {
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.guide {
+  display: grid;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+}
+
+.guideHead {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.speed {
+  max-width: 14rem;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

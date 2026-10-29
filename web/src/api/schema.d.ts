@@ -2061,6 +2061,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usenet/guide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["guide"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usenet/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_providers"];
+        put?: never;
+        post: operations["create_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usenet/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_provider"];
+        options?: never;
+        head?: never;
+        patch: operations["update_provider"];
+        trace?: never;
+    };
+    "/api/v1/usenet/providers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3295,6 +3359,53 @@ export interface components {
             skipped: string[];
             /** @description Formats named like predatarr's that it did not make. */
             unmanaged: string[];
+        };
+        Guide: {
+            /**
+             * Format: int64
+             * @description Connections of enabled backup providers, used only when a primary lacks an article.
+             */
+            backup_connections: number;
+            /** Format: double */
+            mbps_per_connection: number;
+            /** @description Enabled providers. */
+            providers: components["schemas"]["GuideProvider"][];
+            tiers: components["schemas"]["GuideTier"][];
+            /**
+             * Format: int64
+             * @description Connections of the enabled primary providers: what streams run on.
+             */
+            total_connections: number;
+            /** @description Shown next to the connection counts. */
+            warning: string;
+        };
+        GuideProvider: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            max_connections: number;
+            name: string;
+            /** Format: int64 */
+            priority: number;
+        };
+        GuideTier: {
+            /** Format: int32 */
+            connections_max: number;
+            /**
+             * Format: int32
+             * @description Connections one stream of this tier needs, at the lowest and the highest bit rate.
+             */
+            connections_min: number;
+            /** Format: int32 */
+            mbit_max: number;
+            /** Format: int32 */
+            mbit_min: number;
+            name: string;
+            /**
+             * Format: int32
+             * @description Streams of this tier the configured primary connections carry at once (at the highest rate).
+             */
+            streams: number;
         };
         Health: {
             status: string;
@@ -5022,6 +5133,83 @@ export interface components {
         };
         /** @enum {string} */
         Protocol: "usenet" | "torrent";
+        ProviderIn: {
+            /** @description Extra CA certificate (PEM, at most 64 KiB) for a server with a private certificate. */
+            ca_pem?: string | null;
+            enabled?: boolean;
+            /** @description DNS name or IP address, no scheme, port or path. */
+            host: string;
+            /**
+             * Format: int64
+             * @description Connections predatarr may open, 1–100. Count the ones SABnzbd uses on the same account.
+             */
+            max_connections?: number;
+            /** @description 1–64 characters. */
+            name: string;
+            /** @description 1–256 bytes. Write-only. */
+            password: string;
+            /**
+             * Format: int64
+             * @description Commands in flight per connection, 1–4.
+             */
+            pipeline_depth?: number;
+            /**
+             * Format: int64
+             * @description TLS port, 1–65535 (default 563). Plain-text NNTP is not offered.
+             */
+            port?: number;
+            /**
+             * Format: int64
+             * @description 0 = primary, 1 = backup.
+             */
+            priority?: number;
+            username: string;
+        };
+        ProviderOut: {
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            /** @description Whether an extra CA certificate is configured (the text is never returned). */
+            has_ca: boolean;
+            /** @description The password is never returned; this says whether one is stored. */
+            has_password: boolean;
+            host: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            max_connections: number;
+            name: string;
+            /** Format: int64 */
+            pipeline_depth: number;
+            /** Format: int64 */
+            port: number;
+            /**
+             * Format: int64
+             * @description 0 = primary, 1 = backup (only asked when the primaries lack an article).
+             */
+            priority: number;
+            /** Format: int64 */
+            updated_at: number;
+            username: string;
+        };
+        ProviderPatch: {
+            /** @description A PEM string sets the CA, `null` removes it, absent keeps it. */
+            ca_pem?: string | null;
+            enabled?: boolean | null;
+            host?: string | null;
+            /** Format: int64 */
+            max_connections?: number | null;
+            name?: string | null;
+            /** @description Only sent when it changes; absent keeps the stored one. */
+            password?: string | null;
+            /** Format: int64 */
+            pipeline_depth?: number | null;
+            /** Format: int64 */
+            port?: number | null;
+            /** Format: int64 */
+            priority?: number | null;
+            username?: string | null;
+        };
         ProxyKeyOut: {
             /** @description Shown once. Enter it as the API key of the Torznab/Newznab indexer in the *arr. */
             proxy_key: string;
@@ -6045,6 +6233,21 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+        };
+        TestOut: {
+            /**
+             * Format: int64
+             * @description Milliseconds to connect, verify the certificate and log in.
+             */
+            login_ms?: number | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            ok: boolean;
+            /**
+             * Format: int64
+             * @description Milliseconds for one command round trip (`DATE`).
+             */
+            round_trip_ms?: number | null;
         };
         TestResult: {
             code?: string | null;
@@ -11217,6 +11420,199 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TitleDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    guide: {
+        parameters: {
+            query?: {
+                /** @description Measured throughput of one connection in MB/s (0.1–50); default 0.75. */
+                mbps?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Guide"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"][];
+                };
+            };
+        };
+    };
+    create_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestOut"];
                 };
             };
             404: {

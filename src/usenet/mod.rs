@@ -18,4 +18,5 @@ pub mod mock;
 pub mod nntp;
 pub mod nzb;
 pub mod pool;
+pub mod provider;
 pub mod yenc;

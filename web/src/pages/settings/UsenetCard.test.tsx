@@ -1,0 +1,322 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
+import { renderPage } from "../../test/render";
+import { UsenetCard } from "./UsenetCard";
+
+const MAIN = {
+  id: 1,
+  name: "Main",
+  host: "news.example.com",
+  port: 563,
+  username: "alice",
+  has_password: true,
+  max_connections: 30,
+  pipeline_depth: 2,
+  priority: 0,
+  enabled: true,
+  has_ca: false,
+  created_at: 1,
+  updated_at: 1,
+};
+
+const BACKUP = {
+  ...MAIN,
+  id: 2,
+  name: "Backup",
+  host: "bak.example.net",
+  max_connections: 10,
+  priority: 1,
+  enabled: false,
+  has_ca: true,
+};
+
+const GUIDE = {
+  providers: [{ id: 1, name: "Main", priority: 0, max_connections: 30 }],
+  total_connections: 30,
+  backup_connections: 0,
+  mbps_per_connection: 0.75,
+  tiers: [
+    {
+      name: "1080p WEB-DL",
+      mbit_min: 8,
+      mbit_max: 15,
+      connections_min: 4,
+      connections_max: 6,
+      streams: 5,
+    },
+    {
+      name: "1080p remux",
+      mbit_min: 25,
+      mbit_max: 40,
+      connections_min: 9,
+      connections_max: 12,
+      streams: 2,
+    },
+    {
+      name: "4K remux",
+      mbit_min: 60,
+      mbit_max: 80,
+      connections_min: 17,
+      connections_max: 22,
+      streams: 1,
+    },
+  ],
+  warning:
+    "predatarr and SABnzbd share your Usenet account. Keep the connections within its limit.",
+};
+
+/** A server with a provider list that creating, editing and deleting really change. */
+function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
+  let rows = [...initial];
+  return mockApi({
+    "GET /usenet/providers": () => ({ status: 200, body: rows }),
+    "GET /usenet/guide": () => ({ status: 200, body: GUIDE }),
+    "POST /usenet/providers": (c: Call) => {
+      const b = c.body as Record<string, unknown>;
+      const row = {
+        ...MAIN,
+        id: 9,
+        name: b.name,
+        host: b.host,
+        port: b.port,
+        username: b.username,
+        max_connections: b.max_connections,
+      };
+      rows = [...rows, row as typeof MAIN];
+      return { status: 201, body: row };
+    },
+    "PATCH /usenet/providers/{id}": (c: Call, p: Record<string, string>) => {
+      const b = c.body as Record<string, unknown>;
+      rows = rows.map((r) =>
+        String(r.id) === p.id ? { ...r, ...b, has_ca: b.ca_pem === null ? false : r.has_ca } : r,
+      );
+      return { status: 200, body: rows.find((r) => String(r.id) === p.id) };
+    },
+    "DELETE /usenet/providers/{id}": (_c: Call, p: Record<string, string>) => {
+      rows = rows.filter((r) => String(r.id) !== p.id);
+      return { status: 204 };
+    },
+    ...extra,
+  });
+}
+
+/** The table row of the provider on `host`, once the list has loaded. */
+const rowOf = async (host: string) =>
+  (await screen.findByText(`${host}:563`)).closest("tr") as HTMLElement;
+
+const sent = (api: ReturnType<typeof mockApi>, method: string, path: string) =>
+  api.find(method, path).at(-1)?.body as Record<string, unknown> | undefined;
+
+describe("Usenet providers card", () => {
+  it("lists the providers with their role and state, and the connection guide", async () => {
+    server();
+    renderPage(<UsenetCard />);
+    const table = await screen.findByRole("table", { name: "Usenet providers" });
+    const rows = within(table).getAllByRole("row");
+    expect(within(rows[1] as HTMLElement).getByText("news.example.com:563")).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText("Primary")).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getAllByText("Backup")).toHaveLength(2); // its name and its role
+    expect(within(rows[2] as HTMLElement).getByText("Disabled")).toBeTruthy();
+    // The password is not part of anything shown.
+    expect(document.body.textContent).not.toMatch(/password":/);
+
+    const guide = await screen.findByRole("table", { name: "Connections per stream" });
+    expect(within(guide).getByText("4K remux")).toBeTruthy();
+    expect(within(guide).getByText("17–22")).toBeTruthy();
+    expect(screen.getByText(/30 connections/)).toBeTruthy();
+    expect(screen.getByText(/SABnzbd share your Usenet account/)).toBeTruthy();
+  });
+
+  it("says so when there is no provider", async () => {
+    server([]);
+    renderPage(<UsenetCard />);
+    expect(await screen.findByText("No Usenet provider yet")).toBeTruthy();
+  });
+
+  it("shows an error with a retry when the list cannot be loaded", async () => {
+    server([], { "GET /usenet/providers": { status: 500, body: apiError("internal") } });
+    renderPage(<UsenetCard />);
+    expect(await screen.findByText("Could not load the providers")).toBeTruthy();
+  });
+
+  it("adds a provider only once the form is valid, and sends the password once", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add provider/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a Usenet provider" });
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Password").type).toBe("password");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    expect(await within(dialog).findByText("Enter the account password.")).toBeTruthy();
+    expect(within(dialog).getByText(/without https:\/\//)).toBeTruthy();
+    expect(api.find("POST", "/usenet/providers")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Second" } });
+    fireEvent.change(within(dialog).getByLabelText("Server"), {
+      target: { value: "https://x.example" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("User name"), { target: { value: "bob" } });
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "hunter2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    expect(await within(dialog).findByText(/without https:\/\//)).toBeTruthy();
+    expect(api.find("POST", "/usenet/providers")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Server"), {
+      target: { value: "news2.example.com" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Connections"), { target: { value: "12" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(api.find("POST", "/usenet/providers")).toHaveLength(1));
+    expect(sent(api, "POST", "/usenet/providers")).toEqual({
+      name: "Second",
+      host: "news2.example.com",
+      port: 563,
+      username: "bob",
+      password: "hunter2",
+      max_connections: 12,
+      pipeline_depth: 2,
+      priority: 0,
+      enabled: true,
+      ca_pem: null,
+    });
+    // The list was refetched and the dialog is gone.
+    expect(await screen.findByText("news2.example.com:563")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows the server's complaint about a taken name under the name", async () => {
+    server([MAIN], {
+      "POST /usenet/providers": {
+        status: 409,
+        body: apiError("name_taken", "A provider with this name exists."),
+      },
+    });
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add provider/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Main" } });
+    fireEvent.change(within(dialog).getByLabelText("Server"), { target: { value: "a.example" } });
+    fireEvent.change(within(dialog).getByLabelText("User name"), { target: { value: "u" } });
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "p" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    expect(await within(dialog).findByText("A provider with this name exists.")).toBeTruthy();
+    expect(within(dialog).getAllByText("A provider with this name exists.")).toHaveLength(1);
+  });
+
+  it("edits without the password: only changed fields go out, and the stored password stays", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const row = await rowOf("news.example.com");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit “Main”" });
+    const password = within(dialog).getByLabelText<HTMLInputElement>("Password");
+    expect(password.value).toBe("");
+    expect(password.placeholder).toBe("unchanged");
+    expect(within(dialog).getByLabelText<HTMLInputElement>("User name").value).toBe("alice");
+
+    fireEvent.change(within(dialog).getByLabelText("Connections"), { target: { value: "20" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/usenet/providers/1")).toHaveLength(1));
+    expect(sent(api, "PATCH", "/usenet/providers/1")).toEqual({ max_connections: 20 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks for the password again when the server or the user changes", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const row = await rowOf("news.example.com");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Server"), {
+      target: { value: "other.example.com" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/Enter the password again/)).toBeTruthy();
+    expect(api.find("PATCH", "/usenet/providers/1")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "new-pw" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/usenet/providers/1")).toHaveLength(1));
+    expect(sent(api, "PATCH", "/usenet/providers/1")).toEqual({
+      host: "other.example.com",
+      password: "new-pw",
+    });
+  });
+
+  it("removes a stored certificate on request", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const row = await rowOf("bak.example.net");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/A certificate is stored/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByLabelText("Remove the stored certificate"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/usenet/providers/2")).toHaveLength(1));
+    expect(sent(api, "PATCH", "/usenet/providers/2")).toEqual({ ca_pem: null });
+  });
+
+  it("tests a provider and shows the result, success or failure, without a password in sight", async () => {
+    let ok = true;
+    server([MAIN], {
+      "POST /usenet/providers/{id}/test": () => ({
+        status: 200,
+        body: ok
+          ? { ok: true, login_ms: 120, round_trip_ms: 30, message: "Connected and logged in." }
+          : {
+              ok: false,
+              login_ms: null,
+              round_trip_ms: null,
+              message: "The server refused the user name or password.",
+            },
+      }),
+    });
+    renderPage(<UsenetCard />);
+    const row = await rowOf("news.example.com");
+    fireEvent.click(within(row).getByRole("button", { name: "Test" }));
+    expect(
+      await within(row).findByText("Connected · login 120 ms · round trip 30 ms"),
+    ).toBeTruthy();
+    ok = false;
+    fireEvent.click(within(row).getByRole("button", { name: "Test" }));
+    expect(
+      await within(row).findByText("The server refused the user name or password."),
+    ).toBeTruthy();
+  });
+
+  it("deletes a provider after a confirmation", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const row = await rowOf("bak.example.net");
+    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    expect(api.find("DELETE", "/usenet/providers/2")).toHaveLength(0);
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete “Backup”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete provider" }));
+    await waitFor(() => expect(api.find("DELETE", "/usenet/providers/2")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("bak.example.net:563")).toBeNull());
+  });
+
+  it("recomputes the guide for a measured speed, and refuses an absurd one", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const speed = await screen.findByLabelText("Speed of one connection (MB/s)");
+    expect(api.find("GET", "/usenet/guide").at(-1)?.url.searchParams.get("mbps")).toBeNull();
+
+    fireEvent.change(speed, { target: { value: "3" } });
+    await waitFor(() =>
+      expect(api.find("GET", "/usenet/guide").at(-1)?.url.searchParams.get("mbps")).toBe("3"),
+    );
+
+    const before = api.find("GET", "/usenet/guide").length;
+    fireEvent.change(speed, { target: { value: "500" } });
+    expect(await screen.findByText("Use a speed from 0.1 to 50 MB/s.")).toBeTruthy();
+    // The bad value asks for the default again, not for 500.
+    await waitFor(() =>
+      expect(api.find("GET", "/usenet/guide").length).toBeGreaterThanOrEqual(before),
+    );
+    expect(
+      api.find("GET", "/usenet/guide").every((c) => c.url.searchParams.get("mbps") !== "500"),
+    ).toBe(true);
+  });
+});

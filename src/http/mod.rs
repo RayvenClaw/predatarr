@@ -286,6 +286,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
             routes::indexers::delete_indexer
         ))
         .routes(routes!(routes::indexers::test_indexer))
+        .routes(routes!(routes::usenet::list_providers, routes::usenet::create_provider))
+        .routes(routes!(routes::usenet::update_provider, routes::usenet::delete_provider))
+        .routes(routes!(routes::usenet::test_provider))
+        .routes(routes!(routes::usenet::guide))
         .routes(routes!(routes::prowlarr::inventory))
         .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::indexer_stats))

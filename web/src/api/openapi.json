@@ -6980,6 +6980,248 @@
           }
         }
       }
+    },
+    "/api/v1/usenet/guide": {
+      "get": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "guide",
+        "parameters": [
+          {
+            "name": "mbps",
+            "in": "query",
+            "description": "Measured throughput of one connection in MB/s (0.1–50); default 0.75.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Guide"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usenet/providers": {
+      "get": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "list_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "create_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usenet/providers/{id}": {
+      "delete": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "delete_provider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "update_provider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usenet/providers/{id}/test": {
+      "post": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "test_provider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10709,6 +10951,119 @@
               "type": "string"
             },
             "description": "Formats named like predatarr's that it did not make."
+          }
+        }
+      },
+      "Guide": {
+        "type": "object",
+        "required": [
+          "providers",
+          "total_connections",
+          "backup_connections",
+          "mbps_per_connection",
+          "tiers",
+          "warning"
+        ],
+        "properties": {
+          "backup_connections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections of enabled backup providers, used only when a primary lacks an article."
+          },
+          "mbps_per_connection": {
+            "type": "number",
+            "format": "double"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideProvider"
+            },
+            "description": "Enabled providers."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideTier"
+            }
+          },
+          "total_connections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections of the enabled primary providers: what streams run on."
+          },
+          "warning": {
+            "type": "string",
+            "description": "Shown next to the connection counts."
+          }
+        }
+      },
+      "GuideProvider": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "priority",
+          "max_connections"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GuideTier": {
+        "type": "object",
+        "required": [
+          "name",
+          "mbit_min",
+          "mbit_max",
+          "connections_min",
+          "connections_max",
+          "streams"
+        ],
+        "properties": {
+          "connections_max": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "connections_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Connections one stream of this tier needs, at the lowest and the highest bit rate.",
+            "minimum": 0
+          },
+          "mbit_max": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mbit_min": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "streams": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Streams of this tier the configured primary connections carry at once (at the highest rate).",
+            "minimum": 0
           }
         }
       },
@@ -14871,6 +15226,204 @@
           "torrent"
         ]
       },
+      "ProviderIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "host",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Extra CA certificate (PEM, at most 64 KiB) for a server with a private certificate."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string",
+            "description": "DNS name or IP address, no scheme, port or path."
+          },
+          "max_connections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections predatarr may open, 1–100. Count the ones SABnzbd uses on the same account."
+          },
+          "name": {
+            "type": "string",
+            "description": "1–64 characters."
+          },
+          "password": {
+            "type": "string",
+            "description": "1–256 bytes. Write-only."
+          },
+          "pipeline_depth": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commands in flight per connection, 1–4."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int64",
+            "description": "TLS port, 1–65535 (default 563). Plain-text NNTP is not offered."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 = primary, 1 = backup."
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "port",
+          "username",
+          "has_password",
+          "max_connections",
+          "pipeline_depth",
+          "priority",
+          "enabled",
+          "has_ca",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "has_ca": {
+            "type": "boolean",
+            "description": "Whether an extra CA certificate is configured (the text is never returned)."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "The password is never returned; this says whether one is stored."
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pipeline_depth": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 = primary, 1 = backup (only asked when the primaries lack an article)."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ProviderPatch": {
+        "type": "object",
+        "properties": {
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A PEM string sets the CA, `null` removes it, absent keeps it."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_connections": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only sent when it changes; absent keeps the stored one."
+          },
+          "pipeline_depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "ProxyKeyOut": {
         "type": "object",
         "required": [
@@ -17496,6 +18049,40 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "TestOut": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "login_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Milliseconds to connect, verify the certificate and log in.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "round_trip_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Milliseconds for one command round trip (`DATE`).",
+            "minimum": 0
           }
         }
       },

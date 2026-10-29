@@ -1,0 +1,493 @@
+//! `/usenet/providers` and `/usenet/guide`: the Usenet servers predatarr streams from
+//! (docs/specs/streaming.md §6.4, §3). The password and the CA are accepted on write and never
+//! returned; every principal is an admin in v1, so a valid session or API key is the whole check.
+
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use utoipa::{IntoParams, ToSchema};
+
+use super::valid_id;
+use crate::db::auth::audit;
+use crate::db::usenet::{self as db, NewProvider, ProviderRow};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::usenet::client::{ClientError, Connection, Timeouts};
+use crate::usenet::connect::{ConnectError, connect_tls, tls_config};
+use crate::usenet::provider as check;
+
+/// The whole connection test must fit the API's request limit.
+const TEST_DEADLINE: Duration = Duration::from_secs(20);
+
+#[derive(Serialize, ToSchema)]
+pub struct ProviderOut {
+    pub id: i64,
+    pub name: String,
+    pub host: String,
+    pub port: i64,
+    pub username: String,
+    /// The password is never returned; this says whether one is stored.
+    pub has_password: bool,
+    pub max_connections: i64,
+    pub pipeline_depth: i64,
+    /// 0 = primary, 1 = backup (only asked when the primaries lack an article).
+    pub priority: i64,
+    pub enabled: bool,
+    /// Whether an extra CA certificate is configured (the text is never returned).
+    pub has_ca: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<ProviderRow> for ProviderOut {
+    fn from(r: ProviderRow) -> Self {
+        ProviderOut {
+            id: r.id,
+            name: r.name,
+            host: r.host,
+            port: r.port,
+            username: r.username,
+            has_password: !r.password_enc.is_empty(),
+            max_connections: r.max_connections,
+            pipeline_depth: r.pipeline_depth,
+            priority: r.priority,
+            enabled: r.enabled,
+            has_ca: r.ca_pem.is_some(),
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+fn default_port() -> i64 {
+    563
+}
+fn default_connections() -> i64 {
+    8
+}
+fn default_depth() -> i64 {
+    2
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderIn {
+    /// 1–64 characters.
+    pub name: String,
+    /// DNS name or IP address, no scheme, port or path.
+    pub host: String,
+    /// TLS port, 1–65535 (default 563). Plain-text NNTP is not offered.
+    #[serde(default = "default_port")]
+    pub port: i64,
+    pub username: String,
+    /// 1–256 bytes. Write-only.
+    pub password: String,
+    /// Connections predatarr may open, 1–100. Count the ones SABnzbd uses on the same account.
+    #[serde(default = "default_connections")]
+    pub max_connections: i64,
+    /// Commands in flight per connection, 1–4.
+    #[serde(default = "default_depth")]
+    pub pipeline_depth: i64,
+    /// 0 = primary, 1 = backup.
+    #[serde(default)]
+    pub priority: i64,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Extra CA certificate (PEM, at most 64 KiB) for a server with a private certificate.
+    pub ca_pem: Option<String>,
+}
+
+/// `null` is a value (remove), an absent field is not (keep).
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::deserialize(d)?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderPatch {
+    pub name: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<i64>,
+    pub username: Option<String>,
+    /// Only sent when it changes; absent keeps the stored one.
+    pub password: Option<String>,
+    pub max_connections: Option<i64>,
+    pub pipeline_depth: Option<i64>,
+    pub priority: Option<i64>,
+    pub enabled: Option<bool>,
+    /// A PEM string sets the CA, `null` removes it, absent keeps it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub ca_pem: Option<Option<String>>,
+}
+
+fn name_taken() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name_taken", "A provider with this name exists.")
+}
+
+fn invalid(msg: &'static str) -> ApiError {
+    ApiError::invalid(msg)
+}
+
+async fn load(st: &AppState, id: i64) -> Result<ProviderRow, ApiError> {
+    db::get(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
+}
+
+#[utoipa::path(get, path = "/api/v1/usenet/providers", tag = "usenet", responses((status = 200, body = [ProviderOut])))]
+pub async fn list_providers(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<ProviderOut>>, ApiError> {
+    Ok(Json(db::list(&st.db).await?.into_iter().map(ProviderOut::from).collect()))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/usenet/providers", tag = "usenet", request_body = ProviderIn,
+    responses((status = 201, body = ProviderOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn create_provider(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<ProviderIn>,
+) -> Result<(StatusCode, Json<ProviderOut>), ApiError> {
+    let name = check::name(&req.name).map_err(invalid)?;
+    let host = check::host(&req.host).map_err(invalid)?;
+    let port = i64::from(check::port(req.port).map_err(invalid)?);
+    check::credential(&req.username, "user").map_err(invalid)?;
+    check::credential(&req.password, "password").map_err(invalid)?;
+    let ca = match req.ca_pem.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => Some(check::ca_pem(c).map_err(invalid)?),
+        None => None,
+    };
+    let new = NewProvider {
+        name,
+        host,
+        port,
+        username: &req.username,
+        max_connections: check::connections(req.max_connections).map_err(invalid)?,
+        pipeline_depth: check::pipeline_depth(req.pipeline_depth).map_err(invalid)?,
+        priority: check::priority(req.priority).map_err(invalid)?,
+        enabled: req.enabled,
+        ca_pem: ca,
+    };
+    if db::name_taken(&st.db, name, None).await? {
+        return Err(name_taken());
+    }
+    let now = crate::now();
+    let id = db::insert(&st.db, &new, |id| st.key.encrypt(req.password.as_bytes(), &db::password_aad(id)), now).await?;
+    audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "usenet_provider_created",
+        Some(&format!("usenet_provider:{id}")),
+        json!({ "name": name }),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(load(&st, id).await?.into())))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/usenet/providers/{id}", tag = "usenet", params(("id" = i64, Path)), request_body = ProviderPatch,
+    responses((status = 200, body = ProviderOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn update_provider(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<ProviderPatch>,
+) -> Result<Json<ProviderOut>, ApiError> {
+    let row = load(&st, id).await?;
+    let name = match req.name.as_deref() {
+        Some(n) => check::name(n).map_err(invalid)?.to_owned(),
+        None => row.name.clone(),
+    };
+    let host = match req.host.as_deref() {
+        Some(h) => check::host(h).map_err(invalid)?.to_owned(),
+        None => row.host.clone(),
+    };
+    let port = match req.port {
+        Some(p) => i64::from(check::port(p).map_err(invalid)?),
+        None => row.port,
+    };
+    let username = req.username.clone().unwrap_or_else(|| row.username.clone());
+    check::credential(&username, "user").map_err(invalid)?;
+    // A stored password never follows the account to another server or user.
+    if req.password.is_none() && (host != row.host || port != row.port || username != row.username) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "password_required",
+            "Enter the password again when the server or the user name changes.",
+        ));
+    }
+    let sealed = match req.password.as_deref() {
+        Some(p) => {
+            check::credential(p, "password").map_err(invalid)?;
+            Some(st.key.encrypt(p.as_bytes(), &db::password_aad(row.id)))
+        }
+        None => None,
+    };
+    let ca: Option<String> = match &req.ca_pem {
+        None => row.ca_pem.clone(),
+        Some(None) => None,
+        Some(Some(c)) if c.trim().is_empty() => None,
+        Some(Some(c)) => Some(check::ca_pem(c.trim()).map_err(invalid)?.to_owned()),
+    };
+    let new = NewProvider {
+        name: &name,
+        host: &host,
+        port,
+        username: &username,
+        max_connections: check::connections(req.max_connections.unwrap_or(row.max_connections)).map_err(invalid)?,
+        pipeline_depth: check::pipeline_depth(req.pipeline_depth.unwrap_or(row.pipeline_depth)).map_err(invalid)?,
+        priority: check::priority(req.priority.unwrap_or(row.priority)).map_err(invalid)?,
+        enabled: req.enabled.unwrap_or(row.enabled),
+        ca_pem: ca.as_deref(),
+    };
+    if db::name_taken(&st.db, &name, Some(row.id)).await? {
+        return Err(name_taken());
+    }
+    let now = crate::now();
+    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "usenet_provider_updated",
+        Some(&format!("usenet_provider:{}", row.id)),
+        json!({ "name": name, "password_changed": sealed.is_some() }),
+    )
+    .await?;
+    Ok(Json(load(&st, row.id).await?.into()))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/usenet/providers/{id}", tag = "usenet", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_provider(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load(&st, id).await?;
+    if !db::delete(&st.db, row.id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "usenet_provider_deleted",
+        Some(&format!("usenet_provider:{}", row.id)),
+        json!({ "name": row.name }),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TestOut {
+    pub ok: bool,
+    /// Milliseconds to connect, verify the certificate and log in.
+    pub login_ms: Option<u64>,
+    /// Milliseconds for one command round trip (`DATE`).
+    pub round_trip_ms: Option<u64>,
+    /// What happened, in words that are safe to show.
+    pub message: String,
+}
+
+fn connect_message(e: &ConnectError) -> &'static str {
+    match e {
+        ConnectError::BadCa(_) => "The CA certificate is not usable.",
+        ConnectError::BadHost => "The host name is not valid.",
+        ConnectError::Tcp => "Could not connect to the server.",
+        ConnectError::Timeout => "The server did not answer in time.",
+        ConnectError::Tls => "The TLS handshake failed or the certificate is not trusted.",
+    }
+}
+
+fn client_message(e: &ClientError) -> String {
+    match e {
+        ClientError::Auth => "The server refused the user name or password.".into(),
+        ClientError::Unavailable(code) => format!("The server is not accepting connections (status {code})."),
+        ClientError::Timeout => "The server did not answer in time.".into(),
+        ClientError::Io(_) | ClientError::Protocol(_) => "The server did not answer as an NNTP server should.".into(),
+    }
+}
+
+fn failed(message: impl Into<String>) -> TestOut {
+    TestOut { ok: false, login_ms: None, round_trip_ms: None, message: message.into() }
+}
+
+/// Connects, logs in and sends `DATE`. Nothing is fetched and nothing is stored.
+async fn run_test(st: &AppState, row: &ProviderRow) -> TestOut {
+    let password = match st.key.decrypt(&row.password_enc, &db::password_aad(row.id)) {
+        Ok(p) => p,
+        Err(_) => {
+            tracing::error!(provider = row.id, "stored provider password cannot be decrypted");
+            return failed("The stored password cannot be read. Enter it again.");
+        }
+    };
+    let Ok(password) = std::str::from_utf8(&password) else {
+        return failed("The stored password cannot be read. Enter it again.");
+    };
+    let Ok(port) = u16::try_from(row.port) else { return failed("The port is not valid.") };
+    let config = match tls_config(row.ca_pem.as_deref().map(str::as_bytes)) {
+        Ok(c) => c,
+        Err(e) => return failed(connect_message(&e)),
+    };
+    let started = Instant::now();
+    let tls = match connect_tls(&row.host, port, &config).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::info!(provider = row.id, error = %e, "usenet provider test: connect failed");
+            return failed(connect_message(&e));
+        }
+    };
+    let mut conn = match Connection::open(tls, Some((&row.username, password)), Timeouts::default()).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::info!(provider = row.id, error = %e, "usenet provider test: login failed");
+            return failed(client_message(&e));
+        }
+    };
+    let login_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ping = Instant::now();
+    if let Err(e) = conn.date().await {
+        tracing::info!(provider = row.id, error = %e, "usenet provider test: DATE failed");
+        return failed(client_message(&e));
+    }
+    let round_trip_ms = u64::try_from(ping.elapsed().as_millis()).unwrap_or(u64::MAX);
+    conn.quit().await;
+    TestOut {
+        ok: true,
+        login_ms: Some(login_ms),
+        round_trip_ms: Some(round_trip_ms),
+        message: "Connected and logged in.".into(),
+    }
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/usenet/providers/{id}/test", tag = "usenet", params(("id" = i64, Path)),
+    responses((status = 200, body = TestOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn test_provider(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<TestOut>, ApiError> {
+    let row = load(&st, id).await?;
+    let out = tokio::time::timeout(TEST_DEADLINE, run_test(&st, &row))
+        .await
+        .unwrap_or_else(|_| failed("The server did not answer in time."));
+    Ok(Json(out))
+}
+
+// ---- the connection guide --------------------------------------------------------------------
+
+/// A quality tier with the bit rates it spans, in Mbit/s.
+const TIERS: [(&str, u32, u32); 3] = [("1080p WEB-DL", 8, 15), ("1080p remux", 25, 40), ("4K remux", 60, 80)];
+/// Readahead must outrun playback, so fetching targets this multiple of the bit rate.
+const HEADROOM: f64 = 1.5;
+/// Connections kept spare for hedged (repeated) requests.
+const SPARE: u32 = 2;
+/// A typical single-connection rate when none was measured, in MB/s.
+const DEFAULT_MBPS: f64 = 0.75;
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GuideQuery {
+    /// Measured throughput of one connection in MB/s (0.1–50); default 0.75.
+    pub mbps: Option<f64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GuideProvider {
+    pub id: i64,
+    pub name: String,
+    pub priority: i64,
+    pub max_connections: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GuideTier {
+    pub name: String,
+    pub mbit_min: u32,
+    pub mbit_max: u32,
+    /// Connections one stream of this tier needs, at the lowest and the highest bit rate.
+    pub connections_min: u32,
+    pub connections_max: u32,
+    /// Streams of this tier the configured primary connections carry at once (at the highest rate).
+    pub streams: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Guide {
+    /// Enabled providers.
+    pub providers: Vec<GuideProvider>,
+    /// Connections of the enabled primary providers: what streams run on.
+    pub total_connections: i64,
+    /// Connections of enabled backup providers, used only when a primary lacks an article.
+    pub backup_connections: i64,
+    pub mbps_per_connection: f64,
+    pub tiers: Vec<GuideTier>,
+    /// Shown next to the connection counts.
+    pub warning: String,
+}
+
+/// connections = ceil(1.5 × bit rate ÷ throughput of one connection) + 2 spare for hedging.
+fn needed(mbit: u32, mbps: f64) -> u32 {
+    let per_connection_mbit = mbps * 8.0;
+    let n = (HEADROOM * f64::from(mbit) / per_connection_mbit).ceil();
+    (n as u32).saturating_add(SPARE)
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/usenet/guide", tag = "usenet", params(GuideQuery),
+    responses((status = 200, body = Guide), (status = 400, body = ErrorBody)),
+)]
+pub async fn guide(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<GuideQuery>,
+) -> Result<Json<Guide>, ApiError> {
+    let mbps = q.mbps.unwrap_or(DEFAULT_MBPS);
+    if !mbps.is_finite() || !(0.1..=50.0).contains(&mbps) {
+        return Err(invalid("Throughput per connection must be between 0.1 and 50 MB/s."));
+    }
+    let rows: Vec<ProviderRow> = db::list(&st.db).await?.into_iter().filter(|r| r.enabled).collect();
+    let total: i64 = rows.iter().filter(|r| r.priority == 0).map(|r| r.max_connections).sum();
+    let backup: i64 = rows.iter().filter(|r| r.priority != 0).map(|r| r.max_connections).sum();
+    let tiers = TIERS
+        .iter()
+        .map(|&(name, lo, hi)| {
+            let max = needed(hi, mbps);
+            GuideTier {
+                name: name.to_owned(),
+                mbit_min: lo,
+                mbit_max: hi,
+                connections_min: needed(lo, mbps),
+                connections_max: max,
+                streams: u32::try_from(total).unwrap_or(0).checked_div(max).unwrap_or(0),
+            }
+        })
+        .collect();
+    Ok(Json(Guide {
+        providers: rows.into_iter().map(|r| GuideProvider { id: r.id, name: r.name, priority: r.priority, max_connections: r.max_connections }).collect(),
+        total_connections: total,
+        backup_connections: backup,
+        mbps_per_connection: mbps,
+        tiers,
+        warning: "predatarr and SABnzbd (and any other downloader) share your Usenet account. Your provider's connection limit \
+                  applies to all of them together: if a download keeps every connection busy, streams stall. Keep the connections \
+                  set here plus the ones SABnzbd uses at or below the limit of your account."
+            .to_owned(),
+    }))
+}

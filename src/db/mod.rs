@@ -22,6 +22,7 @@ pub mod outcomes;
 pub mod probes;
 pub mod queue;
 pub mod titles;
+pub mod usenet;
 pub mod webhook;
 
 pub const DB_FILE: &str = "predatarr.db";

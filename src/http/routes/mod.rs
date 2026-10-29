@@ -25,6 +25,7 @@ pub mod system;
 pub mod targets;
 pub mod titles;
 pub mod torznab;
+pub mod usenet;
 pub mod webhook;
 
 /// Path ids are positive SQLite rowids; anything else can't exist.
