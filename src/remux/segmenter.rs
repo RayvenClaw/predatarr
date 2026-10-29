@@ -1,0 +1,628 @@
+//! Matroska to HLS segments (docs/specs/streaming.md §8.2–8.3): the segment plan from the Cues, and
+//! each segment built on demand as a pure function of the file, the index and the audio track.
+
+use std::sync::Arc;
+
+use super::blocks::{Frame, TrackRule, parse_cluster};
+use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
+use super::fmp4::{self, Fragment, Handler, InitTrack, Mp4Error, NON_SYNC, SYNC, Sample};
+use super::mkv::{self, MkvError, MkvIndex, Track, TrackKind};
+use crate::vfs::read::ReadAt;
+
+/// Shortest segment, and the length segments are cut to, in milliseconds.
+pub const MIN_SEGMENT_MS: u64 = 4_000;
+/// Most clusters read for one segment, and most bytes (a corrupt index must not read a whole film).
+const MAX_CLUSTERS_PER_SEGMENT: usize = 5_000;
+const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+/// Segments fetched to measure the reorder shift.
+const SHIFT_PROBE_SEGMENTS: usize = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StreamError {
+    #[error("no video track this player can use")]
+    NoVideo,
+    #[error("segment {0} does not exist")]
+    NoSuchSegment(usize),
+    #[error("audio track {0} does not exist")]
+    NoSuchAudio(usize),
+    #[error("segment does not start with a keyframe")]
+    NotAtKeyframe,
+    #[error("segment is too large")]
+    TooLarge,
+    #[error(transparent)]
+    Mkv(#[from] MkvError),
+    #[error(transparent)]
+    Codec(#[from] CodecError),
+    #[error(transparent)]
+    Mp4(#[from] Mp4Error),
+}
+
+/// One audio track the player can choose.
+#[derive(Debug, Clone)]
+pub struct AudioChoice {
+    pub track: Track,
+    pub entry: Entry,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SegmentPlan {
+    /// Keyframe time in timecode units.
+    start: u64,
+    /// Where the cluster holding that keyframe starts.
+    cluster_pos: u64,
+}
+
+pub struct Stream {
+    src: Arc<dyn ReadAt>,
+    index: MkvIndex,
+    video: Track,
+    video_entry: Entry,
+    audio: Vec<AudioChoice>,
+    plan: Vec<SegmentPlan>,
+    /// Constant added to every time so decode times are never negative: the largest
+    /// (display position − decode position) distance of the video, in video ticks.
+    shift: u64,
+}
+
+/// What one segment holds, before it is written.
+struct Collected {
+    video: Vec<Frame>,
+    audio: Vec<Frame>,
+}
+
+impl Stream {
+    pub async fn open(src: Arc<dyn ReadAt>) -> Result<Self, StreamError> {
+        let index = mkv::open(src.as_ref()).await?;
+        let video = index
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video && codec::is_supported(t))
+            .max_by_key(|t| t.default)
+            .cloned()
+            .ok_or(StreamError::NoVideo)?;
+        let video_entry = codec::video_entry(&video)?;
+
+        // One cue per keyframe time of the chosen video track, merged into segments.
+        let mut cues: Vec<_> = index.cues.iter().filter(|c| c.track == video.number).copied().collect();
+        cues.dedup_by_key(|c| c.time);
+        if cues.is_empty() {
+            return Err(MkvError::NoCues.into());
+        }
+        let min_units = ms_to_units(&index, MIN_SEGMENT_MS);
+        let mut plan: Vec<SegmentPlan> = Vec::new();
+        for c in cues {
+            if plan.last().is_none_or(|p| c.time.saturating_sub(p.start) >= min_units) {
+                plan.push(SegmentPlan { start: c.time, cluster_pos: c.cluster_pos });
+            }
+        }
+
+        let mut s = Stream { src, index, video, video_entry, audio: Vec::new(), plan, shift: 0 };
+        s.audio = s.load_audio().await?;
+        s.shift = s.measure_shift().await?;
+        Ok(s)
+    }
+
+    /// The audio tracks that can be played, default first.
+    async fn load_audio(&self) -> Result<Vec<AudioChoice>, StreamError> {
+        let mut out = Vec::new();
+        let first_cluster = match self.plan.first() {
+            Some(p) => Some(mkv::read_cluster(self.src.as_ref(), p.cluster_pos).await?.0),
+            None => None,
+        };
+        let mut tracks: Vec<&Track> =
+            self.index.tracks.iter().filter(|t| t.kind == TrackKind::Audio && codec::is_supported(t)).collect();
+        tracks.sort_by_key(|t| !t.default);
+        for t in tracks {
+            let first = match (&first_cluster, matches!(t.codec_id.as_str(), "A_AC3" | "A_EAC3")) {
+                (Some(c), true) => parse_cluster(c, &[self.rule(t)])?.into_iter().next().map(|f| f.data),
+                _ => None,
+            };
+            // A track whose configuration is unusable is left out, not fatal.
+            if let Ok(entry) = codec::audio_entry(t, first.as_deref()) {
+                out.push(AudioChoice { track: t.clone(), entry });
+            }
+        }
+        Ok(out)
+    }
+
+    fn rule(&self, t: &Track) -> TrackRule {
+        TrackRule {
+            number: t.number,
+            strip: t.header_strip.clone(),
+            frame_units: t
+                .default_duration_ns
+                .map(|ns| ns.checked_div(self.index.timecode_scale).unwrap_or(0))
+                .filter(|u| *u > 0),
+        }
+    }
+
+    pub fn index(&self) -> &MkvIndex {
+        &self.index
+    }
+
+    pub fn video(&self) -> &Track {
+        &self.video
+    }
+
+    pub fn video_entry(&self) -> &Entry {
+        &self.video_entry
+    }
+
+    pub fn audio(&self) -> &[AudioChoice] {
+        &self.audio
+    }
+
+    pub fn segment_count(&self) -> usize {
+        self.plan.len()
+    }
+
+    /// Duration of segment `n` in milliseconds (the last one runs to the end of the film).
+    pub fn segment_ms(&self, n: usize) -> Option<u64> {
+        let p = self.plan.get(n)?;
+        let end = match self.plan.get(n.saturating_add(1)) {
+            Some(next) => next.start,
+            None => self.index.duration.map_or(p.start, |d| d as u64).max(p.start),
+        };
+        Some(self.index.to_ms(end.saturating_sub(p.start)))
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        (0..self.plan.len()).filter_map(|n| self.segment_ms(n)).sum()
+    }
+
+    /// Ticks of `units` on a track with `timescale` ticks per second, rounded.
+    fn ticks(&self, units: i64, timescale: u32) -> i64 {
+        let num = i128::from(units)
+            .saturating_mul(i128::from(self.index.timecode_scale))
+            .saturating_mul(i128::from(timescale));
+        let t = num.saturating_add(500_000_000).checked_div(1_000_000_000).unwrap_or(0);
+        i64::try_from(t).unwrap_or(i64::MAX)
+    }
+
+    async fn measure_shift(&self) -> Result<u64, StreamError> {
+        let mut shift = 0i64;
+        for n in 0..self.plan.len().min(SHIFT_PROBE_SEGMENTS) {
+            let c = self.collect(n, None).await?;
+            let pts: Vec<i64> = c.video.iter().map(|f| self.ticks(f.time, VIDEO_TIMESCALE)).collect();
+            let mut sorted = pts.clone();
+            sorted.sort_unstable();
+            for (q, p) in sorted.iter().zip(&pts) {
+                shift = shift.max(q.saturating_sub(*p));
+            }
+        }
+        Ok(u64::try_from(shift).unwrap_or(0))
+    }
+
+    /// The frames of segment `n`: video in decode order from its keyframe up to the next segment's,
+    /// audio (if any) by time.
+    async fn collect(&self, n: usize, audio: Option<&Track>) -> Result<Collected, StreamError> {
+        let p = *self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
+        let next_start = self.plan.get(n.saturating_add(1)).map(|q| q.start);
+        let mut rules = vec![self.rule(&self.video)];
+        if let Some(a) = audio {
+            rules.push(self.rule(a));
+        }
+        let mut out = Collected { video: Vec::new(), audio: Vec::new() };
+        let mut started = false;
+        let mut video_done = false;
+        let mut pos = Some(p.cluster_pos);
+        let mut bytes_read = 0u64;
+        for _ in 0..MAX_CLUSTERS_PER_SEGMENT {
+            let Some(at) = pos else { break };
+            // Once the next segment's keyframe was seen, only audio near the boundary is left.
+            if video_done
+                && let Some(end) = next_start
+                && mkv::peek_cluster_time(self.src.as_ref(), at).await? >= end
+            {
+                break;
+            }
+            let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
+            bytes_read = bytes_read.saturating_add(cluster.len() as u64);
+            if bytes_read > MAX_SEGMENT_BYTES {
+                return Err(StreamError::TooLarge);
+            }
+            for f in parse_cluster(&cluster, &rules)? {
+                if f.track == self.video.number {
+                    let time = u64::try_from(f.time).unwrap_or(0);
+                    if !started {
+                        if f.keyframe && time == p.start {
+                            started = true;
+                        } else {
+                            continue;
+                        }
+                    } else if f.keyframe && next_start == Some(time) {
+                        video_done = true;
+                    }
+                    if !video_done {
+                        out.video.push(f);
+                    }
+                } else if f.time >= 0 {
+                    let time = f.time as u64;
+                    if time >= p.start && next_start.is_none_or(|end| time < end) {
+                        out.audio.push(f);
+                    }
+                }
+            }
+            pos = mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await?;
+        }
+        if !started {
+            return Err(StreamError::NotAtKeyframe);
+        }
+        Ok(out)
+    }
+
+    /// The init segment for the video plus audio track `audio` (an index into [`Self::audio`]).
+    pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        let v = self.video.video.as_ref();
+        let mut tracks = vec![InitTrack {
+            id: 1,
+            handler: Handler::Video,
+            timescale: self.video_entry.timescale,
+            width: v.map_or(0, |v| v.width),
+            height: v.map_or(0, |v| v.height),
+            language: self.video.language.clone(),
+            sample_entry: self.video_entry.sample_entry.clone(),
+        }];
+        if let Some(i) = audio {
+            let a = self.audio.get(i).ok_or(StreamError::NoSuchAudio(i))?;
+            tracks.push(InitTrack {
+                id: 2,
+                handler: Handler::Audio,
+                timescale: a.entry.timescale,
+                width: 0,
+                height: 0,
+                language: a.track.language.clone(),
+                sample_entry: a.entry.sample_entry.clone(),
+            });
+        }
+        Ok(fmp4::init_segment(&tracks)?)
+    }
+
+    /// Media segment `n` with audio track `audio`.
+    pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        let choice = match audio {
+            Some(i) => Some(self.audio.get(i).ok_or(StreamError::NoSuchAudio(i))?),
+            None => None,
+        };
+        let c = self.collect(n, choice.map(|a| &a.track)).await?;
+        let mut fragments = vec![self.video_fragment(&c.video)];
+        if let Some(a) = choice {
+            fragments.push(self.audio_fragment(&c.audio, a));
+        }
+        let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
+        Ok(fmp4::media_segment(sequence, &fragments)?)
+    }
+
+    /// Video samples in decode order. Decode times are the presentation times sorted ascending;
+    /// the composition offset is the distance from there to the real presentation time, plus the
+    /// constant shift that keeps it from going negative (docs/specs/streaming.md §8.3).
+    fn video_fragment(&self, frames: &[Frame]) -> Fragment {
+        let pts: Vec<i64> = frames.iter().map(|f| self.ticks(f.time, VIDEO_TIMESCALE)).collect();
+        let mut dts = pts.clone();
+        dts.sort_unstable();
+        let shift = i64::try_from(self.shift).unwrap_or(i64::MAX);
+        let fallback = self.video.default_duration_ns.map_or(3_750, |ns| {
+            i64::try_from(
+                u128::from(ns).saturating_mul(u128::from(VIDEO_TIMESCALE)).checked_div(1_000_000_000).unwrap_or(0),
+            )
+            .unwrap_or(3_750)
+            .max(1)
+        });
+        let mut samples = Vec::with_capacity(frames.len());
+        for (k, f) in frames.iter().enumerate() {
+            let d = dts.get(k).copied().unwrap_or(0);
+            let next = dts.get(k.saturating_add(1)).copied();
+            let prev = k.checked_sub(1).and_then(|i| dts.get(i)).copied();
+            let duration = match (next, prev) {
+                (Some(nx), _) => nx.saturating_sub(d),
+                (None, Some(pv)) => d.saturating_sub(pv),
+                (None, None) => fallback,
+            };
+            let p = pts.get(k).copied().unwrap_or(0);
+            samples.push(Sample {
+                duration: u32::try_from(duration.max(1)).unwrap_or(u32::MAX),
+                flags: if f.keyframe { SYNC } else { NON_SYNC },
+                cto: i32::try_from(p.saturating_sub(d).saturating_add(shift)).unwrap_or(i32::MAX),
+                data: f.data.clone(),
+            });
+        }
+        Fragment { track_id: 1, base_time: u64::try_from(dts.first().copied().unwrap_or(0)).unwrap_or(0), samples }
+    }
+
+    /// Audio samples: decode time = presentation time, shifted like the video.
+    fn audio_fragment(&self, frames: &[Frame], a: &AudioChoice) -> Fragment {
+        let rate = a.entry.timescale;
+        let shift = i64::try_from(self.shift).unwrap_or(0);
+        // The shift is in video ticks; convert it to this track's.
+        let shift_a = shift.saturating_mul(i64::from(rate)).checked_div(i64::from(VIDEO_TIMESCALE)).unwrap_or(0);
+        let times: Vec<i64> = frames.iter().map(|f| self.ticks(f.time, rate).saturating_add(shift_a)).collect();
+        let mut samples = Vec::with_capacity(frames.len());
+        for (k, f) in frames.iter().enumerate() {
+            let t = times.get(k).copied().unwrap_or(0);
+            let duration = match (times.get(k.saturating_add(1)), k.checked_sub(1).and_then(|i| times.get(i))) {
+                (Some(nx), _) => nx.saturating_sub(t),
+                (None, Some(pv)) => t.saturating_sub(*pv),
+                (None, None) => i64::from(rate) / 50,
+            };
+            samples.push(Sample {
+                duration: u32::try_from(duration.max(1)).unwrap_or(u32::MAX),
+                flags: SYNC,
+                cto: 0,
+                data: f.data.clone(),
+            });
+        }
+        // When the codec fixes the frame length, use it: durations then tile exactly instead of
+        // following the container's millisecond-rounded timestamps. The fragment is still anchored
+        // to its first frame's time, so nothing drifts from one segment to the next.
+        let exact: Option<Vec<u32>> = frames.iter().map(|f| codec::frame_samples(&a.track, &f.data)).collect();
+        if let Some(exact) = exact {
+            for (s, d) in samples.iter_mut().zip(exact) {
+                s.duration = d;
+            }
+        }
+        Fragment { track_id: 2, base_time: u64::try_from(times.first().copied().unwrap_or(0)).unwrap_or(0), samples }
+    }
+
+    /// The reorder shift in video ticks (exposed for tests and diagnostics).
+    pub fn shift_ticks(&self) -> u64 {
+        self.shift
+    }
+}
+
+fn ms_to_units(index: &MkvIndex, ms: u64) -> u64 {
+    let ns = u128::from(ms) * 1_000_000;
+    u64::try_from(ns.checked_div(u128::from(index.timecode_scale)).unwrap_or(0)).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod tests {
+    use super::*;
+    use crate::remux::fixtures::{AV1, H264, HEVC};
+    use crate::remux::fmp4::tests::{boxes, find};
+    use crate::vfs::read::MemFile;
+
+    const CSV: [(&str, &str, &str); 3] = [
+        (
+            "h264",
+            include_str!("../../tests/fixtures/mkv/h264_aac_ac3_srt.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/h264_aac_ac3_srt.audio0-packets.csv"),
+        ),
+        (
+            "hevc",
+            include_str!("../../tests/fixtures/mkv/hevc_opus.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/hevc_opus.audio0-packets.csv"),
+        ),
+        (
+            "av1",
+            include_str!("../../tests/fixtures/mkv/av1_flac.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/av1_flac.audio0-packets.csv"),
+        ),
+    ];
+
+    /// (pts ms, size, keyframe) in file order from ffprobe.
+    fn oracle(csv: &str) -> Vec<(i64, usize, bool)> {
+        csv.lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split(',').collect();
+                (f[0].parse().unwrap(), f[3].parse().unwrap(), f[4].starts_with('K'))
+            })
+            .collect()
+    }
+
+    #[derive(Debug)]
+    struct Sam {
+        duration: u32,
+        flags: u32,
+        cto: i32,
+        data: Vec<u8>,
+    }
+
+    #[derive(Debug)]
+    struct Traf {
+        id: u32,
+        base: u64,
+        samples: Vec<Sam>,
+    }
+
+    /// Reads a media segment back with a parser that shares no code with the writer.
+    fn parse_segment(seg: &[u8]) -> Vec<Traf> {
+        let top = boxes(seg);
+        let moof = top[0].1;
+        let mut out = Vec::new();
+        for (name, traf) in boxes(moof) {
+            if &name != b"traf" {
+                continue;
+            }
+            let tfhd = find(traf, &[b"tfhd"]);
+            let id = u32::from_be_bytes(tfhd[4..8].try_into().unwrap());
+            let base = u64::from_be_bytes(find(traf, &[b"tfdt"])[4..12].try_into().unwrap());
+            let trun = find(traf, &[b"trun"]);
+            let count = u32::from_be_bytes(trun[4..8].try_into().unwrap()) as usize;
+            let mut at = u32::from_be_bytes(trun[8..12].try_into().unwrap()) as usize; // from the moof start
+            let mut samples = Vec::new();
+            for s in 0..count {
+                let e = &trun[12 + s * 16..12 + (s + 1) * 16];
+                let size = u32::from_be_bytes(e[4..8].try_into().unwrap()) as usize;
+                samples.push(Sam {
+                    duration: u32::from_be_bytes(e[0..4].try_into().unwrap()),
+                    flags: u32::from_be_bytes(e[8..12].try_into().unwrap()),
+                    cto: i32::from_be_bytes(e[12..16].try_into().unwrap()),
+                    data: seg[at..at + size].to_vec(),
+                });
+                at += size;
+            }
+            out.push(Traf { id, base, samples });
+        }
+        out
+    }
+
+    async fn stream(bytes: &[u8]) -> Stream {
+        Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_plan_and_the_audio_choices() {
+        let s = stream(H264).await;
+        assert_eq!(s.segment_count(), 2, "6 s of film in segments of at least 4 s");
+        assert_eq!(s.audio().len(), 2);
+        assert_eq!((s.audio()[0].track.codec_id.as_str(), s.audio()[1].track.codec_id.as_str()), ("A_AAC", "A_AC3"));
+        assert_eq!(s.video_entry().codec_string, "avc1.64000c");
+        assert!(s.segment_ms(0).unwrap() >= 4_000);
+        let total = s.duration_ms();
+        assert!((5_000..=6_500).contains(&total), "{total}");
+        assert!(s.shift_ticks() > 0, "this file has B-frames");
+        assert!(matches!(s.segment(9, None).await, Err(StreamError::NoSuchSegment(9))));
+        assert!(matches!(s.segment(0, Some(5)).await, Err(StreamError::NoSuchAudio(5))));
+        assert!(s.init_segment(Some(0)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn video_samples_equal_ffprobes_packets_with_gapless_decode_times() {
+        for ((name, vcsv, _), bytes) in CSV.iter().zip([H264, HEVC, AV1]) {
+            let s = stream(bytes).await;
+            let want = oracle(vcsv);
+            let shift = s.shift_ticks() as i64;
+            let mut got: Vec<(i64, usize, bool)> = Vec::new();
+            let mut prev_end: Option<u64> = None;
+            for n in 0..s.segment_count() {
+                let seg = s.segment(n, None).await.unwrap();
+                let tr = parse_segment(&seg);
+                assert_eq!(tr.len(), 1, "video only");
+                let v = &tr[0];
+                assert_eq!(v.id, 1);
+                assert_ne!(v.samples[0].flags & 0x0200_0000, 0, "{name} segment {n} starts with a keyframe");
+                if let Some(end) = prev_end {
+                    let gap = v.base as i64 - end as i64;
+                    assert!(
+                        gap.abs() <= 90,
+                        "{name}: decode time jumps by {gap} ticks between segments {} and {n}",
+                        n - 1
+                    );
+                }
+                let mut dts = v.base as i64;
+                for sm in &v.samples {
+                    assert!(sm.cto >= 0, "{name}: negative composition offset {}", sm.cto);
+                    got.push(((dts + sm.cto as i64 - shift) / 90, sm.data.len(), sm.flags & 0x0200_0000 != 0));
+                    dts += sm.duration as i64;
+                }
+                prev_end = Some(dts as u64);
+            }
+            // Presentation time is the file's own, plus the constant shift; sizes and keyframes agree.
+            assert_eq!(got.len(), want.len(), "{name}: sample count");
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g.1, w.1, "{name} sample {i} size");
+                assert_eq!(g.2, w.2, "{name} sample {i} keyframe");
+                assert_eq!(g.0, w.0, "{name} sample {i} presentation time");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_is_contiguous_and_complete_in_every_variant() {
+        for ((name, _, acsv), bytes) in CSV.iter().zip([H264, HEVC, AV1]) {
+            let s = stream(bytes).await;
+            let want = oracle(acsv);
+            let mut sizes = Vec::new();
+            let mut prev_end: Option<u64> = None;
+            for n in 0..s.segment_count() {
+                let tr = parse_segment(&s.segment(n, Some(0)).await.unwrap());
+                assert_eq!(tr.len(), 2, "video + audio");
+                let a = tr.iter().find(|t| t.id == 2).unwrap();
+                if let Some(end) = prev_end {
+                    let gap = a.base as i64 - end as i64;
+                    let rate = s.audio()[0].entry.timescale as i64;
+                    assert!(gap.abs() <= rate / 100, "{name}: audio decode time jumps by {gap} ticks at segment {n}");
+                }
+                let mut t = a.base;
+                for sm in &a.samples {
+                    assert_eq!((sm.flags, sm.cto), (0x0200_0000, 0));
+                    sizes.push(sm.data.len());
+                    t += sm.duration as u64;
+                }
+                prev_end = Some(t);
+            }
+            assert_eq!(
+                sizes,
+                want.iter().map(|w| w.1).collect::<Vec<_>>(),
+                "{name}: every audio frame, once, in order"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_durations_are_exact_where_the_codec_fixes_them() {
+        for (name, bytes, audio, want) in [
+            ("aac", H264, 0usize, Some(1024u32)),
+            ("ac3", H264, 1, Some(1536)),
+            ("opus", HEVC, 0, Some(960)),
+            ("flac", AV1, 0, None),
+        ] {
+            let s = stream(bytes).await;
+            let rate = s.audio()[audio].entry.timescale as i64;
+            let mut prev_end: Option<i64> = None;
+            for n in 0..s.segment_count() {
+                let tr = parse_segment(&s.segment(n, Some(audio)).await.unwrap());
+                let a = tr.iter().find(|t| t.id == 2).unwrap();
+                if let Some(w) = want {
+                    assert!(
+                        a.samples.iter().all(|sm| sm.duration == w),
+                        "{name}: every frame lasts exactly {w} samples"
+                    );
+                    if let Some(end) = prev_end {
+                        let gap = a.base as i64 - end;
+                        // Anchored to millisecond timestamps: within about a millisecond of seamless.
+                        assert!(gap.abs() <= rate / 500, "{name}: {gap} ticks between segments");
+                    }
+                }
+                prev_end = Some(a.base as i64 + a.samples.iter().map(|sm| i64::from(sm.duration)).sum::<i64>());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_second_audio_track_is_selectable() {
+        let s = stream(H264).await;
+        let tr = parse_segment(&s.segment(0, Some(1)).await.unwrap());
+        let a = tr.iter().find(|t| t.id == 2).unwrap();
+        assert_eq!(&a.samples[0].data[..2], &[0x0B, 0x77], "AC-3 sync word");
+    }
+
+    #[tokio::test]
+    async fn segments_are_deterministic_and_independent_of_order() {
+        let s = stream(HEVC).await;
+        let a1 = s.segment(1, Some(0)).await.unwrap();
+        let a0 = s.segment(0, Some(0)).await.unwrap();
+        assert_eq!(s.segment(1, Some(0)).await.unwrap(), a1, "asked again, or after another segment");
+        assert_eq!(s.segment(0, Some(0)).await.unwrap(), a0);
+    }
+
+    /// Writes `init + every segment` of each fixture as an MP4 file for the ffmpeg cross-check:
+    /// `STREAM_DUMP_DIR=/out cargo test --lib dump_for_ffmpeg -- --ignored`.
+    #[tokio::test]
+    #[ignore = "writes files for the ffmpeg cross-check"]
+    async fn dump_for_ffmpeg() {
+        let dir = std::path::PathBuf::from(std::env::var("STREAM_DUMP_DIR").unwrap());
+        for (name, bytes, audio) in [("h264_aac", H264, 0usize), ("h264_ac3", H264, 1), ("hevc_opus", HEVC, 0), ("av1_flac", AV1, 0)] {
+            let s = stream(bytes).await;
+            let mut out = s.init_segment(Some(audio)).unwrap();
+            for n in 0..s.segment_count() {
+                out.extend(s.segment(n, Some(audio)).await.unwrap());
+            }
+            std::fs::write(dir.join(format!("{name}.mp4")), out).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn files_that_cannot_be_streamed_are_refused() {
+        assert!(Stream::open(Arc::new(MemFile(b"not matroska".to_vec()))).await.is_err());
+        // Cut inside the media data: still opens (the index is up front), later segments fail cleanly.
+        for cut in [3000, 20_000, 60_000] {
+            if let Ok(s) = Stream::open(Arc::new(MemFile(H264[..cut].to_vec()))).await {
+                for n in 0..s.segment_count() {
+                    let _ = s.segment(n, Some(0)).await;
+                }
+            }
+        }
+    }
+}

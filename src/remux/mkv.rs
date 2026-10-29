@@ -1,0 +1,716 @@
+//! The index of a Matroska file: segment, tracks, timing and the Cues (docs/specs/streaming.md
+//! §8.1). A few small reads at the start and through the SeekHead; clusters are not scanned.
+
+use super::ebml::{self, EbmlError, children, float, read_head, text, uint};
+use crate::vfs::read::{ReadAt, ReadError};
+
+const MAX_INFO: u64 = 64 << 10;
+const MAX_SEEK_HEAD: u64 = 64 << 10;
+const MAX_TRACKS: u64 = 4 << 20;
+const MAX_CUES: u64 = 64 << 20;
+const MAX_EBML_HEADER: u64 = 1 << 10;
+/// Top-level elements walked before the first cluster.
+const MAX_TOP_LEVEL: usize = 1000;
+const MAX_TRACKS_COUNT: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MkvError {
+    #[error("not a Matroska file")]
+    NotMatroska,
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
+    #[error("corrupt file: {0}")]
+    Corrupt(&'static str),
+    #[error("the file has no Cues index, so it cannot be seeked")]
+    NoCues,
+    #[error("read failed: {0}")]
+    Read(#[from] ReadError),
+    #[error("malformed element: {0}")]
+    Ebml(#[from] EbmlError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Text,
+    Other,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Colour {
+    pub primaries: Option<u8>,
+    pub transfer: Option<u8>,
+    pub matrix: Option<u8>,
+    pub range: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoInfo {
+    pub width: u32,
+    pub height: u32,
+    pub colour: Colour,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioInfo {
+    pub sample_rate: f64,
+    pub channels: u32,
+    pub bit_depth: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub number: u64,
+    pub uid: u64,
+    pub kind: TrackKind,
+    pub codec_id: String,
+    pub codec_private: Vec<u8>,
+    pub language: String,
+    pub name: String,
+    pub default: bool,
+    pub forced: bool,
+    pub default_duration_ns: Option<u64>,
+    pub video: Option<VideoInfo>,
+    pub audio: Option<AudioInfo>,
+    /// Bytes to put back in front of every frame (header stripping).
+    pub header_strip: Option<Vec<u8>>,
+    /// Why this track cannot be used (compression, encryption).
+    pub unsupported: Option<&'static str>,
+}
+
+/// A seek point: the time of a keyframe and where its cluster starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CuePoint {
+    /// In timecode-scale units.
+    pub time: u64,
+    pub track: u64,
+    /// Absolute file offset of the cluster.
+    pub cluster_pos: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MkvIndex {
+    pub is_webm: bool,
+    pub segment_start: u64,
+    pub segment_end: u64,
+    /// Nanoseconds per timecode unit.
+    pub timecode_scale: u64,
+    /// Duration in timecode units.
+    pub duration: Option<f64>,
+    pub tracks: Vec<Track>,
+    /// Sorted by time.
+    pub cues: Vec<CuePoint>,
+}
+
+impl MkvIndex {
+    pub fn track(&self, number: u64) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.number == number)
+    }
+
+    /// Timecode units to milliseconds.
+    pub fn to_ms(&self, units: u64) -> u64 {
+        let ns = u128::from(units).saturating_mul(u128::from(self.timecode_scale));
+        u64::try_from(ns.checked_div(1_000_000).unwrap_or(0)).unwrap_or(u64::MAX)
+    }
+
+    pub fn duration_ms(&self) -> Option<u64> {
+        self.duration.filter(|d| d.is_finite() && *d >= 0.0).map(|d| self.to_ms(d as u64))
+    }
+}
+
+async fn read_vec(src: &dyn ReadAt, off: u64, len: u64, max: u64) -> Result<Vec<u8>, MkvError> {
+    if len > max {
+        return Err(MkvError::Corrupt("element is too large"));
+    }
+    let n = usize::try_from(len).map_err(|_| MkvError::Corrupt("element is too large"))?;
+    let mut buf = vec![0u8; n];
+    if src.read_at(off, &mut buf).await? != n {
+        return Err(MkvError::Corrupt("element reaches past the end of the file"));
+    }
+    Ok(buf)
+}
+
+/// The element header at `off`.
+async fn head_at(src: &dyn ReadAt, off: u64) -> Result<ebml::Head, MkvError> {
+    let left = src.len().saturating_sub(off);
+    let n = usize::try_from(left.min(16)).unwrap_or(16);
+    if n == 0 {
+        return Err(MkvError::Corrupt("file ends where an element should start"));
+    }
+    let buf = read_vec(src, off, n as u64, 16).await?;
+    Ok(read_head(&buf)?)
+}
+
+pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
+    let len = src.len();
+    // EBML header, then the Segment.
+    let head = head_at(src, 0).await.map_err(|_| MkvError::NotMatroska)?;
+    if head.id != ebml::EBML {
+        return Err(MkvError::NotMatroska);
+    }
+    let hdr_size = head.size.ok_or(MkvError::NotMatroska)?;
+    let hdr = read_vec(src, head.head_len as u64, hdr_size, MAX_EBML_HEADER).await?;
+    let doc_type = children(&hdr).filter_map(Result::ok).find(|e| e.id == ebml::DOC_TYPE).map(|e| text(e.body));
+    let is_webm = match doc_type.as_deref() {
+        Some("matroska") => false,
+        Some("webm") => true,
+        _ => return Err(MkvError::NotMatroska),
+    };
+    let seg_off = (head.head_len as u64).checked_add(hdr_size).ok_or(MkvError::Corrupt("offset"))?;
+    let seg = head_at(src, seg_off).await?;
+    if seg.id != ebml::SEGMENT {
+        return Err(MkvError::Corrupt("no Segment"));
+    }
+    let segment_start = seg_off.checked_add(seg.head_len as u64).ok_or(MkvError::Corrupt("offset"))?;
+    let segment_end = match seg.size {
+        Some(s) => segment_start.saturating_add(s).min(len),
+        None => len,
+    };
+
+    // Walk the top-level elements until the first cluster.
+    let mut info = None;
+    let mut tracks = None;
+    let mut cues = None;
+    let mut seeks: Vec<(u32, u64)> = Vec::new();
+    let mut pos = segment_start;
+    for _ in 0..MAX_TOP_LEVEL {
+        if pos >= segment_end {
+            break;
+        }
+        let h = head_at(src, pos).await?;
+        if h.id == ebml::CLUSTER {
+            break;
+        }
+        let size = h.size.ok_or(MkvError::Unsupported("top-level element of unknown size"))?;
+        let body_off = pos.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("offset"))?;
+        match h.id {
+            ebml::SEEK_HEAD => seeks.extend(parse_seek_head(&read_vec(src, body_off, size, MAX_SEEK_HEAD).await?)),
+            ebml::INFO => info = Some(read_vec(src, body_off, size, MAX_INFO).await?),
+            ebml::TRACKS => tracks = Some(read_vec(src, body_off, size, MAX_TRACKS).await?),
+            ebml::CUES => cues = Some(read_vec(src, body_off, size, MAX_CUES).await?),
+            _ => {}
+        }
+        pos = body_off.checked_add(size).ok_or(MkvError::Corrupt("offset"))?;
+    }
+    // Anything not found before the first cluster is looked up through the SeekHead.
+    for (slot, id, max) in
+        [(&mut info, ebml::INFO, MAX_INFO), (&mut tracks, ebml::TRACKS, MAX_TRACKS), (&mut cues, ebml::CUES, MAX_CUES)]
+    {
+        if slot.is_none()
+            && let Some(&(_, rel)) = seeks.iter().find(|(sid, _)| *sid == id)
+        {
+            let at = segment_start.checked_add(rel).ok_or(MkvError::Corrupt("offset"))?;
+            let h = head_at(src, at).await?;
+            if h.id == id {
+                let size = h.size.ok_or(MkvError::Unsupported("element of unknown size"))?;
+                let body_off = at.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("offset"))?;
+                *slot = Some(read_vec(src, body_off, size, max).await?);
+            }
+        }
+    }
+
+    let (timecode_scale, duration) = parse_info(&info.ok_or(MkvError::Corrupt("no Info"))?)?;
+    let tracks = parse_tracks(&tracks.ok_or(MkvError::Corrupt("no Tracks"))?)?;
+    let mut cues = parse_cues(&cues.ok_or(MkvError::NoCues)?, segment_start, segment_end)?;
+    cues.sort_by_key(|c| (c.time, c.cluster_pos));
+    if cues.is_empty() {
+        return Err(MkvError::NoCues);
+    }
+    Ok(MkvIndex { is_webm, segment_start, segment_end, timecode_scale, duration, tracks, cues })
+}
+
+/// Largest cluster read in one piece (a 4K remux cluster of a few seconds is tens of MB).
+pub const MAX_CLUSTER: u64 = 256 << 20;
+
+/// The cluster element at `pos` (header included) and the offset just after it.
+pub async fn read_cluster(src: &dyn ReadAt, pos: u64) -> Result<(bytes::Bytes, u64), MkvError> {
+    let h = head_at(src, pos).await?;
+    if h.id != ebml::CLUSTER {
+        return Err(MkvError::Corrupt("no cluster at the cue position"));
+    }
+    let size = h.size.ok_or(MkvError::Unsupported("cluster of unknown size"))?;
+    let total = size.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("cluster size"))?;
+    let buf = read_vec(src, pos, total, MAX_CLUSTER).await?;
+    let next = pos.checked_add(total).ok_or(MkvError::Corrupt("offset"))?;
+    Ok((bytes::Bytes::from(buf), next))
+}
+
+/// The timecode of the cluster at `pos`, from its first bytes only.
+pub async fn peek_cluster_time(src: &dyn ReadAt, pos: u64) -> Result<u64, MkvError> {
+    let h = head_at(src, pos).await?;
+    if h.id != ebml::CLUSTER {
+        return Err(MkvError::Corrupt("no cluster at that position"));
+    }
+    let body_at = pos.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("offset"))?;
+    let n = usize::try_from(src.len().saturating_sub(body_at).min(32)).unwrap_or(32);
+    let buf = read_vec(src, body_at, n as u64, 32).await?;
+    // The Timecode is the first child in practice; the iterator yields it before it can trip over the
+    // truncated element that follows.
+    for e in children(&buf) {
+        let e = e?;
+        if e.id == ebml::TIMECODE {
+            return uint(e.body).ok_or(MkvError::Corrupt("cluster timecode"));
+        }
+    }
+    Err(MkvError::Corrupt("cluster without a timecode up front"))
+}
+
+/// The first cluster at or after `from`, skipping elements between clusters (Cues, Tags, Void);
+/// `None` at the end of the segment.
+pub async fn next_cluster_pos(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> Result<Option<u64>, MkvError> {
+    let mut pos = from;
+    for _ in 0..MAX_TOP_LEVEL {
+        if pos >= index.segment_end {
+            return Ok(None);
+        }
+        let h = head_at(src, pos).await?;
+        if h.id == ebml::CLUSTER {
+            return Ok(Some(pos));
+        }
+        let size = h.size.ok_or(MkvError::Unsupported("element of unknown size"))?;
+        pos =
+            pos.checked_add(h.head_len as u64).and_then(|p| p.checked_add(size)).ok_or(MkvError::Corrupt("offset"))?;
+    }
+    Err(MkvError::Corrupt("too many elements between clusters"))
+}
+
+fn parse_seek_head(body: &[u8]) -> Vec<(u32, u64)> {
+    let mut out = Vec::new();
+    for seek in children(body).filter_map(Result::ok).filter(|e| e.id == ebml::SEEK) {
+        let mut id = None;
+        let mut pos = None;
+        for e in children(seek.body).filter_map(Result::ok) {
+            match e.id {
+                ebml::SEEK_ID => {
+                    id = e.body.iter().try_fold(0u32, |a, &b| a.checked_mul(256).map(|a| a | u32::from(b)))
+                }
+                ebml::SEEK_POSITION => pos = uint(e.body),
+                _ => {}
+            }
+        }
+        if let (Some(i), Some(p)) = (id, pos) {
+            out.push((i, p));
+        }
+    }
+    out
+}
+
+fn parse_info(body: &[u8]) -> Result<(u64, Option<f64>), MkvError> {
+    let mut scale = 1_000_000u64;
+    let mut duration = None;
+    for e in children(body) {
+        let e = e?;
+        match e.id {
+            ebml::TIMECODE_SCALE => {
+                scale = uint(e.body).filter(|s| *s > 0).ok_or(MkvError::Corrupt("timecode scale"))?
+            }
+            ebml::DURATION => duration = float(e.body),
+            _ => {}
+        }
+    }
+    Ok((scale, duration))
+}
+
+fn parse_tracks(body: &[u8]) -> Result<Vec<Track>, MkvError> {
+    let mut out = Vec::new();
+    for e in children(body) {
+        let e = e?;
+        if e.id == ebml::TRACK_ENTRY {
+            if out.len() >= MAX_TRACKS_COUNT {
+                return Err(MkvError::Corrupt("too many tracks"));
+            }
+            out.push(parse_track(e.body)?);
+        }
+    }
+    Ok(out)
+}
+
+fn parse_track(body: &[u8]) -> Result<Track, MkvError> {
+    let mut t = Track {
+        number: 0,
+        uid: 0,
+        kind: TrackKind::Other,
+        codec_id: String::new(),
+        codec_private: Vec::new(),
+        language: "eng".into(),
+        name: String::new(),
+        default: true,
+        forced: false,
+        default_duration_ns: None,
+        video: None,
+        audio: None,
+        header_strip: None,
+        unsupported: None,
+    };
+    let mut bcp47 = None;
+    for e in children(body) {
+        let e = e?;
+        match e.id {
+            ebml::TRACK_NUMBER => t.number = uint(e.body).ok_or(MkvError::Corrupt("track number"))?,
+            ebml::TRACK_UID => t.uid = uint(e.body).unwrap_or(0),
+            ebml::TRACK_TYPE => {
+                t.kind = match uint(e.body) {
+                    Some(1) => TrackKind::Video,
+                    Some(2) => TrackKind::Audio,
+                    Some(17) => TrackKind::Text,
+                    _ => TrackKind::Other,
+                }
+            }
+            ebml::CODEC_ID => t.codec_id = text(e.body),
+            ebml::CODEC_PRIVATE => t.codec_private = e.body.to_vec(),
+            ebml::DEFAULT_DURATION => t.default_duration_ns = uint(e.body).filter(|d| *d > 0),
+            ebml::LANGUAGE => t.language = text(e.body),
+            ebml::LANGUAGE_BCP47 => bcp47 = Some(text(e.body)),
+            ebml::NAME => t.name = text(e.body),
+            ebml::FLAG_DEFAULT => t.default = uint(e.body) != Some(0),
+            ebml::FLAG_FORCED => t.forced = uint(e.body) == Some(1),
+            ebml::VIDEO => t.video = Some(parse_video(e.body)?),
+            ebml::AUDIO => t.audio = Some(parse_audio(e.body)?),
+            ebml::CONTENT_ENCODINGS => parse_encodings(e.body, &mut t)?,
+            _ => {}
+        }
+    }
+    if t.number == 0 {
+        return Err(MkvError::Corrupt("track without a number"));
+    }
+    if let Some(l) = bcp47.filter(|l| !l.is_empty()) {
+        t.language = l;
+    }
+    Ok(t)
+}
+
+fn parse_video(body: &[u8]) -> Result<VideoInfo, MkvError> {
+    let mut v = VideoInfo { width: 0, height: 0, colour: Colour::default() };
+    for e in children(body) {
+        let e = e?;
+        let small = |b: &[u8]| uint(b).and_then(|n| u8::try_from(n).ok());
+        match e.id {
+            ebml::PIXEL_WIDTH => v.width = uint(e.body).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+            ebml::PIXEL_HEIGHT => v.height = uint(e.body).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+            ebml::COLOUR => {
+                for c in children(e.body) {
+                    let c = c?;
+                    match c.id {
+                        ebml::PRIMARIES => v.colour.primaries = small(c.body),
+                        ebml::TRANSFER_CHARACTERISTICS => v.colour.transfer = small(c.body),
+                        ebml::MATRIX_COEFFICIENTS => v.colour.matrix = small(c.body),
+                        ebml::RANGE => v.colour.range = small(c.body),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(v)
+}
+
+fn parse_audio(body: &[u8]) -> Result<AudioInfo, MkvError> {
+    let mut a = AudioInfo { sample_rate: 8000.0, channels: 1, bit_depth: None };
+    for e in children(body) {
+        let e = e?;
+        match e.id {
+            ebml::SAMPLING_FREQUENCY => {
+                a.sample_rate = float(e.body).filter(|f| f.is_finite() && *f > 0.0).unwrap_or(8000.0)
+            }
+            ebml::CHANNELS => a.channels = uint(e.body).and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
+            ebml::BIT_DEPTH => a.bit_depth = uint(e.body).and_then(|n| u32::try_from(n).ok()),
+            _ => {}
+        }
+    }
+    Ok(a)
+}
+
+/// Header stripping is supported; any other compression or encryption marks the track unusable.
+fn parse_encodings(body: &[u8], t: &mut Track) -> Result<(), MkvError> {
+    let encodings: Vec<_> =
+        children(body).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|e| e.id == ebml::CONTENT_ENCODING).collect();
+    if encodings.len() != 1 {
+        t.unsupported = Some("several content encodings");
+        return Ok(());
+    }
+    let mut kind = 0u64;
+    let mut algo = 0u64;
+    let mut settings = Vec::new();
+    for e in children(encodings.first().map_or(&[][..], |e| e.body)) {
+        let e = e?;
+        match e.id {
+            ebml::CONTENT_ENCODING_TYPE => kind = uint(e.body).unwrap_or(0),
+            ebml::CONTENT_COMPRESSION => {
+                for c in children(e.body) {
+                    let c = c?;
+                    match c.id {
+                        ebml::CONTENT_COMP_ALGO => algo = uint(c.body).unwrap_or(0),
+                        ebml::CONTENT_COMP_SETTINGS => settings = c.body.to_vec(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if kind == 1 {
+        t.unsupported = Some("encrypted track");
+    } else if algo == 3 {
+        t.header_strip = Some(settings);
+    } else {
+        t.unsupported = Some("compressed track");
+    }
+    Ok(())
+}
+
+fn parse_cues(body: &[u8], segment_start: u64, segment_end: u64) -> Result<Vec<CuePoint>, MkvError> {
+    let mut out = Vec::new();
+    for e in children(body) {
+        let e = e?;
+        if e.id != ebml::CUE_POINT {
+            continue;
+        }
+        let mut time = None;
+        let mut positions = Vec::new();
+        for c in children(e.body) {
+            let c = c?;
+            match c.id {
+                ebml::CUE_TIME => time = uint(c.body),
+                ebml::CUE_TRACK_POSITIONS => {
+                    let (mut track, mut pos) = (None, None);
+                    for p in children(c.body) {
+                        let p = p?;
+                        match p.id {
+                            ebml::CUE_TRACK => track = uint(p.body),
+                            ebml::CUE_CLUSTER_POSITION => pos = uint(p.body),
+                            _ => {}
+                        }
+                    }
+                    if let (Some(t), Some(p)) = (track, pos) {
+                        positions.push((t, p));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(time) = time else { continue };
+        for (track, rel) in positions {
+            let abs = segment_start.checked_add(rel).ok_or(MkvError::Corrupt("cue position"))?;
+            if abs < segment_end {
+                out.push(CuePoint { time, track, cluster_pos: abs });
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::vfs::read::MemFile;
+
+    use crate::remux::fixtures::{AV1, H264, HEVC};
+    const H264_VIDEO: &str = include_str!("../../tests/fixtures/mkv/h264_aac_ac3_srt.video-packets.csv");
+    const HEVC_VIDEO: &str = include_str!("../../tests/fixtures/mkv/hevc_opus.video-packets.csv");
+    const AV1_VIDEO: &str = include_str!("../../tests/fixtures/mkv/av1_flac.video-packets.csv");
+
+    /// Keyframe presentation times (ms) from ffprobe's packet list.
+    fn oracle_keyframes(csv: &str) -> BTreeSet<u64> {
+        csv.lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(',').collect();
+                (f.get(4).is_some_and(|fl| fl.starts_with('K'))).then(|| f[0].parse().unwrap())
+            })
+            .collect()
+    }
+
+    async fn index(bytes: &[u8]) -> MkvIndex {
+        open(&MemFile(bytes.to_vec())).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn h264_file_tracks_and_codecs() {
+        let i = index(H264).await;
+        assert!(!i.is_webm);
+        assert_eq!(i.timecode_scale, 1_000_000);
+        let kinds: Vec<_> = i.tracks.iter().map(|t| (t.kind, t.codec_id.as_str())).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (TrackKind::Video, "V_MPEG4/ISO/AVC"),
+                (TrackKind::Audio, "A_AAC"),
+                (TrackKind::Audio, "A_AC3"),
+                (TrackKind::Text, "D_WEBVTT/SUBTITLES"),
+            ]
+        );
+        let v = i.tracks[0].video.as_ref().unwrap();
+        assert_eq!((v.width, v.height), (320, 180));
+        assert!(!i.tracks[0].codec_private.is_empty(), "avcC");
+        let a = i.tracks[1].audio.as_ref().unwrap();
+        assert_eq!((a.sample_rate, a.channels), (48_000.0, 1));
+        assert_eq!((i.tracks[1].language.as_str(), i.tracks[2].language.as_str()), ("eng", "deu"));
+        assert!(i.duration_ms().unwrap() >= 5_000);
+        assert!(i.tracks.iter().all(|t| t.unsupported.is_none()));
+    }
+
+    #[tokio::test]
+    async fn other_codecs() {
+        let i = index(HEVC).await;
+        assert_eq!(i.tracks[0].codec_id, "V_MPEGH/ISO/HEVC");
+        assert_eq!(i.tracks[1].codec_id, "A_OPUS");
+        let i = index(AV1).await;
+        assert_eq!(i.tracks[0].codec_id, "V_AV1");
+        assert_eq!(i.tracks[1].codec_id, "A_FLAC");
+    }
+
+    #[tokio::test]
+    async fn cues_list_exactly_the_keyframes_ffprobe_finds() {
+        for (bytes, csv) in [(H264, H264_VIDEO), (HEVC, HEVC_VIDEO), (AV1, AV1_VIDEO)] {
+            let i = index(bytes).await;
+            let video = i.tracks.iter().find(|t| t.kind == TrackKind::Video).unwrap().number;
+            let got: BTreeSet<u64> = i.cues.iter().filter(|c| c.track == video).map(|c| i.to_ms(c.time)).collect();
+            assert_eq!(got, oracle_keyframes(csv));
+            assert!(got.len() >= 5);
+            assert!(i.cues.iter().all(|c| c.cluster_pos >= i.segment_start && c.cluster_pos < i.segment_end));
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_what_is_not_usable() {
+        assert_eq!(open(&MemFile(b"RIFF....AVI LIST".to_vec())).await.unwrap_err(), MkvError::NotMatroska);
+        assert_eq!(open(&MemFile(Vec::new())).await.unwrap_err(), MkvError::NotMatroska);
+        // Cut inside the tracks: an error, not a panic.
+        for cut in [10, 40, 100, 400, 2000] {
+            let _ = open(&MemFile(H264[..cut].to_vec())).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn damaged_files_never_panic() {
+        let mut s = 3u64;
+        for _ in 0..300 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let mut bad = H264[..H264.len().min(6000)].to_vec();
+            let at = (s % 3000) as usize;
+            bad[at] ^= (s >> 20) as u8 | 1;
+            let _ = open(&MemFile(bad)).await;
+        }
+    }
+
+    #[test]
+    fn content_encodings() {
+        use crate::remux::ebml::tests::{el, uint_el};
+        let strip = el(
+            ebml::CONTENT_ENCODINGS,
+            &el(
+                ebml::CONTENT_ENCODING,
+                &[
+                    uint_el(ebml::CONTENT_ENCODING_TYPE, 0),
+                    el(
+                        ebml::CONTENT_COMPRESSION,
+                        &[uint_el(ebml::CONTENT_COMP_ALGO, 3), el(ebml::CONTENT_COMP_SETTINGS, &[1, 2, 3])].concat(),
+                    ),
+                ]
+                .concat(),
+            ),
+        );
+        let track = [uint_el(ebml::TRACK_NUMBER, 1), strip].concat();
+        let t = parse_track(&track).unwrap();
+        assert_eq!((t.header_strip.as_deref(), t.unsupported), (Some(&[1u8, 2, 3][..]), None));
+        let zlib = el(
+            ebml::CONTENT_ENCODINGS,
+            &el(ebml::CONTENT_ENCODING, &el(ebml::CONTENT_COMPRESSION, &uint_el(ebml::CONTENT_COMP_ALGO, 0))),
+        );
+        let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), zlib].concat()).unwrap();
+        assert_eq!(t.unsupported, Some("compressed track"));
+        let enc = el(ebml::CONTENT_ENCODINGS, &el(ebml::CONTENT_ENCODING, &uint_el(ebml::CONTENT_ENCODING_TYPE, 1)));
+        let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), enc].concat()).unwrap();
+        assert_eq!(t.unsupported, Some("encrypted track"));
+        assert!(parse_track(&uint_el(ebml::TRACK_TYPE, 1)).is_err(), "no number");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod frame_oracle_tests {
+    use super::*;
+    use crate::remux::blocks::{Frame, TrackRule, parse_cluster};
+    use crate::remux::fixtures::{AV1, H264, HEVC};
+    use crate::vfs::read::MemFile;
+
+    const CSVS: [(&str, &str, &str); 3] = [
+        (
+            "h264",
+            include_str!("../../tests/fixtures/mkv/h264_aac_ac3_srt.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/h264_aac_ac3_srt.audio0-packets.csv"),
+        ),
+        (
+            "hevc",
+            include_str!("../../tests/fixtures/mkv/hevc_opus.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/hevc_opus.audio0-packets.csv"),
+        ),
+        (
+            "av1",
+            include_str!("../../tests/fixtures/mkv/av1_flac.video-packets.csv"),
+            include_str!("../../tests/fixtures/mkv/av1_flac.audio0-packets.csv"),
+        ),
+    ];
+
+    /// (pts ms, size, keyframe) per ffprobe packet, in file order.
+    fn oracle(csv: &str) -> Vec<(i64, usize, bool)> {
+        csv.lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split(',').collect();
+                (f[0].parse().unwrap(), f[3].parse().unwrap(), f[4].starts_with('K'))
+            })
+            .collect()
+    }
+
+    async fn all_frames(bytes: &[u8], tracks: &[u64]) -> (MkvIndex, Vec<Frame>) {
+        let src = MemFile(bytes.to_vec());
+        let index = open(&src).await.unwrap();
+        let rules: Vec<TrackRule> =
+            tracks.iter().map(|&n| TrackRule { number: n, strip: None, frame_units: None }).collect();
+        let mut frames = Vec::new();
+        let mut pos = next_cluster_pos(&src, &index, index.cues[0].cluster_pos).await.unwrap();
+        while let Some(p) = pos {
+            let (cluster, next) = read_cluster(&src, p).await.unwrap();
+            frames.extend(parse_cluster(&cluster, &rules).unwrap());
+            pos = next_cluster_pos(&src, &index, next).await.unwrap();
+        }
+        (index, frames)
+    }
+
+    #[tokio::test]
+    async fn every_frame_matches_ffprobes_packets() {
+        for ((name, vcsv, acsv), bytes) in CSVS.iter().zip([H264, HEVC, AV1]) {
+            let (index, frames) = all_frames(bytes, &[1, 2]).await;
+            for (track, csv) in [(1u64, vcsv), (2, acsv)] {
+                let got: Vec<(i64, usize, bool)> = frames
+                    .iter()
+                    .filter(|f| f.track == track)
+                    .map(|f| (i64::try_from(index.to_ms(f.time as u64)).unwrap(), f.data.len(), f.keyframe))
+                    .collect();
+                let want = oracle(csv);
+                assert_eq!(got.len(), want.len(), "{name} track {track}: frame count");
+                if track == 1 {
+                    assert_eq!(got, want, "{name} video");
+                } else {
+                    // ffprobe shifts audio by the encoder delay (one AAC frame = 21 ms), so compare the
+                    // data and flags exactly and the times relative to the first frame.
+                    assert_eq!(
+                        got.iter().map(|g| (g.1, g.2)).collect::<Vec<_>>(),
+                        want.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>(),
+                        "{name} audio data"
+                    );
+                    for (g, w) in got.iter().zip(&want) {
+                        let (dg, dw) = (g.0 - got[0].0, w.0 - want[0].0);
+                        assert!((dg - dw).abs() <= 1, "{name} audio time {dg} vs {dw}");
+                    }
+                }
+            }
+        }
+    }
+}

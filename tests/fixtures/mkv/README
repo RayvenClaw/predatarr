@@ -1,0 +1,13 @@
+Small Matroska files made with ffmpeg 6.1.2 (Alpine 3.22, `sh gen.sh` in a throwaway container) from
+ffmpeg's own synthetic sources (testsrc2 video, sine audio): no third-party content.
+
+  h264_aac_ac3_srt.mkv   H.264 with B-frames, AAC + AC-3 audio, one WebVTT/SRT text track
+  hevc_opus.mkv          HEVC with B-frames, Opus
+  av1_flac.mkv           AV1, FLAC
+
+*.streams.json            ffprobe -show_format -show_streams
+*.video-packets.csv       ffprobe packets of the video track in file order: pts,dts,duration,size,flags
+*.audio0-packets.csv      same for the first audio track
+
+The CSVs are the oracle for the demuxer tests (src/remux): times are in milliseconds, flags `K` =
+keyframe. They come from ffmpeg's demuxer, independent of the code under test.

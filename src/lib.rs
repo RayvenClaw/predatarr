@@ -18,6 +18,7 @@ pub mod logs;
 pub mod media;
 pub mod panics;
 pub mod queue;
+pub mod remux;
 pub mod retention;
 pub mod rules;
 pub mod secrets;

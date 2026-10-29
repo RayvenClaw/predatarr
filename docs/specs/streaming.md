@@ -293,3 +293,86 @@ their names or their NZB order, so these cases are the exception.
 Errors name the reason shown to the user: `NoMedia` (lists what was found), `Unsupported`
 (compressed/encrypted/solid RAR, 7z, ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
 missing), `Corrupt`.
+
+## 8. M3 in detail (written before the code): the remuxer
+
+Input: a `ReadAt` over a Matroska/WebM file (MP4 sources come later). Output: an HLS VOD playlist,
+an init segment and media segments in fragmented MP4, produced independently per segment.
+
+### 8.1 Matroska reading (`remux::ebml`, `remux::mkv`)
+
+- EBML elements: id (1–4 bytes, marker kept), size (1–8 bytes, marker removed; all ones = unknown).
+  Every size is checked against the parent and the file; nesting ≤ 8 deep; master elements are
+  walked, never recursed unbounded.
+- Read at open: `EBML` header (DocType `matroska` or `webm`), `Segment` position, `SeekHead` (to find
+  `Info`, `Tracks`, `Cues`), `Info` (TimecodeScale, Duration), `Tracks`, `Cues`. All come from a few
+  small reads; `Cues` is usually at the end, so it is read through its SeekHead position.
+- Tracks: number, type, codec id, codec private, language, name, default/forced flags, default
+  duration; video: pixel size, colour (primaries, transfer, range, max CLL/FALL); audio: sampling
+  frequency, channels, bit depth. **Content encoding**: header stripping (algo 3) is supported (the
+  stripped bytes are put back in front of every frame); any other compression or encryption makes
+  the track unsupported.
+- No `Cues` ⇒ refused ("not seekable"): scanning clusters for a keyframe index would read the whole
+  file.
+- Blocks: `SimpleBlock` and `BlockGroup/Block`, track number vint, int16 timecode relative to the
+  cluster, flags (keyframe, lacing). Xiph, EBML and fixed-size lacing are supported; every laced
+  frame is a sample.
+
+### 8.2 Segments
+
+- Video keyframes come from the Cues of the first video track: `(time, cluster position)`. Cue
+  points are merged into segments of at least 4 s (target 6 s): a segment starts at a cue time.
+- Segment `i` holds every block with `t_i ≤ time < t_{i+1}` of the chosen video track and the chosen
+  audio track (and text tracks). Bytes read: from the cluster of `t_i` up to and including the
+  cluster of `t_{i+1}`, parsed block by block; blocks outside the interval are skipped.
+- A segment is a pure function of the file and `(i, audio track)`, so any segment can be produced
+  on demand, in any order, and cached.
+
+### 8.3 Timing (the part that goes wrong in other remuxers)
+
+Matroska stores presentation times in decode order; fragmented MP4 needs decode times.
+
+- Per fragment, the video samples' times sorted ascending are `q_0 ≤ q_1 ≤ …`. The decode time of
+  the sample at decode position `k` is `DTS_k = q_k − shift`, and the composition offset is
+  `PTS_k − DTS_k` (signed, `trun` version 1).
+- `shift` is **one constant per track**, computed once while the stream is prepared, from the
+  first segments: `max_k(q_k − p_k)` where `p_k` are the times in decode order (0 for streams
+  without B-frames). Because the first sample of a closed GOP has the smallest time, the first DTS
+  of the next fragment equals the last DTS plus its duration, so the timeline has no gap or overlap
+  at fragment borders. A later fragment that needs a larger shift gets negative offsets (legal).
+- The last sample of a fragment ends exactly at the next fragment's first DTS (`t_{i+1} − shift`).
+- Timescales: video 90 000, audio = its sampling rate. Times are converted from the Matroska scale
+  once per sample from the absolute value (no accumulation), so segments stay aligned.
+
+### 8.4 Sample entries and codec strings
+
+| Matroska codec | Sample entry | Config | MSE codec string |
+|---|---|---|---|
+| `V_MPEG4/ISO/AVC` | `avc1` | `avcC` = CodecPrivate | `avc1.PPCCLL` from avcC |
+| `V_MPEGH/ISO/HEVC` | `hvc1` | `hvcC` = CodecPrivate | `hvc1.P.C.Lxx.B0` from hvcC |
+| `V_AV1` | `av01` | `av1C` = CodecPrivate | `av01.P.LLT.DD` from av1C |
+| `A_AAC` | `mp4a` | `esds` from AudioSpecificConfig | `mp4a.40.2` (from the config) |
+| `A_OPUS` | `Opus` | `dOps` from OpusHead | `opus` |
+| `A_FLAC` | `fLaC` | `dfLa` from CodecPrivate | `flac` |
+| `A_AC3` / `A_EAC3` | `ac-3` / `ec-3` | `dac3` / `dec3` from the first frame | `ac-3` / `ec-3` |
+| `A_MPEG/L3` | `mp4a` | `esds` objectType 0x6B | `mp4a.6B` |
+
+Others (VP9 without a usable private, DTS, TrueHD, PGS…) are listed as unsupported tracks and never
+selected. HDR is signalled through `colr` (nclx) and, for HEVC/AV1, the config boxes; Dolby Vision
+profile 7 is out of scope.
+
+### 8.5 Playlists and the player contract
+
+- `GET …/index.m3u8?audio=N` — VOD playlist, `EXT-X-VERSION:7`, `EXT-X-MAP` → `init.mp4?audio=N`,
+  one `EXTINF` per segment (exact durations), `EXT-X-ENDLIST`. The master playlist carries
+  `CODECS`, `RESOLUTION`, `BANDWIDTH` (from the file size and duration), `VIDEO-RANGE`.
+- Segments are muxed (video + the chosen audio in one `moof`/`mdat` pair per track). Switching
+  audio loads the playlist for the other track.
+- Text subtitles (SRT, ASS, WebVTT in Matroska) are converted to WebVTT, one file per track for the
+  whole film, referenced as `EXT-X-MEDIA TYPE=SUBTITLES`.
+
+### 8.6 Order of work
+
+`ebml` → `mkv` index (tracks, cues) → block reader with lacing → fMP4 boxes (`ftyp`/`moov`,
+`moof`/`mdat`) → codec configs → segment builder with the timing rules → playlists → real files
+(ffmpeg-generated H.264/HEVC/AV1 fixtures, checked by ffprobe in a throwaway container).
