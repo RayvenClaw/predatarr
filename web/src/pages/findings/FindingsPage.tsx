@@ -22,7 +22,15 @@ import {
   PageHeader,
   ui,
 } from "../../components/ui";
-import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
+import {
+  formatCount,
+  HUNT_STATE_LABEL,
+  HUNT_STATES,
+  KIND_LABEL,
+  KINDS,
+  STATUS_LABEL,
+  STATUSES,
+} from "../../lib/format";
 import { useMediaQuery } from "../../lib/hooks";
 import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
@@ -50,17 +58,18 @@ const PAGE = 100;
 function MultiMenu({
   label,
   options,
+  labels,
   value,
   counts,
   onChange,
 }: {
   label: string;
   options: readonly string[];
+  labels: Record<string, string>;
   value: string[];
   counts?: Record<string, number>;
   onChange: (v: string[]) => void;
 }) {
-  const labels = label === "Status" ? STATUS_LABEL : KIND_LABEL;
   return (
     <Menu
       button={{
@@ -233,6 +242,12 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
       key: `kind-${k}`,
       text: `Kind: ${KIND_LABEL[k] ?? k}`,
       clear: { ...filters, kind: filters.kind.filter((x) => x !== k) },
+    });
+  for (const h of filters.hunt_state)
+    chips.push({
+      key: `hunt-${h}`,
+      text: `Hunt state: ${HUNT_STATE_LABEL[h] ?? h}`,
+      clear: { ...filters, hunt_state: filters.hunt_state.filter((x) => x !== h) },
     });
   if (filters.instance !== null)
     chips.push({
@@ -729,6 +744,7 @@ export function FindingsPage() {
         <MultiMenu
           label="Status"
           options={STATUSES}
+          labels={STATUS_LABEL}
           value={filters.status}
           counts={facets.data?.status}
           onChange={(status) => update({ ...filters, status })}
@@ -736,9 +752,17 @@ export function FindingsPage() {
         <MultiMenu
           label="Kind"
           options={KINDS}
+          labels={KIND_LABEL}
           value={filters.kind}
           counts={facets.data?.kind}
           onChange={(kind) => update({ ...filters, kind })}
+        />
+        <MultiMenu
+          label="Hunt state"
+          options={HUNT_STATES}
+          labels={HUNT_STATE_LABEL}
+          value={filters.hunt_state}
+          onChange={(hunt_state) => update({ ...filters, hunt_state })}
         />
         <InstanceMenu
           value={filters.instance}

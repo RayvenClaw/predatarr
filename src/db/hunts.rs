@@ -490,6 +490,35 @@ pub async fn revive_exhausted(
     Ok(res.rows_affected())
 }
 
+/// Rows one statement of [`reset_exhausted`] updates.
+const RESET_BATCH: i64 = 1000;
+
+/// Give every exhausted item of the instance another chance now, whatever its age: attempts count
+/// afresh. In batches through [`super::Bulk`], so a whole library never holds the write lock long.
+pub async fn reset_exhausted(db: &SqlitePool, instance_id: i64, now: i64) -> Result<u64, sqlx::Error> {
+    let mut bulk = super::Bulk::new(db);
+    let mut n = 0;
+    loop {
+        let batch = sqlx::query(
+            "UPDATE item_hunt SET state = 'idle', attempts = 0, exhausted_at = NULL, cooldown_until = NULL, updated_at = ?
+             WHERE item_id IN (SELECT h.item_id FROM item_hunt h JOIN item i ON i.id = h.item_id
+                               WHERE h.state = 'exhausted' AND i.instance_id = ? LIMIT ?)",
+        )
+        .bind(now)
+        .bind(instance_id)
+        .bind(RESET_BATCH)
+        .execute(bulk.conn().await?)
+        .await?
+        .rows_affected();
+        n += batch;
+        if batch < RESET_BATCH as u64 {
+            break;
+        }
+    }
+    bulk.commit().await?;
+    Ok(n)
+}
+
 /// Take the item out of the hunt as an upgrade loop.
 pub async fn set_looping(db: &SqlitePool, item_id: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query(

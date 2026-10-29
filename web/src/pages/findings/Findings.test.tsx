@@ -1285,6 +1285,26 @@ describe("findings filters", () => {
     expect(screen.getByRole("button", { name: "Remove filter Kind: Subtitles" })).toBeTruthy();
   });
 
+  it("filters by hunt state, e.g. only the exhausted items", async () => {
+    const api = server();
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: "Hunt state" }), { detail: 1 });
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Exhausted" }));
+    await waitFor(() =>
+      expect(api.find("GET", "/items").at(-1)?.url.searchParams.get("hunt_state")).toBe(
+        "exhausted",
+      ),
+    );
+    expect(api.find("GET", "/items/facets").at(-1)?.url.searchParams.get("hunt_state")).toBe(
+      "exhausted",
+    );
+    expect(currentLocation()).toBe("/findings?hunt_state=exhausted");
+    expect(screen.getByRole("button", { name: "Hunt state, 1 selected" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Hunt state: Exhausted" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+  });
+
   it("names how many values each filter button holds", async () => {
     server();
     renderFindings("/findings?status=violation,ok&media=movie&audio_lacks=deu");

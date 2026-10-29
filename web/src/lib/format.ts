@@ -112,6 +112,21 @@ export const KIND_LABEL: Record<string, string> = {
 };
 export const KINDS = ["audio", "subtitle", "quality", "missing"] as const;
 
+/** An item's hunt states, as `/items?hunt_state=` takes them (`db::items::HUNT_STATES`). */
+export const HUNT_STATES = [
+  "idle",
+  "queued",
+  "dispatched",
+  "searched",
+  "grabbed",
+  "imported",
+  "resolved",
+  "cooldown",
+  "stalled",
+  "exhausted",
+  "looping",
+] as const;
+
 export const HUNT_STATE_LABEL: Record<string, string> = {
   idle: "Idle",
   queued: "Queued",

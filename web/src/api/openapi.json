@@ -4109,6 +4109,46 @@
         }
       }
     },
+    "/api/v1/instances/{id}/reset-exhausted": {
+      "post": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Give every exhausted item of the instance another chance now: attempts and cooldown are\ncleared, and the next cycles hunt them again under the usual caps. Works on the whole library\nat once, however large; resetting items one by one goes through `/items/actions`.",
+        "operationId": "reset_exhausted",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetExhaustedResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/resume": {
       "post": {
         "tags": [
@@ -15474,6 +15514,20 @@
               "$ref": "#/components/schemas/RequestOut"
             },
             "description": "Newest first."
+          }
+        }
+      },
+      "ResetExhaustedResult": {
+        "type": "object",
+        "required": [
+          "affected"
+        ],
+        "properties": {
+          "affected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exhausted items given another chance.",
+            "minimum": 0
           }
         }
       },

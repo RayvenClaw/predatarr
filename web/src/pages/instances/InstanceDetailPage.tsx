@@ -26,7 +26,7 @@ import {
   buttonClass,
   type Crumb,
 } from "../../components/ui";
-import { formatCount, formatDuration, testErrorText } from "../../lib/format";
+import { formatCount, formatDuration, plural, testErrorText } from "../../lib/format";
 import { HuntStatusBlock } from "../../components/HuntStatus";
 import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
@@ -48,6 +48,46 @@ type Tab = (typeof TABS)[number];
 type Outcome =
   | { kind: "connected" | "refused" | "note"; text: string }
   | { kind: "error"; error: unknown };
+
+/** Every exhausted item of the instance gets another chance at once, however large the library. */
+function ResetExhausted({ inst }: { inst: Instance }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState("");
+  return (
+    <div className={s.stack}>
+      <div className={ui.actions}>
+        <Confirm
+          trigger={<Button size="sm">Reset exhausted items</Button>}
+          title={`Reset exhausted items of ${inst.name}?`}
+          description="Every item that used up its search attempts gets a fresh start: attempts and cooldown are cleared, and the next hunt cycles search for them again under the usual caps."
+          confirmLabel="Reset exhausted items"
+          confirmVariant="primary"
+          onOpen={() => setNote("")}
+          onConfirm={async () => {
+            const r = await unwrap(
+              api.POST("/api/v1/instances/{id}/reset-exhausted", {
+                params: { path: { id: inst.id } },
+              }),
+            );
+            setNote(
+              r.affected === 0
+                ? "No item was exhausted."
+                : `Reset ${plural(r.affected, "exhausted item")}.`,
+            );
+            // Hunt states, statuses and counts changed; the event stream says so too, when open.
+            void qc.invalidateQueries({ queryKey: keys.items });
+            void qc.invalidateQueries({ queryKey: keys.stats });
+            void qc.invalidateQueries({ queryKey: keys.facets });
+            void qc.invalidateQueries({ queryKey: keys.instances });
+          }}
+        />
+      </div>
+      <p role="status" className={note ? ui.hint : "visually-hidden"}>
+        {note}
+      </p>
+    </div>
+  );
+}
 
 function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
   const qc = useQueryClient();
@@ -133,7 +173,10 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
 
       <Card>
         <h2 className={ui.cardTitle}>Hunting</h2>
-        <HuntStatusBlock inst={inst} />
+        <div className={s.stack}>
+          <HuntStatusBlock inst={inst} />
+          <ResetExhausted inst={inst} />
+        </div>
       </Card>
 
       <Card>

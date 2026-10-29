@@ -261,6 +261,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::filter::filter_explain))
         .routes(routes!(routes::instances::sync_instance))
         .routes(routes!(routes::instances::hunt_instance))
+        .routes(routes!(routes::instances::reset_exhausted))
         .routes(routes!(routes::instances::pause_instance))
         .routes(routes!(routes::instances::resume_instance))
         .routes(routes!(routes::instances::instance_tags))

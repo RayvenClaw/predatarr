@@ -22,7 +22,7 @@ use crate::http::routes::hunts::{HuntOut, hunt_out};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::preflight::{Preflight, PreflightReport};
 use crate::hunt::sync::{Meta, SyncReport, check_status};
-use crate::hunt::{Control, Resolver, RunState};
+use crate::hunt::{Control, Event, Resolver, RunState};
 use crate::lang::Lang;
 use crate::secrets::SecretString;
 use crate::settings::{InstanceSettings, SubtitleFix};
@@ -540,6 +540,34 @@ pub async fn hunt_instance(
     st.hunt.start(row.id);
     st.hunt.send(row.id, Control::Cycle);
     Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ResetExhaustedResult {
+    /// Exhausted items given another chance.
+    pub affected: u64,
+}
+
+/// Give every exhausted item of the instance another chance now: attempts and cooldown are
+/// cleared, and the next cycles hunt them again under the usual caps. Works on the whole library
+/// at once, however large; resetting items one by one goes through `/items/actions`.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/reset-exhausted", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = ResetExhaustedResult), (status = 404, body = ErrorBody)),
+)]
+pub async fn reset_exhausted(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ResetExhaustedResult>, ApiError> {
+    let row = load(&st, id).await?;
+    let affected = hunts::reset_exhausted(&st.db, row.id, crate::now()).await?;
+    audit(&st, &principal, "instance_exhausted_reset", row.id, json!({ "affected": affected })).await?;
+    if affected > 0 {
+        // Statuses and counts changed: every open GUI refetches them.
+        let _ = st.hunt.events.send(Event::ItemsUpdated { instance_id: row.id });
+    }
+    Ok(Json(ResetExhaustedResult { affected }))
 }
 
 #[utoipa::path(

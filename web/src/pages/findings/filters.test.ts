@@ -4,6 +4,7 @@ import { EMPTY_FILTERS, parseFilters, toQuery, writeFilters, type Filters } from
 const FULL: Filters = {
   status: ["violation", "missing"],
   kind: ["audio", "subtitle"],
+  hunt_state: ["cooldown", "exhausted"],
   instance: 3,
   blocked: true,
   media: "episode",
@@ -36,7 +37,7 @@ describe("findings URL filter state", () => {
   it("drops invalid values instead of passing them to the server", () => {
     const f = parseFilters(
       new URLSearchParams(
-        "status=violation,bogus,ok&kind=nope&instance=-1&blocked=maybe&media=book&audio_has=%3Cx%3E&sort=evil&group=yes",
+        "status=violation,bogus,ok&kind=nope&hunt_state=burnt&instance=-1&blocked=maybe&media=book&audio_has=%3Cx%3E&sort=evil&group=yes",
       ),
     );
     expect(f).toEqual({ ...EMPTY_FILTERS, status: ["violation", "ok"] });
@@ -51,6 +52,7 @@ describe("findings URL filter state", () => {
     expect(toQuery(FULL)).toEqual({
       status: "violation,missing",
       kind: "audio,subtitle",
+      hunt_state: "cooldown,exhausted",
       instance: 3,
       blocked: true,
       media: "episode",

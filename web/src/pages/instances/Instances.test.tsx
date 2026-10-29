@@ -540,6 +540,26 @@ describe("instances pages", () => {
     await waitFor(() => expect(currentLocation()).toBe("/"));
   });
 
+  it("resets every exhausted item of the instance after a confirmation", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /hunts": { status: 200, body: [] },
+      "POST /instances/{id}/reset-exhausted": { status: 200, body: { affected: 12345 } },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    fireEvent.click(await screen.findByRole("button", { name: "Reset exhausted items" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Reset exhausted items of Movies?",
+    });
+    expect(api.find("POST", "/instances/7/reset-exhausted")).toHaveLength(0);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Reset exhausted items" }));
+    await waitFor(() =>
+      expect(screen.getByText("Reset 12,345 exhausted items.").getAttribute("role")).toBe("status"),
+    );
+    expect(api.find("POST", "/instances/7/reset-exhausted")).toHaveLength(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("loads a kept-mounted tab's data on its first visit, not with the page", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },

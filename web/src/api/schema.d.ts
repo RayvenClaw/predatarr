@@ -1198,6 +1198,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/reset-exhausted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give every exhausted item of the instance another chance now: attempts and cooldown are
+         *     cleared, and the next cycles hunt them again under the usual caps. Works on the whole library
+         *     at once, however large; resetting items one by one goes through `/items/actions`.
+         */
+        post: operations["reset_exhausted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/resume": {
         parameters: {
             query?: never;
@@ -5254,6 +5275,13 @@ export interface components {
             /** @description Newest first. */
             requests: components["schemas"]["RequestOut"][];
         };
+        ResetExhaustedResult: {
+            /**
+             * Format: int64
+             * @description Exhausted items given another chance.
+             */
+            affected: number;
+        };
         RestoreReport: {
             /**
              * @description Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;
@@ -9291,6 +9319,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FilterRules"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_exhausted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetExhaustedResult"];
                 };
             };
             404: {

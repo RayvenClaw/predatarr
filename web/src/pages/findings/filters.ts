@@ -2,7 +2,7 @@
  * Findings filter state lives in the URL search params so views are shareable and
  * back/forward works. Parsing validates every value and drops what it does not know.
  */
-import { KINDS, STATUSES } from "../../lib/format";
+import { HUNT_STATES, KINDS, STATUSES } from "../../lib/format";
 
 export const SORTS = ["title", "-title", "added", "-added"] as const;
 export type Sort = (typeof SORTS)[number];
@@ -25,6 +25,7 @@ export const LANG_FILTER_LABEL: Record<LangFilter, string> = {
 export interface Filters {
   status: string[];
   kind: string[];
+  hunt_state: string[];
   instance: number | null;
   blocked: boolean | null;
   media: "movie" | "episode" | null;
@@ -40,6 +41,7 @@ export interface Filters {
 export const EMPTY_FILTERS: Filters = {
   status: [],
   kind: [],
+  hunt_state: [],
   instance: null,
   blocked: null,
   media: null,
@@ -56,6 +58,7 @@ export const EMPTY_FILTERS: Filters = {
 const KEYS = [
   "status",
   "kind",
+  "hunt_state",
   "instance",
   "blocked",
   "media",
@@ -92,6 +95,7 @@ export function parseFilters(sp: URLSearchParams): Filters {
   return {
     status: list(sp.get("status"), STATUSES),
     kind: list(sp.get("kind"), KINDS),
+    hunt_state: list(sp.get("hunt_state"), HUNT_STATES),
     instance: Number.isSafeInteger(instance) && instance > 0 ? instance : null,
     blocked: blocked === "true" ? true : blocked === "false" ? false : null,
     media: media === "movie" || media === "episode" ? media : null,
@@ -111,6 +115,7 @@ export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearc
   for (const k of KEYS) sp.delete(k);
   if (f.status.length) sp.set("status", f.status.join(","));
   if (f.kind.length) sp.set("kind", f.kind.join(","));
+  if (f.hunt_state.length) sp.set("hunt_state", f.hunt_state.join(","));
   if (f.instance !== null) sp.set("instance", String(f.instance));
   if (f.blocked !== null) sp.set("blocked", String(f.blocked));
   if (f.media) sp.set("media", f.media);
@@ -127,6 +132,7 @@ export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearc
 export interface ItemQuery {
   status?: string;
   kind?: string;
+  hunt_state?: string;
   instance?: number;
   blocked?: boolean;
   media?: string;
@@ -143,6 +149,7 @@ export function toQuery(f: Filters): ItemQuery {
   const q: ItemQuery = {};
   if (f.status.length) q.status = f.status.join(",");
   if (f.kind.length) q.kind = f.kind.join(",");
+  if (f.hunt_state.length) q.hunt_state = f.hunt_state.join(",");
   if (f.instance !== null) q.instance = f.instance;
   if (f.blocked !== null) q.blocked = f.blocked;
   if (f.media) q.media = f.media;
@@ -164,6 +171,7 @@ export function activeFilterCount(f: Filters): number {
   return (
     f.status.length +
     f.kind.length +
+    f.hunt_state.length +
     (f.instance !== null ? 1 : 0) +
     (f.blocked !== null ? 1 : 0) +
     (f.media ? 1 : 0) +

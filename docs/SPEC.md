@@ -265,7 +265,8 @@ queued → dispatched → searched ─┬─ no grab within the command  → coo
                                            │                         └─ violation   → attempt+1 → cooldown
                                            ├─ downloadFailed           → attempt+1 → cooldown
                                            └─ no import in import_timeout → stalled → cooldown
-attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime)
+attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime,
+                                       per item or for a whole instance)
 loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
 
