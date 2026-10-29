@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MutationObserver } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ import { saveTheme } from "../lib/theme";
 import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
-import { makeQueryClient, PageBoundary } from "./App";
+import { AppBoundary, appPath, makeQueryClient, PageBoundary } from "./App";
 import shellStyles from "./Shell.module.css";
 
 const ME = { kind: "user", name: "admin" };
@@ -47,6 +48,37 @@ describe("auth gating", () => {
     expect(retry(0, new ApiError(503, "setup_required", "x"))).toBe(false);
     expect(retry(0, new ApiError(404, "not_found", "x"))).toBe(false);
     expect(retry(0, new Error("boom"))).toBe(false);
+  });
+
+  it("fetches a query that failed again when the tab is shown, not every one", () => {
+    const focus = makeQueryClient().getDefaultOptions().queries?.refetchOnWindowFocus as (q: {
+      state: { isInvalidated: boolean; status: string };
+    }) => boolean;
+    expect(focus({ state: { isInvalidated: false, status: "error" } })).toBe(true);
+    expect(focus({ state: { isInvalidated: true, status: "success" } })).toBe(true);
+    expect(focus({ state: { isInvalidated: false, status: "success" } })).toBe(false);
+  });
+
+  it("forgets a finished mutation a second after nobody watches it, not while one does", async () => {
+    vi.useFakeTimers();
+    try {
+      const qc = makeQueryClient();
+      const observer = new MutationObserver(qc, {
+        mutationFn: (doc: string) => Promise.resolve(doc),
+      });
+      const unsubscribe = observer.subscribe(() => {});
+      await observer.mutate("a parsed backup");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(observer.getCurrentResult().variables).toBe("a parsed backup");
+      expect(qc.getMutationCache().getAll()).toHaveLength(1);
+      unsubscribe();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(qc.getMutationCache().getAll()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(qc.getMutationCache().getAll()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the login form on 401", async () => {
@@ -455,6 +487,32 @@ describe("page errors", () => {
     expect(await screen.findByText("This page failed to load")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     quiet.mockRestore();
+  });
+});
+
+describe("app errors", () => {
+  it("offers a reload when something outside the pages throws, instead of a blank window", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    function BrokenShell(): never {
+      throw new TypeError("Cannot read properties of undefined (reading 'violation')");
+    }
+    render(
+      <AppBoundary>
+        <BrokenShell />
+      </AppBoundary>,
+    );
+    expect(screen.getByText("predatarr hit an error")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    quiet.mockRestore();
+  });
+});
+
+describe("page code ahead of time", () => {
+  it("knows which links lead into the app", () => {
+    const here = window.location.origin;
+    expect(appPath(`${here}/findings?status=violation`)).toBe("/findings");
+    expect(appPath("indexers/stats")).toBe("/indexers/stats");
+    expect(appPath("https://sonarr.example/series/1")).toBeNull();
   });
 });
 

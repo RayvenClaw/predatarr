@@ -17,7 +17,8 @@ export interface Call {
   body: unknown;
 }
 
-type Handler = Reply | ((call: Call, params: Record<string, string>) => Reply);
+/** A handler may answer later (a promise), to test what shows while a request is in flight. */
+type Handler = Reply | ((call: Call, params: Record<string, string>) => Reply | Promise<Reply>);
 
 export const apiError = (
   code: string,
@@ -66,7 +67,7 @@ export function mockApi(routes: Record<string, Handler>) {
       const m = r.method === call.method ? r.re.exec(call.path) : null;
       if (!m) continue;
       const params = Object.fromEntries(r.names.map((n, i) => [n, m[i + 1] ?? ""]));
-      reply = typeof r.handler === "function" ? r.handler(call, params) : r.handler;
+      reply = typeof r.handler === "function" ? await r.handler(call, params) : r.handler;
       break;
     }
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {

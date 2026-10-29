@@ -65,7 +65,11 @@ function Sources() {
         <h2 className={cx(ui.cardTitle, ui.flush)}>Where the titles come from</h2>
         {sources.isPending && <Loading />}
         {sources.isError && (
-          <ErrorState error={sources.error} onRetry={() => void sources.refetch()} />
+          <ErrorState
+            stale={!!sources.data}
+            error={sources.error}
+            onRetry={() => void sources.refetch()}
+          />
         )}
         {d && (
           <>
@@ -405,7 +409,11 @@ function Report() {
         </p>
         {renames.isPending && <Loading />}
         {renames.isError && (
-          <ErrorState error={renames.error} onRetry={() => void renames.refetch()} />
+          <ErrorState
+            stale={!!renames.data}
+            error={renames.error}
+            onRetry={() => void renames.refetch()}
+          />
         )}
         {renames.data?.length === 0 && <EmptyState title="No renames yet" />}
         {renames.data && renames.data.length > 0 && (

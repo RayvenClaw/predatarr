@@ -303,20 +303,26 @@ textarea.input {
 }
 
 .skeleton {
+  position: relative;
   display: block;
+  overflow: hidden;
   border-radius: var(--radius);
-  background: linear-gradient(90deg, var(--surface-2), var(--surface-hover), var(--surface-2));
-  background-size: 200% 100%;
+  background: var(--surface-2);
+}
+
+/* The shine moves by transform, which the compositor animates without repainting the page. */
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--surface-hover), transparent);
+  transform: translateX(-100%);
   animation: shimmer 1.2s ease-in-out infinite;
 }
 
 @keyframes shimmer {
-  from {
-    background-position: 200% 0;
-  }
-
   to {
-    background-position: -200% 0;
+    transform: translateX(100%);
   }
 }
 
@@ -366,6 +372,13 @@ textarea.input {
   font-size: var(--fs-xs);
   font-family: var(--mono);
   overflow-wrap: anywhere;
+}
+
+.refreshFailed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
 }
 
 .errorText {

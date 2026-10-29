@@ -4,6 +4,9 @@
     <meta charset="utf-8" />
     <!-- Rewritten to PREDATARR_BASE_PATH by the server; keep it exactly like this. -->
     <base href="/" />
+    <!-- Who is signed in, asked while the app's code loads instead of after it: the app's own
+         fetch of it (same URL, mode and credentials) takes this answer. -->
+    <link rel="preload" href="./api/v1/auth/me" as="fetch" crossorigin="anonymous" />
     <!-- Before the stylesheets paint: a Light or Dark choice must not flash the system theme. -->
     <script src="/theme.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />

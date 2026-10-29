@@ -10,6 +10,7 @@ import { currentLocation, renderPage } from "../../test/render";
 import { stubResizeObserver, watching } from "../../test/resizeObserver";
 import { formatDateTime } from "../../lib/format";
 import { InstanceDetailPage } from "./InstanceDetailPage";
+import { webhookPollMs } from "./WebhookCard";
 import { InstanceForm } from "./InstanceForm";
 import { InstancesPage } from "./InstancesPage";
 import {
@@ -1746,6 +1747,13 @@ describe("assignments", () => {
 });
 
 describe("Webhook card", () => {
+  it("looks again often while the setup is pending, then rarely, then not at all", () => {
+    expect(webhookPollMs("pending", 1)).toBe(1_500);
+    expect(webhookPollMs("pending", 40)).toBe(15_000);
+    expect(webhookPollMs("synced", 1)).toBe(false);
+    expect(webhookPollMs(undefined, 0)).toBe(false);
+  });
+
   const off = {
     level: "off",
     address: null,

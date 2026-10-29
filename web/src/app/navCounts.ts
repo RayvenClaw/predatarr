@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
 import { keys } from "../api/queries";
 import { useLiveStatus } from "../lib/events";
-import { useDiscoveryStatus } from "../pages/discovery/queries";
+import { useDiscoveryStatus } from "../pages/discovery/status";
 
 /** Without live updates the counts refresh this often; with them, events keep them current. */
 const POLL_MS = 60_000;
@@ -39,6 +39,9 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
           signal,
         }),
       ),
+    // Only the number: the shell and the navigation re-render when it changes, not with every
+    // queue scan that answers the same proposals.
+    select: (actions) => actions.length,
     refetchInterval: interval,
   });
   const discovery = useDiscoveryStatus();
@@ -47,7 +50,7 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
       (n, s) => n + (s.statuses.violation ?? 0) + (s.statuses.missing ?? 0),
       0,
     ),
-    downloads: proposed.data?.length,
+    downloads: proposed.data,
     upcoming: discovery.data?.counts.proposed,
   };
 }

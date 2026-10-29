@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { indexer, instance } from "../../test/fixtures";
 import { mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -231,5 +232,33 @@ describe("request log page", () => {
     expect(second?.url.searchParams.get("limit")).toBe(String(PAGE));
     expect(await screen.findByText("Movie search · TMDB 1")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("polls the newest requests, and holds still once older ones are loaded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = mockApi({
+        "GET /indexers": { status: 200, body: [] },
+        "GET /instances": { status: 200, body: [] },
+        "GET /indexers/requests": (c) =>
+          c.url.searchParams.get("before")
+            ? page([request(1)])
+            : page(
+                Array.from({ length: PAGE }, (_, i) => request(500 - i)),
+                401,
+              ),
+      });
+      renderRequests();
+      const more = await screen.findByRole("button", { name: "Load more" });
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(api.find("GET", "/indexers/requests")).toHaveLength(2);
+      fireEvent.click(more);
+      await waitFor(() => expect(api.find("GET", "/indexers/requests")).toHaveLength(3));
+      // Polled, both pages would be asked again: 3,000 rows every 30 s for a reader looking back.
+      await act(() => vi.advanceTimersByTimeAsync(90_000));
+      expect(api.find("GET", "/indexers/requests")).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

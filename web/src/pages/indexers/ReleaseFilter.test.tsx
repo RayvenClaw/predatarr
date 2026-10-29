@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../../api/client";
 import { instance } from "../../test/fixtures";
-import { mockApi } from "../../test/mockApi";
+import { mockApi, type Reply } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { fillDays, ReleaseFilterPage } from "./ReleaseFilterPage";
 
@@ -81,6 +81,25 @@ describe("Release filter page", () => {
         api.find("GET", "/instances/1/release-filter").some((c) => c.url.search === "?days=7"),
       ).toBe(true),
     );
+  });
+
+  it("keeps the figures while another range loads, instead of a spinner", async () => {
+    let answer: (r: Reply) => void = () => {};
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Radarr" })] },
+      "GET /instances/{id}/release-filter": (c) =>
+        c.url.searchParams.get("days") === "7"
+          ? new Promise<Reply>((r) => (answer = r))
+          : { status: 200, body: report() },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const card = await screen.findByRole("region", { name: "Release filter of Radarr" });
+    await within(card).findByRole("list", { name: "Releases judged for Radarr" });
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    await waitFor(() => expect(card.getAttribute("aria-busy")).toBe("true"));
+    expect(within(card).getByRole("list", { name: "Releases judged for Radarr" })).toBeTruthy();
+    answer({ status: 200, body: report({ days: [{ ...DAY, judged: 7 }] }) });
+    await waitFor(() => expect(card.getAttribute("aria-busy")).toBeNull());
   });
 
   it("explains an instance whose filter is off", async () => {

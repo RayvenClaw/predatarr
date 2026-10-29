@@ -166,8 +166,10 @@ function Releases({ d }: { d: Detail }) {
               </tr>
             </thead>
             <tbody>
-              {list.map((r) => (
-                <ReleaseRow key={`${r.indexer_id}-${r.title}-${r.size}-${r.decision}`} r={r} />
+              {list.map((r, i) => (
+                // Indexers do return exact duplicates; the position tells them apart (the list
+                // is fixed once loaded).
+                <ReleaseRow key={`${r.indexer_id}-${r.title}-${r.size}-${r.decision}-${i}`} r={r} />
               ))}
             </tbody>
           </table>

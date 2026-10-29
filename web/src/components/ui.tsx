@@ -16,6 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { ApiError, errorMessage } from "../api/client";
+import { useClock } from "../lib/clock";
 import { formatCount, formatDateTime, formatRelative } from "../lib/format";
 import { useDirtyGuard } from "../lib/hooks";
 import s from "./ui.module.css";
@@ -130,14 +131,15 @@ export function RelTime({
   at: number | null | undefined;
   empty?: string;
 }) {
+  const now = useClock() / 1000;
   if (!at) return <>{empty}</>;
   const when = new Date(at * 1000);
   // Past what a Date holds (the "forever" sentinel) there is no exact time to give.
-  if (Number.isNaN(when.getTime())) return <>{formatRelative(at)}</>;
+  if (Number.isNaN(when.getTime())) return <>{formatRelative(at, now)}</>;
   const exact = formatDateTime(at);
   return (
     <time className={s.relTime} dateTime={when.toISOString()} title={exact}>
-      {formatRelative(at)}
+      {formatRelative(at, now)}
       <span className="visually-hidden"> ({exact})</span>
     </time>
   );
@@ -390,11 +392,29 @@ export function ErrorState({
   error,
   onRetry,
   title = "Could not load this",
+  stale = false,
 }: {
   error: unknown;
   onRetry?: () => void;
   title?: string;
+  /**
+   * What loaded before is still on screen, and only a refresh (a poll, a live update) failed: a
+   * line above it says so, instead of a block that pushes the data down at every network blip.
+   */
+  stale?: boolean;
 }) {
+  if (stale) {
+    return (
+      <div className={s.refreshFailed}>
+        <ErrorText error={error} />
+        {onRetry && (
+          <Button size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
+    );
+  }
   return (
     <div className={s.state} role="alert">
       <span className={s.stateTitle}>{title}</span>

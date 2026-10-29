@@ -6,6 +6,7 @@ import {
   type VirtualItem,
 } from "@tanstack/react-virtual";
 import {
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -219,6 +220,121 @@ const COLUMNS: { id: string; header: string; cell?: (item: ItemSummary) => React
 const tabStopRow = (grid: HTMLElement | null) =>
   grid?.querySelector<HTMLElement>('[role="row"][tabindex="0"]');
 
+/** Selects an item; `range` extends the selection from the last one picked (Shift). */
+type Toggle = (item: ItemSummary, range: boolean) => void;
+
+/**
+ * A finding's cells, or its card on a phone. Memoized: the table re-renders with every scroll
+ * frame of the virtualizer, and a row's content changes only with its item or selection.
+ */
+const ItemCells = memo(function ItemCells({
+  item,
+  narrow,
+  isSelected,
+  itemLink,
+  onToggle,
+}: {
+  item: ItemSummary;
+  narrow: boolean;
+  isSelected: boolean;
+  itemLink: (id: number) => string;
+  onToggle: Toggle;
+}) {
+  const title = itemTitle(item);
+  const select = (
+    <input
+      type="checkbox"
+      tabIndex={-1}
+      aria-label={`Select ${title}`}
+      checked={isSelected}
+      onChange={() => {}}
+      onClick={(e: MouseEvent<HTMLInputElement>) => {
+        e.stopPropagation();
+        onToggle(item, e.shiftKey);
+      }}
+    />
+  );
+  if (!narrow) {
+    return COLUMNS.map(({ id, cell }) => {
+      if (id === "select") {
+        return (
+          <div role="gridcell" key={id} className={s.cellSelect}>
+            {select}
+          </div>
+        );
+      }
+      if (id === "title") {
+        return (
+          <div role="gridcell" key={id} className={s.cellTitle}>
+            <Link
+              to={{ search: itemLink(item.id) }}
+              state={DRAWER_STATE}
+              tabIndex={-1}
+              className={s.titleLink}
+              title={title}
+            >
+              {title}
+            </Link>
+          </div>
+        );
+      }
+      return (
+        <div role="gridcell" key={id} className={cx(s.cell, s[`col_${id}`])}>
+          {cell?.(item)}
+        </div>
+      );
+    });
+  }
+  return (
+    <div role="gridcell" className={s.card}>
+      <div className={s.cardTop}>
+        {/* A finger-sized target around the small box; a near miss must not open the item. */}
+        <label className={s.cardSelect}>{select}</label>
+        <Link
+          to={{ search: itemLink(item.id) }}
+          state={DRAWER_STATE}
+          tabIndex={-1}
+          className={s.cardTitle}
+        >
+          {title}
+        </Link>
+      </div>
+      <span className={s.chips}>
+        <StatusChips
+          status={item.status}
+          kinds={item.kinds}
+          blocked={item.blocked_reason}
+          inferred={item.inferred}
+        />
+      </span>
+      <dl className={s.cardFacts}>
+        <dt>Audio</dt>
+        <dd>
+          <Langs codes={item.audio} />
+        </dd>
+        <dt>Subtitles</dt>
+        <dd>
+          <Subs item={item} />
+        </dd>
+        <dt>Quality</dt>
+        <dd>
+          <Quality item={item} />
+        </dd>
+        <dt>Instance</dt>
+        <dd>{item.instance_name}</dd>
+        <dt>Hunt</dt>
+        <dd>
+          <Hunt item={item} />
+        </dd>
+        <dt>Last searched</dt>
+        <dd>
+          <RelTime at={item.last_searched_at} />
+        </dd>
+      </dl>
+    </div>
+  );
+});
+
 export interface FindingsTableHandle {
   /** Focus the row that holds the grid's tab stop (after the control that had focus went). */
   focusRow: () => void;
@@ -370,8 +486,11 @@ export function FindingsTable({
     }
   });
 
-  const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
-  const someSelected = !allSelected && items.some((i) => selected.has(i.id));
+  // Over every loaded row, so not on each scroll frame: only when the rows or the selection change.
+  const [allSelected, someSelected] = useMemo(() => {
+    const all = items.length > 0 && items.every((i) => selected.has(i.id));
+    return [all, !all && items.some((i) => selected.has(i.id))];
+  }, [items, selected]);
   // In the header row, or above the cards on a phone, where no header is shown.
   const selectAll = (
     <input
@@ -401,6 +520,13 @@ export function FindingsTable({
     anchor.current = item.id;
     onSelectedChange(next);
   }
+
+  // One function for the table's life, so the memoized rows keep it; it calls the latest toggle.
+  const latestToggle = useRef(toggle);
+  useLayoutEffect(() => {
+    latestToggle.current = toggle;
+  });
+  const onToggle = useCallback<Toggle>((item, range) => latestToggle.current(item, range), []);
 
   function toggleGroup(key: string, open?: boolean) {
     setCollapsed((c) => {
@@ -468,115 +594,6 @@ export function FindingsTable({
         return;
     }
     e.preventDefault();
-  }
-
-  function cells(entry: Extract<Entry, { type: "item" }>) {
-    const item = entry.item;
-    const title = itemTitle(item);
-    return COLUMNS.map(({ id, cell }) => {
-      if (id === "select") {
-        return (
-          <div role="gridcell" key={id} className={s.cellSelect}>
-            <input
-              type="checkbox"
-              tabIndex={-1}
-              aria-label={`Select ${title}`}
-              checked={selected.has(item.id)}
-              onChange={() => {}}
-              onClick={(e: MouseEvent<HTMLInputElement>) => {
-                e.stopPropagation();
-                toggle(item, e.shiftKey);
-              }}
-            />
-          </div>
-        );
-      }
-      if (id === "title") {
-        return (
-          <div role="gridcell" key={id} className={s.cellTitle}>
-            <Link
-              to={{ search: itemLink(item.id) }}
-              state={DRAWER_STATE}
-              tabIndex={-1}
-              className={s.titleLink}
-              title={title}
-            >
-              {title}
-            </Link>
-          </div>
-        );
-      }
-      return (
-        <div role="gridcell" key={id} className={cx(s.cell, s[`col_${id}`])}>
-          {cell?.(item)}
-        </div>
-      );
-    });
-  }
-
-  function card(entry: Extract<Entry, { type: "item" }>) {
-    const item = entry.item;
-    const title = itemTitle(item);
-    return (
-      <div role="gridcell" className={s.card}>
-        <div className={s.cardTop}>
-          {/* A finger-sized target around the small box; a near miss must not open the item. */}
-          <label className={s.cardSelect}>
-            <input
-              type="checkbox"
-              tabIndex={-1}
-              aria-label={`Select ${title}`}
-              checked={selected.has(item.id)}
-              onChange={() => {}}
-              onClick={(e: MouseEvent<HTMLInputElement>) => {
-                e.stopPropagation();
-                toggle(item, e.shiftKey);
-              }}
-            />
-          </label>
-          <Link
-            to={{ search: itemLink(item.id) }}
-            state={DRAWER_STATE}
-            tabIndex={-1}
-            className={s.cardTitle}
-          >
-            {title}
-          </Link>
-        </div>
-        <span className={s.chips}>
-          <StatusChips
-            status={item.status}
-            kinds={item.kinds}
-            blocked={item.blocked_reason}
-            inferred={item.inferred}
-          />
-        </span>
-        <dl className={s.cardFacts}>
-          <dt>Audio</dt>
-          <dd>
-            <Langs codes={item.audio} />
-          </dd>
-          <dt>Subtitles</dt>
-          <dd>
-            <Subs item={item} />
-          </dd>
-          <dt>Quality</dt>
-          <dd>
-            <Quality item={item} />
-          </dd>
-          <dt>Instance</dt>
-          <dd>{item.instance_name}</dd>
-          <dt>Hunt</dt>
-          <dd>
-            <Hunt item={item} />
-          </dd>
-          <dt>Last searched</dt>
-          <dd>
-            <RelTime at={item.last_searched_at} />
-          </dd>
-        </dl>
-      </div>
-    );
   }
 
   return (
@@ -719,7 +736,13 @@ export function FindingsTable({
                 onOpen(entry.item.id);
               }}
             >
-              {narrow ? card(entry) : cells(entry)}
+              <ItemCells
+                item={entry.item}
+                narrow={narrow}
+                isSelected={isSelected}
+                itemLink={itemLink}
+                onToggle={onToggle}
+              />
             </div>
           );
         })}

@@ -1,88 +1,231 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
-import { Link, Route, Routes, useLocation } from "react-router";
-import { ApiError, isTransient, onUnauthorized } from "../api/client";
+import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
+import { Link, matchPath, Route, Routes, useLocation } from "react-router";
+import { ApiError, basePath, isTransient, onUnauthorized } from "../api/client";
 import { Button, buttonClass, Card, EmptyState, Loading, PageHeader } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
 import { LiveEvents } from "../lib/events";
 import { Shell } from "./Shell";
 
-// Route-level code splitting keeps the initial bundle small (SPEC §7.7).
-const DashboardPage = lazy(() =>
-  import("../pages/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
-);
-const InstancesPage = lazy(() =>
-  import("../pages/instances/InstancesPage").then((m) => ({ default: m.InstancesPage })),
-);
-const InstanceDetailPage = lazy(() =>
-  import("../pages/instances/InstanceDetailPage").then((m) => ({
-    default: m.InstanceDetailPage,
-  })),
-);
-const FindingsPage = lazy(() =>
-  import("../pages/findings/FindingsPage").then((m) => ({ default: m.FindingsPage })),
-);
-const TargetsPage = lazy(() =>
-  import("../pages/targets/TargetsPage").then((m) => ({ default: m.TargetsPage })),
-);
-const TargetEditorPage = lazy(() =>
-  import("../pages/targets/TargetEditorPage").then((m) => ({ default: m.TargetEditorPage })),
-);
-const ActivityPage = lazy(() =>
-  import("../pages/activity/ActivityPage").then((m) => ({ default: m.ActivityPage })),
-);
-const HistoryPage = lazy(() =>
-  import("../pages/history/HistoryPage").then((m) => ({ default: m.HistoryPage })),
-);
-const DownloadsPage = lazy(() =>
-  import("../pages/downloads/DownloadsPage").then((m) => ({ default: m.DownloadsPage })),
-);
-const LogsPage = lazy(() =>
-  import("../pages/logs/LogsPage").then((m) => ({ default: m.LogsPage })),
-);
-const UpcomingPage = lazy(() =>
-  import("../pages/discovery/UpcomingPage").then((m) => ({ default: m.UpcomingPage })),
-);
-const DiscoveryPage = lazy(() =>
-  import("../pages/discovery/DiscoveryPage").then((m) => ({ default: m.DiscoveryPage })),
-);
-const IndexersPage = lazy(() =>
-  import("../pages/indexers/IndexersPage").then((m) => ({ default: m.IndexersPage })),
-);
-const SyncPage = lazy(() =>
-  import("../pages/indexers/SyncPage").then((m) => ({ default: m.SyncPage })),
-);
-const ImportPage = lazy(() =>
-  import("../pages/indexers/ImportPage").then((m) => ({ default: m.ImportPage })),
-);
-const RequestsPage = lazy(() =>
-  import("../pages/indexers/RequestsPage").then((m) => ({ default: m.RequestsPage })),
-);
-const ArrRequestPage = lazy(() =>
-  import("../pages/indexers/ArrRequestPage").then((m) => ({ default: m.ArrRequestPage })),
-);
-const CachePage = lazy(() =>
-  import("../pages/indexers/CachePage").then((m) => ({ default: m.CachePage })),
-);
-const StatsPage = lazy(() =>
-  import("../pages/indexers/StatsPage").then((m) => ({ default: m.StatsPage })),
-);
-const SmartIndexingPage = lazy(() =>
-  import("../pages/indexers/SmartIndexingPage").then((m) => ({ default: m.SmartIndexingPage })),
-);
-const SmartStatsPage = lazy(() =>
-  import("../pages/indexers/SmartStatsPage").then((m) => ({ default: m.SmartStatsPage })),
-);
-const ReleaseFilterPage = lazy(() =>
-  import("../pages/indexers/ReleaseFilterPage").then((m) => ({ default: m.ReleaseFilterPage })),
-);
-const TitlesPage = lazy(() =>
-  import("../pages/titles/TitlesPage").then((m) => ({ default: m.TitlesPage })),
-);
-const SettingsPage = lazy(() =>
-  import("../pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
-);
+/**
+ * Every page's code is its own chunk (SPEC §7.7), fetched before it is needed: the page at the
+ * address loads beside the sign-in check, a link's page when it is pointed at, focused or touched.
+ * The built page also prefetches every page's files into the cache (scripts/prefetch-pages.ts).
+ * A tap then shows the page at once.
+ */
+function page<M>(load: () => Promise<M>, pick: (m: M) => ComponentType) {
+  return { load, Component: lazy(() => load().then((m) => ({ default: pick(m) }))) };
+}
+
+const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentType }[] = [
+  {
+    path: "",
+    ...page(
+      () => import("../pages/dashboard/DashboardPage"),
+      (m) => m.DashboardPage,
+    ),
+  },
+  {
+    path: "findings",
+    ...page(
+      () => import("../pages/findings/FindingsPage"),
+      (m) => m.FindingsPage,
+    ),
+  },
+  {
+    path: "targets",
+    ...page(
+      () => import("../pages/targets/TargetsPage"),
+      (m) => m.TargetsPage,
+    ),
+  },
+  {
+    path: "targets/:id",
+    ...page(
+      () => import("../pages/targets/TargetEditorPage"),
+      (m) => m.TargetEditorPage,
+    ),
+  },
+  {
+    path: "instances",
+    ...page(
+      () => import("../pages/instances/InstancesPage"),
+      (m) => m.InstancesPage,
+    ),
+  },
+  {
+    path: "instances/:id",
+    ...page(
+      () => import("../pages/instances/InstanceDetailPage"),
+      (m) => m.InstanceDetailPage,
+    ),
+  },
+  {
+    path: "activity",
+    ...page(
+      () => import("../pages/activity/ActivityPage"),
+      (m) => m.ActivityPage,
+    ),
+  },
+  {
+    path: "history",
+    ...page(
+      () => import("../pages/history/HistoryPage"),
+      (m) => m.HistoryPage,
+    ),
+  },
+  {
+    path: "downloads",
+    ...page(
+      () => import("../pages/downloads/DownloadsPage"),
+      (m) => m.DownloadsPage,
+    ),
+  },
+  {
+    path: "logs",
+    ...page(
+      () => import("../pages/logs/LogsPage"),
+      (m) => m.LogsPage,
+    ),
+  },
+  {
+    path: "upcoming",
+    ...page(
+      () => import("../pages/discovery/UpcomingPage"),
+      (m) => m.UpcomingPage,
+    ),
+  },
+  {
+    path: "discovery",
+    ...page(
+      () => import("../pages/discovery/DiscoveryPage"),
+      (m) => m.DiscoveryPage,
+    ),
+  },
+  {
+    path: "indexers",
+    ...page(
+      () => import("../pages/indexers/IndexersPage"),
+      (m) => m.IndexersPage,
+    ),
+  },
+  {
+    path: "indexers/sync",
+    ...page(
+      () => import("../pages/indexers/SyncPage"),
+      (m) => m.SyncPage,
+    ),
+  },
+  {
+    path: "indexers/import",
+    ...page(
+      () => import("../pages/indexers/ImportPage"),
+      (m) => m.ImportPage,
+    ),
+  },
+  {
+    path: "indexers/requests",
+    ...page(
+      () => import("../pages/indexers/RequestsPage"),
+      (m) => m.RequestsPage,
+    ),
+  },
+  {
+    path: "indexers/requests/arr/:id",
+    ...page(
+      () => import("../pages/indexers/ArrRequestPage"),
+      (m) => m.ArrRequestPage,
+    ),
+  },
+  {
+    path: "indexers/cache",
+    ...page(
+      () => import("../pages/indexers/CachePage"),
+      (m) => m.CachePage,
+    ),
+  },
+  {
+    path: "indexers/stats",
+    ...page(
+      () => import("../pages/indexers/StatsPage"),
+      (m) => m.StatsPage,
+    ),
+  },
+  {
+    path: "smart-indexing",
+    ...page(
+      () => import("../pages/indexers/SmartIndexingPage"),
+      (m) => m.SmartIndexingPage,
+    ),
+  },
+  {
+    path: "smart-indexing/stats",
+    ...page(
+      () => import("../pages/indexers/SmartStatsPage"),
+      (m) => m.SmartStatsPage,
+    ),
+  },
+  {
+    path: "indexers/filter",
+    ...page(
+      () => import("../pages/indexers/ReleaseFilterPage"),
+      (m) => m.ReleaseFilterPage,
+    ),
+  },
+  {
+    path: "titles",
+    ...page(
+      () => import("../pages/titles/TitlesPage"),
+      (m) => m.TitlesPage,
+    ),
+  },
+  {
+    path: "settings",
+    ...page(
+      () => import("../pages/settings/SettingsPage"),
+      (m) => m.SettingsPage,
+    ),
+  },
+];
+
+/** Fetch the code of the page at `pathname` (below the base path), if it is one of ours. */
+export function preloadRoute(pathname: string) {
+  const hit = PAGES.find((p) => matchPath({ path: `/${p.path}`, end: true }, pathname));
+  // A failure shows when the page renders, with the boundary's Reload.
+  hit?.load().catch(() => {});
+}
+
+/** The address of a link inside the app, below the base path; null for anything else. */
+export function appPath(href: string): string | null {
+  const url = new URL(href, document.baseURI);
+  const base = basePath();
+  if (url.origin !== window.location.origin) return null;
+  if (base === "/") return url.pathname;
+  if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return null;
+  return url.pathname.slice(base.length) || "/";
+}
+
+/** Preloads a link's page when it is pointed at, focused or touched: before the click lands. */
+function usePreloadLinks() {
+  useEffect(() => {
+    const onIntent = (e: Event) => {
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!(a instanceof HTMLAnchorElement)) return;
+      const path = appPath(a.href);
+      if (path !== null) preloadRoute(path);
+    };
+    const opts = { capture: true, passive: true };
+    document.addEventListener("pointerover", onIntent, opts);
+    document.addEventListener("focusin", onIntent, opts);
+    document.addEventListener("touchstart", onIntent, opts);
+    return () => {
+      document.removeEventListener("pointerover", onIntent, opts);
+      document.removeEventListener("focusin", onIntent, opts);
+      document.removeEventListener("touchstart", onIntent, opts);
+    };
+  }, []);
+}
 
 export function makeQueryClient() {
   return new QueryClient({
@@ -92,8 +235,15 @@ export function makeQueryClient() {
         retry: (count, e) => count < 2 && isTransient(e),
         // Showing the tab again fetches only what live events marked stale while it was hidden
         // (lib/events.ts) or what failed, not everything past its staleTime.
-        refetchOnWindowFocus: (q) => q.state.isInvalidated,
+        refetchOnWindowFocus: (q) => q.state.isInvalidated || q.state.status === "error",
         staleTime: 5_000,
+      },
+      mutations: {
+        // A finished mutation's input and answer (a parsed backup of up to 4 MB, a new key's
+        // secret) stay in the cache for TanStack's default five minutes once no component
+        // watches it, yet nothing reads them there: a remounted form starts afresh. Not 0:
+        // TanStack re-checks a running mutation nobody watches every gcTime.
+        gcTime: 1_000,
       },
     },
   });
@@ -161,6 +311,32 @@ export class PageBoundary extends Component<
   }
 }
 
+/**
+ * The last line: an error outside any page (the shell, the navigation's counts) shows a way back
+ * instead of a blank window.
+ */
+export class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="app-failed">
+        <EmptyState
+          title="predatarr hit an error"
+          action={<Button onClick={() => window.location.reload()}>Reload</Button>}
+        >
+          Reloading usually fixes it. The browser console has the details.
+        </EmptyState>
+      </main>
+    );
+  }
+}
+
 function NotFound() {
   return (
     <>
@@ -186,6 +362,7 @@ function AuthGate() {
   // A new history entry, even to the same address, retries a page that failed.
   const location = useLocation();
   const me = useMe();
+  usePreloadLinks();
 
   // Any 401 after sign-in means the session expired or was revoked.
   useEffect(() => onUnauthorized(() => signedOut(qc)), [qc]);
@@ -203,30 +380,13 @@ function AuthGate() {
       <PageBoundary resetKey={location.key}>
         <Suspense fallback={<Loading />}>
           <Routes>
-            <Route index element={<DashboardPage />} />
-            <Route path="findings" element={<FindingsPage />} />
-            <Route path="targets" element={<TargetsPage />} />
-            <Route path="targets/:id" element={<TargetEditorPage />} />
-            <Route path="instances" element={<InstancesPage />} />
-            <Route path="instances/:id" element={<InstanceDetailPage />} />
-            <Route path="activity" element={<ActivityPage />} />
-            <Route path="history" element={<HistoryPage />} />
-            <Route path="downloads" element={<DownloadsPage />} />
-            <Route path="logs" element={<LogsPage />} />
-            <Route path="upcoming" element={<UpcomingPage />} />
-            <Route path="discovery" element={<DiscoveryPage />} />
-            <Route path="indexers" element={<IndexersPage />} />
-            <Route path="indexers/sync" element={<SyncPage />} />
-            <Route path="indexers/import" element={<ImportPage />} />
-            <Route path="indexers/requests" element={<RequestsPage />} />
-            <Route path="indexers/requests/arr/:id" element={<ArrRequestPage />} />
-            <Route path="indexers/cache" element={<CachePage />} />
-            <Route path="indexers/stats" element={<StatsPage />} />
-            <Route path="smart-indexing" element={<SmartIndexingPage />} />
-            <Route path="smart-indexing/stats" element={<SmartStatsPage />} />
-            <Route path="indexers/filter" element={<ReleaseFilterPage />} />
-            <Route path="titles" element={<TitlesPage />} />
-            <Route path="settings" element={<SettingsPage />} />
+            {PAGES.map(({ path, Component }) =>
+              path === "" ? (
+                <Route key="index" index element={<Component />} />
+              ) : (
+                <Route key={path} path={path} element={<Component />} />
+              ),
+            )}
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
@@ -239,7 +399,9 @@ function AuthGate() {
 export function App({ queryClient }: { queryClient: QueryClient }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthGate />
+      <AppBoundary>
+        <AuthGate />
+      </AppBoundary>
     </QueryClientProvider>
   );
 }

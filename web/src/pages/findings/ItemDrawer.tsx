@@ -545,7 +545,13 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
           <Skeleton height="6rem" />
         </Skeletons>
       )}
-      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
+      {detail.isError && (
+        <ErrorState
+          stale={!!detail.data}
+          error={detail.error}
+          onRetry={() => void detail.refetch()}
+        />
+      )}
       {/* Keyed: a note or error about one item must not show on the next. */}
       {detail.data && <Body key={detail.data.item.id} detail={detail.data} />}
     </Dialog>

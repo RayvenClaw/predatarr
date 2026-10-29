@@ -329,8 +329,8 @@
     align-items: center;
     justify-content: space-between;
     padding: var(--sp-2) var(--sp-3);
-    background: color-mix(in srgb, var(--surface) 85%, transparent);
-    backdrop-filter: blur(10px);
+    /* Opaque, not a blur of the page behind: that would be redrawn on every scrolled frame. */
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
 

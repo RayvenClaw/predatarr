@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
@@ -82,6 +82,8 @@ function useReport(id: number, days: number) {
         }),
       ),
     refetchInterval: 30_000,
+    // Another range keeps the cards (dimmed) until its answer is in, instead of a spinner each.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -93,16 +95,21 @@ function InstanceFilter({ inst, days }: { inst: Instance; days: number }) {
   const judged = sum("judged");
   const removed = sum("removed");
   const recording = r?.mode === "log";
+  const dimmed = report.isFetching && report.isPlaceholderData;
   return (
-    <Card aria-label={`Release filter of ${inst.name}`}>
-      <div className={s.stack}>
+    <Card aria-label={`Release filter of ${inst.name}`} aria-busy={dimmed || undefined}>
+      <div className={cx(s.stack, dimmed && s.dimmed)}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>
           <Link to={`/instances/${inst.id}`}>{inst.name}</Link>{" "}
           {r && <Chip tone={MODES[r.mode].tone}>{MODES[r.mode].label}</Chip>}
         </h2>
         {report.isPending && <Loading />}
         {report.isError && (
-          <ErrorState error={report.error} onRetry={() => void report.refetch()} />
+          <ErrorState
+            stale={!!report.data}
+            error={report.error}
+            onRetry={() => void report.refetch()}
+          />
         )}
         {r?.mode === "off" && (
           <p className={cx(ui.muted, ui.flush)}>
@@ -244,7 +251,11 @@ export function ReleaseFilterPage() {
       </div>
       {instances.isPending && <Loading />}
       {instances.isError && (
-        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+        <ErrorState
+          stale={!!instances.data}
+          error={instances.error}
+          onRetry={() => void instances.refetch()}
+        />
       )}
       {instances.data?.length === 0 && (
         <Card>

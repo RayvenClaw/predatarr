@@ -42,6 +42,15 @@ const ACTION_TEXT: Record<string, string> = {
  * The *arr's `Webhook (predatarr)` connection (docs/specs/arr-webhook.md): on, the *arr tells
  * predatarr when something happened, so imports and new items show up in seconds.
  */
+/**
+ * While the background sync sets the webhook up, look again: often for the first minute, then
+ * rarely, as a setup that takes longer waits on an *arr that does not answer.
+ */
+export function webhookPollMs(state: string | undefined, answers: number): number | false {
+  if (state !== "pending") return false;
+  return answers < 40 ? 1_500 : 15_000;
+}
+
 export function WebhookCard({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
   const params = { params: { path: { id: inst.id } } };
@@ -50,8 +59,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
     queryKey: key,
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/instances/{id}/webhook", { ...params, signal })),
-    // While the background sync sets it up, look again.
-    refetchInterval: (q) => (q.state.data?.entry.state === "pending" ? 1500 : false),
+    refetchInterval: (q) => webhookPollMs(q.state.data?.entry.state, q.state.dataUpdateCount),
   });
   const preview = useQuery({
     queryKey: ["webhook-preview", inst.id, hook.data?.level, hook.data?.address],

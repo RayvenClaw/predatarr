@@ -465,7 +465,9 @@ export function StatsPage() {
           <Skeleton height="16rem" />
         </Skeletons>
       )}
-      {stats.isError && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
+      {stats.isError && (
+        <ErrorState stale={!!stats.data} error={stats.error} onRetry={() => void stats.refetch()} />
+      )}
       {stats.data && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
           {list.length === 0 ? (

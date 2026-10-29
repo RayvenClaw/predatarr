@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import type { QueueEntry } from "../../api/queries";
 import { Chip, cx, RelTime, ui, type Tone } from "../../components/ui";
@@ -60,6 +60,60 @@ function Details({ e }: { e: QueueEntry }) {
     </div>
   );
 }
+
+/**
+ * A download's cells, or its card on a phone. Memoized: the table re-renders with every scroll
+ * frame of the virtualizer, and a row's content changes only with its download.
+ */
+const QueueCells = memo(function QueueCells({ e, narrow }: { e: QueueEntry; narrow: boolean }) {
+  const chip = (
+    <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
+  );
+  const seen = <RelTime at={e.first_seen_at} />;
+  const progress = (
+    <>
+      {e.bytes_left ? `${formatBytes(e.bytes_left)} · ` : ""}
+      <RelTime at={e.last_progress_at} />
+    </>
+  );
+  if (narrow) {
+    return (
+      <div role="gridcell" className={s.qCard}>
+        <div className={s.qCardTop}>
+          {chip}
+          <span className={s.qWhen}>Seen {seen}</span>
+        </div>
+        <strong className={s.qCardTitle}>{e.title}</strong>
+        <span className={ui.muted}>
+          <InstanceLink e={e} /> · {why(e)}
+        </span>
+        <span className={ui.muted}>Last progress: {progress}</span>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div role="gridcell" className={s.qCell}>
+        {chip}
+      </div>
+      <div role="gridcell" className={cx(s.qCell, s.qTitle)} title={e.title}>
+        {e.title}
+      </div>
+      <div role="gridcell" className={cx(s.qCell, s.qClip)}>
+        <InstanceLink e={e} />
+      </div>
+      <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)} title={why(e)}>
+        {why(e)}
+      </div>
+      <div role="gridcell" className={cx(s.qCell, ui.muted)}>
+        {seen}
+      </div>
+      <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)}>
+        {progress}
+      </div>
+    </>
+  );
+});
 
 /**
  * The whole queue as a grid. It is all in memory already; only the rows in view are rendered,
@@ -216,16 +270,6 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
           };
           const key = entryKey(e);
           const expanded = open.has(key);
-          const chip = (
-            <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
-          );
-          const seen = <RelTime at={e.first_seen_at} />;
-          const progress = (
-            <>
-              {e.bytes_left ? `${formatBytes(e.bytes_left)} · ` : ""}
-              <RelTime at={e.last_progress_at} />
-            </>
-          );
           return (
             <div
               key={vi.key}
@@ -241,40 +285,7 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
                 toggle(key);
               }}
             >
-              {narrow ? (
-                <div role="gridcell" className={s.qCard}>
-                  <div className={s.qCardTop}>
-                    {chip}
-                    <span className={s.qWhen}>Seen {seen}</span>
-                  </div>
-                  <strong className={s.qCardTitle}>{e.title}</strong>
-                  <span className={ui.muted}>
-                    <InstanceLink e={e} /> · {why(e)}
-                  </span>
-                  <span className={ui.muted}>Last progress: {progress}</span>
-                </div>
-              ) : (
-                <>
-                  <div role="gridcell" className={s.qCell}>
-                    {chip}
-                  </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qTitle)} title={e.title}>
-                    {e.title}
-                  </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qClip)}>
-                    <InstanceLink e={e} />
-                  </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)} title={why(e)}>
-                    {why(e)}
-                  </div>
-                  <div role="gridcell" className={cx(s.qCell, ui.muted)}>
-                    {seen}
-                  </div>
-                  <div role="gridcell" className={cx(s.qCell, s.qClip, ui.muted)}>
-                    {progress}
-                  </div>
-                </>
-              )}
+              <QueueCells e={e} narrow={narrow} />
               {expanded && (
                 <div role="gridcell" className={s.qDetailCell}>
                   <Details e={e} />

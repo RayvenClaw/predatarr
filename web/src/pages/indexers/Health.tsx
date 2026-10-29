@@ -4,6 +4,7 @@
  */
 import { Chip, RelTime, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
+import { useClock } from "../../lib/clock";
 import { INDEXER_ERROR, indexerStatus, retryAt, type Indexer } from "./queries";
 
 export function HealthChip({ ix }: { ix: Pick<Indexer, "enabled" | "state"> }) {
@@ -26,8 +27,10 @@ export function HealthProblem({
   ix: Pick<Indexer, "last_error" | "state" | "backoff_until">;
   retry?: boolean;
 }) {
+  // Once the backoff has passed, "Retrying …" gives way on the clock, not with the next poll.
+  const now = useClock() / 1000;
   if (!ix.last_error) return null;
-  const retry = showRetry ? retryAt(ix) : null;
+  const retry = showRetry ? retryAt(ix, now) : null;
   return (
     <span className={ui.fieldError}>
       {INDEXER_ERROR[ix.last_error] ?? ix.last_error}

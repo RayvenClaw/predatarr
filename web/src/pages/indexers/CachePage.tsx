@@ -137,7 +137,9 @@ export function CachePage() {
         description="Answers predatarr keeps so repeated searches do not reach your indexers."
       />
       {stats.isPending && <Loading />}
-      {stats.isError && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
+      {stats.isError && (
+        <ErrorState stale={!!stats.data} error={stats.error} onRetry={() => void stats.refetch()} />
+      )}
       {d && (
         <Tiles label="Cache size">
           <Tile label="Cached answers" value={formatCount(d.entries)} />

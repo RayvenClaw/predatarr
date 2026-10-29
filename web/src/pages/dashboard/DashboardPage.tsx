@@ -31,7 +31,6 @@ import s from "./Dashboard.module.css";
 import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
 import { GettingStarted, useGuideHidden, WaitingForYou } from "./GettingStarted";
 import { CARD_MIN_REM, instanceCard } from "./layout";
-import { useNow } from "./useNow";
 
 /**
  * The statuses the kind tiles count (and Blocked counts violations only): their links filter the
@@ -175,10 +174,6 @@ function InstanceCard({
 }
 
 export function DashboardPage() {
-  // Re-renders the cards on a clock: "Next cycle in 3 minutes" and the other relative times would
-  // otherwise stay put while the data they are told from does not change (a 60 s poll that
-  // answers the same, or no poll at all while the stream is live).
-  useNow(30_000);
   const instances = useInstances({ poll: true });
   // Read while rendering, so a dropped stream starts the faster poll at once.
   const live = useLiveStatus() === "open";
@@ -250,11 +245,16 @@ export function DashboardPage() {
         </Skeletons>
       )}
       {instances.isError && (
-        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+        <ErrorState
+          stale={!!instances.data}
+          error={instances.error}
+          onRetry={() => void instances.refetch()}
+        />
       )}
       {/* Above the cards, which point to it: below them it is screens away on a phone. */}
       {stats.isError && (
         <ErrorState
+          stale={!!stats.data}
           title="Could not load the counts"
           error={stats.error}
           onRetry={() => void stats.refetch()}

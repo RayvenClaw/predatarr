@@ -302,6 +302,7 @@ export function HistoryPage() {
       )}
       {history.isError && (
         <ErrorState
+          stale={!!history.data}
           title="Could not load the history"
           error={history.error}
           onRetry={() => void history.refetch()}

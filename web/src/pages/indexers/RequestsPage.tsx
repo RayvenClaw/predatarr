@@ -267,7 +267,9 @@ export function RequestsPage() {
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_before ?? undefined,
     placeholderData: keepPreviousData,
-    refetchInterval: POLL_MS,
+    // A poll refetches every loaded page in turn: up to 30 requests and 3,000 rows each time.
+    // Once more pages are loaded the reader is looking back, and the list holds still.
+    refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > 1 ? false : POLL_MS),
   });
   const rows = log.data?.pages.flatMap((p) => p.requests) ?? [];
 

@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import { mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
@@ -165,6 +165,18 @@ describe("what one *arr request got", () => {
     fireEvent.change(screen.getByLabelText("Show"), { target: { value: "renamed" } });
     const renamed = within(screen.getByRole("table", { name: "Releases" })).getAllByRole("row");
     expect(renamed.slice(1)).toHaveLength(1);
+  });
+
+  it("lists an indexer's exact duplicates as separate rows", async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twice = { ...detail, releases: [release(), release()] };
+    mockApi({ "GET /indexers/requests/arr/{id}": { status: 200, body: twice } });
+    renderDetail();
+    const table = await screen.findByRole("table", { name: "Releases" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(2);
+    // React says so when two rows share a key.
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    warn.mockRestore();
   });
 
   it("says when a request is gone", async () => {

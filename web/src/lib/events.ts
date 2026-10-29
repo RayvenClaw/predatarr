@@ -95,8 +95,13 @@ const INVALIDATES: Record<string, readonly string[]> = {
 /** Events sent while the stream was down are lost, so a reconnect refreshes every family. */
 const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
 
-/** Costly to refetch: the Findings list reloads every page it has loaded, facets count it all. */
-const THROTTLED = new Set(["items", "facets"]);
+/**
+ * Costly to refetch: the Findings and Activity lists reload every page they have loaded, facets
+ * and stats (the navigation's badges, on every page) count the whole library, and an instance's
+ * preflight counts its items' profiles and languages. A hunt cycle sends item and hunt events many
+ * times a second, and instance.status comes with every worker tick.
+ */
+const THROTTLED = new Set(["items", "facets", "stats", "hunts", "preflight"]);
 
 export interface ConnectOptions {
   url?: string;

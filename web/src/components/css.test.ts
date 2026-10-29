@@ -141,3 +141,30 @@ describe("fields on touch screens", () => {
     expect(picker.indexOf(".input {")).toBeLessThan(at);
   });
 });
+
+describe("paint cost", () => {
+  it("keeps the phone's sticky top bar opaque instead of blurring the page under every frame", () => {
+    const shell = fs.readFileSync("src/app/Shell.module.css", "utf8");
+    const bar = block(block(shell, "@media (max-width: 767px)"), ".topbar");
+    expect(bar).not.toContain("backdrop-filter");
+    expect(bar).toContain("background: var(--surface);");
+  });
+
+  it("moves the skeletons' shine by transform, on the compositor", () => {
+    expect(block(ui, ".skeleton::after")).toContain("animation: shimmer");
+    expect(block(ui, "@keyframes shimmer")).toContain("transform: translateX(100%);");
+    expect(ui).not.toContain("background-position");
+  });
+
+  it("lays out only the log lines and requests near the view", () => {
+    for (const path of [
+      "src/pages/logs/Logs.module.css",
+      "src/pages/indexers/Requests.module.css",
+    ]) {
+      const css = fs.readFileSync(path, "utf8");
+      const rule = block(css, path.includes("Logs") ? ".line" : ".row");
+      expect(rule, path).toContain("content-visibility: auto;");
+      expect(rule, path).toMatch(/contain-intrinsic-size: auto /);
+    }
+  });
+});

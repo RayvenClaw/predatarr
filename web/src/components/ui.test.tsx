@@ -10,6 +10,7 @@ import {
   Checkbox,
   Confirm,
   Dialog,
+  ErrorState,
   ErrorText,
   Loading,
   Modal,
@@ -760,5 +761,26 @@ describe("PageHelp", () => {
     again.unmount();
     const other = render(<PageHelp id="other">Text</PageHelp>);
     expect((other.container.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+  });
+});
+
+describe("ErrorState", () => {
+  const error = new ApiError(502, "unknown", "Could not reach the server.", "req-1");
+
+  it("takes the place of what failed to load, with a retry", () => {
+    const retry = vi.fn();
+    render(<ErrorState error={error} onRetry={retry} />);
+    expect(screen.getByRole("alert").textContent).toContain("Could not load this");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("is a line, not a block, when only a refresh of what is shown failed", () => {
+    const retry = vi.fn();
+    render(<ErrorState stale error={error} onRetry={retry} />);
+    expect(screen.queryByText("Could not load this")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Could not reach the server.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 });

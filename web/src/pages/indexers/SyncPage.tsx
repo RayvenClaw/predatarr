@@ -548,7 +548,11 @@ function InstanceSync({
         </h2>
         {settings.isPending && <Loading />}
         {settings.isError && (
-          <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
+          <ErrorState
+            stale={!!settings.data}
+            error={settings.error}
+            onRetry={() => void settings.refetch()}
+          />
         )}
         {settings.data && (
           <>
@@ -721,7 +725,11 @@ export function SyncPage() {
       />
       {instances.isPending && <Loading />}
       {instances.isError && (
-        <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
+        <ErrorState
+          stale={!!instances.data}
+          error={instances.error}
+          onRetry={() => void instances.refetch()}
+        />
       )}
       {instances.data?.length === 0 && (
         <Card>

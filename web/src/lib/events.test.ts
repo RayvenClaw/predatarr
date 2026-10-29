@@ -89,6 +89,9 @@ describe("SSE events", () => {
     vi.advanceTimersByTime(1_000);
     MockEventSource.latest().open();
     vi.advanceTimersByTime(10);
+    expect(families(invalidate)).toEqual(["discovery", "instances", "item", "queue"]);
+    // The costly ones were refreshed a second ago, at the first open: they wait out their window.
+    vi.advanceTimersByTime(5_000);
     expect(families(invalidate)).toEqual([
       "discovery",
       "facets",
@@ -124,15 +127,30 @@ describe("SSE events", () => {
     // The first event went out at once; the rest wait for the end of the 5 s window.
     expect(count(invalidate, "items")).toBe(1);
     expect(count(invalidate, "facets")).toBe(1);
+    expect(count(invalidate, "stats")).toBe(1);
     expect(count(invalidate, "item")).toBe(10);
     vi.advanceTimersByTime(1_010);
     expect(count(invalidate, "items")).toBe(2);
     expect(count(invalidate, "facets")).toBe(2);
+    expect(count(invalidate, "stats")).toBe(2);
     // A quiet stream lets the next event through at once again.
     vi.advanceTimersByTime(5_000);
     es.emit("hunt.updated", { instance_id: 1, hunt_id: 2 });
     vi.advanceTimersByTime(10);
     expect(count(invalidate, "items")).toBe(3);
+  });
+
+  it("follows worker ticks every batch, but an instance's preflight once per window", () => {
+    vi.useFakeTimers();
+    const { es, invalidate } = setup();
+    for (let i = 0; i < 8; i++) {
+      es.emit("instance.status", { instance_id: 1 });
+      vi.advanceTimersByTime(500);
+    }
+    expect(count(invalidate, "instances")).toBe(8);
+    expect(count(invalidate, "preflight")).toBe(1);
+    vi.advanceTimersByTime(1_010);
+    expect(count(invalidate, "preflight")).toBe(2);
   });
 
   it("keeps the throttle window when the wall clock is set back", () => {
@@ -205,8 +223,8 @@ describe("SSE events", () => {
     const qc = new QueryClient();
     stop = connectEvents(qc, { batchMs: 10 });
     const es = MockEventSource.latest();
-    // Activity's list, which is not throttled.
-    const { state, observer, off } = slowList(qc, "hunts", 1_000, 1);
+    // The past downloads list, which is not throttled.
+    const { state, observer, off } = slowList(qc, "queue", 1_000, 1);
     try {
       await vi.advanceTimersByTimeAsync(1_000);
       // A refetch (a poll, or an earlier event) asks while the data is still old…
@@ -214,7 +232,7 @@ describe("SSE events", () => {
       await vi.advanceTimersByTimeAsync(100);
       // …and the change it cannot have seen arrives meanwhile.
       state.version = 1;
-      es.emit("hunt.updated", { instance_id: 1, hunt_id: 2 });
+      es.emit("queue.updated", { instance_id: 1 });
       await vi.advanceTimersByTimeAsync(900);
       expect(observer.getCurrentResult().data?.pages[0]?.v).toBe(0);
       await vi.advanceTimersByTimeAsync(1_100);

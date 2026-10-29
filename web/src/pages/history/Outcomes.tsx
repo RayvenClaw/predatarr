@@ -208,6 +208,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
       )}
       {q.isError && (
         <ErrorState
+          stale={!!q.data}
           title="Could not load the outcomes"
           error={q.error}
           onRetry={() => void q.refetch()}

@@ -285,7 +285,11 @@ export function SmartStatsPage() {
         </Skeletons>
       )}
       {answers.isError && (
-        <ErrorState error={answers.error} onRetry={() => void answers.refetch()} />
+        <ErrorState
+          stale={!!answers.data}
+          error={answers.error}
+          onRetry={() => void answers.refetch()}
+        />
       )}
       {a && (
         <div className={cx(s.stack, dimmed && s.dimmed)}>
