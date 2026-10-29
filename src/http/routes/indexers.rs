@@ -155,6 +155,9 @@ pub struct IndexerOut {
     pub proxy_url_set: bool,
     /// Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// The indexer announces id search (tvdbid, imdbid, …) but ignores the ids: predatarr leaves
+    /// them out and searches it by the library item's title.
+    pub ignores_ids: bool,
     /// RSS feeds an *arr polled in the last 3 hours: what the prefetch keeps fresh.
     pub rss_feeds: i64,
     /// Upstream queries and grabs spent today (UTC).
@@ -196,6 +199,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         max_concurrent: r.max_concurrent,
         proxy_url_set: r.proxy_url_enc.is_some(),
         rss_prefetch_minutes: r.rss_prefetch_minutes,
+        ignores_ids: r.ignores_ids,
         rss_feeds,
         queries_today: today.queries,
         grabs_today: today.grabs,
@@ -264,6 +268,10 @@ pub struct IndexerIn {
     /// Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
     /// answered from the cache; omit or `null` for off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// The indexer ignores the ids it announces (its id searches bring other titles): leave the ids
+    /// out and search it by the library item's title instead. Default `false`.
+    #[serde(default)]
+    pub ignores_ids: bool,
 }
 
 fn default_concurrent() -> i64 {
@@ -394,6 +402,7 @@ pub async fn create_indexer(
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
         rss_prefetch_minutes: req.rss_prefetch_minutes,
+        ignores_ids: req.ignores_ids,
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
     if let Some(Some(url)) = &c.proxy {
@@ -443,6 +452,7 @@ pub async fn update_indexer(
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
         rss_prefetch_minutes: req.rss_prefetch_minutes,
+        ignores_ids: req.ignores_ids,
     };
     let proxy_changed = c.proxy.is_some();
     let connection_changed = moved || enc.is_some() || proxy_changed;

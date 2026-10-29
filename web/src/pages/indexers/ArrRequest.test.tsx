@@ -112,6 +112,9 @@ describe("why a release went or did not", () => {
     expect(why(release({ decision: "filtered", rule: "not_an_upgrade", profile_id: 2 }))).toBe(
       "No upgrade of the file (profile #2)",
     );
+    expect(why(release({ decision: "filtered", rule: "other_title" }))).toBe(
+      "Names another title than the one searched by id",
+    );
     expect(why(release({ decision: "min_seeders" }))).toMatch(/Fewer seeders/);
     expect(why(release({ decision: "no_link" }))).toMatch(/download link/);
     expect(

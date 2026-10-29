@@ -1,6 +1,7 @@
 //! Local language titles (docs/specs/language-titles.md): German titles and aliases of the
 //! library, a release matcher and the proxy hooks that use them. No third-party title service.
 
+pub mod belongs;
 pub mod index;
 pub mod lang;
 pub mod library;

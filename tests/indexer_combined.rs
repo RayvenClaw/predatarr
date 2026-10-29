@@ -163,6 +163,133 @@ async fn an_indexer_without_id_search_is_asked_by_the_library_title() {
 }
 
 #[tokio::test]
+async fn an_indexer_marked_as_ignoring_ids_is_asked_by_title_and_its_own_entry_offers_no_ids() {
+    let t = two(None, json!({})).await;
+    sqlx::query(
+        "INSERT INTO media_title (instance_id, kind, arr_id, tvdb_id, imdb_id, title, synced_at)
+         VALUES (?, 'series', 1, 900001, 9000001, 'Mudlarks', 1)",
+    )
+    .bind(t.s.instance)
+    .execute(&t.s.app.state.db)
+    .await
+    .unwrap();
+    let url = format!("/api/v1/indexers/{}", t.second);
+    let marked = json!({ "name": "second", "protocol": "torrent", "base_url": t.upstream2.uri(), "allow_http": true, "ignores_ids": true });
+    let r = t.s.app.send(req(Method::PUT, &url).body(marked.to_string()).cookie(&t.s.cookie)).await;
+    assert_eq!((r.status, r.body["ignores_ids"].clone()), (StatusCode::OK, json!(true)), "{}", r.raw);
+
+    let episode = "t=tvsearch&cat=5000&extended=1&offset=0&limit=100&tvdbid=900001&imdbid=9000001&season=2&ep=7";
+    assert_eq!(t.api(episode).await.status, StatusCode::OK);
+    let asked = received(&t.upstream2).await;
+    let last = asked.last().expect("the marked indexer was asked");
+    assert_eq!(
+        (param(last, "t"), param(last, "q"), param(last, "season"), param(last, "ep")),
+        (Some("tvsearch"), Some("Mudlarks"), Some("2"), Some("7")),
+        "{last:?}"
+    );
+    assert_eq!((param(last, "tvdbid"), param(last, "imdbid")), (None, None));
+    let other = received(&t.s.upstream).await;
+    assert_eq!(param(other.last().unwrap(), "tvdbid"), Some("900001"), "an unmarked indexer still gets the ids");
+
+    // Its own entry announces no id search, so an *arr linked to it alone searches by title.
+    let own = |q: &str| format!("/torznab/{}/{}/api?{q}&apikey={}", t.s.instance, t.second, t.s.proxy_key);
+    let caps = t.s.app.send(get(&own("t=caps"))).await;
+    assert!(caps.raw.contains(r#"<tv-search available="yes" supportedParams="q,season,ep"/>"#), "{}", caps.raw);
+    assert!(!caps.raw.contains("tvdbid"), "{}", caps.raw);
+    // An *arr that still holds the old caps and sends the ids anyway is answered by title too.
+    assert_eq!(t.s.app.send(get(&own(episode))).await.status, StatusCode::OK);
+    let d = t.s.last_arr_request().await;
+    assert_eq!(d["answers"][0]["query"].as_str().map(|q| q.contains("q=mudlarks")), Some(true), "{d}");
+    assert!(received(&t.upstream2).await.iter().all(|q| param(q, "tvdbid").is_none()));
+}
+
+/// An answer with these releases: `(title, tvdbid attribute)`.
+fn answer_of(host: &str, releases: &[(&str, Option<&str>)]) -> String {
+    let mut items = String::new();
+    for (i, (title, tvdb)) in releases.iter().enumerate() {
+        let id = tvdb.map(|v| format!(r#"<torznab:attr name="tvdbid" value="{v}"/>"#)).unwrap_or_default();
+        items += &format!(
+            r#"<item><title>{title}</title><guid>r-{i}</guid><link>{host}/files/{i}.torrent?apikey={UPSTREAM_KEY}</link>
+<pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>1000000000</size><category>5040</category>
+<torznab:attr name="seeders" value="12"/>{id}</item>"#
+        );
+    }
+    format!(
+        r#"<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>m</title>
+<torznab:response offset="0" total="{}"/>{items}</channel></rss>"#,
+        releases.len()
+    )
+}
+
+#[tokio::test]
+async fn an_id_search_drops_releases_that_name_other_titles() {
+    let t = two(None, json!({})).await;
+    let db = &t.s.app.state.db;
+    let media: i64 = sqlx::query_scalar(
+        "INSERT INTO media_title (instance_id, kind, arr_id, tvdb_id, imdb_id, title, synced_at)
+         VALUES (?, 'series', 1, 900002, 9000002, 'The Distant Mages'' Grove', 1) RETURNING id",
+    )
+    .bind(t.s.instance)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    // The *arr's alternate (scene) title, as the library sync stores it.
+    sqlx::query("INSERT INTO title_alias (media_id, title, source, role, fetched_at) VALUES (?, 'Mahoutsukai no Niwa', 'arr', 'alternative', 1)")
+        .bind(media)
+        .execute(db)
+        .await
+        .unwrap();
+    // The second indexer answers the episode search with what an indexer ignoring the ids sends.
+    let host = t.upstream2.uri();
+    let body = answer_of(
+        &host,
+        &[
+            ("[Some-raws] Mahou Tsukai no Niwa Season 2 - 07 [1080p][HEVC]", None),
+            ("The.Distant.Mages.Grove.S02E07.1080p.WEB.H264-GRP", None),
+            ("DryDock.S02E07.Set.of.Shells.1080p.WEB.H264-GRP", None),
+            ("The.Old.Corn.Market.S02E07.1080p.BluRay.x265-GRP1", None),
+            // Another name, but the indexer vouches for the series by its id.
+            ("Die.Haine.des.Magiers.S02E07.German.1080p.WEB.H264-GRP", Some("900002")),
+            ("random upload without any marker", None),
+        ],
+    );
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "tvsearch"))
+        .respond_with(xml(body))
+        .with_priority(1)
+        .mount(&t.upstream2)
+        .await;
+    let r = t.api("t=tvsearch&cat=5000&extended=1&offset=0&limit=100&tvdbid=900002&season=2&ep=7").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    for kept in ["Mahou Tsukai no Niwa", "The.Distant.Mages.Grove", "Die.Haine.des.Magiers", "random upload"] {
+        assert!(r.raw.contains(kept), "{kept} is sent: {}", r.raw);
+    }
+    for gone in ["DryDock", "Old.Corn", "Some.Movie"] {
+        assert!(!r.raw.contains(gone), "{gone} is dropped: {}", r.raw);
+    }
+    // The request log says why.
+    let d = t.s.last_arr_request().await;
+    let other: Vec<&str> = d["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["rule"] == "other_title")
+        .map(|r| {
+            assert_eq!(r["decision"], "filtered", "{r}");
+            r["title"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(other.len(), 4, "DryDock, Old Corn and the first indexer's two Some.Movie: {other:?}");
+
+    // A search by text, or for an item the library does not have, drops nothing.
+    let r = t.api("t=tvsearch&cat=5000&extended=1&offset=0&limit=100&tvdbid=999999&season=2&ep=7").await;
+    assert!(r.raw.contains("DryDock"), "{}", r.raw);
+    let r = t.api("t=tvsearch&cat=5000&extended=1&offset=0&limit=100&q=whatever&season=2&ep=7").await;
+    assert!(r.raw.contains("DryDock"), "{}", r.raw);
+}
+
+#[tokio::test]
 async fn a_links_own_settings_still_apply_behind_the_shared_entry() {
     let t = two(None, json!({ "enable_rss": false, "min_seeders": 20 })).await;
     // RSS only from links that have it on.

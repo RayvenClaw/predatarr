@@ -887,6 +887,44 @@ pub async fn title_by_ids(
     .await
 }
 
+/// Every name of the library item with one of these ids, for telling an id search's releases of
+/// other titles apart (indexer-proxy spec §5.7): the *arr's title and original title and every
+/// alias, blocked ones too (a block stops renaming and searching by a name, but a release under it
+/// may still be the item). Empty when no item has them.
+pub async fn names_by_ids(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: MediaKind,
+    tmdb: Option<i64>,
+    tvdb: Option<i64>,
+    imdb: Option<i64>,
+) -> Result<Vec<String>, sqlx::Error> {
+    if tmdb.is_none() && tvdb.is_none() && imdb.is_none() {
+        return Ok(Vec::new());
+    }
+    let Some((id, title, original)): Option<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, original_title FROM media_title
+         WHERE instance_id = ? AND kind = ? AND (tmdb_id = ? OR tvdb_id = ? OR imdb_id = ?)
+         ORDER BY id LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(kind.as_str())
+    .bind(tmdb)
+    .bind(tvdb)
+    .bind(imdb)
+    .fetch_optional(db)
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let aliases: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM title_alias WHERE media_id = ?").bind(id).fetch_all(db).await?;
+    let mut names = vec![title];
+    names.extend(original);
+    names.extend(aliases);
+    Ok(names)
+}
+
 /// Every name the movie or series `arr_id` of an instance is known by, whatever its language: the
 /// *arr's title and original title, its alternate titles and the stored aliases. A title any
 /// manual block suppresses is left out. Empty when the library's titles were never stored.

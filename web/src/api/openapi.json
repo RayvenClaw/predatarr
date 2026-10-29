@@ -7754,6 +7754,10 @@
             ],
             "format": "int64"
           },
+          "ignores_ids": {
+            "type": "boolean",
+            "description": "Searched by title because it ignores ids; absent (in older backups too) = no."
+          },
           "links": {
             "type": "array",
             "items": {
@@ -11228,6 +11232,10 @@
             "format": "int64",
             "description": "Release files per UTC day (1–1000000); omit for no limit."
           },
+          "ignores_ids": {
+            "type": "boolean",
+            "description": "The indexer ignores the ids it announces (its id searches bring other titles): leave the ids\nout and search it by the library item's title instead. Default `false`."
+          },
           "max_concurrent": {
             "type": "integer",
             "format": "int64",
@@ -11371,6 +11379,7 @@
           "min_interval_ms",
           "max_concurrent",
           "proxy_url_set",
+          "ignores_ids",
           "rss_feeds",
           "queries_today",
           "grabs_today",
@@ -11444,6 +11453,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "ignores_ids": {
+            "type": "boolean",
+            "description": "The indexer announces id search (tvdbid, imdbid, …) but ignores the ids: predatarr leaves\nthem out and searches it by the library item's title."
           },
           "last_error": {
             "type": [

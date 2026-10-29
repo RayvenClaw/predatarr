@@ -27,7 +27,8 @@ use crate::indexers::upstream::{self, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::settings::FilterMode;
-use crate::titles::index::{Ctx as TitleCtx, Verdict as TitleVerdict};
+use crate::titles::belongs::{Belongs, ItemNames};
+use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
 use crate::titles::normalize::Scratch;
 use crate::titles::plan;
 
@@ -229,7 +230,72 @@ struct Ctx<'a> {
     origin: String,
     titles: std::sync::Arc<crate::titles::service::State>,
     filter: Option<std::sync::Arc<crate::filter::service::Inst>>,
+    /// The library item an id search is for: its releases of other titles are dropped (§5.7).
+    expected: Option<Expected>,
 }
+
+/// The item an *arr id search names: its ids and every name it is known by.
+struct Expected {
+    tvdb: Option<i64>,
+    tmdb: Option<i64>,
+    imdb: Option<i64>,
+    names: ItemNames,
+}
+
+impl Expected {
+    /// The item behind a search by id, if the library has it and knows its names.
+    async fn of(st: &AppState, instance_id: i64, query: &Query) -> Option<Self> {
+        let kind = match query.mode {
+            Mode::TvSearch => MediaKind::Series,
+            Mode::Movie => MediaKind::Movie,
+            _ => return None,
+        };
+        if query.kind() != Kind::Search {
+            return None;
+        }
+        let id = |v: &Option<String>| v.as_deref().and_then(|s| s.parse::<i64>().ok()).filter(|i| *i > 0);
+        let (tvdb, tmdb, imdb) = (id(&query.tvdbid), id(&query.tmdbid), id(&query.imdbid));
+        let names = crate::db::titles::names_by_ids(&st.db, instance_id, kind, tmdb, tvdb, imdb)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "reading the searched item's names failed"))
+            .ok()?;
+        let names = ItemNames::new(&names);
+        (!names.is_empty()).then_some(Self { tvdb, tmdb, imdb, names })
+    }
+
+    /// Whether the indexer says the release is the searched item, by an id it attaches.
+    fn id_matches(&self, r: &xml::Release) -> bool {
+        let num = |name: &str| {
+            attr(r, name).and_then(|v| v.trim().trim_start_matches("tt").parse::<i64>().ok()).filter(|i| *i > 0)
+        };
+        let same = |want: Option<i64>, names: &[&str]| want.is_some() && names.iter().any(|n| num(n) == want);
+        same(self.tvdb, &["tvdbid"]) || same(self.tmdb, &["tmdbid", "tmdb"]) || same(self.imdb, &["imdbid", "imdb"])
+    }
+}
+
+/// Drop the releases of an id search that name another title than the searched item (spec §5.7):
+/// indexers that ignore the ids answer with the newest episode of anything. A release stays when
+/// the indexer attaches the searched item's id to it, when it names the item by any of its names,
+/// and when its name cannot be read well enough to tell. `entries` are the page's, in its order;
+/// a dropped release is logged as filtered by the rule `other_title`. Returns how many went.
+fn drop_other_titles(expected: &Expected, page: &mut Page, entries: &mut [(String, ReleaseAdd)]) -> usize {
+    let mut sc = Scratch::default();
+    let other: Vec<bool> = page
+        .releases
+        .iter()
+        .map(|r| !expected.id_matches(r) && expected.names.judge(&r.title, &mut sc) == Belongs::No)
+        .collect();
+    for ((_, e), _) in entries.iter_mut().zip(&other).filter(|(_, o)| **o) {
+        e.decision = "filtered";
+        e.rule = Some(OTHER_TITLE);
+    }
+    let mut flags = other.iter();
+    page.releases.retain(|_| !flags.next().copied().unwrap_or(false));
+    other.iter().filter(|o| **o).count()
+}
+
+/// The request log's rule for a release that names another title than the one searched by id.
+const OTHER_TITLE: &str = "other_title";
 
 /// One indexer's answer to a search or RSS request, with download links minted.
 struct OneAnswer {
@@ -269,8 +335,8 @@ fn release_entry(indexer_id: i64, r: &xml::Release) -> (String, ReleaseAdd) {
 }
 
 /// Write the filter's verdict on each release into its entry.
-fn apply_marks(entries: &mut [(String, ReleaseAdd)], marks: &[Mark]) {
-    for ((_, e), m) in entries.iter_mut().zip(marks) {
+fn apply_marks<'a>(entries: impl Iterator<Item = &'a mut (String, ReleaseAdd)>, marks: &[Mark]) {
+    for ((_, e), m) in entries.zip(marks) {
         let (decision, rule, profile, note) = match *m {
             Mark::Keep { unsure: false } => continue,
             Mark::Keep { unsure: true } => ("sent", None, None, Some("unsure")),
@@ -382,6 +448,19 @@ impl Ctx<'_> {
         }
         let before_filter = page.releases.len();
         let mut releases: Vec<(String, ReleaseAdd)> = page.releases.iter().map(|r| release_entry(ix.id, r)).collect();
+        if let Some(expected) = &self.expected {
+            let dropped = drop_other_titles(expected, &mut page, &mut releases);
+            // Most of the answer is other titles: the indexer likely ignores the ids it announces.
+            if dropped >= 10 && dropped * 2 >= before_filter && !ix.ignores_ids {
+                tracing::info!(
+                    indexer = ix.id,
+                    name = %ix.name,
+                    dropped,
+                    of = before_filter,
+                    "most of an id search's answer named other titles; the indexer may ignore ids (mark it \"Search by title, not by ids\")"
+                );
+            }
+        }
         if let Some(f) = &self.filter {
             // The library item a release names, for the facts that need it (release-filter §6.5):
             // only a release that carries the *arr's own title of exactly one item.
@@ -398,11 +477,13 @@ impl Ctx<'_> {
             let judged = crate::panics::catch(|| {
                 st.filter.apply(f, instance_id, ix.id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
             });
+            // The filter judged what is left on the page: the entries still to be sent.
+            let left = releases.iter_mut().filter(|(_, e)| e.decision == "sent");
             match judged {
-                Some(marks) => apply_marks(&mut releases, &marks),
+                Some(marks) => apply_marks(left, &marks),
                 None => {
                     tracing::warn!(indexer = ix.id, "the release filter failed on a page; it is served unjudged");
-                    releases.iter_mut().for_each(|(_, e)| e.note = Some("filter_failed"));
+                    left.for_each(|(_, e)| e.note = Some("filter_failed"));
                 }
             }
         }
@@ -464,6 +545,7 @@ async fn api(
     let Some(origin) = origin(&st, headers, clear) else {
         return param_error(ParamError::Invalid);
     };
+    let expected = Expected::of(&st, instance_id, &query).await;
     let ctx = Ctx {
         st: &st,
         instance_id,
@@ -471,6 +553,7 @@ async fn api(
         origin: format!("{origin}{}", st.cfg.base_path.trim_end_matches('/')),
         titles: st.titles.snapshot(),
         filter: st.filter.instance(instance_id),
+        expected,
     };
     match entry {
         Entry::One(_) => {
@@ -489,11 +572,13 @@ async fn one(ctx: &Ctx<'_>, ix: &IndexerRow, link: &LinkRow, query: Query) -> Re
     if query.mode == Mode::Caps {
         let (resp, origin, error) = match st.indexers.caps(ix).await {
             Ok((caps, origin)) => {
+                let caps = combine::effective(caps, ix.ignores_ids);
                 (reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[x_cache(origin)]), Some(origin), None)
             }
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not give its caps; the last known are served");
-                let resp = reply(StatusCode::OK, xml::caps_xml(&fallback_caps(ix, &allowed), &allowed), &[stand_in()]);
+                let caps = combine::effective(fallback_caps(ix, &allowed), ix.ignores_ids);
+                let resp = reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[stand_in()]);
                 (resp, None, Some(e))
             }
         };
@@ -519,7 +604,25 @@ async fn one(ctx: &Ctx<'_>, ix: &IndexerRow, link: &LinkRow, query: Query) -> Re
         ctx.record(ix.id.to_string(), &query, Got { note: Some("later_page"), ..Got::default() });
         return empty_page(torrent);
     }
-    let Some(a) = ctx.answer(ix, link, &query, walk).await else {
+    // An indexer that ignores ids is searched by title, even by an *arr that still holds caps
+    // from before it was marked.
+    let mut fitted = query.clone();
+    if ix.ignores_ids && query.kind() == Kind::Search {
+        let caps = indexer_caps(st, ix).await;
+        let title = match combine::fit(&query, caps.as_ref(), None) {
+            Some(_) => None,
+            None => library_title(ctx, &query).await,
+        };
+        match combine::fit(&query, caps.as_ref(), title.as_deref()) {
+            Some(q) => fitted = q,
+            None => {
+                let reason = if title.is_none() { "no_title" } else { "unsupported" };
+                ctx.record(ix.id.to_string(), &query, Got { skipped: vec![(ix.id, reason)], ..Got::default() });
+                return empty_page(torrent);
+            }
+        }
+    }
+    let Some(a) = ctx.answer(ix, link, &fitted, walk).await else {
         let got = Got { skipped: vec![(ix.id, "categories")], ..Got::default() };
         ctx.record(ix.id.to_string(), &query, got);
         return empty_page(torrent);
@@ -625,12 +728,14 @@ async fn combined(ctx: &Ctx<'_>, torrent: bool, links: &[(IndexerRow, LinkRow)],
     reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &extra)
 }
 
-/// An indexer's caps: from the cache or the indexer, else the last it gave, else unknown.
+/// An indexer's caps as predatarr uses them ([`combine::effective`]): from the cache or the
+/// indexer, else the last it gave, else unknown.
 async fn indexer_caps(st: &AppState, ix: &IndexerRow) -> Option<xml::Caps> {
-    match st.indexers.caps(ix).await {
+    let caps = match st.indexers.caps(ix).await {
         Ok((caps, _)) => Some(caps),
         Err(_) => ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok()),
-    }
+    };
+    caps.map(|c| combine::effective(c, ix.ignores_ids))
 }
 
 /// The *arr's title of the item the search names, with the year for a movie.

@@ -158,6 +158,9 @@ pub struct BackupIndexer {
     /// Minutes between RSS prefetches; absent (in older backups too) = off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rss_prefetch_minutes: Option<i64>,
+    /// Searched by title because it ignores ids; absent (in older backups too) = no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignores_ids: bool,
     pub links: Vec<BackupLink>,
 }
 
@@ -308,6 +311,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             min_interval_ms: ix.min_interval_ms,
             max_concurrent: ix.max_concurrent,
             rss_prefetch_minutes: ix.rss_prefetch_minutes,
+            ignores_ids: ix.ignores_ids,
             links,
         });
     }
@@ -755,6 +759,7 @@ async fn apply(
             min_interval_ms: b.min_interval_ms,
             max_concurrent: b.max_concurrent,
             rss_prefetch_minutes: b.rss_prefetch_minutes,
+            ignores_ids: b.ignores_ids,
         };
         idb::update_in(&mut tx, row.id, &new, None, false, now).await?;
         for (instance_id, l) in &ix.links {

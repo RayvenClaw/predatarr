@@ -285,6 +285,7 @@ describe("indexers page", () => {
       min_interval_ms: 0,
       max_concurrent: 2,
       rss_prefetch_minutes: null,
+      ignores_ids: false,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1864,6 +1865,27 @@ describe("limits, proxy and tags", () => {
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
     // Sent as null, so a stored interval is switched off rather than kept.
     expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ rss_prefetch_minutes: null });
+  });
+
+  it("marks an indexer that ignores ids, and says so on the list", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    const { unmount } = renderPage(
+      <IndexerForm indexer={indexer()} open onOpenChange={() => {}} />,
+    );
+    const box = screen.getByLabelText("Search by title, not by ids") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ ignores_ids: true });
+    unmount();
+
+    mockApi({ "GET /indexers": { status: 200, body: [indexer({ ignores_ids: true })] } });
+    renderPage(<IndexersPage />);
+    expect(await screen.findByText("Searched by title: it ignores ids")).toBeTruthy();
   });
 
   it("says on the list how often an indexer's RSS is prefetched", async () => {

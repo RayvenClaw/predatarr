@@ -410,12 +410,11 @@ async fn language_conditions_are_judged_with_the_items_original_language() {
         titles_of(&r),
         &LANGUAGE_MIX[1..3],
         "no language word: English, below the minimum; German DL stays; MULTi depends on the indexer's \
-         setting in the *arr (not known), so it stays; another movie is judged as the searched one"
+         setting in the *arr (not known), so it stays; another movie never reaches the filter (other_title)"
     );
     let recent = s.app.state.filter.recent(s.instance);
-    let mut gone: Vec<(&str, &str)> = recent.iter().map(|r| (r.title.as_str(), r.rule.as_str())).collect();
-    gone.sort_unstable();
-    assert_eq!(gone, [(LANGUAGE_MIX[0], "below_min_format_score"), (LANGUAGE_MIX[3], "below_min_format_score")]);
+    let gone: Vec<(&str, &str)> = recent.iter().map(|r| (r.title.as_str(), r.rule.as_str())).collect();
+    assert_eq!(gone, [(LANGUAGE_MIX[0], "below_min_format_score")]);
 
     // RSS: the release names the library item by its title (the title index), so it is judged the
     // same; a release of an item not in the library stays unsure.

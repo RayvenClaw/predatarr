@@ -190,6 +190,7 @@ export const RULES = {
   quality_not_allowed: "Quality not allowed",
   below_min_format_score: "Custom-format score too low",
   not_an_upgrade: "No upgrade of the file",
+  other_title: "Names another title than the one searched by id",
 } as const;
 
 /** The wording of a rule, or its code for one this page does not know yet. */

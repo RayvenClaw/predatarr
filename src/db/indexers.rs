@@ -29,6 +29,8 @@ pub struct IndexerRow {
     pub proxy_url_enc: Option<Vec<u8>>,
     /// Minutes between predatarr's own RSS fetches (spec §7.6); `None` = off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// The indexer announces id search but answers it with anything: it is searched by title.
+    pub ignores_ids: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -47,7 +49,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
-    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, created_at, updated_at";
+    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, ignores_ids, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
@@ -80,6 +82,7 @@ pub struct NewIndexer<'a> {
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
     pub rss_prefetch_minutes: Option<i64>,
+    pub ignores_ids: bool,
 }
 
 /// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
@@ -93,8 +96,8 @@ pub async fn insert(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
             timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, rss_prefetch_minutes,
-            created_at, updated_at)
-         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            ignores_ids, created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -109,6 +112,7 @@ pub async fn insert(
     .bind(n.min_interval_ms)
     .bind(n.max_concurrent)
     .bind(n.rss_prefetch_minutes)
+    .bind(n.ignores_ids)
     .bind(now)
     .bind(now)
     .fetch_one(&mut *tx)
@@ -159,7 +163,7 @@ pub async fn update_in(
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
             priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
-            max_concurrent = ?, rss_prefetch_minutes = ?, updated_at = ? WHERE id = ?",
+            max_concurrent = ?, rss_prefetch_minutes = ?, ignores_ids = ?, updated_at = ? WHERE id = ?",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -174,6 +178,7 @@ pub async fn update_in(
     .bind(n.min_interval_ms)
     .bind(n.max_concurrent)
     .bind(n.rss_prefetch_minutes)
+    .bind(n.ignores_ids)
     .bind(now)
     .bind(id)
     .execute(&mut *tx)

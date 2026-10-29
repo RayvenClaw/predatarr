@@ -453,7 +453,7 @@ const TAGS: &[&str] = &[
 
 /// Whether `t` (a normalised token) can follow a title in a release name: a year, a season or
 /// episode marker, a resolution or a quality or language tag.
-fn is_boundary(t: &str) -> bool {
+pub(crate) fn is_boundary(t: &str) -> bool {
     if release_year(t).is_some() || TAGS.contains(&t) {
         return true;
     }

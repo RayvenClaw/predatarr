@@ -210,7 +210,16 @@ request from the *arr, however many indexers sit behind it, and predatarr fans i
   *arr does itself. A search left with nothing to search by becomes a text search for the library's
   title of the item (`media_title`, with the year for a movie); without one that indexer is not asked,
   since an unrestricted search would bring the newest releases of anything. The text query keeps the
-  item's ids outside the cache key (`owner`), so a hunt still purges it (§7.5).
+  item's ids outside the cache key (`owner`), so a hunt still purges it (§7.5). Text the *arr sent
+  with the ids (an anime episode's absolute number, `q=08`) follows the title (`<title> 08`): on
+  its own it would match any series' episode 8.
+- **Indexers that ignore ids** (`indexer.ignores_ids`, set by hand on the indexer, "Search by title,
+  not by ids"). Some indexers list `tvdbid`,
+  `imdbid`, … in their caps but answer an id search with the newest `S02E07` of every series. For
+  such an indexer every id parameter is struck from its caps as predatarr uses them
+  (`combine::effective`): the combined entry fits the request to it as to an indexer without id
+  search (title, season and episode), its own entry announces no id search, and a search that still
+  carries ids on its own entry (an *arr holding old caps) is fitted the same way.
 - **Per-link settings** the one *arr entry cannot hold are applied here: categories are narrowed per
   link (§6.3 unites them for the entry), and a torrent link's `min_seeders` drops its releases with
   fewer seeders (the entry carries the lowest minimum). Link tags and priorities only shape the entry
@@ -228,6 +237,32 @@ request from the *arr, however many indexers sit behind it, and predatarr fans i
   smart-indexing statistics (§8.4) still count one answer per indexer asked.
 - **Auth.** The instance's proxy key, as for a single indexer. The per-indexer endpoint
   `/torznab/<instance>/<indexer>` stays for a hand-made entry and for downloads.
+
+### 5.7 Releases of other titles in an id search **[built]**
+
+An id search (`tvsearch` or `movie` with `tvdbid`, `tmdbid` or `imdbid`) is for one library item.
+An indexer that ignores the ids answers with the newest episode of anything; the *arr refuses those
+releases itself ("unknown series"), but they cluttered its interactive search and the release filter
+judged them as if they were the item. On both entries, for every indexer (marked or not, §5.6),
+predatarr drops a release before the release filter unless:
+
+- the indexer attaches the item's id to it (`tvdbid`, `tmdbid`/`tmdb`, `imdbid`/`imdb` attributes), or
+- its name names the item (`titles::belongs`), by any name the library knows: the *arr's title and
+  original title, the *arr's alternate (scene) titles and the language aliases (`names_of`), or
+- its name cannot be read well enough to tell: nothing marks where its title ends (no season or
+  episode marker, year, quality tag or episode number), or the name starts with the marker.
+
+Names are compared leniently, since dropping a release that belongs loses it: separators,
+punctuation, accents, umlaut spellings, a leading article and a trailing year are ignored; the
+release may start with the name and run on (`Mahou Tsukai no Niwa Season 2 - 07`), or carry an
+abbreviated name (two words or six letters at least); all meaningful words of one may stand in the
+other; and romaji spellings are folded (`Mahoutsukai`/`Mahou Tsukai`, `Kyoujin`/`Kyōjin`/`Kyojin`,
+Hepburn/Kunrei `shi`/`si`, `tsu`/`tu`, `m`/`n` before `b`/`p`). A one-word name must be followed by
+a marker, so "Dark" does not claim `Dark.Matter.S01E01`. Without the item in the library (or with no
+names stored) nothing is dropped.
+
+A dropped release is logged as `filtered` with rule `other_title` (§8.6). When at least ten releases
+and half of an answer go, an info log names the indexer: it likely ignores ids and wants marking.
 
 ## 6. Index sync
 

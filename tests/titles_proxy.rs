@@ -243,7 +243,8 @@ async fn an_id_search_never_renames_a_release_of_another_library_item() {
     enable(&s, TitleRewrite::On, &[godfather(), matrix()]).await;
 
     let r = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&tmdbid=603&imdbid=0133093").await;
-    assert_eq!(titles_of(&r), vec!["Matrix.1999.German.DL.1080p-GRP", "Der.Pate.1972.German.DL.1080p-GRP"]);
+    // Not renamed to The Matrix; as a release of another title in an id search it is dropped (§5.7).
+    assert_eq!(titles_of(&r), vec!["Matrix.1999.German.DL.1080p-GRP"]);
     // and a Godfather search does rename its own
     answer(&s.upstream, "tmdbid", "238", &[item(&h, "g3", "Der.Pate.1972.German.DL.1080p-GRP")]).await;
     let g = s.api(GODFATHER_SEARCH).await;

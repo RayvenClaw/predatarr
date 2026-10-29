@@ -1,0 +1,342 @@
+//! Does a release belong to the item an id search was for (indexer-proxy spec §5.7)? Some indexers
+//! answer `tvsearch&tvdbid=…&season=2&ep=7` with the newest `S02E07` of every series. Such a
+//! release names another title, and the *arr refuses it anyway ("unknown series"); predatarr drops
+//! it before the release filter and the *arr see it.
+//!
+//! Dropping a release that does belong would lose it, so the check is lenient on purpose: a
+//! release is "other" only when its title can be told apart from the rest of the name (a season or
+//! episode marker, a year, a quality tag follows it) and it fits none of the item's names, which
+//! are the *arr's title, its original title, the *arr's alternate (scene) titles and the language
+//! aliases. Names are compared with separators, punctuation, accents, leading articles and a
+//! trailing year ignored, and with the common romaji spelling differences folded away
+//! (`Mahoutsukai` = `Mahou Tsukai`, `Shingeki no Kyojin` = `Shingeki no Kyoujin`, `Shimbun` =
+//! `Shinbun`). Anything unclear belongs.
+
+use super::index::is_boundary;
+use super::normalize::{self, Scratch};
+
+/// What a release's name says about the searched item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Belongs {
+    /// The release names the item.
+    Yes,
+    /// The release names another title.
+    No,
+    /// The name cannot be read well enough to tell (no title part found).
+    Unclear,
+}
+
+/// One form of a name: its tokens and their romaji-folded, separator-free spelling.
+#[derive(Debug, Clone)]
+struct Form {
+    tokens: Vec<String>,
+    compact: String,
+}
+
+/// The names of one library item, prepared once per *arr request.
+#[derive(Debug, Clone, Default)]
+pub struct ItemNames {
+    forms: Vec<Form>,
+}
+
+/// Leading articles a release may drop or add.
+const ARTICLES: &[&str] = &["the", "a", "an", "der", "die", "das", "le", "la", "les", "el", "los", "il"];
+
+/// Words too common to carry a name in the token comparison.
+const FILLER: &[&str] =
+    &["the", "a", "an", "of", "no", "to", "and", "und", "der", "die", "das", "wa", "ga", "ni", "de"];
+
+impl ItemNames {
+    pub fn new(names: &[String]) -> Self {
+        let mut forms: Vec<Form> = Vec::new();
+        let mut push = |tokens: Vec<String>| {
+            if tokens.is_empty() {
+                return;
+            }
+            let compact = compact(&tokens);
+            if compact.is_empty() || forms.iter().any(|f| f.compact == compact) {
+                return;
+            }
+            forms.push(Form { tokens, compact });
+        };
+        for name in names {
+            let Some(norm) = normalize::normalize(name) else { continue };
+            for v in normalize::variants(&norm, None) {
+                let tokens: Vec<String> = v.split(' ').map(str::to_owned).collect();
+                push(without_article(&tokens).to_vec());
+                // "Dark Matter 2024" is released as "Dark.Matter.S01E01" too.
+                if let Some(y) = normalize::trailing_year(&v) {
+                    let head = v[..v.len() - y.len()].trim_end();
+                    let tokens: Vec<String> = head.split(' ').map(str::to_owned).collect();
+                    push(without_article(&tokens).to_vec());
+                }
+            }
+        }
+        Self { forms }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.forms.is_empty()
+    }
+
+    /// Whether `release` names this item. `sc` is reused between calls.
+    pub fn judge(&self, release: &str, sc: &mut Scratch) -> Belongs {
+        if self.forms.is_empty() {
+            return Belongs::Unclear;
+        }
+        normalize::tokenize(strip_tags(release), sc);
+        let tokens: Vec<&str> = (0..sc.len()).map(|i| sc.token(i)).collect();
+        let tokens = without_article(&tokens);
+        if tokens.is_empty() {
+            return Belongs::Unclear;
+        }
+        // The release starts with one of the names, however it runs on.
+        if self.forms.iter().any(|f| starts_with(tokens, f)) {
+            return Belongs::Yes;
+        }
+        // The release's own title: everything before the first marker. Without a marker there is
+        // no telling where its title ends. Numbers it starts with belong to it ("40 Day …",
+        // "9-1-1", "24"): a bare number only ends a title once words precede it.
+        let lead = tokens.iter().take_while(|t| t.bytes().all(|b| b.is_ascii_digit())).count();
+        let Some(end) = tokens[lead..].iter().position(|t| is_marker(t)).map(|p| p + lead) else {
+            return Belongs::Unclear;
+        };
+        let title = &tokens[..end];
+        if title.is_empty() {
+            return Belongs::Unclear;
+        }
+        let title_compact = compact(title);
+        let fits = |f: &Form| {
+            // An abbreviated release title: "Mahou Tsukai no Niwa" for "… Umibe no Shounen …".
+            (title.len() >= 2 || title_compact.len() >= 6) && f.compact.starts_with(&title_compact)
+                || words_within(&f.tokens, title)
+                || words_within(title, &f.tokens)
+        };
+        if self.forms.iter().any(fits) { Belongs::Yes } else { Belongs::No }
+    }
+}
+
+/// Leading `[group]`, `(…)`, `{…}`, `【…】` tags, usenet subject parts (`[1/11] - "`) and quotes.
+fn strip_tags(release: &str) -> &str {
+    let mut rest = release;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-' | '"' | '\''));
+        let close = match rest.chars().next() {
+            Some('[') => ']',
+            Some('(') => ')',
+            Some('{') => '}',
+            Some('【') => '】',
+            _ => break,
+        };
+        match rest.find(close) {
+            Some(end) => rest = &rest[end + close.len_utf8()..],
+            None => break,
+        }
+    }
+    rest
+}
+
+fn without_article<T: AsRef<str>>(tokens: &[T]) -> &[T] {
+    match tokens.split_first() {
+        Some((first, rest)) if !rest.is_empty() && ARTICLES.contains(&first.as_ref()) => rest,
+        _ => tokens,
+    }
+}
+
+/// A token that ends a release's title: a season or episode marker (also a split one, `S02E07b`),
+/// a year, a resolution or tag, or a bare number (an anime episode, `Show - 05`).
+fn is_marker(t: &str) -> bool {
+    if is_boundary(t) || t.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    let head = t.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    head.len() < t.len() && head.ends_with(|c: char| c.is_ascii_digit()) && is_boundary(head)
+}
+
+/// Whether the release tokens start with the form, ending at a token boundary: compared on the
+/// folded spelling, so `mahoutsukai no niwa` starts with `mahou tsukai no niwa`. A one-word name
+/// must be followed by a marker or nothing ("Dark" does not start `Dark.Matter.S01E01`).
+fn starts_with(tokens: &[&str], f: &Form) -> bool {
+    let mut acc = String::new();
+    for (k, t) in tokens.iter().enumerate() {
+        acc.push_str(t);
+        let folded = fold_romaji(&acc);
+        if folded.len() > f.compact.len() + 8 {
+            return false;
+        }
+        if folded == f.compact {
+            let next = tokens.get(k + 1);
+            return f.tokens.len() >= 2 || k + 1 >= 2 || next.is_none_or(|n| is_marker(n));
+        }
+    }
+    false
+}
+
+/// Every meaningful word of `a` (at least two of them) is in `b`, spelled the same once folded.
+fn words_within<A: AsRef<str>, B: AsRef<str>>(a: &[A], b: &[B]) -> bool {
+    let words: Vec<String> = a.iter().map(AsRef::as_ref).filter(|w| !FILLER.contains(w)).map(fold_romaji).collect();
+    if words.len() < 2 {
+        return false;
+    }
+    let pool: Vec<String> = b.iter().map(|w| fold_romaji(w.as_ref())).collect();
+    words.iter().all(|w| pool.contains(w))
+}
+
+fn compact<T: AsRef<str>>(tokens: &[T]) -> String {
+    fold_romaji(&tokens.iter().map(AsRef::as_ref).collect::<String>())
+}
+
+/// Spelling differences between romanisations of one Japanese title: Hepburn and Kunrei
+/// (`shi`/`si`, `tsu`/`tu`, `chi`/`ti`, `fu`/`hu`, `ji`/`zi`), `m` before `b`/`p`, and long vowels
+/// written doubled, with `u`/`h`, or not at all (`Kyoujin`, `Kyōjin`, `Kyojin`, `Ohno`).
+fn fold_romaji(s: &str) -> String {
+    let mut t = s.to_owned();
+    for (from, to) in [
+        ("shi", "si"),
+        ("chi", "ti"),
+        ("tsu", "tu"),
+        ("fu", "hu"),
+        ("ji", "zi"),
+        ("mb", "nb"),
+        ("mp", "np"),
+        ("ou", "o"),
+        ("oh", "o"),
+        ("uu", "u"),
+    ] {
+        t = t.replace(from, to);
+    }
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        // A doubled vowel is one long vowel.
+        if matches!(c, 'a' | 'e' | 'i' | 'o' | 'u') && out.ends_with(c) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> ItemNames {
+        ItemNames::new(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+    }
+
+    fn judge(n: &ItemNames, release: &str) -> Belongs {
+        n.judge(release, &mut Scratch::default())
+    }
+
+    #[test]
+    fn other_series_from_an_id_search_that_was_ignored_are_told_apart() {
+        // What an indexer that ignores the id answers to `tvsearch&tvdbid=…&season=2&ep=7`.
+        let mudlarks = names(&["Mudlarks"]);
+        for other in [
+            "DryDock.S02E07.Set.of.Shells.XviD-GRP",
+            "Day.and.a.Half.Off.S02E07.The.Neighbour.Who.Borrowed.Our.Ladders.1080p.BluRay.DDP.2.0.x265-team2020",
+            "The.Old.Corn.Market.S02E07.1080p.BluRay.x265-GRP1",
+            "DryDock_S02E07_Set_of_Shells_1080p_AMZN_WEB-DL_DDP5_1_H_264-AB-CD-NLsubs",
+            r#"[1/11] - "Paper.Hunters.S02E07.Midnight.NF.x264.AAC.ENJA.EN.WEBDL-1080p.-someone.mp4""#,
+            r#"[2/11] - "Lodestar.S02E07.The.Light.in.Fall.NF.h265.EAC3.EN.WEBDL-1080p.-someone.mp4.blake3""#,
+            "Quiet.Corners.2025.S02E07.Kind.of.a.Blue.Door.Grey.Door.Pink.Door.Situation.XviD-GRP",
+        ] {
+            assert_eq!(judge(&mudlarks, other), Belongs::No, "{other}");
+        }
+        for own in [
+            "Mudlarks.S02E07b.Nach.Hause.German.Dubbed.DL.1080p.WEB-DL.x264-GR",
+            "Mudlarks.2019.S02E07-E08.Lighthouse.Road.&amp;.Boatbuilder.1080p.DSNP.Webrip.AV1.10bit.AAC.2.0-Some-Team",
+            "Mudlarks.S02E07.XviD-GRP",
+        ] {
+            assert_eq!(judge(&mudlarks, own), Belongs::Yes, "{own}");
+        }
+    }
+
+    #[test]
+    fn titles_that_start_with_a_number_are_read_whole() {
+        // "40.Day.Walk.For.Rain…" once passed another series' id search as unclear, because its
+        // leading "40" counted as the marker ending the title.
+        let mudlarks = names(&["Mudlarks"]);
+        for other in [
+            "40.Day.Walk.For.Rain.Between.The.Rivers.S02E01.720p.WEB.H264-GRP",
+            "40.Day.The.Slower.Road.2021.S02E01.1080p.DSCP.WEB-DL.DDP2.0.H.265-GROUPS",
+            "9-1-1.S02E01.1080p.WEB.H264-GRP",
+            "24.S02E01.1080p.WEB.H264-GRP",
+        ] {
+            assert_eq!(judge(&mudlarks, other), Belongs::No, "{other}");
+        }
+        let canape = names(&["40 Day Canapé"]);
+        assert_eq!(judge(&canape, "40.Day.Canape.S02E01.1080p.WEB.H264-GRP"), Belongs::Yes);
+        assert_eq!(judge(&canape, "40.Day.Walk.For.Rain.S02E01.1080p.WEB.H264-GRP"), Belongs::No);
+        assert_eq!(judge(&names(&["24"]), "24.S02E01.1080p.WEB.H264-GRP"), Belongs::Yes);
+        assert_eq!(judge(&names(&["24"]), "9-1-1.S02E01.1080p.WEB.H264-GRP"), Belongs::No);
+        // A title that is only digits has no end to find.
+        assert_eq!(judge(&mudlarks, "1923"), Belongs::Unclear);
+    }
+
+    #[test]
+    fn romaji_spellings_scene_names_and_abbreviations_belong() {
+        // Sonarr's title and alternate (scene) titles of one series.
+        let grove = names(&[
+            "The Distant Mages' Grove",
+            "Mahoutsukai no Niwa",
+            "Mahou Tsukai no Niwa",
+            "Mahoutsukai no Niwa S2",
+        ]);
+        for own in [
+            "[Some-raws].Mahou.Tsukai.no.Niwa.Season.2-07.[1080p][HEVC][0FC309B3]",
+            "[Some-raws].Mahou.Tsukai.no.Niwa.Season.2.Part.2-10.[1080p][HEVC][5040EE4F]",
+            "[Some-raws].Mahou.Tsukai.no.Niwa-Umibe.no.Shounen.to.Kazami.no.Hashi-01.[720p][92D73641]",
+            "[Grp01].Mahou.Tsukai.no.Niwa-09.[1080p][HEVC][FLAC][1C76AD5F]",
+            "[Some-Raws].Mahou.Tsukai.no.Niwa.Season.2-09.MX.1280x720.x264.AAC",
+            "[AB].Mahou.Tsukai.no.Niwa-09.Dual.Audio.[74697BCD]",
+            "The Distant Mages' Grove - Warden's Leaf v08 (2024) (Digital) (GrOuP)",
+            "The.Distant.Mages.Grove.S02E07.1080p.WEB.H264-GRP",
+            "Distant.Mages.Grove.S02E07.1080p.WEB.H264-GRP",
+            "[SubsPlease] Mahoutsukai no Niwa S2 - 08 (1080p) [ABCDEF12].mkv",
+            "Mahoutsukai.no.Niwa.S02E08.1080p.WEB.H264-GRP",
+            "[Group] Mahōtsukai no Niwa - 08 [1080p]",
+        ] {
+            assert_eq!(judge(&grove, own), Belongs::Yes, "{own}");
+        }
+        assert_eq!(judge(&grove, "[SubsPlease] Ame no Hi ni Hashiru Ken - 08 (1080p)"), Belongs::No);
+
+        let titan = names(&["Attack on Titan", "Shingeki no Kyojin"]);
+        for own in [
+            "[Group] Shingeki no Kyoujin - The Final Season - 28 [1080p]",
+            "Shingeki.no.Kyoujin.S04E28.1080p.WEB.H264-GRP",
+            "[Group] Shingeki no Kyōjin - 05 [720p]",
+        ] {
+            assert_eq!(judge(&titan, own), Belongs::Yes, "{own}");
+        }
+        let jjk = names(&["Jujutsu Kaisen"]);
+        assert_eq!(judge(&jjk, "[Group] Zyuzyutu Kaisen - 05 [1080p]"), Belongs::No, "not a real romanisation");
+        assert_eq!(judge(&jjk, "Jujutsu.Kaisen.S02E05.1080p.WEB.H264-GRP"), Belongs::Yes);
+    }
+
+    #[test]
+    fn german_names_count_only_as_aliases_and_unclear_names_belong() {
+        // A German release of The Simpsons belongs once the alias is known…
+        let simpsons = names(&["The Simpsons", "Die Simpsons"]);
+        assert_eq!(judge(&simpsons, "Die.Simpsons.S35E01.German.DL.1080p.WEB.H264-GRP"), Belongs::Yes);
+        assert_eq!(judge(&simpsons, "Simpsons.S35E01.1080p.WEB.H264-GRP"), Belongs::Yes);
+        // …and umlauts in any spelling.
+        let aerzte = names(&["Die Ärzte"]);
+        assert_eq!(judge(&aerzte, "Die.Aerzte.S01E01.German.1080p.WEB.H264-GRP"), Belongs::Yes);
+        // A one-word title does not swallow a longer one.
+        let dark = names(&["Dark"]);
+        assert_eq!(judge(&dark, "Dark.Matter.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
+        assert_eq!(judge(&dark, "Dark.S01E01.German.1080p.WEB.H264-GRP"), Belongs::Yes);
+        // A title's year may be left out.
+        let matter = names(&["Dark Matter (2024)"]);
+        assert_eq!(judge(&matter, "Dark.Matter.S01E01.1080p"), Belongs::Yes);
+        // Nothing marks where the title ends, or no title at all: not dropped.
+        assert_eq!(judge(&simpsons, "some random upload name"), Belongs::Unclear);
+        assert_eq!(judge(&simpsons, "S35E01.1080p.WEB"), Belongs::Unclear);
+        assert_eq!(judge(&ItemNames::default(), "DryDock.S02E07.XviD-GRP"), Belongs::Unclear);
+        // A title that starts with a number.
+        let gardeners = names(&["3.5 Dimensional Gardeners", "3.5-jigen no Hanako"]);
+        assert_eq!(judge(&gardeners, "3.5.Dimensional.Gardeners.S01E23.1080p.WEB.H264-GRP"), Belongs::Yes);
+        assert_eq!(judge(&gardeners, "[Group] 3.5-jigen no Hanako - 23 [1080p]"), Belongs::Yes);
+    }
+}

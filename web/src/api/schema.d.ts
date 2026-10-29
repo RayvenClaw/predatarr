@@ -2325,6 +2325,8 @@ export interface components {
             enabled: boolean;
             /** Format: int64 */
             grabs_per_day?: number | null;
+            /** @description Searched by title because it ignores ids; absent (in older backups too) = no. */
+            ignores_ids?: boolean;
             links: components["schemas"]["BackupLink"][];
             /** Format: int64 */
             max_concurrent: number;
@@ -3487,6 +3489,11 @@ export interface components {
              */
             grabs_per_day?: number | null;
             /**
+             * @description The indexer ignores the ids it announces (its id searches bring other titles): leave the ids
+             *     out and search it by the library item's title instead. Default `false`.
+             */
+            ignores_ids?: boolean;
+            /**
              * Format: int64
              * @description Most upstream calls at once (1–10).
              */
@@ -3589,6 +3596,11 @@ export interface components {
             grabs_today: number;
             /** Format: int64 */
             id: number;
+            /**
+             * @description The indexer announces id search (tvdbid, imdbid, …) but ignores the ids: predatarr leaves
+             *     them out and searches it by the library item's title.
+             */
+            ignores_ids: boolean;
             last_error?: string | null;
             /** Format: int64 */
             last_ok_at?: number | null;

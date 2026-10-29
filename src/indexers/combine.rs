@@ -60,18 +60,24 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
         }
     }
     let has_ids = [&q.imdbid, &q.tmdbid, &q.tvdbid, &q.tvmazeid, &q.rid].iter().any(|v| v.is_some());
-    if had_ids && !has_ids && q.q.is_none() {
+    if had_ids && !has_ids {
         // Nothing left to say which item: search by its title, or not at all (an unrestricted
-        // search would bring the newest releases of anything).
+        // search would bring the newest releases of anything). Text that came with the ids (an
+        // anime episode's absolute number) says nothing about the item on its own: it follows the
+        // title.
         let title = title.filter(|t| !t.is_empty())?;
         if !takes(caps, q.mode, "q") {
             return None;
         }
+        let title = match &query.q {
+            Some(text) => format!("{title} {text}"),
+            None => title.to_owned(),
+        };
         q.q = Some(match (&query.season, &query.ep, q.mode) {
             // Plain search after a TV search: the episode goes into the text, as the *arr does.
             (Some(s), Some(e), Mode::Search) => format!("{title} S{:0>2}E{:0>2}", s, e),
             (Some(s), None, Mode::Search) => format!("{title} S{:0>2}", s),
-            _ => title.to_owned(),
+            _ => title,
         });
         // A hunt purges the cache by the item's ids (§7.5): they ride along, outside the key.
         q.owner = Some(query.terms()).filter(|t| !t.is_empty());
@@ -80,6 +86,23 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
         return None;
     }
     Some(q)
+}
+
+/// Search parameters that name an item by id.
+const ID_PARAMS: [&str; 7] = ["imdbid", "tmdbid", "tvdbid", "tvmazeid", "rid", "tvrageid", "traktid"];
+
+/// An indexer's caps as predatarr uses them: for an indexer marked as ignoring ids (it announces id
+/// search but answers it with the newest releases of anything), every id parameter is left out, so
+/// [`fit`] searches it by the item's title and the *arr sees no id search to use.
+pub fn effective(caps: Caps, ignores_ids: bool) -> Caps {
+    if !ignores_ids {
+        return caps;
+    }
+    let mut caps = caps;
+    for m in &mut caps.modes {
+        m.params.retain(|p| !ID_PARAMS.contains(&p.as_str()));
+    }
+    caps
 }
 
 /// What the combined entry announces: every search function and parameter any linked indexer
@@ -231,6 +254,27 @@ mod tests {
         let q = fit(&query("t=tvsearch&tvdbid=81189&season=1&ep=2"), Some(&c), Some("Breaking Bad")).unwrap();
         assert_eq!((q.mode, q.q.as_deref(), q.season.as_deref()), (Mode::Search, Some("Breaking Bad S01E02"), None));
         assert!(fit(&query("t=movie&q=x"), Some(&caps(&[("tv-search", &["q"])])), None).is_none());
+    }
+
+    #[test]
+    fn an_indexer_that_ignores_ids_is_searched_by_title_with_the_episode() {
+        let c = caps(&[("search", &["q"]), ("tv-search", &["q", "season", "ep", "tvdbid", "imdbid", "tvmazeid"])]);
+        let ignoring = effective(c.clone(), true);
+        assert_eq!(ignoring.mode("tv-search").unwrap().params, ["q", "season", "ep"]);
+        assert_eq!(effective(c.clone(), false), c, "unmarked caps stay as they are");
+        let asked = query("t=tvsearch&tvdbid=900001&imdbid=9000001&season=2&ep=7");
+        let q = fit(&asked, Some(&ignoring), Some("Mudlarks")).unwrap();
+        assert_eq!(
+            (q.mode, q.q.as_deref(), q.season.as_deref(), q.ep.as_deref(), q.tvdbid.as_deref(), q.imdbid.as_deref()),
+            (Mode::TvSearch, Some("Mudlarks"), Some("2"), Some("7"), None, None)
+        );
+        assert!(fit(&asked, Some(&ignoring), None).is_none(), "no library title: not asked at all");
+        // An anime episode by absolute number: the number alone would find any series' episode 8.
+        let anime = fit(&query("t=tvsearch&q=08&tvdbid=900002"), Some(&ignoring), Some("The Distant Mages' Grove"));
+        assert_eq!(anime.unwrap().q.as_deref(), Some("The Distant Mages' Grove 08"));
+        // A text search the *arr made itself passes as it is.
+        let text = query("t=tvsearch&q=mudlarks&season=2&ep=7");
+        assert_eq!(fit(&text, Some(&ignoring), None), Some(text.clone()));
     }
 
     #[test]

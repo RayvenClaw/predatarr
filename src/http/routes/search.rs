@@ -192,7 +192,11 @@ pub async fn manual_search(
     let asked = indexers.iter().map(|ix| async move {
         let (st, query) = (st_ref, query_ref);
         let started = Instant::now();
-        let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok());
+        let caps = ix
+            .caps_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str::<Caps>(j).ok())
+            .map(|c| combine::effective(c, ix.ignores_ids));
         let result = match combine::fit(query, caps.as_ref(), None) {
             None => Err("not_supported"),
             Some(fitted) => match tokio::time::timeout(INDEXER_DEADLINE, st.indexers.search(ix, &fitted)).await {

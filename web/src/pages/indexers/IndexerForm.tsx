@@ -50,6 +50,7 @@ interface Draft {
   interval: string;
   concurrent: string;
   prefetch: string;
+  ignoresIds: boolean;
   proxy: string;
   clearProxy: boolean;
 }
@@ -65,6 +66,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     interval: String(ix?.min_interval_ms ?? 0),
     concurrent: String(ix?.max_concurrent ?? 2),
     prefetch: ix?.rss_prefetch_minutes != null ? String(ix.rss_prefetch_minutes) : "",
+    ignoresIds: ix?.ignores_ids ?? false,
     proxy: "",
     clearProxy: false,
     key: "",
@@ -170,6 +172,7 @@ export function IndexerForm({
     min_interval_ms: interval,
     max_concurrent: concurrent,
     rss_prefetch_minutes: prefetch,
+    ignores_ids: draft.ignoresIds,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
     // Omitted keeps the stored proxy; an empty string removes it.
@@ -465,6 +468,12 @@ export function IndexerForm({
           label="Use this indexer"
           checked={draft.enabled}
           onChange={(v) => set({ enabled: v })}
+        />
+        <Checkbox
+          label="Search by title, not by ids"
+          hint="For an indexer that announces id search (TVDB, IMDb, …) but answers it with releases of other series or movies. predatarr leaves the ids out and searches it by the library title, with the season and episode."
+          checked={draft.ignoresIds}
+          onChange={(v) => set({ ignoresIds: v })}
         />
         <Checkbox
           label="Allow plain HTTP"
