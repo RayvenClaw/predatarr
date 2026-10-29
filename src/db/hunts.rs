@@ -706,6 +706,21 @@ pub async fn season_sizes(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64,
     .await
 }
 
+/// `(series id, episodes that meet their target, episodes judged)` per series: an episode with
+/// a file counts once its finding is `ok` or `violation`. Missing, unknown and excluded episodes
+/// say nothing about how far a series is from its target.
+pub async fn series_progress(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64, i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.series_arr_id, SUM(f.status = 'ok'), COUNT(*) FROM item i JOIN finding f ON f.item_id = i.id
+         WHERE i.instance_id = ? AND i.kind = 'episode' AND i.series_arr_id IS NOT NULL
+           AND f.status IN ('ok', 'violation')
+         GROUP BY i.series_arr_id",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn record_queue(db: &SqlitePool, instance_id: i64, total: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO checkpoint (instance_id, queue_total, queue_checked_at) VALUES (?, ?, ?)

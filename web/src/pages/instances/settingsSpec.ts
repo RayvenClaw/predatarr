@@ -112,6 +112,7 @@ export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "max_queue",
   "health_gate",
   "order",
+  "series_stragglers_first",
   "use_release_checks",
   "release_check_valid_for",
   "bazarr_batch",
@@ -364,6 +365,12 @@ export const SETTING_GROUPS: {
           ["newest", "Newest first"],
           ["oldest", "Oldest first"],
         ],
+      },
+      {
+        key: "series_stragglers_first",
+        kind: "bool",
+        label: "Fix the rest of mostly done series first",
+        hint: "Sonarr: when most of a series already meets its target, its remaining episodes are searched before upgrades of other series.",
       },
       {
         key: "use_release_checks",

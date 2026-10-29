@@ -140,6 +140,9 @@ pub struct InstanceSettings {
     pub skip_unreleased: bool,
     pub http_concurrency: u32,
     pub order: Order,
+    /// Sonarr: search the episodes of a series that mostly meets its target before others, so
+    /// the last English or Japanese episodes of an otherwise German series are fixed first.
+    pub series_stragglers_first: bool,
     pub queue_mode: QueueMode,
     /// Import finished downloads the *arr would not, when they are verifiably better.
     pub queue_import: bool,
@@ -265,6 +268,7 @@ impl Default for InstanceSettings {
             skip_unreleased: true,
             http_concurrency: 4,
             order: Order::LeastRecentlySearched,
+            series_stragglers_first: true,
             queue_mode: QueueMode::Off,
             queue_import: true,
             queue_remove_failed: true,
@@ -590,6 +594,7 @@ mod tests {
             json!({ "release_check_valid_for": 3599 }),
             json!({ "release_check_valid_for": 30 * 86_400 + 1 }),
             json!({ "use_release_checks": "yes" }),
+            json!({ "series_stragglers_first": 1 }),
             json!({ "bazarr_batch": 51 }),
             json!({ "bazarr_daily_cap": 0 }),
             json!({ "bazarr_daily_cap": 1001 }),

@@ -11334,6 +11334,11 @@
             "format": "double",
             "default": 0.5
           },
+          "series_stragglers_first": {
+            "type": "boolean",
+            "description": "Sonarr: search the episodes of a series that mostly meets its target before others, so\nthe last English or Japanese episodes of an otherwise German series are fixed first.",
+            "default": true
+          },
           "skip_unreleased": {
             "type": "boolean",
             "default": true

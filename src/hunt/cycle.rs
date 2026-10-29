@@ -636,6 +636,16 @@ pub fn gain(c: &Candidate, profiles: &HashMap<i64, QualityProfile>) -> Gain {
     Gain { resolution_steps, format_score, problems }
 }
 
+/// How much of an episode's series already meets its target, in tenths (0 – 10, rounded down):
+/// 9 for a series of which 90 % or more is done. Movies, and episodes of a series nothing is
+/// known of, are 0.
+pub fn series_done(c: &Candidate, progress: &HashMap<i64, (i64, i64)>) -> u8 {
+    match c.series_arr_id.and_then(|s| progress.get(&s)) {
+        Some(&(ok, judged)) if judged > 0 => (ok.clamp(0, judged) * 10 / judged) as u8,
+        _ => 0,
+    }
+}
+
 /// One unit of selection: a single item, or a whole season (Sonarr).
 enum Pick {
     One(Candidate),
@@ -809,10 +819,19 @@ pub async fn plan(
     cands.sort_by_key(|c| !fixable(c));
     let (missing, mut upgrade): (Vec<Candidate>, Vec<Candidate>) =
         cands.into_iter().partition(|c| c.kinds as u8 & kinds::MISSING != 0);
-    // Upgrades with the biggest improvement first; `order` breaks ties (the sort is stable).
+    // Upgrades of a series that mostly meets its target first (Sonarr), then the biggest
+    // improvement; `order` breaks ties (the sort is stable).
     let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
     let profiles: HashMap<i64, QualityProfile> = meta.profiles.into_iter().map(|p| (p.id, p)).collect();
-    upgrade.sort_by_cached_key(|c| (!fixable(c), std::cmp::Reverse(gain(c, &profiles))));
+    let progress: HashMap<i64, (i64, i64)> =
+        if kind == ArrKind::Sonarr && settings.series_stragglers_first && !upgrade.is_empty() {
+            hdb::series_progress(&deps.db, inst.id).await?.into_iter().map(|(s, ok, n)| (s, (ok, n))).collect()
+        } else {
+            HashMap::new()
+        };
+    upgrade.sort_by_cached_key(|c| {
+        (!fixable(c), std::cmp::Reverse(series_done(c, &progress)), std::cmp::Reverse(gain(c, &profiles)))
+    });
     // Only real upgrades use up the day's limit, plus what a running search may still grab.
     let upgrades_today = outcomes::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
     let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today.reserved()).max(0);
@@ -1167,6 +1186,22 @@ mod tests {
             gain(&cand(9, None, None, 4, None, None), &profiles),
             Gain { resolution_steps: 0, format_score: 0, problems: 1 }
         );
+    }
+
+    #[test]
+    fn series_progress_in_tenths() {
+        let progress = HashMap::from([(1, (8, 10)), (2, (0, 4)), (3, (9, 10)), (4, (0, 0)), (5, (12, 10))]);
+        let ep = |series: i64| cand(series, Some(series), Some(1), i64::from(kinds::AUDIO), None, None);
+        assert_eq!(series_done(&ep(1), &progress), 8);
+        assert_eq!(series_done(&ep(2), &progress), 0);
+        assert_eq!(series_done(&ep(3), &progress), 9);
+        // Nothing judged, an unknown series, a movie: no claim; counts never exceed the whole.
+        assert_eq!(series_done(&ep(4), &progress), 0);
+        assert_eq!(series_done(&ep(9), &progress), 0);
+        assert_eq!(series_done(&cand(7, None, None, 4, None, None), &progress), 0);
+        assert_eq!(series_done(&ep(5), &progress), 10);
+        // 2 of 3 is 6.67 tenths: rounded down, so a series reaches a tenth only once it is there.
+        assert_eq!(series_done(&ep(6), &HashMap::from([(6, (2, 3))])), 6);
     }
 
     #[test]

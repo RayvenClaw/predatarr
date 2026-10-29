@@ -3766,6 +3766,12 @@ export interface components {
              * @default 0.5
              */
             season_pack_threshold: number;
+            /**
+             * @description Sonarr: search the episodes of a series that mostly meets its target before others, so
+             *     the last English or Japanese episodes of an otherwise German series are fixed first.
+             * @default true
+             */
+            series_stragglers_first: boolean;
             /** @default true */
             skip_unreleased: boolean;
             /** @default report */

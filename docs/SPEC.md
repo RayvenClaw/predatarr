@@ -220,7 +220,14 @@ to SSE.
   not `exhausted` or `looping` (§5.4), not `blocked` (§6.2).
 - **Order:** `least_recently_searched` (default), `random`, `newest`, `oldest`. Missing items fill
   `batch_missing`; all other kinds fill `batch_upgrade`.
-- **Upgrades, biggest improvement first:** upgrade candidates are always ranked by expected gain,
+- **Mostly done series first (Sonarr):** with `series_stragglers_first` (on by default), the
+  episodes of a series that mostly meets its target go ahead of other upgrades, so the last
+  English or Japanese episodes of an otherwise German series are fixed first. A series' progress
+  is the share of its judged episodes (finding `ok` or `violation`; missing, unknown and excluded
+  episodes don't count) whose finding is `ok`, in whole tenths rounded down: a series at 80 % goes
+  before one at 50 %, and series in the same tenth fall through to expected gain. A fresh release
+  check that found a grabbable fix (§6.4) still goes first. Radarr ignores the setting.
+- **Upgrades, biggest improvement first:** upgrade candidates are then ranked by expected gain,
   compared in this order: resolution steps up to the quality profile's cutoff (480 → 576 → 720 →
   1080 → 2160), then custom-format score still to gain (`cutoffFormatScore` − the file's score),
   then the number of problems (quality, audio, subtitle). `order` only breaks ties.
@@ -294,6 +301,7 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `bazarr_batch` / `bazarr_daily_cap` / `bazarr_wait` | 5 / 50 / 10 min | 0 – 50 items per cycle / 1 – 1000 items per day / 1 min – 1 h |
 | `monitored_only` / `skip_unreleased` | on / on | bool |
 | `http_concurrency` | 4 | 1 – 16 |
+| `series_stragglers_first` | on | bool; Sonarr only (§5.2) |
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
 | `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |
 | `window_days` | all | weekday bitmask, bit 0 Monday, 1 – 127 |

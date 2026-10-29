@@ -6,7 +6,7 @@ See [docs/SPEC.md](docs/SPEC.md).
 
 Status: M2 (hunt) plus download-queue automation. predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode
 against your targets, explains each finding in the web GUI, and asks the *arr to search for fixes:
-capped (hourly/daily search units, a daily upgrade limit), biggest improvements first, crash-safe,
+capped (hourly/daily search units, a daily upgrade limit), biggest improvements first (on Sonarr, the remaining episodes of a mostly done series go first), crash-safe,
 and tracked from search to import.
 
 ## Upcoming anime discovery
