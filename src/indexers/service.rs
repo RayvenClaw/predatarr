@@ -1170,6 +1170,26 @@ impl Indexers {
     /// A proxy link for one cached release, bound to an instance and an indexer, valid for 24 h.
     /// It carries the release title (as the *arr saw it) for the request log.
     pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
+        self.mint(indexer_id, stored_link, title, &dl_aad(instance_id, indexer_id))
+    }
+
+    /// The upstream URL behind a token and the release title it names, if it is genuine, for this
+    /// pair, and not expired.
+    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
+        self.open(token, &dl_aad(instance_id, indexer_id))
+    }
+
+    /// A link for one release of a manual search (`/api/v1/search`): bound to the indexer and to
+    /// the signed-in API, never valid on `/torznab`.
+    pub fn mint_manual_link(&self, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
+        self.mint(indexer_id, stored_link, title, &manual_dl_aad(indexer_id))
+    }
+
+    pub fn open_manual_link(&self, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
+        self.open(token, &manual_dl_aad(indexer_id))
+    }
+
+    fn mint(&self, indexer_id: i64, stored_link: &str, title: &str, aad: &[u8]) -> Option<String> {
         let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
         let payload = serde_json::to_vec(&LinkPayload {
@@ -1178,17 +1198,15 @@ impl Indexers {
             n: Some(title.chars().take(LINK_TITLE_MAX).collect()),
         })
         .ok()?;
-        Some(hex::encode(self.key.encrypt(&payload, &dl_aad(instance_id, indexer_id))))
+        Some(hex::encode(self.key.encrypt(&payload, aad)))
     }
 
-    /// The upstream URL behind a token and the release title it names, if it is genuine, for this
-    /// pair, and not expired.
-    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
+    fn open(&self, token: &str, aad: &[u8]) -> Option<(String, Option<String>)> {
         if token.len() > 8192 {
             return None;
         }
         let blob = hex::decode(token)?;
-        let plain = self.key.decrypt(&blob, &dl_aad(instance_id, indexer_id)).ok()?;
+        let plain = self.key.decrypt(&blob, aad).ok()?;
         let p: LinkPayload = serde_json::from_slice(&plain).ok()?;
         (p.e > crate::now()).then_some((p.u, p.n))
     }
@@ -1284,6 +1302,10 @@ fn cache_link_aad(indexer_id: i64) -> Vec<u8> {
 
 fn dl_aad(instance_id: i64, indexer_id: i64) -> Vec<u8> {
     format!("dl:{instance_id}:{indexer_id}").into_bytes()
+}
+
+fn manual_dl_aad(indexer_id: i64) -> Vec<u8> {
+    format!("manualdl:{indexer_id}").into_bytes()
 }
 
 fn caps_query() -> Query {

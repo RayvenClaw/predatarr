@@ -88,7 +88,12 @@ describe("navigation", () => {
     expect(names(hunting)).toEqual(["Findings", "Activity", "History"]);
     expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
     expect(names(adding)).toEqual(["Upcoming anime", "Discovery"]);
-    expect(names(indexers)).toEqual(["Indexers", "Index sync", "Indexer statistics"]);
+    expect(names(indexers)).toEqual([
+      "Indexers",
+      "Manual search",
+      "Index sync",
+      "Indexer statistics",
+    ]);
     expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Logs"]);
 
     // The smart indexing pages are folded under the indexers until opened.
@@ -98,6 +103,7 @@ describe("navigation", () => {
     expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(names(indexers)).toEqual([
       "Indexers",
+      "Manual search",
       "Index sync",
       "Indexer statistics",
       "Smart indexing flow",

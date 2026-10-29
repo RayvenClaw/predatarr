@@ -1538,6 +1538,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search every chosen indexer at once. Each answer comes through the proxy's cache and the
+         *     indexer's budgets; an indexer that fails or cannot search this way is reported, not fatal.
+         */
+        post: operations["manual_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/download/{indexer}/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The release file behind a link from `/search`, as an attachment. Counts against the indexer's
+         *     grab budget like a grab by the *arr.
+         */
+        get: operations["manual_download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -4632,7 +4672,7 @@ export interface components {
             query?: string | null;
             /** Format: int64 */
             releases: number;
-            /** @description `arr` or `prefetch`. */
+            /** @description `arr`, `prefetch` or `manual`. */
             source: string;
             /** @description A grab's release title, as the *arr saw it. */
             title?: string | null;
@@ -4865,6 +4905,84 @@ export interface components {
         };
         /** @enum {string} */
         Sdh: "include" | "exclude";
+        SearchIn: {
+            /** @description Newznab category ids (at most 32); empty = every category. */
+            categories?: number[];
+            /**
+             * Format: int32
+             * @description TV search only, with a season: 0–9999.
+             */
+            ep?: number | null;
+            /** @description The indexers to ask (at most 200); empty = every enabled indexer. */
+            indexers?: number[];
+            kind?: components["schemas"]["SearchKind"];
+            /** @description The text to search for, 1–256 characters. */
+            q: string;
+            /**
+             * Format: int32
+             * @description TV search only: 0–9999.
+             */
+            season?: number | null;
+        };
+        SearchIndexer: {
+            /**
+             * @description Why it gave nothing: `not_supported` (it cannot search this way), `timeout`, or the request
+             *     log's error code (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
+             */
+            error?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            ms: number;
+            name: string;
+            /** @description `hit`, `miss`, `coalesced` or `stale` when it answered; `null` when it failed. */
+            origin?: string | null;
+            /** @description `usenet` or `torrent`. */
+            protocol: string;
+            releases: number;
+        };
+        /** @enum {string} */
+        SearchKind: "search" | "movie" | "tv";
+        SearchOut: {
+            /** @description How each indexer asked fared, in indexer name order. */
+            indexers: components["schemas"]["SearchIndexer"][];
+            /** @description Every indexer's releases, newest first. */
+            releases: components["schemas"]["SearchRelease"][];
+        };
+        SearchRelease: {
+            categories: number[];
+            /**
+             * @description Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;
+             *     `null` when no link could be made.
+             */
+            download?: string | null;
+            /**
+             * Format: int64
+             * @description How often the release was downloaded, when the indexer says.
+             */
+            grabs?: number | null;
+            /** Format: int64 */
+            indexer_id: number;
+            /** @description The indexer's page for the release (http or https). */
+            info_url?: string | null;
+            /** @description `magnet:?…` when the indexer gives one. */
+            magnet_url?: string | null;
+            /** Format: int64 */
+            peers?: number | null;
+            /**
+             * Format: int64
+             * @description Unix seconds; `null` when the indexer gave no usable date.
+             */
+            published?: number | null;
+            /**
+             * Format: int64
+             * @description Torrents: seeders and peers (seeders included), when the indexer says.
+             */
+            seeders?: number | null;
+            /** Format: int64 */
+            size: number;
+            title: string;
+        };
         /** @enum {string} */
         SequelMode: "library_only" | "filter" | "skip";
         SessionInfo: {
@@ -6842,7 +6960,10 @@ export interface operations {
                 instance?: number;
                 /** @description `caps`, `rss`, `search` or `grab`. */
                 kind?: string;
-                /** @description `arr` (Radarr or Sonarr asked) or `prefetch` (predatarr's own RSS fetch). */
+                /**
+                 * @description `arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a
+                 *     search or download from the manual search page).
+                 */
                 source?: string;
                 /** @description `hit`, `miss`, `coalesced`, `stale` or `error`. */
                 origin?: string;
@@ -9356,6 +9477,68 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    manual_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    manual_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                indexer: number;
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The .torrent or .nzb file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

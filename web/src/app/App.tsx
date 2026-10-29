@@ -125,6 +125,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "indexers/search",
+    ...page(
+      () => import("../pages/indexers/SearchPage"),
+      (m) => m.SearchPage,
+    ),
+  },
+  {
     path: "indexers/requests",
     ...page(
       () => import("../pages/indexers/RequestsPage"),

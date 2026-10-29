@@ -47,6 +47,7 @@ const ORIGINS = [
 const SOURCES = [
   { value: "arr", label: "Radarr and Sonarr" },
   { value: "prefetch", label: "predatarr's RSS prefetch" },
+  { value: "manual", label: "Manual search" },
 ] as const;
 
 const KIND_LABEL: Record<string, string> = {
@@ -187,6 +188,8 @@ function RequestRow({ r }: { r: LoggedRequest }) {
         <span className={ui.hint}>
           {r.instance_id !== null ? (
             <Link to={`/instances/${r.instance_id}`}>{r.instance_name ?? "An instance"}</Link>
+          ) : r.source === "manual" ? (
+            "Manual search"
           ) : (
             "RSS prefetch"
           )}{" "}

@@ -302,6 +302,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::cache_stats))
         .routes(routes!(routes::indexers::purge_cache))
         .routes(routes!(routes::indexers::put_cache_settings))
+        .routes(routes!(routes::search::manual_search))
+        .routes(routes!(routes::search::manual_download))
         .routes(routes!(routes::titles::list_titles))
         .routes(routes!(routes::titles::title_sources))
         .routes(routes!(routes::titles::title_languages))

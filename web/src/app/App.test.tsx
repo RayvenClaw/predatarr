@@ -529,6 +529,7 @@ describe("main navigation", () => {
     // No item of its own: it belongs to the indexer list it is reached from.
     ["/indexers/import", "Indexers"],
     ["/indexers/requests", "Indexers"],
+    ["/indexers/search", "Manual search"],
     ["/indexers/sync", "Index sync"],
     ["/indexers/cache", "Cache and health"],
     ["/indexers/stats", "Indexer statistics"],
@@ -562,6 +563,7 @@ describe("breadcrumbs", () => {
     ["/indexers/sync", "/indexers", "Indexers", "Index sync"],
     ["/indexers/import", "/indexers", "Indexers", "Prowlarr import"],
     ["/indexers/requests", "/indexers", "Indexers", "Request log"],
+    ["/indexers/search", "/indexers", "Indexers", "Manual search"],
     ["/indexers/cache", "/smart-indexing", "Smart indexing flow", "Cache and health"],
     ["/indexers/stats", "/indexers", "Indexers", "Indexer statistics"],
     ["/titles", "/smart-indexing", "Smart indexing flow", "Language titles"],

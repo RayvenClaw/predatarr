@@ -1,0 +1,61 @@
+.form {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.query {
+  display: block;
+}
+
+.query input {
+  width: 100%;
+  font-size: var(--fs-lg);
+}
+
+.short {
+  width: 4.5rem;
+}
+
+.results {
+  display: grid;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+}
+
+.indexers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+/* A release name is one long word: let it break anywhere rather than widen the table. */
+.title {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  min-width: 16rem;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.get {
+  white-space: nowrap;
+}
+
+.get a + a {
+  margin-left: var(--sp-3);
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-2) 0;
+}

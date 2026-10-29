@@ -745,7 +745,35 @@ async fn download(
             extras: 0,
         });
     };
-    let (rules, ext) = if ix.protocol == "torrent" { (&TORRENT_RULES, "torrent") } else { (&NZB_RULES, "nzb") };
+    match grab(&st, &ix, &url).await {
+        Ok(file) => {
+            log(file.origin, None);
+            served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))
+        }
+        Err(code) => {
+            log("error", Some(code));
+            gone()
+        }
+    }
+}
+
+/// A release file, from the file cache or the indexer.
+pub(crate) struct Grabbed {
+    pub body: Vec<u8>,
+    pub content_type: String,
+    /// "hit" (the file cache) or "miss" (the indexer), for the request log.
+    pub origin: &'static str,
+}
+
+pub(crate) fn file_ext(ix: &IndexerRow) -> &'static str {
+    if ix.protocol == "torrent" { "torrent" } else { "nzb" }
+}
+
+/// Fetch the release file behind `url` within the indexer's grab budget. A retried grab is served
+/// from the last few minutes' copy and costs no second grab. The error is the request log's code.
+pub(crate) async fn grab(st: &AppState, ix: &IndexerRow, url: &str) -> Result<Grabbed, &'static str> {
+    let now = crate::now();
+    let rules = if ix.protocol == "torrent" { &TORRENT_RULES } else { &NZB_RULES };
     let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
     let file_key = {
         let mut h = <sha2::Sha256 as sha2::Digest>::new();
@@ -753,57 +781,48 @@ async fn download(
         sha2::Digest::update(&mut h, url.as_bytes());
         sha2::Digest::finalize(h)
     };
-    let served = |body: Vec<u8>, content_type: &str| {
-        let mut resp = Response::new(Body::from(body));
-        let h = resp.headers_mut();
-        if let Ok(v) = HeaderValue::from_str(content_type) {
-            h.insert(CONTENT_TYPE, v);
-        }
-        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"release.{ext}\"")) {
-            h.insert(CONTENT_DISPOSITION, v);
-        }
-        resp.extensions_mut().insert(RawResponse);
-        resp
-    };
-    // A retried grab is served from the last few minutes' copy and costs no second grab.
     if let Ok(Some((content_type, body))) = db::file_get(&st.db, &file_key, now).await {
-        log("hit", None);
-        return served(body, &content_type);
+        return Ok(Grabbed { body, content_type, origin: "hit" });
     }
     match db::take_grab(&st.db, ix.id, db::day_of(now), ix.grabs_per_day).await {
         Ok(true) => {}
         Ok(false) => {
             tracing::info!(indexer = ix.id, "the day's grab limit is spent; a release download was refused");
-            log("error", Some("grab_limit_reached"));
-            return gone();
+            return Err("grab_limit_reached");
         }
-        Err(_) => {
-            log("error", Some("internal_error"));
-            return gone();
-        }
+        Err(_) => return Err("internal_error"),
     }
-    let Some(client) = st.indexers.client_for(&ix) else {
-        log("error", Some("internal_error"));
-        return gone();
-    };
+    let Some(client) = st.indexers.client_for(ix) else { return Err("internal_error") };
     let upstream_started = std::time::Instant::now();
-    let fetched = upstream::download(&client, &url, ix.allow_http, timeout, rules).await;
+    let fetched = upstream::download(&client, url, ix.allow_http, timeout, rules).await;
     let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
     st.indexers.record_call(ix.id, "grab", outcome, upstream_started.elapsed(), None);
     match fetched {
         Ok(file) => {
-            log("miss", None);
             if file.body.len() <= FILE_CACHE_MAX {
                 let _ =
                     db::file_put(&st.db, &file_key, ix.id, file.content_type, &file.body, now + FILE_CACHE_SECS).await;
             }
-            served(file.body, file.content_type)
+            Ok(Grabbed { body: file.body, content_type: file.content_type.to_owned(), origin: "miss" })
         }
         Err(e) => {
             tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "a release download failed");
-            log("error", Some(e.code()));
-            gone()
+            Err(e.code())
         }
     }
+}
+
+/// A release file as an attachment named `filename` (ASCII letters, digits, `.`, `-`, `_` only).
+pub(crate) fn served(body: Vec<u8>, content_type: &str, filename: &str) -> Response {
+    let mut resp = Response::new(Body::from(body));
+    let h = resp.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(content_type) {
+        h.insert(CONTENT_TYPE, v);
+    }
+    h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        h.insert(CONTENT_DISPOSITION, v);
+    }
+    resp.extensions_mut().insert(RawResponse);
+    resp
 }

@@ -1615,7 +1615,8 @@ pub struct RequestsQuery {
     pub instance: Option<i64>,
     /// `caps`, `rss`, `search` or `grab`.
     pub kind: Option<String>,
-    /// `arr` (Radarr or Sonarr asked) or `prefetch` (predatarr's own RSS fetch).
+    /// `arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a
+    /// search or download from the manual search page).
     pub source: Option<String>,
     /// `hit`, `miss`, `coalesced`, `stale` or `error`.
     pub origin: Option<String>,
@@ -1642,7 +1643,7 @@ pub struct RequestOut {
     pub indexer_name: String,
     /// `caps`, `rss`, `search` or `grab`.
     pub kind: String,
-    /// `arr` or `prefetch`.
+    /// `arr`, `prefetch` or `manual`.
     pub source: String,
     /// The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
     /// a key; `null` for a grab.
@@ -1730,7 +1731,7 @@ pub async fn indexer_requests(
         indexer: positive(q.indexer, "indexer must be an id.")?,
         instance: positive(q.instance, "instance must be an id.")?,
         kind: one_of(&q.kind, &["caps", "rss", "search", "grab"], "kind must be caps, rss, search or grab.")?,
-        source: one_of(&q.source, &["arr", "prefetch"], "source must be arr or prefetch.")?,
+        source: one_of(&q.source, &["arr", "prefetch", "manual"], "source must be arr, prefetch or manual.")?,
         origin: one_of(&q.origin, &stats::ORIGINS, "origin must be hit, miss, coalesced, stale or error.")?,
         release: match q.release.as_deref() {
             Some(t) if t.trim().is_empty() || t.chars().count() > 200 || t.chars().any(char::is_control) => {

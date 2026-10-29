@@ -138,6 +138,13 @@ export const NAV_GROUPS: NavGroup[] = [
         also: ["/indexers/import", "/indexers/requests", "/indexers/requests/arr/:id"],
       },
       {
+        to: "/indexers/search",
+        label: "Manual search",
+        hint: "Search every indexer at once yourself, without Radarr or Sonarr.",
+        icon: ICON.search,
+        end: false,
+      },
+      {
         to: "/indexers/sync",
         label: "Index sync",
         hint: "Put your indexers into Radarr and Sonarr, pointing at predatarr.",

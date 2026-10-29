@@ -136,7 +136,7 @@ pub fn unite(all: &[Option<Caps>]) -> Caps {
     }
 }
 
-fn published(r: &Release) -> i64 {
+pub fn published(r: &Release) -> i64 {
     r.pub_date
         .as_deref()
         .and_then(|d| OffsetDateTime::parse(d, &Rfc2822).ok())

@@ -76,7 +76,7 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 | `cache_body` | `key` BLOB PK → `cache_entry` (cascade), `body` BLOB: the answer's JSON with its release links in the clear, zlib-compressed and then encrypted as one (XChaCha20-Poly1305, AAD `cachebody:<indexer>:<key hex>`, so a body opens only as its own entry): about a twelfth of the JSON, where links encrypted one by one (hex of random bytes, half of each release) kept it above a third. Rows from before hold the JSON itself, links encrypted one by one, and still read. Apart so scans of `cache_entry` (term purge, statistics) and hit counts never read or rewrite the bodies |
 | *(no `release_link` table)* | Download links are stateless: an XChaCha20-Poly1305 token holding the upstream URL and an expiry, with AAD `dl:<instance>:<indexer>`. Nothing to store, nothing to expire, and a token cannot be moved to another pair. The cache keeps each release's URL encrypted the same way (AAD `cachelink:<indexer>`) **[built]** |
 | `indexer_usage` **[built, per indexer and day: no instance column, no latency]** | `(indexer_id, day)` PK: `queries` (upstream), `cache_hits`, `stale_served`, `grabs`, `errors`. Hits and errors are counted in memory and written every two seconds, `queries`/`grabs` at once (they enforce the limits) |
-| `indexer_request` **[built, migration `0034`]** | The request log (§8.5): `at`, `instance_id` (NULL for a prefetch), `indexer_id`, `kind` (`caps`/`rss`/`search`/`grab`), `source` (`arr`/`prefetch`), `query` (canonical, never a key), `title` (a grab's release), `origin`, `error`, `ms`, `releases`, `filtered`, `extras`. A ring: the newest 100 000 rows of the last 30 days |
+| `indexer_request` **[built, migration `0034`]** | The request log (§8.5): `at`, `instance_id` (NULL for a prefetch or a manual search), `indexer_id`, `kind` (`caps`/`rss`/`search`/`grab`), `source` (`arr`/`prefetch`/`manual`, the last since migration `0045`), `query` (canonical, never a key), `title` (a grab's release), `origin`, `error`, `ms`, `releases`, `filtered`, `extras`. A ring: the newest 100 000 rows of the last 30 days |
 | `rss_feed` **[built, migration `0034`]** | The RSS feeds the *arr poll (§7.6): `(indexer_id, key)` PK, `query` (canonical), `polled_at`. With `indexer.rss_prefetch_minutes` (NULL = off) |
 
 Cached bodies hold public release titles only and never contain the upstream key (§5.4). The
@@ -504,7 +504,8 @@ grab's release title, the origin (`hit`, `miss`, `coalesced`, `stale`, `error`; 
 the 10-minute file copy is `hit`), on error a stable code (`indexer_unreachable`,
 `indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, `grab_limit_reached`, …),
 predatarr's answer time, and the releases sent, filtered out and extra title searches made. Each
-RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance.
+RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance, and so is each indexer a
+manual search (§8.7) asked and each file it downloaded, with `source = manual`.
 
 - The release title of a grab travels in the download token (encrypted with it, at most 300
   characters), so nothing per release is stored; tokens minted before the log open as before and
@@ -516,7 +517,7 @@ RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance.
   rows of the last 30 days; a row for an instance or indexer deleted since is dropped.
 
 `GET /indexers/requests` lists them newest first, filtered by `indexer`, `instance`, `kind`, `source`
-(`arr`, `prefetch`) and `origin`, `limit` 1–500 (default 100), paged with `before` = the previous
+(`arr`, `prefetch`, `manual`) and `origin`, `limit` 1–500 (default 100), paged with `before` = the previous
 page's `next_before`. The AI API serves the same. The GUI's **Request log** page
 (`/indexers/requests`, reached from the indexer list) shows it with the filters in the URL.
 
@@ -561,6 +562,30 @@ its detail (`/indexers/requests/arr/<id>`): the totals, the indexers asked and h
 the indexers left out and why, and every release with what happened to it and why (the filter rule
 and profile, the seeder minimum, the title it was renamed from or would be renamed to), filterable
 by sent, not sent and renamed.
+
+### 8.7 Manual search **[built]**
+
+The signed-in user searches every enabled indexer at once, the way Prowlarr's search page does,
+without Radarr or Sonarr. Links, tags and link categories of §6 do not apply: every enabled indexer
+is asked unless the request names some. Nothing reaches an *arr.
+
+- `POST /api/v1/search` `{q, kind?: search|movie|tv, categories?, indexers?, season?, ep?}`: `q`
+  1–256 characters, at most 32 categories and 200 indexers, season/episode only for `tv`. Each
+  indexer gets the query fitted to its caps (§5.6 `combine::fit`: a movie or TV search becomes a
+  text search where the function is missing) through the cache and the budgets (§7, §8.1), all at
+  once, each cut off after 25 s so the answer fits the API's 30 s limit. The answer lists every
+  release (newest first) and, per indexer, the origin or a stable error (`not_supported`, `timeout`,
+  or the log's codes). One page (100 releases) per indexer.
+- Release files come through `GET /api/v1/search/download/{indexer}/{token}` (session or API key),
+  never straight from the indexer, so its key stays inside predatarr. The token is the §5.4 one with
+  its own AAD (`manualdl:<indexer>`): it opens nothing on `/torznab`, and a token handed to an *arr
+  opens nothing here. The download shares the file copy and the grab budget of an *arr grab, and is
+  named after the release title (ASCII letters, digits, `.`, `-`, `_`).
+- Each indexer asked and each download is a request log row with `source = manual` and no
+  instance (§8.5); an indexer that cannot search this way was not asked and is not logged.
+- GUI: **Manual search** (`/indexers/search`) in the Indexers group: text, kind, season/episode,
+  indexer and category pickers; per-indexer chips; the releases as a table, filtered and sorted in
+  the browser, with Download, Magnet and the indexer's details page.
 
 ## 9. Outbound requests
 
@@ -625,6 +650,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
 | `GET /indexers/answers?hours=&instance=&indexer=` **[built]** | §8.4: predatarr's answers to the *arr per UTC hour, by origin (cache, indexer, stale, error), with answer times |
 | `GET /indexers/requests?indexer=&instance=&kind=&source=&origin=&before=&limit=` **[built]** | §8.5: the request log, newest first, with `next_before` |
+| `POST /search` · `GET /search/download/{indexer}/{token}` **[built]** | §8.7: manual search of every enabled indexer · its release file |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,

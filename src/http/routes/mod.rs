@@ -19,6 +19,7 @@ pub mod outcomes;
 pub mod prowlarr;
 pub mod queue;
 pub mod retention;
+pub mod search;
 pub mod system;
 pub mod targets;
 pub mod titles;
