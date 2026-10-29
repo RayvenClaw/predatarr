@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+use super::claims;
 use super::classify::{self, ArrBlock, Class, Group, Seen};
 use super::verify::{self, Decision, Subject, Verdict};
 use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, QueueRecord};
@@ -269,6 +270,7 @@ async fn evaluate_import(
     client: &ArrClient,
     ctx: &Ctx,
     g: &Group,
+    now: i64,
 ) -> Result<ImportEval, SyncError> {
     let Some(download) = g.download_id() else {
         return Ok(ImportEval { note: Some("no_download_id".into()), ..ImportEval::default() });
@@ -279,6 +281,7 @@ async fn evaluate_import(
     let mut skipped = 0;
     let mut files = parse_each(listing, ManualImportFile::valid, &mut skipped);
     files.truncate(MAX_FILES);
+    record_claims(deps, inst, client.kind, g, &files, now).await;
     let mut eval = ImportEval::default();
     if files.is_empty() {
         // An empty listing proves nothing by itself: a `matched_by_id` download predatarr has just
@@ -321,6 +324,26 @@ async fn evaluate_import(
             .or_else(|| eval.files.iter().find_map(|f| f.skip.map(str::to_owned)));
     }
     Ok(eval)
+}
+
+/// Keep what each listed file's name claimed against what the *arr read from it (spec §10). Only
+/// evidence: a failure is logged and the scan goes on.
+async fn record_claims(
+    deps: &Deps,
+    inst: &InstanceRow,
+    kind: ArrKind,
+    g: &Group,
+    files: &[ManualImportFile],
+    now: i64,
+) {
+    let block = g.arr_block.map(ArrBlock::as_str);
+    for f in files {
+        let Some(c) = claims::claim(kind, g, f, block) else { continue };
+        if let Err(e) = qdb::upsert_claim(&deps.db, inst.id, &c, now).await {
+            tracing::warn!(instance = inst.id, error = %e, "storing a quality claim failed");
+            return;
+        }
+    }
 }
 
 /// The *arr matched the download by id only (from its grab history), so before predatarr imports
@@ -662,7 +685,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                     continue;
                 }
                 judged += 1;
-                let eval = match evaluate_import(deps, inst, client, ctx, g).await {
+                let eval = match evaluate_import(deps, inst, client, ctx, g, now).await {
                     Ok(e) => e,
                     Err(SyncError::Arr(e @ ArrError::Auth(_))) => return Err(e.into()),
                     Err(e) => {
@@ -959,14 +982,14 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
         reason::BETTER | reason::ARR_UPGRADE => import(env, g, action, report).await,
         reason::UNIMPORTABLE => {
             // Look once more: a download that has become importable stays.
-            let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+            let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
             if eval.has_plan() || eval.unverifiable {
                 return Ok(Outcome::Expired("no_longer_unimportable"));
             }
             remove(client, settings, g, false).await
         }
         reason::NOT_UPGRADE => {
-            let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+            let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
             if trust_not_upgrade(settings, g) {
                 // Only a file predatarr would import after all, against the *arr's word, stays.
                 if eval.has_plan() && settings.queue_import {
@@ -1104,12 +1127,12 @@ async fn import(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repor
     let Some(download) = g.download_id().map(str::to_owned) else { return Ok(Outcome::Expired("no_download_id")) };
     // Judge on the stored library, refresh what the plan touches, then judge again:
     // the import only runs if the download is still better against the files as they are now.
-    let first = evaluate_import(deps, inst, client, ctx, g).await?;
+    let first = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
     if !first.has_plan() {
         return Ok(Outcome::Expired("no_longer_better"));
     }
     refresh(deps, inst, client, settings, &first).await?;
-    let eval = evaluate_import(deps, inst, client, ctx, g).await?;
+    let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
     if !eval.has_plan() {
         return Ok(Outcome::Expired("no_longer_better"));
     }

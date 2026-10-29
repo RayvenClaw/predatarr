@@ -68,7 +68,9 @@ New for this API:
 failing in a row (with the error code), a closed schedule window, a hunt past the import timeout,
 an indexer that is degraded or disabled (with its last error) or out of daily budget, indexer
 links whose sync to the *arr failed, a Bazarr error, failed or stalled downloads and finished ones
-waiting for an import past `queue_blocked_after`, queue actions waiting for approval, a failed (or
+waiting for an import past `queue_blocked_after`, queue actions waiting for approval, downloaded
+files below the quality their release name claimed in the last 7 days (`info`, queue-automation
+§10), a failed (or
 erroring) last discovery run, a title source whose last pass failed, and a database file that is
 mostly free pages (over 256 MB and half the file). Each has a `severity`, a `scope`, a `message` and `see`, the
 endpoint to read next.
@@ -86,8 +88,10 @@ The rest mirrors the GUI's read endpoints one to one: instances (with `preflight
 `assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,
 `formats`, `health`, `delay`, `extra-files`, `proxy-key`, `release-filter`), targets and
 `languages`, indexers (with `usage`, `stats`, `answers`, `requests`, `cache`), items (with
-`facets`), stats, history, outcomes, hunts, queue actions and entries, discovery (settings, status,
-rules, candidates and their TVDB suggestions, Sonarr options), titles (with languages, sources,
+`facets`), stats, history, outcomes, hunts, queue actions and entries, quality claims and their
+summary (queue-automation §10: what release names claimed against what the files were, the
+evidence for a future filter rule), discovery (settings, status, rules, candidates and their TVDB
+and TMDB suggestions, Sonarr and Radarr options), titles (with languages, sources,
 stats, renames), the audit log, API and AI key lists (names and last use only), sessions and
 system status. Query parameters and response shapes are those of the regular endpoints
 (`/api/v1/ai/openapi.json`).

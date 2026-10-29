@@ -162,6 +162,21 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "What queue automation proposed or did.",
     ),
     ("/queue/entries", "instance", "The *arr download queues as predatarr classified them."),
+    (
+        "/queue/quality-claims",
+        "instance, verdict=agrees|lower|higher|differs, q=<release title text>, days=1-365, before=<id>, limit=1-500",
+        "Each listed file of a finished download: the quality its release name made the *arr expect at grab time, \
+         predatarr's own parse of the name, and what the *arr read from the file (lower = the file is below the \
+         claimed resolution, e.g. HR.WS.PDTV grabbed as HDTV-720p, refused as SDTV). Evidence for release-filter \
+         rules; nothing filters on it.",
+    ),
+    (
+        "/queue/quality-claims/summary",
+        "instance, days=1-365 (90), limit=1-200 (50)",
+        "The claims by claimed → file quality, release-name marker, release group, indexer, and where predatarr's \
+         parser disagrees with the *arr's: files and downloads per verdict. A marker suits a filter rule only if \
+         nearly all of its files are lower.",
+    ),
     ("/discovery/settings", "", "Upcoming-anime discovery settings."),
     ("/discovery/status", "", "Discovery run state, source health, counters."),
     ("/discovery/rules", "", "Discovery rules."),
@@ -263,6 +278,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/hunts"), get(hunts::list_hunts))
         .route(&format!("{BASE}/queue/actions"), get(queue::list_actions))
         .route(&format!("{BASE}/queue/entries"), get(queue::list_entries))
+        .route(&format!("{BASE}/queue/quality-claims"), get(queue::list_quality_claims))
+        .route(&format!("{BASE}/queue/quality-claims/summary"), get(queue::quality_claims_summary))
         .route(&format!("{BASE}/discovery/settings"), get(discover::get_settings))
         .route(&format!("{BASE}/discovery/status"), get(discover::status))
         .route(&format!("{BASE}/discovery/rules"), get(discover::list_rules))
@@ -485,7 +502,8 @@ async fn index(principal: Principal) -> Json<Value> {
 
 #[derive(Serialize)]
 struct Problem {
-    /// `error` (something is broken) or `warn` (degraded or paused).
+    /// `error` (something is broken), `warn` (degraded or paused) or `info` (evidence worth a
+    /// look; nothing is broken).
     severity: &'static str,
     scope: String,
     message: String,
@@ -741,6 +759,15 @@ async fn queue_problems(
             scope.to_owned(),
             format!("{proposed} queue action(s) wait for approval."),
             format!("{BASE}/queue/actions?instance={}&state=proposed", i.id),
+        ));
+    }
+    let lower = crate::db::queue::count_claims(&st.db, i.id, "lower", now - 7 * 86_400).await?;
+    if lower > 0 {
+        out.push(problem(
+            "info",
+            scope.to_owned(),
+            format!("{lower} downloaded file(s) in 7 days were below the quality their release name claimed."),
+            format!("{BASE}/queue/quality-claims/summary?instance={}&days=7", i.id),
         ));
     }
     Ok(out)

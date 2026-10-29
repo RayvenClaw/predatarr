@@ -1125,3 +1125,78 @@ async fn a_better_file_the_arr_refuses_is_kept_not_removed_as_unimportable() {
     assert_eq!(notes[&11], Some("rejected_by_arr".into()));
     assert!(q.arr.posts().iter().all(|c| c["name"] != "ManualImport"));
 }
+
+/// Sonarr takes `….German.HR.WS.PDTV.XviD-…` for HDTV-720p at the grab and then refuses the file
+/// as SDTV. Every listed file keeps what its name claimed against what the *arr read from it
+/// (spec §10), agreeing or not; nothing is filtered or decided on it.
+#[tokio::test]
+async fn every_listed_file_keeps_what_its_name_claimed() {
+    let q = Q::new().await;
+    let quality = |name: &str, source: &str, res: i64| json!({ "quality": { "id": 1, "name": name, "source": source, "resolution": res } });
+    let mut pdtv = saying(release(21, 8, "DL21", json!([{ "id": 4, "name": "German" }]), 0), CF_NO_UPGRADE);
+    pdtv.0["title"] = json!("Some.Movie.2003.German.HR.WS.PDTV.XviD-TGRP");
+    pdtv.0["indexer"] = json!("NZBdemo");
+    pdtv.0["quality"] = quality("HDTV-720p", "television", 720);
+    pdtv.1["quality"] = quality("SDTV", "television", 480);
+    pdtv.1["releaseGroup"] = json!("TGRP");
+    let mut fine = saying(release(22, 1, "DL22", json!([]), 0), CF_NO_UPGRADE);
+    fine.0["title"] = json!("Other.Movie.2020.German.DL.1080p.BluRay.x264-GRP");
+    fine.0["quality"] = quality("Bluray-1080p", "bluray", 1080);
+    // A queue entry without a parsed quality has no claim to compare.
+    let mut unknown = saying(release(23, 9, "DL23", json!([]), 0), CF_NO_UPGRADE);
+    unknown.0["title"] = json!("Third.Movie.2021.German.1080p.WEB");
+    q.offer(vec![pdtv, fine, unknown]);
+
+    let s = on(json!({ "queue_mode": "propose" }));
+    q.scan(s.clone(), 0).await;
+    q.scan(s.clone(), 2 * HOUR).await;
+    q.scan(s.clone(), 3 * HOUR).await;
+
+    let all = qdb::list_claims(&q.app.state.db, &qdb::ClaimFilter { limit: 10, ..Default::default() }).await.unwrap();
+    assert_eq!(all.len(), 2, "{all:?}");
+    let lower = all.iter().find(|c| c.verdict == "lower").unwrap();
+    assert_eq!(lower.release_title, "Some.Movie.2003.German.HR.WS.PDTV.XviD-TGRP");
+    assert_eq!(lower.file_name, "Release.mkv");
+    assert_eq!((lower.claimed_quality.as_str(), lower.claimed_resolution), ("HDTV-720p", 720));
+    assert_eq!((lower.file_quality.as_str(), lower.file_resolution), ("SDTV", 480));
+    assert_eq!((lower.indexer.as_deref(), lower.release_group.as_deref()), (Some("NZBdemo"), Some("TGRP")));
+    assert_eq!((lower.item_kind.as_str(), lower.arr_item_id), ("movie", Some(8)));
+    assert_eq!(lower.arr_block.as_deref(), Some("not_upgrade"));
+    assert!(lower.rejections_json.contains("Not an upgrade"), "{}", lower.rejections_json);
+    assert_eq!(lower.seen_count, 2, "listed in two scans, stored once");
+    let agrees = all.iter().find(|c| c.verdict == "agrees").unwrap();
+    assert_eq!(agrees.parsed_quality.as_deref(), Some("Bluray-1080p"), "predatarr's own parse of the name");
+
+    // The API: rows with their markers, and the summary a rule would be judged by.
+    let cookie = q.app.login().await;
+    let rows = q.app.send(common::get("/api/v1/queue/quality-claims?verdict=lower&days=30").cookie(&cookie)).await;
+    assert_eq!(rows.status, 200, "{}", rows.raw);
+    assert_eq!(rows.body.as_array().unwrap().len(), 1);
+    assert_eq!(rows.body[0]["markers"], json!(["GERMAN", "HR", "WS", "PDTV", "XVID", "TGRP"]));
+    assert_eq!(
+        rows.body[0]["rejections"][0],
+        "Not an upgrade for existing movie file(s). Existing quality: Bluray-1080p."
+    );
+    let sum = q.app.send(common::get("/api/v1/queue/quality-claims/summary?days=30").cookie(&cookie)).await;
+    assert_eq!(sum.status, 200, "{}", sum.raw);
+    assert_eq!((sum.body["files"].as_i64(), sum.body["total"]["lower"].as_i64()), (Some(2), Some(1)));
+    let pdtv = sum.body["markers"].as_array().unwrap().iter().find(|m| m["key"] == "PDTV").unwrap().clone();
+    assert_eq!((pdtv["files"].as_i64(), pdtv["lower"].as_i64()), (Some(1), Some(1)));
+    let german = sum.body["markers"].as_array().unwrap().iter().find(|m| m["key"] == "GERMAN").unwrap().clone();
+    assert_eq!(
+        (german["files"].as_i64(), german["lower"].as_i64(), german["agrees"].as_i64()),
+        (Some(2), Some(1), Some(1))
+    );
+    assert_eq!(sum.body["pairs"][0]["key"], "HDTV-720p → SDTV");
+    for bad in ["verdict=worse", "days=0", "limit=501", "unknown=1"] {
+        let r = q.app.send(common::get(&format!("/api/v1/queue/quality-claims?{bad}")).cookie(&cookie)).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.raw);
+    }
+
+    // The retention job keeps the newest claims within its bound.
+    assert_eq!(qdb::trim_claims(&q.app.state.db, 1, 0).await.unwrap(), 1);
+    assert_eq!(
+        qdb::list_claims(&q.app.state.db, &qdb::ClaimFilter { limit: 10, ..Default::default() }).await.unwrap().len(),
+        1
+    );
+}

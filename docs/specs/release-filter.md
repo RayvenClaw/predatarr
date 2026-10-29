@@ -126,6 +126,7 @@ would have greyed out. That is the reason for the separate switch.
 | Profile language (Radarr's own profile setting) | Language custom formats are judged (§6.5); the profile's language field is a follow-up on the same facts |
 | Unknown movie or series, not monitored, not wanted | Matching every RSS release to an item: a separate, riskier decision (§14 D3) |
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
+| Names the *arr parses higher than their files turn out (`HR.WS.PDTV` grabbed as HDTV-720p, refused as SDTV) | No evidence yet which markers always over-claim. predatarr records each listed download's claimed and actual quality first (queue-automation §10, `GET /queue/quality-claims/summary`); a rule follows only for markers whose files are nearly all `lower` |
 
 ## 5. Quality parser
 

@@ -201,6 +201,7 @@ demand (approval, "scan now").
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.
+- `quality_claim` (migration 0043): one row per listed file of a download (§10).
 
 ## 7. API
 
@@ -213,6 +214,8 @@ All need a session or `X-Api-Key`.
 | `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
 | `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
+| `GET /api/v1/queue/quality-claims?instance=&verdict=&q=&days=&before=&limit=` | the stored quality claims (§10), newest first, each with its release-name `markers` |
+| `GET /api/v1/queue/quality-claims/summary?instance=&days=&limit=` | the claims grouped by `claimed → file` quality, marker, release group, indexer, and where predatarr's parser disagrees with the *arr's |
 
 SSE event `queue.updated {instance_id}`: sent after every queue scan that read the queue (also
 one an error cut short, since each scan rewrites the queue and may expire actions) and on every
@@ -236,3 +239,47 @@ Settings → *Download queue* group on the instance page.
   `cycle_interval`s delay it.
 - Season packs: a file for an episode that was not part of the grab is never imported; the rest
   of the pack stays in the queue.
+
+## 10. Quality claims: evidence for a "names that over-claim" filter rule
+
+Sonarr grabs `….German.HR.WS.PDTV.XviD-…` releases, which it parses as HDTV-720p, then refuses
+each file as SDTV once it has read the video. Every such grab costs a search, a download and an
+indexer grab for nothing. A release-filter rule (release-filter §4.4) could drop names the *arr reads higher than their files turn out to be, but
+only on evidence that the name's markers nearly always over-claim. This section gathers that
+evidence; **nothing filters or decides on it**.
+
+**Recorded** (`src/queue/claims.rs`, called from the listing in `engine.rs`): whenever a scan lists
+the files of a finished download (the import check of §5, also before running an import or a
+removal), each listed file whose queue entry and listing both name a quality is stored in
+`quality_claim`, keyed by instance, download id and file name (a file listed again moves
+`last_seen_at` and `seen_count`):
+
+| Field | From |
+|---|---|
+| `release_title`, `indexer`, `protocol` | the queue entry the file belongs to (by movie or episode id, else the download's first) |
+| `claimed_quality` / `_source` / `_resolution` | the queue entry's `quality`: the *arr's parse of the release name at grab time |
+| `parsed_quality` | predatarr's own release-filter parser (release-filter §5) on the release title; null where it is not sure |
+| `file_quality` / `_source` / `_resolution` | the listing's `quality`: the *arr's reading of the file (media info) |
+| `verdict` | `lower` (file resolution below the claim), `higher`, `differs` (same resolution, another quality), `agrees` |
+| `release_group`, `rejections`, `arr_block`, `item_kind`, `arr_item_id`, `file_name` | the listing and the queue's message |
+
+Agreeing files are kept as well: a rule is only safe for a marker whose files are nearly all
+`lower`, and that share needs both sides. Only downloads the *arr held back are listed, so the
+sample leans towards trouble: a marker's `agrees` count is a lower bound of how often it is fine.
+
+**Markers** are a release name's technical words: the upper-cased tokens from the first episode
+(`S01E02`, `S01`, `1x02`), year or resolution token on, without that episode or year token itself
+and without digit runs longer than two or tokens longer than 16 characters. `Little.Harbour.S02E01
+.German.HR.WS.PDTV.XviD-TGRP` gives `GERMAN HR WS PDTV XVID TGRP`; a name without such an anchor
+gives none, so a show's own words never count.
+
+**Kept** for a year and at most 50,000 files (the retention job, like the request log's bound).
+
+**Read** through `GET /queue/quality-claims[/summary]` (§7) and the AI API, whose overview reports
+"N downloaded file(s) in 7 days were below the quality their release name claimed" per instance
+(severity `info`). The summary counts files and distinct downloads per verdict for each key, most
+`lower` first. A rule is worth proposing for a marker (or marker pair such as `HR` + `PDTV`) only
+when its `lower` files are many, from several downloads and groups, and its `agrees` files are
+none or nearly none; `parser_disagrees` shows where predatarr's own parser reads the title
+differently from the *arr, which a filter rule would have to account for.
+

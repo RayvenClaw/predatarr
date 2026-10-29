@@ -275,3 +275,186 @@ pub async fn scan_queue(State(st): State<AppState>, _: Principal, Path(id): Path
     st.hunt.send(inst.id, Control::Queue);
     Ok(StatusCode::ACCEPTED)
 }
+
+// ---- quality claims (spec §10) ---------------------------------------------
+
+const VERDICTS: [&str; 4] = ["agrees", "lower", "higher", "differs"];
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ClaimQuery {
+    pub instance: Option<i64>,
+    /// agrees, lower, higher or differs.
+    pub verdict: Option<String>,
+    /// Text in the release title, ≤ 200 characters.
+    pub q: Option<String>,
+    /// Seen within the last 1–365 days.
+    pub days: Option<i64>,
+    /// Claims older than this id (paging).
+    pub before: Option<i64>,
+    /// 1–500, default 100.
+    pub limit: Option<i64>,
+}
+
+/// What a listed file's release name claimed, against what the *arr read from the file.
+#[derive(Serialize, ToSchema)]
+pub struct ClaimOut {
+    pub id: i64,
+    pub instance_id: i64,
+    pub instance_name: String,
+    pub download_id: String,
+    pub file_name: String,
+    /// The release the *arr grabbed.
+    pub release_title: String,
+    pub indexer: Option<String>,
+    pub protocol: Option<String>,
+    pub release_group: Option<String>,
+    /// `movie` or `episode`.
+    pub item_kind: String,
+    /// The *arr's movie or episode id.
+    pub arr_item_id: Option<i64>,
+    /// The *arr's parse of the release name at grab time.
+    pub claimed_quality: String,
+    pub claimed_source: String,
+    pub claimed_resolution: i64,
+    /// predatarr's own release-filter parse of the title; none where it is not sure.
+    pub parsed_quality: Option<String>,
+    /// The *arr's reading of the downloaded file.
+    pub file_quality: String,
+    pub file_source: String,
+    pub file_resolution: i64,
+    /// agrees, lower (file below the claimed resolution), higher or differs.
+    pub verdict: String,
+    /// The release name's technical words, as the summary counts them.
+    pub markers: Vec<String>,
+    /// The *arr's reasons for not importing the file.
+    pub rejections: Vec<String>,
+    /// not_upgrade, matched_by_id or other.
+    pub arr_block: Option<String>,
+    pub first_seen_at: i64,
+    pub last_seen_at: i64,
+    /// Scans that listed the file.
+    pub seen_count: i64,
+}
+
+fn claim_days(days: Option<i64>, default: i64) -> Result<i64, ApiError> {
+    let d = days.unwrap_or(default);
+    if !(1..=365).contains(&d) {
+        return Err(ApiError::invalid("days must be 1 – 365."));
+    }
+    Ok(d)
+}
+
+/// Every file of a finished download predatarr listed, with what its release name claimed and
+/// what the *arr read from it, newest first. Evidence for release-filter rules; nothing is
+/// filtered on it.
+#[utoipa::path(
+    get, path = "/api/v1/queue/quality-claims", tag = "queue", params(ClaimQuery),
+    responses((status = 200, body = [ClaimOut]), (status = 400, body = ErrorBody)),
+)]
+pub async fn list_quality_claims(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ClaimQuery>,
+) -> Result<Json<Vec<ClaimOut>>, ApiError> {
+    let limit = q.limit.unwrap_or(100);
+    if !(1..=500).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1 – 500."));
+    }
+    if q.verdict.as_deref().is_some_and(|v| !VERDICTS.contains(&v)) {
+        return Err(ApiError::invalid("verdict must be agrees, lower, higher or differs."));
+    }
+    if q.q.as_deref().is_some_and(|t| t.chars().count() > 200 || t.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("q must be at most 200 characters."));
+    }
+    let since = match q.days {
+        Some(_) => Some(crate::now() - claim_days(q.days, 90)? * 86_400),
+        None => None,
+    };
+    let filter = qdb::ClaimFilter {
+        instance_id: q.instance.map(valid_id).transpose()?,
+        verdict: q.verdict,
+        q: q.q.filter(|t| !t.trim().is_empty()),
+        since,
+        before: q.before.map(valid_id).transpose()?,
+        limit,
+    };
+    let names = names(&st).await?;
+    let rows = qdb::list_claims(&st.db, &filter).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| ClaimOut {
+                instance_name: names.get(&r.instance_id).cloned().unwrap_or_default(),
+                markers: crate::queue::claims::markers(&r.release_title),
+                rejections: serde_json::from_str(&r.rejections_json).unwrap_or_default(),
+                id: r.id,
+                instance_id: r.instance_id,
+                download_id: r.download_id,
+                file_name: r.file_name,
+                release_title: r.release_title,
+                indexer: r.indexer,
+                protocol: r.protocol,
+                release_group: r.release_group,
+                item_kind: r.item_kind,
+                arr_item_id: r.arr_item_id,
+                claimed_quality: r.claimed_quality,
+                claimed_source: r.claimed_source,
+                claimed_resolution: r.claimed_resolution,
+                parsed_quality: r.parsed_quality,
+                file_quality: r.file_quality,
+                file_source: r.file_source,
+                file_resolution: r.file_resolution,
+                verdict: r.verdict,
+                arr_block: r.arr_block,
+                first_seen_at: r.first_seen_at,
+                last_seen_at: r.last_seen_at,
+                seen_count: r.seen_count,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ClaimSummaryQuery {
+    pub instance: Option<i64>,
+    /// Claims seen within the last 1–365 days (default 90).
+    pub days: Option<i64>,
+    /// Entries per list, 1–200 (default 50).
+    pub limit: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ClaimSummaryOut {
+    pub days: i64,
+    /// Files summarized (at most 50,000, the newest).
+    pub files: usize,
+    #[serde(flatten)]
+    pub summary: crate::queue::claims::ClaimSummary,
+}
+
+/// The claims grouped the ways a release-filter rule could key on: `claimed → file` qualities,
+/// release-name markers, release groups and indexers, each with files and downloads per verdict.
+/// A marker is only worth a rule where nearly all of its files are `lower`.
+#[utoipa::path(
+    get, path = "/api/v1/queue/quality-claims/summary", tag = "queue", params(ClaimSummaryQuery),
+    responses((status = 200, body = ClaimSummaryOut), (status = 400, body = ErrorBody)),
+)]
+pub async fn quality_claims_summary(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<ClaimSummaryQuery>,
+) -> Result<Json<ClaimSummaryOut>, ApiError> {
+    let days = claim_days(q.days, 90)?;
+    let limit = q.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1 – 200."));
+    }
+    let instance = q.instance.map(valid_id).transpose()?;
+    let since = crate::now() - days * 86_400;
+    let rows = qdb::claim_facts(&st.db, instance, since, crate::retention::CLAIM_KEEP_ROWS).await?;
+    let summary = crate::queue::claims::summarize(&rows, limit as usize);
+    Ok(Json(ClaimSummaryOut { days, files: rows.len(), summary }))
+}

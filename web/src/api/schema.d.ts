@@ -1553,6 +1553,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/quality-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every file of a finished download predatarr listed, with what its release name claimed and
+         *     what the *arr read from it, newest first. Evidence for release-filter rules; nothing is
+         *     filtered on it.
+         */
+        get: operations["list_quality_claims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/quality-claims/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The claims grouped the ways a release-filter rule could key on: `claimed → file` qualities,
+         *     release-name markers, release groups and indexers, each with files and downloads per verdict.
+         *     A marker is only worth a rule where nearly all of its files are `lower`.
+         */
+        get: operations["quality_claims_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/retention": {
         parameters: {
             query?: never;
@@ -2391,6 +2433,103 @@ export interface components {
         };
         /** @enum {string} */
         CheckVerdict: "fixable" | "rejected" | "nothing_better" | "no_releases" | "unverifiable";
+        /** @description Files and downloads per verdict for one key (a marker, group, indexer or quality pair). */
+        ClaimCount: {
+            /** Format: int64 */
+            agrees: number;
+            /** Format: int64 */
+            differs: number;
+            /**
+             * Format: int64
+             * @description Distinct downloads among them.
+             */
+            downloads: number;
+            /**
+             * Format: int64
+             * @description Listed files with this key.
+             */
+            files: number;
+            /** Format: int64 */
+            higher: number;
+            key: string;
+            /**
+             * Format: int64
+             * @description The file is below the resolution the name claimed: the case a filter rule would target.
+             */
+            lower: number;
+        };
+        /** @description What a listed file's release name claimed, against what the *arr read from the file. */
+        ClaimOut: {
+            /** @description not_upgrade, matched_by_id or other. */
+            arr_block?: string | null;
+            /**
+             * Format: int64
+             * @description The *arr's movie or episode id.
+             */
+            arr_item_id?: number | null;
+            /** @description The *arr's parse of the release name at grab time. */
+            claimed_quality: string;
+            /** Format: int64 */
+            claimed_resolution: number;
+            claimed_source: string;
+            download_id: string;
+            file_name: string;
+            /** @description The *arr's reading of the downloaded file. */
+            file_quality: string;
+            /** Format: int64 */
+            file_resolution: number;
+            file_source: string;
+            /** Format: int64 */
+            first_seen_at: number;
+            /** Format: int64 */
+            id: number;
+            indexer?: string | null;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description `movie` or `episode`. */
+            item_kind: string;
+            /** Format: int64 */
+            last_seen_at: number;
+            /** @description The release name's technical words, as the summary counts them. */
+            markers: string[];
+            /** @description predatarr's own release-filter parse of the title; none where it is not sure. */
+            parsed_quality?: string | null;
+            protocol?: string | null;
+            /** @description The *arr's reasons for not importing the file. */
+            rejections: string[];
+            release_group?: string | null;
+            /** @description The release the *arr grabbed. */
+            release_title: string;
+            /**
+             * Format: int64
+             * @description Scans that listed the file.
+             */
+            seen_count: number;
+            /** @description agrees, lower (file below the claimed resolution), higher or differs. */
+            verdict: string;
+        };
+        /** @description What the stored claims say, grouped the ways a filter rule could key on. */
+        ClaimSummary: {
+            groups: components["schemas"]["ClaimCount"][];
+            indexers: components["schemas"]["ClaimCount"][];
+            /** @description Release-name markers (see `markers`), most `lower` first. */
+            markers: components["schemas"]["ClaimCount"][];
+            /** @description `claimed → file` qualities, e.g. `HDTV-720p → SDTV`. */
+            pairs: components["schemas"]["ClaimCount"][];
+            /**
+             * @description Where predatarr's own parse of the release title disagrees with the *arr's grab-time
+             *     parse (`parsed → claimed`): its parser, not the name, would be wrong there.
+             */
+            parser_disagrees: components["schemas"]["ClaimCount"][];
+            total: components["schemas"]["ClaimCount"];
+        };
+        ClaimSummaryOut: components["schemas"]["ClaimSummary"] & {
+            /** Format: int64 */
+            days: number;
+            /** @description Files summarized (at most 50,000, the newest). */
+            files: number;
+        };
         ClauseTrace: {
             /** @description `audio` or `subtitles`. */
             clause: string;
@@ -9633,6 +9772,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+        };
+    };
+    list_quality_claims: {
+        parameters: {
+            query?: {
+                instance?: number;
+                /** @description agrees, lower, higher or differs. */
+                verdict?: string;
+                /** @description Text in the release title, ≤ 200 characters. */
+                q?: string;
+                /** @description Seen within the last 1–365 days. */
+                days?: number;
+                /** @description Claims older than this id (paging). */
+                before?: number;
+                /** @description 1–500, default 100. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimOut"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    quality_claims_summary: {
+        parameters: {
+            query?: {
+                instance?: number;
+                /** @description Claims seen within the last 1–365 days (default 90). */
+                days?: number;
+                /** @description Entries per list, 1–200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimSummaryOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

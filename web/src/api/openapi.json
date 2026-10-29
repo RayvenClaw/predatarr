@@ -5440,6 +5440,157 @@
         }
       }
     },
+    "/api/v1/queue/quality-claims": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Every file of a finished download predatarr listed, with what its release name claimed and\nwhat the *arr read from it, newest first. Evidence for release-filter rules; nothing is\nfiltered on it.",
+        "operationId": "list_quality_claims",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "description": "agrees, lower, higher or differs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in the release title, ≤ 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Seen within the last 1–365 days.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Claims older than this id (paging).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClaimOut"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/quality-claims/summary": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "The claims grouped the ways a release-filter rule could key on: `claimed → file` qualities,\nrelease-name markers, release groups and indexers, each with files and downloads per verdict.\nA marker is only worth a rule where nearly all of its files are `lower`.",
+        "operationId": "quality_claims_summary",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Claims seen within the last 1–365 days (default 90).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries per list, 1–200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimSummaryOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/retention": {
       "get": {
         "tags": [
@@ -8008,6 +8159,277 @@
           "nothing_better",
           "no_releases",
           "unverifiable"
+        ]
+      },
+      "ClaimCount": {
+        "type": "object",
+        "description": "Files and downloads per verdict for one key (a marker, group, indexer or quality pair).",
+        "required": [
+          "key",
+          "files",
+          "downloads",
+          "agrees",
+          "lower",
+          "higher",
+          "differs"
+        ],
+        "properties": {
+          "agrees": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "differs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "downloads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct downloads among them.",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed files with this key.",
+            "minimum": 0
+          },
+          "higher": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "lower": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The file is below the resolution the name claimed: the case a filter rule would target.",
+            "minimum": 0
+          }
+        }
+      },
+      "ClaimOut": {
+        "type": "object",
+        "description": "What a listed file's release name claimed, against what the *arr read from the file.",
+        "required": [
+          "id",
+          "instance_id",
+          "instance_name",
+          "download_id",
+          "file_name",
+          "release_title",
+          "item_kind",
+          "claimed_quality",
+          "claimed_source",
+          "claimed_resolution",
+          "file_quality",
+          "file_source",
+          "file_resolution",
+          "verdict",
+          "markers",
+          "rejections",
+          "first_seen_at",
+          "last_seen_at",
+          "seen_count"
+        ],
+        "properties": {
+          "arr_block": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "not_upgrade, matched_by_id or other."
+          },
+          "arr_item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The *arr's movie or episode id."
+          },
+          "claimed_quality": {
+            "type": "string",
+            "description": "The *arr's parse of the release name at grab time."
+          },
+          "claimed_resolution": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "claimed_source": {
+            "type": "string"
+          },
+          "download_id": {
+            "type": "string"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "file_quality": {
+            "type": "string",
+            "description": "The *arr's reading of the downloaded file."
+          },
+          "file_resolution": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_source": {
+            "type": "string"
+          },
+          "first_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "item_kind": {
+            "type": "string",
+            "description": "`movie` or `episode`."
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The release name's technical words, as the summary counts them."
+          },
+          "parsed_quality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "predatarr's own release-filter parse of the title; none where it is not sure."
+          },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The *arr's reasons for not importing the file."
+          },
+          "release_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_title": {
+            "type": "string",
+            "description": "The release the *arr grabbed."
+          },
+          "seen_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Scans that listed the file."
+          },
+          "verdict": {
+            "type": "string",
+            "description": "agrees, lower (file below the claimed resolution), higher or differs."
+          }
+        }
+      },
+      "ClaimSummary": {
+        "type": "object",
+        "description": "What the stored claims say, grouped the ways a filter rule could key on.",
+        "required": [
+          "total",
+          "pairs",
+          "markers",
+          "groups",
+          "indexers",
+          "parser_disagrees"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimCount"
+            }
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimCount"
+            }
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimCount"
+            },
+            "description": "Release-name markers (see `markers`), most `lower` first."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimCount"
+            },
+            "description": "`claimed → file` qualities, e.g. `HDTV-720p → SDTV`."
+          },
+          "parser_disagrees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimCount"
+            },
+            "description": "Where predatarr's own parse of the release title disagrees with the *arr's grab-time\nparse (`parsed → claimed`): its parser, not the name, would be wrong there."
+          },
+          "total": {
+            "$ref": "#/components/schemas/ClaimCount"
+          }
+        }
+      },
+      "ClaimSummaryOut": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClaimSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "days",
+              "files"
+            ],
+            "properties": {
+              "days": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "files": {
+                "type": "integer",
+                "description": "Files summarized (at most 50,000, the newest).",
+                "minimum": 0
+              }
+            }
+          }
         ]
       },
       "ClauseTrace": {

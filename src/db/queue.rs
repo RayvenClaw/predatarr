@@ -308,3 +308,196 @@ pub async fn approve(db: &SqlitePool, id: i64, now: i64) -> Result<bool, sqlx::E
     .await?;
     Ok(res.rows_affected() == 1)
 }
+
+// ---- quality claims (queue-automation spec §10) ------------------------------
+
+/// Store a listed file's quality claim; a file seen again only moves `last_seen_at`, its count and
+/// what may have changed (the verdict's inputs, the rejections).
+pub async fn upsert_claim(
+    db: &SqlitePool,
+    instance_id: i64,
+    c: &crate::queue::claims::NewClaim,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let rejections = serde_json::to_string(&c.rejections).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO quality_claim (instance_id, download_id, file_name, release_title, indexer, protocol,
+                                    release_group, item_kind, arr_item_id, claimed_quality, claimed_source,
+                                    claimed_resolution, parsed_quality, file_quality, file_source, file_resolution,
+                                    verdict, rejections_json, arr_block, first_seen_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (instance_id, download_id, file_name) DO UPDATE SET
+           indexer = COALESCE(excluded.indexer, indexer), release_group = excluded.release_group,
+           arr_item_id = excluded.arr_item_id, claimed_quality = excluded.claimed_quality,
+           claimed_source = excluded.claimed_source, claimed_resolution = excluded.claimed_resolution,
+           parsed_quality = excluded.parsed_quality, file_quality = excluded.file_quality,
+           file_source = excluded.file_source, file_resolution = excluded.file_resolution,
+           verdict = excluded.verdict, rejections_json = excluded.rejections_json, arr_block = excluded.arr_block,
+           last_seen_at = excluded.last_seen_at, seen_count = seen_count + 1",
+    )
+    .bind(instance_id)
+    .bind(&c.download_id)
+    .bind(&c.file_name)
+    .bind(&c.release_title)
+    .bind(&c.indexer)
+    .bind(&c.protocol)
+    .bind(&c.release_group)
+    .bind(c.item_kind)
+    .bind(c.arr_item_id)
+    .bind(&c.claimed.name)
+    .bind(&c.claimed.source)
+    .bind(c.claimed.resolution)
+    .bind(c.parsed_quality)
+    .bind(&c.file.name)
+    .bind(&c.file.source)
+    .bind(c.file.resolution)
+    .bind(c.verdict)
+    .bind(rejections)
+    .bind(c.arr_block)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ClaimRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub download_id: String,
+    pub file_name: String,
+    pub release_title: String,
+    pub indexer: Option<String>,
+    pub protocol: Option<String>,
+    pub release_group: Option<String>,
+    pub item_kind: String,
+    pub arr_item_id: Option<i64>,
+    pub claimed_quality: String,
+    pub claimed_source: String,
+    pub claimed_resolution: i64,
+    pub parsed_quality: Option<String>,
+    pub file_quality: String,
+    pub file_source: String,
+    pub file_resolution: i64,
+    pub verdict: String,
+    pub rejections_json: String,
+    pub arr_block: Option<String>,
+    pub first_seen_at: i64,
+    pub last_seen_at: i64,
+    pub seen_count: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct ClaimFilter {
+    pub instance_id: Option<i64>,
+    pub verdict: Option<String>,
+    /// Substring of the release title (LIKE wildcards literal).
+    pub q: Option<String>,
+    /// Seen at or after.
+    pub since: Option<i64>,
+    /// Older than this id (paging, newest first).
+    pub before: Option<i64>,
+    pub limit: i64,
+}
+
+/// Claims, newest id first.
+pub async fn list_claims(db: &SqlitePool, f: &ClaimFilter) -> Result<Vec<ClaimRow>, sqlx::Error> {
+    let mut q = QueryBuilder::<Sqlite>::new(
+        "SELECT id, instance_id, download_id, file_name, release_title, indexer, protocol, release_group, item_kind,
+                arr_item_id, claimed_quality, claimed_source, claimed_resolution, parsed_quality, file_quality,
+                file_source, file_resolution, verdict, rejections_json, arr_block, first_seen_at, last_seen_at,
+                seen_count
+         FROM quality_claim WHERE 1 = 1",
+    );
+    if let Some(i) = f.instance_id {
+        q.push(" AND instance_id = ").push_bind(i);
+    }
+    if let Some(v) = &f.verdict {
+        q.push(" AND verdict = ").push_bind(v.clone());
+    }
+    if let Some(text) = &f.q {
+        let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        q.push(" AND release_title LIKE ").push_bind(format!("%{escaped}%")).push(" ESCAPE '\\'");
+    }
+    if let Some(s) = f.since {
+        q.push(" AND last_seen_at >= ").push_bind(s);
+    }
+    if let Some(b) = f.before {
+        q.push(" AND id < ").push_bind(b);
+    }
+    q.push(" ORDER BY id DESC LIMIT ").push_bind(f.limit);
+    q.build_query_as().fetch_all(db).await
+}
+
+/// Keep the newest `keep` claims seen since `since`; older ones go.
+pub async fn trim_claims(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {
+    let cut: Option<i64> = sqlx::query_scalar("SELECT id FROM quality_claim ORDER BY id DESC LIMIT 1 OFFSET ?")
+        .bind(keep)
+        .fetch_optional(db)
+        .await?;
+    let below = cut.map_or(0, |id| id + 1);
+    super::delete_batched(
+        db,
+        "DELETE FROM quality_claim WHERE id IN (SELECT id FROM quality_claim WHERE id < ? OR last_seen_at < ? LIMIT ?)",
+        move |q| q.bind(below).bind(since),
+    )
+    .await
+}
+
+/// What the claim summary groups, for claims seen since `since` (newest first, at most `limit`).
+pub async fn claim_facts(
+    db: &SqlitePool,
+    instance_id: Option<i64>,
+    since: i64,
+    limit: i64,
+) -> Result<Vec<crate::queue::claims::ClaimFacts>, sqlx::Error> {
+    type Row = (String, String, Option<String>, Option<String>, String, String, Option<String>, String);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT download_id, release_title, release_group, indexer, claimed_quality, file_quality, parsed_quality,
+                verdict
+         FROM quality_claim WHERE last_seen_at >= ? AND (? IS NULL OR instance_id = ?) ORDER BY id DESC LIMIT ?",
+    )
+    .bind(since)
+    .bind(instance_id)
+    .bind(instance_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                download_id,
+                release_title,
+                release_group,
+                indexer,
+                claimed_quality,
+                file_quality,
+                parsed_quality,
+                verdict,
+            )| {
+                crate::queue::claims::ClaimFacts {
+                    download_id,
+                    release_title,
+                    release_group,
+                    indexer,
+                    claimed_quality,
+                    file_quality,
+                    parsed_quality,
+                    verdict,
+                }
+            },
+        )
+        .collect())
+}
+
+/// Claims of `instance_id` with `verdict` seen since `since`.
+pub async fn count_claims(db: &SqlitePool, instance_id: i64, verdict: &str, since: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM quality_claim WHERE instance_id = ? AND verdict = ? AND last_seen_at >= ?")
+        .bind(instance_id)
+        .bind(verdict)
+        .bind(since)
+        .fetch_one(db)
+        .await
+}

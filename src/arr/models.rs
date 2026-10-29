@@ -786,6 +786,9 @@ pub struct QueueRecord {
     pub protocol: Option<String>,
     #[serde(default)]
     pub download_client: Option<String>,
+    /// The indexer the release was grabbed from, by the *arr's name for it.
+    #[serde(default)]
+    pub indexer: Option<String>,
     /// What the *arr parsed from the release name when it grabbed it.
     #[serde(default)]
     pub quality: serde_json::Value,
@@ -837,6 +840,7 @@ impl QueueRecord {
             && ok_opt(&self.error_message)
             && ok_opt(&self.output_path)
             && ok_opt(&self.download_client)
+            && ok_opt(&self.indexer)
             && ok_str(&self.status)
             && self.languages.len() <= MAX_LANGS
             && self.quality.to_string().len() <= MAX_STR

@@ -18,6 +18,10 @@ const EVERY: Duration = Duration::from_secs(300);
 pub const REQUEST_KEEP_ROWS: i64 = 100_000;
 /// What *arr requests got is never kept for more requests than this, whatever their age.
 pub const ARR_REQUEST_KEEP_ROWS: i64 = 3_000;
+/// Quality claims (queue-automation spec §10): evidence for a filter rule, kept a year and at most
+/// this many files.
+pub const CLAIM_KEEP_ROWS: i64 = 50_000;
+const CLAIM_KEEP_DAYS: i64 = 365;
 
 /// Days each kind of record is kept; `null` keeps it forever. The defaults are what predatarr
 /// kept before this was a setting.
@@ -115,6 +119,7 @@ pub async fn apply(db: &SqlitePool, r: &Retention, now: i64) -> Result<u64, sqlx
     // The row caps hold even when the age does not.
     n += idb::requests_trim(db, REQUEST_KEEP_ROWS, before(r.request_log_days).unwrap_or(i64::MIN)).await?;
     n += idb::arr_requests_trim(db, ARR_REQUEST_KEEP_ROWS, before(r.arr_request_days).unwrap_or(i64::MIN)).await?;
+    n += db::queue::trim_claims(db, CLAIM_KEEP_ROWS, now - CLAIM_KEEP_DAYS * DAY).await?;
     if let Some(day) = before_day(r.indexer_stats_days) {
         n += idb::usage_trim(db, day).await?;
         n += idb::calls_trim(db, day).await?;

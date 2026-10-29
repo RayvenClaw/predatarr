@@ -2,6 +2,7 @@
 //! import when predatarr can show they beat the current file, and remove
 //! stale downloads (docs/specs/queue-automation.md).
 
+pub mod claims;
 pub mod classify;
 pub mod engine;
 pub mod verify;
