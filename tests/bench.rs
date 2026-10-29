@@ -130,6 +130,64 @@ async fn items_api_meets_the_latency_budget_at_200k_items() {
         times.push(t.elapsed());
     }
     println!("bench: p95 {:>9.2?}  /api/v1/items/facets (not budgeted)", p95(times));
+
+    // What the GUI asks on every page and on live events: reported with the answer's size, so a
+    // slow or heavy one shows up here before it shows up in production.
+    let item_id: i64 = sqlx::query_scalar("SELECT id FROM item LIMIT 1").fetch_one(&st.db).await.unwrap();
+    let gui = [
+        "/api/v1/stats".to_owned(),
+        "/api/v1/items/facets?status=violation".to_owned(),
+        "/api/v1/instances".to_owned(),
+        format!("/api/v1/items/{item_id}"),
+        format!("/api/v1/instances/{id}/preflight"),
+        "/api/v1/hunts?limit=50".to_owned(),
+        "/api/v1/queue/actions?state=proposed&limit=200".to_owned(),
+        "/api/v1/stats/history?days=30".to_owned(),
+        "/api/v1/stats/outcomes?days=30".to_owned(),
+    ];
+    for q in &gui {
+        let mut times = Vec::with_capacity(10);
+        let mut bytes = 0;
+        for _ in 0..10 {
+            let t = Instant::now();
+            let r = app.send(get(q).cookie(&cookie)).await;
+            times.push(t.elapsed());
+            assert_eq!(r.status, axum::http::StatusCode::OK, "{q}: {}", r.raw);
+            bytes = r.bytes.len();
+        }
+        let mut sorted = times.clone();
+        sorted.sort();
+        // The median shows a repeat request: the counts are kept until the library changes.
+        println!(
+            "bench: p95 {:>9.2?} p50 {:>9.2?} {:>8} B  {q} (not budgeted)",
+            p95(times),
+            sorted[sorted.len() / 2],
+            bytes
+        );
+    }
+    // Scrolled deep into Findings: the 30th page, and every page before it as a refresh asks again.
+    let mut cursor: Option<String> = None;
+    let mut pages = Vec::new();
+    for _ in 0..30 {
+        let q = match &cursor {
+            Some(c) => format!("/api/v1/items?limit=100&status=violation&cursor={c}"),
+            None => "/api/v1/items?limit=100&status=violation".to_owned(),
+        };
+        let t = Instant::now();
+        let r = app.send(get(&q).cookie(&cookie)).await;
+        pages.push(t.elapsed());
+        cursor = r.body["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    println!(
+        "bench: {} Findings pages in {:?} (last {:?}, {} B each)",
+        pages.len(),
+        pages.iter().sum::<Duration>(),
+        pages.last().unwrap(),
+        app.send(get("/api/v1/items?limit=100&status=violation").cookie(&cookie)).await.bytes.len()
+    );
     assert!(worst <= Duration::from_millis(50), "GET /items p95 {worst:?} exceeds the 50 ms budget");
 }
 

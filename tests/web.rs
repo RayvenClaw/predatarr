@@ -92,3 +92,56 @@ async fn hashed_files_are_cached_for_good_and_the_rest_revalidates() {
     assert_eq!(app.send(get("/predatarr/assets/app.js")).await.headers["cache-control"], immutable);
     assert_eq!(app.send(get("/predatarr/assets/nope.js")).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn api_answers_go_out_gzipped_to_clients_that_take_it() {
+    use std::io::Read;
+
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let doc = || get("/api/v1/openapi.json").cookie(&cookie);
+    let plain = app.send(doc()).await;
+    assert_eq!(plain.status, StatusCode::OK);
+    assert!(!plain.headers.contains_key("content-encoding"), "no Accept-Encoding, no gzip");
+
+    let gz = app.send(doc().header("accept-encoding", "gzip, deflate, br")).await;
+    assert_eq!(gz.status, StatusCode::OK);
+    assert_eq!(gz.headers["content-encoding"], "gzip");
+    assert_eq!(gz.headers["vary"], "accept-encoding");
+    assert_eq!(gz.headers["cache-control"], "no-store", "still never cached");
+    assert!(gz.bytes.len() * 4 < plain.bytes.len(), "{} vs {} bytes", gz.bytes.len(), plain.bytes.len());
+    let mut unzipped = Vec::new();
+    flate2::read::GzDecoder::new(gz.bytes.as_slice()).read_to_end(&mut unzipped).unwrap();
+    assert_eq!(unzipped, plain.bytes);
+
+    // Errors are compressed or not by size alone; either way they still read as the envelope.
+    let missing = app.send(get("/api/v1/nope").cookie(&cookie).header("accept-encoding", "gzip")).await;
+    assert_eq!((missing.status, missing.code()), (StatusCode::NOT_FOUND, "not_found"));
+}
+
+#[tokio::test]
+async fn the_event_stream_is_never_held_in_a_compressor() {
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let mut request = axum::http::Request::get("/api/v1/events")
+        .header("host", HOST)
+        .header("cookie", &cookie)
+        .header("accept-encoding", "gzip")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo::<std::net::SocketAddr>(PEER.parse().unwrap()));
+    let resp = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "text/event-stream");
+    assert!(!resp.headers().contains_key("content-encoding"));
+    // The opening ping arrives at once, readable as text.
+    let mut body = resp.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame()).await.unwrap().unwrap().unwrap();
+    let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(text.contains("ping"), "{text}");
+}

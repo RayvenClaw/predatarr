@@ -427,7 +427,7 @@ pub async fn title_stats(
     if !(1..=365).contains(&days) {
         return Err(ApiError::invalid("The days must be 1 – 365."));
     }
-    st.titles.flush().await;
+    st.flush_titles_for_read().await;
     let from = crate::db::indexers::day_of(crate::now()) - days + 1;
     let rows = db::stats(&st.db, from, q.instance_id).await?;
     Ok(Json(
@@ -470,7 +470,7 @@ pub async fn title_renames(
     _: Principal,
     Query(q): Query<LogQuery>,
 ) -> Result<Json<Vec<RenameOut>>, ApiError> {
-    st.titles.flush().await;
+    st.flush_titles_for_read().await;
     let rows = db::rename_log(&st.db, q.instance_id, 200).await?;
     Ok(Json(
         rows.into_iter()

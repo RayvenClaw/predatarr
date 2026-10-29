@@ -1,6 +1,6 @@
 //! Instances, targets, assignments, items, findings, checkpoints.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
@@ -304,29 +304,72 @@ pub async fn existing_files(db: &SqlitePool, instance_id: i64, kind: &str) -> Re
     Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
 }
 
+/// The movies and series (by *arr id) whose rows a library write inserted, changed or deleted.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ItemChanges {
+    pub movies: HashSet<i64>,
+    pub series: HashSet<i64>,
+}
+
+impl ItemChanges {
+    fn add_item(&mut self, kind: &str, arr_id: i64, series_arr_id: Option<i64>) {
+        match (kind, series_arr_id) {
+            ("movie", _) => self.add("movie", arr_id),
+            (_, Some(s)) => self.add("series", s),
+            _ => {}
+        }
+    }
+
+    /// A movie or series (`kind` as `media_title` has it) by its *arr id.
+    pub(crate) fn add(&mut self, kind: &str, arr_id: i64) {
+        match kind {
+            "movie" => self.movies.insert(arr_id),
+            _ => self.series.insert(arr_id),
+        };
+    }
+
+    pub fn extend(&mut self, other: ItemChanges) {
+        self.movies.extend(other.movies);
+        self.series.extend(other.series);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.movies.is_empty() && self.series.is_empty()
+    }
+}
+
 /// Replace the instance's library with `items`. Items not in `items` are
 /// deleted, except episodes of `keep_series` (series whose fetch failed this
 /// time and must not lose their rows). A library is too large for one
-/// transaction, so readers see the rows change batch by batch.
+/// transaction, so readers see the rows change batch by batch. Rows that read
+/// the same as stored are left alone: the hourly sync rewrote all of them, in
+/// a large library tens of MB of WAL that each checkpoint then copied for
+/// seconds, and the release filter re-read the whole library after it.
 pub async fn replace_items(
     db: &SqlitePool,
     instance_id: i64,
     items: &[ItemRecord],
     keep_series: &[i64],
     now: i64,
-) -> Result<(), sqlx::Error> {
-    upsert(db, instance_id, items, now).await?;
-    let mut sql =
-        String::from("DELETE FROM item WHERE id IN (SELECT id FROM item WHERE instance_id = ? AND synced_at < ?");
-    if !keep_series.is_empty() {
-        sql.push_str(" AND NOT (kind = 'episode' AND series_arr_id IN (");
-        sql.push_str(&vec!["?"; keep_series.len()].join(", "));
-        sql.push_str("))");
+) -> Result<ItemChanges, sqlx::Error> {
+    let stored: Vec<(i64, String, i64, Option<i64>)> =
+        sqlx::query_as("SELECT id, kind, arr_id, series_arr_id FROM item WHERE instance_id = ?")
+            .bind(instance_id)
+            .fetch_all(db)
+            .await?;
+    let mut changes = upsert(db, instance_id, items, now).await?;
+    let seen: HashSet<(&str, i64)> = items.iter().map(|it| (it.kind, it.arr_id)).collect();
+    let keep: HashSet<i64> = keep_series.iter().copied().collect();
+    let mut bulk = Bulk::new(db);
+    for (id, kind, arr_id, series) in stored {
+        if seen.contains(&(kind.as_str(), arr_id)) || (kind == "episode" && series.is_some_and(|s| keep.contains(&s))) {
+            continue;
+        }
+        sqlx::query("DELETE FROM item WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
+        changes.add_item(&kind, arr_id, series);
     }
-    sql.push_str(" LIMIT ?)");
-    super::delete_batched(db, &sql, |q| keep_series.iter().fold(q.bind(instance_id).bind(now), |q, s| q.bind(*s)))
-        .await?;
-    Ok(())
+    bulk.commit().await?;
+    Ok(changes)
 }
 
 /// Insert or update items without touching others (incremental refetch).
@@ -336,7 +379,7 @@ pub async fn upsert_items(
     items: &[ItemRecord],
     now: i64,
 ) -> Result<(), sqlx::Error> {
-    upsert(db, instance_id, items, now).await
+    upsert(db, instance_id, items, now).await.map(drop)
 }
 
 /// Remove one movie, or the episodes of `series` not in `keep` (refetch saw them gone).
@@ -369,10 +412,13 @@ pub async fn delete_series_except(
     Ok(())
 }
 
-async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i64) -> Result<(), sqlx::Error> {
+/// Insert new items and update the ones that differ from what is stored; `synced_at` is when the
+/// row last changed.
+async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i64) -> Result<ItemChanges, sqlx::Error> {
+    let mut changes = ItemChanges::default();
     let mut bulk = Bulk::new(db);
     for it in items {
-        sqlx::query(
+        let done = sqlx::query(
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
@@ -386,7 +432,17 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                original_lang_raw = excluded.original_lang_raw, tags_json = excluded.tags_json,
                file_json = excluded.file_json, poster_path = excluded.poster_path, added_at = excluded.added_at,
                air_date = excluded.air_date, audio_langs = excluded.audio_langs, sub_langs = excluded.sub_langs,
-               quality_name = excluded.quality_name, synced_at = excluded.synced_at",
+               quality_name = excluded.quality_name, synced_at = excluded.synced_at
+             WHERE (item.series_arr_id, item.season, item.episode, item.title, item.episode_title, item.year,
+                    item.sort_title, item.monitored, item.available, item.quality_profile_id, item.original_lang,
+                    item.original_lang_raw, item.tags_json, item.file_json, item.poster_path, item.added_at,
+                    item.air_date, item.audio_langs, item.sub_langs, item.quality_name)
+               IS NOT (excluded.series_arr_id, excluded.season, excluded.episode, excluded.title,
+                    excluded.episode_title, excluded.year, excluded.sort_title, excluded.monitored,
+                    excluded.available, excluded.quality_profile_id, excluded.original_lang,
+                    excluded.original_lang_raw, excluded.tags_json, excluded.file_json, excluded.poster_path,
+                    excluded.added_at, excluded.air_date, excluded.audio_langs, excluded.sub_langs,
+                    excluded.quality_name)",
         )
         .bind(instance_id)
         .bind(it.kind)
@@ -414,8 +470,12 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(now)
         .execute(bulk.conn().await?)
         .await?;
+        if done.rows_affected() > 0 {
+            changes.add_item(it.kind, it.arr_id, it.series_arr_id);
+        }
     }
-    bulk.commit().await
+    bulk.commit().await?;
+    Ok(changes)
 }
 
 /// What the evaluator reads per item.
@@ -590,7 +650,7 @@ async fn write_findings_in(
 
 // --- arr metadata cache & checkpoints --------------------------------------------
 
-#[derive(Debug, Clone, Default, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct CacheRow {
     pub languages_json: String,
     pub profiles_json: String,
@@ -600,6 +660,13 @@ pub struct CacheRow {
     /// `ArrIndexer` list (release filter).
     pub indexers_json: String,
     pub fetched_at: i64,
+}
+
+impl CacheRow {
+    /// The same *arr metadata, whenever it was read.
+    pub fn same_content(&self, other: &CacheRow) -> bool {
+        CacheRow { fetched_at: other.fetched_at, ..self.clone() } == *other
+    }
 }
 
 pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<CacheRow>, sqlx::Error> {

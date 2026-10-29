@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
+use super::library::ItemChanges;
 use crate::titles::index::{AliasInput, MediaInput, MediaKind};
 use crate::titles::lang::{self, Langs};
 use crate::titles::library::LibraryTitle;
@@ -15,21 +16,75 @@ fn big(n: Option<u64>) -> Option<i64> {
     n.and_then(|n| i64::try_from(n).ok())
 }
 
+/// A record as stored, to tell whether a sync read it unchanged.
+#[derive(sqlx::FromRow)]
+struct StoredTitle {
+    id: i64,
+    kind: String,
+    arr_id: i64,
+    tvdb_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<i64>,
+    title: String,
+    year: Option<i64>,
+    original_title: Option<String>,
+    original_lang: Option<String>,
+}
+
+impl StoredTitle {
+    fn same(&self, t: &LibraryTitle) -> bool {
+        self.tvdb_id == big(t.tvdb_id)
+            && self.tmdb_id == big(t.tmdb_id)
+            && self.imdb_id == big(t.imdb_id)
+            && self.title == t.title
+            && self.year == t.year.map(i64::from)
+            && self.original_title == t.original_title
+            && self.original_lang == t.original_lang
+    }
+}
+
 /// Store the library of one instance: upsert every record, replace its `arr` aliases, remove the
 /// records that are gone. Manual aliases and other sources' aliases of a kept record stay. A
 /// library is written in short transactions ([`Bulk`]), each record together with its aliases;
-/// the sync holds the instance's lock, so the records read first stay as read.
+/// the sync holds the instance's lock, so the records read first stay as read. A record read
+/// unchanged, aliases included, is not written again (the hourly sync rewrote every one). Returns
+/// the movies and series that changed.
 pub async fn replace_library(
     db: &SqlitePool,
     instance_id: i64,
     titles: &[LibraryTitle],
     now: i64,
-) -> Result<(), sqlx::Error> {
-    let existing: Vec<(i64,)> =
-        sqlx::query_as("SELECT id FROM media_title WHERE instance_id = ?").bind(instance_id).fetch_all(db).await?;
-    let mut gone: HashSet<i64> = existing.into_iter().map(|r| r.0).collect();
+) -> Result<ItemChanges, sqlx::Error> {
+    let existing: Vec<StoredTitle> = sqlx::query_as(
+        "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year, original_title, original_lang
+         FROM media_title WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await?;
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT a.media_id, a.title FROM title_alias a JOIN media_title m ON m.id = a.media_id
+         WHERE m.instance_id = ? AND a.source = 'arr'",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await?;
+    let mut aliases: HashMap<i64, HashSet<String>> = HashMap::new();
+    for (media, title) in rows {
+        aliases.entry(media).or_default().insert(title);
+    }
+    let mut gone: HashMap<(String, i64), StoredTitle> =
+        existing.into_iter().map(|r| ((r.kind.clone(), r.arr_id), r)).collect();
+    let mut changed = ItemChanges::default();
     let mut bulk = Bulk::new(db);
     for t in titles {
+        if let Some(stored) = gone.remove(&(t.kind.as_str().to_owned(), t.arr_id))
+            && stored.same(t)
+            && aliases.remove(&stored.id).unwrap_or_default() == t.alternates.iter().cloned().collect::<HashSet<_>>()
+        {
+            continue;
+        }
+        changed.add(t.kind.as_str(), t.arr_id);
         let conn = bulk.conn().await?;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO media_title (instance_id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year,
@@ -54,7 +109,6 @@ pub async fn replace_library(
         .bind(now)
         .fetch_one(&mut *conn)
         .await?;
-        gone.remove(&id);
         sqlx::query("DELETE FROM title_alias WHERE media_id = ? AND source = 'arr'")
             .bind(id)
             .execute(&mut *conn)
@@ -71,10 +125,12 @@ pub async fn replace_library(
             .await?;
         }
     }
-    for id in gone {
-        sqlx::query("DELETE FROM media_title WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
+    for stored in gone.into_values() {
+        changed.add(&stored.kind, stored.arr_id);
+        sqlx::query("DELETE FROM media_title WHERE id = ?").bind(stored.id).execute(bulk.conn().await?).await?;
     }
-    bulk.commit().await
+    bulk.commit().await?;
+    Ok(changed)
 }
 
 #[derive(sqlx::FromRow)]

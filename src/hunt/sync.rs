@@ -243,13 +243,25 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     };
     progress.set_phase("saving", items.len());
     report.items = items.len();
+    let before = db::get_cache(&deps.db, inst.id).await?;
     db::put_cache(&deps.db, inst.id, &meta).await?;
-    db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
-    crate::filter::instance_changed(inst.id);
+    let mut changed = db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
     // The title store must never hold a sync back; it is rebuilt from what was just read.
     match crate::db::titles::replace_library(&deps.db, inst.id, &library, now).await {
-        Ok(()) => crate::titles::changed(),
+        Ok(titles) if titles.is_empty() => {}
+        Ok(titles) => {
+            crate::titles::changed();
+            changed.extend(titles);
+        }
         Err(e) => tracing::warn!(instance = inst.id, error = %e, "storing the library titles failed"),
+    }
+    // The release filter reads profiles and formats from the cache, and items and titles per movie
+    // or series: an unchanged library is not read again (the whole of a large one took over a
+    // second, every hour).
+    if before.is_none_or(|b| !b.same_content(&meta)) {
+        crate::filter::instance_changed(inst.id);
+    } else if !changed.is_empty() {
+        crate::filter::items_changed(inst.id, changed.movies, changed.series);
     }
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)

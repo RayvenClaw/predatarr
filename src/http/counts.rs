@@ -1,0 +1,181 @@
+//! The library counts behind `/stats` (the navigation's badges, on every page) and
+//! `/items/facets`, kept until the library changes. Each is a pass over every item with two joins:
+//! about 270 ms at 200 000 items, asked again by every tab, every page that shows them and every
+//! filter toggled back.
+//!
+//! A change is any `item.updated` or `hunt.updated` event: the cache reads them from its own
+//! receiver of the event channel, drained at every lookup, so an event sent before a request is
+//! always seen by it. A receiver that fell behind counts as a change too. Entries also expire
+//! after [`MAX_AGE`]: an ignore that runs out changes a status with no event, as can a write that
+//! announces nothing.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::sync::broadcast::{self, error::TryRecvError};
+
+use crate::db::items::Facets;
+use crate::hunt::Event;
+
+/// The longest an entry is used.
+pub const MAX_AGE: Duration = Duration::from_secs(30);
+/// Facet answers kept at once (one per filter): past that the oldest generation is dropped whole.
+const MAX_FACETS: usize = 64;
+
+/// `(instance_id, status, kinds, blocked, count)` groups, as `db::items::stats` returns them.
+pub type StatsRows = Vec<(i64, String, i64, i64, i64)>;
+
+struct Entry<T> {
+    generation: u64,
+    at: Instant,
+    value: Arc<T>,
+}
+
+impl<T> Entry<T> {
+    fn fresh(&self, generation: u64) -> Option<Arc<T>> {
+        (self.generation == generation && self.at.elapsed() < MAX_AGE).then(|| self.value.clone())
+    }
+}
+
+struct Inner {
+    events: broadcast::Receiver<Event>,
+    generation: u64,
+    stats: Option<Entry<StatsRows>>,
+    facets: HashMap<String, Entry<Facets>>,
+}
+
+pub struct Counts {
+    inner: Mutex<Inner>,
+}
+
+impl Counts {
+    pub fn new(events: broadcast::Receiver<Event>) -> Self {
+        Self { inner: Mutex::new(Inner { events, generation: 0, stats: None, facets: HashMap::new() }) }
+    }
+
+    /// The current generation, after taking in every event sent so far.
+    fn generation(inner: &mut Inner) -> u64 {
+        loop {
+            match inner.events.try_recv() {
+                Ok(Event::ItemsUpdated { .. } | Event::HuntUpdated { .. }) | Err(TryRecvError::Lagged(_)) => {
+                    inner.generation += 1;
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => return inner.generation,
+            }
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The stats groups, from the cache or from `compute`.
+    pub async fn stats<E, F>(&self, compute: F) -> Result<Arc<StatsRows>, E>
+    where
+        F: Future<Output = Result<StatsRows, E>>,
+    {
+        let generation = {
+            let mut inner = self.lock();
+            let generation = Self::generation(&mut inner);
+            if let Some(v) = inner.stats.as_ref().and_then(|e| e.fresh(generation)) {
+                return Ok(v);
+            }
+            generation
+        };
+        // Stored under the generation it started in: a change while it ran makes it stale at once.
+        let value = Arc::new(compute.await?);
+        let mut inner = self.lock();
+        inner.stats = Some(Entry { generation, at: Instant::now(), value: value.clone() });
+        Ok(value)
+    }
+
+    /// The facets for the filter `key` (its canonical form), from the cache or from `compute`.
+    pub async fn facets<E, F>(&self, key: String, compute: F) -> Result<Arc<Facets>, E>
+    where
+        F: Future<Output = Result<Facets, E>>,
+    {
+        let generation = {
+            let mut inner = self.lock();
+            let generation = Self::generation(&mut inner);
+            if let Some(v) = inner.facets.get(&key).and_then(|e| e.fresh(generation)) {
+                return Ok(v);
+            }
+            generation
+        };
+        let value = Arc::new(compute.await?);
+        let mut inner = self.lock();
+        // Answers from before a change are of no more use.
+        inner.facets.retain(|_, e| e.generation >= generation);
+        if inner.facets.len() >= MAX_FACETS {
+            inner.facets.clear();
+        }
+        inner.facets.insert(key, Entry { generation, at: Instant::now(), value: value.clone() });
+        Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facets(total: i64) -> Facets {
+        Facets { status: vec![], kind: vec![], instance: vec![], blocked: 0, total }
+    }
+
+    #[tokio::test]
+    async fn counts_are_kept_until_an_item_or_hunt_event() {
+        let (tx, rx) = broadcast::channel(16);
+        let counts = Counts::new(rx);
+        let rows = |n| async move { Ok::<_, ()>(vec![(1, "ok".to_owned(), 0, 0, n)]) };
+        assert_eq!(counts.stats(rows(1)).await.unwrap()[0].4, 1);
+        assert_eq!(counts.stats(rows(2)).await.unwrap()[0].4, 1, "kept");
+        // The run-state heartbeat changes no counts.
+        tx.send(Event::InstanceStatus { instance_id: 1 }).unwrap();
+        assert_eq!(counts.stats(rows(3)).await.unwrap()[0].4, 1, "kept");
+        tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
+        assert_eq!(counts.stats(rows(4)).await.unwrap()[0].4, 4, "computed again");
+        tx.send(Event::HuntUpdated { instance_id: 1, hunt_id: 2 }).unwrap();
+        assert_eq!(counts.stats(rows(5)).await.unwrap()[0].4, 5, "computed again");
+
+        let f = |n| async move { Ok::<_, ()>(facets(n)) };
+        assert_eq!(counts.facets("a".into(), f(1)).await.unwrap().total, 1);
+        assert_eq!(counts.facets("b".into(), f(2)).await.unwrap().total, 2, "per filter");
+        assert_eq!(counts.facets("a".into(), f(3)).await.unwrap().total, 1, "kept");
+        tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
+        assert_eq!(counts.facets("a".into(), f(4)).await.unwrap().total, 4);
+        // A failure is not kept.
+        assert!(counts.facets("c".into(), async { Err::<Facets, _>(()) }).await.is_err());
+        assert_eq!(counts.facets("c".into(), f(5)).await.unwrap().total, 5);
+    }
+
+    #[tokio::test]
+    async fn a_change_while_counting_leaves_the_answer_stale() {
+        let (tx, rx) = broadcast::channel(16);
+        let counts = Counts::new(rx);
+        let value = counts
+            .stats(async {
+                tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
+                Ok::<_, ()>(vec![(1, "ok".to_owned(), 0, 0, 1)])
+            })
+            .await
+            .unwrap();
+        assert_eq!(value[0].4, 1, "this answer is given");
+        let again = counts.stats(async { Ok::<_, ()>(vec![(1, "ok".to_owned(), 0, 0, 2)]) }).await.unwrap();
+        assert_eq!(again[0].4, 2, "but not kept past the change it may have missed");
+    }
+
+    #[tokio::test]
+    async fn a_receiver_that_fell_behind_counts_as_a_change() {
+        let (tx, rx) = broadcast::channel(2);
+        let counts = Counts::new(rx);
+        counts.stats(async { Ok::<_, ()>(vec![]) }).await.unwrap();
+        for _ in 0..5 {
+            tx.send(Event::InstanceStatus { instance_id: 1 }).unwrap();
+        }
+        let v = counts.stats(async { Ok::<_, ()>(vec![(1, "ok".to_owned(), 0, 0, 9)]) }).await.unwrap();
+        assert_eq!(v.len(), 1);
+    }
+}

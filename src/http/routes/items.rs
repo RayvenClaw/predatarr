@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::instances::{arr_error, client_for};
 use super::valid_id;
-use crate::arr::client::{POSTER_CAP, Size};
+use crate::arr::client::{ArrError, POSTER_CAP, Size};
 use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
@@ -242,12 +242,13 @@ pub async fn item_facets(
     _: Principal,
     Query(q): Query<ItemQuery>,
 ) -> Result<Json<Facets>, ApiError> {
-    let f = item_db::facets(&st.db, &q.filter()?, crate::now()).await?;
+    let filter = q.filter()?;
+    let f = st.counts.facets(format!("{filter:?}"), item_db::facets(&st.db, &filter, crate::now())).await?;
     Ok(Json(Facets {
         total: f.total,
-        status: f.status.into_iter().collect(),
-        kind: f.kind.into_iter().collect(),
-        instance: f.instance.into_iter().collect(),
+        status: f.status.iter().cloned().collect(),
+        kind: f.kind.iter().cloned().collect(),
+        instance: f.instance.iter().cloned().collect(),
         blocked: f.blocked,
     }))
 }
@@ -472,6 +473,14 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// `/MediaCover/7/poster-250.jpg` for `/MediaCover/7/poster.jpg`: the copy Radarr and Sonarr resize
+/// every poster to.
+fn small_poster(path: &str) -> Option<String> {
+    let (dir, file) = path.rsplit_once('/')?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    (stem == "poster").then(|| format!("{dir}/poster-250.{ext}"))
+}
+
 /// The item's poster, fetched from the *arr.
 #[utoipa::path(
     get, path = "/api/v1/items/{id}/poster", tag = "items", params(("id" = i64, Path)),
@@ -482,7 +491,18 @@ pub async fn item_poster(State(st): State<AppState>, _: Principal, Path(id): Pat
     let path = row.poster_path.as_deref().ok_or(ApiError::NOT_FOUND)?;
     let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let client = client_for(&st, &inst)?;
-    let bytes = client.get_bytes(path, &[], Size::Normal, POSTER_CAP).await.map_err(|e| {
+    // The *arr keeps a 250 px wide copy beside each poster: a tenth of the original's bytes or less,
+    // and enough for the drawer's 7rem at twice the pixel density. An *arr that has not made one
+    // (yet) gets asked for the original; any other failure is the answer.
+    let small = match small_poster(path) {
+        Some(p) => client.get_bytes(&p, &[], Size::Normal, POSTER_CAP).await,
+        None => Err(ArrError::Status(404)),
+    };
+    let bytes = match small {
+        Err(ArrError::Status(404)) => client.get_bytes(path, &[], Size::Normal, POSTER_CAP).await,
+        other => other,
+    }
+    .map_err(|e| {
         tracing::info!(error = %e, "poster fetch failed");
         arr_error(&e)
     })?;
@@ -622,7 +642,10 @@ pub async fn stats(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<
             },
         );
     }
-    for (instance_id, status, k, blocked, n) in item_db::stats(&st.db, crate::now()).await? {
+    // Only the counting is kept; the instances are read fresh, so one added or deleted shows at once.
+    let rows = st.counts.stats(item_db::stats(&st.db, crate::now())).await?;
+    for (instance_id, status, k, blocked, n) in rows.iter() {
+        let (instance_id, k, blocked, n) = (*instance_id, *k, *blocked, *n);
         let Some(s) = by.get_mut(&instance_id) else { continue };
         s.total += n;
         *s.statuses.entry(status.clone()).or_default() += n;

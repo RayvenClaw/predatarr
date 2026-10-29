@@ -16,6 +16,8 @@ use axum::routing::{any, get};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
 use tower::ServiceExt;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::Instrument;
@@ -31,6 +33,7 @@ use crate::hunt::{Deps, Supervisor};
 use crate::secrets::SecretKey;
 
 pub mod auth;
+pub mod counts;
 pub(crate) mod error;
 pub mod routes;
 mod web;
@@ -79,6 +82,8 @@ pub struct AppState {
     /// Upcoming-anime discovery (docs/specs/anime-discovery.md).
     pub discover: Arc<crate::discover::Discovery>,
     /// The indexer proxy and its cache (docs/specs/indexer-proxy.md).
+    /// The library counts, kept until the library changes.
+    pub counts: Arc<counts::Counts>,
     pub indexers: Arc<crate::indexers::Indexers>,
     /// Local language titles (docs/specs/language-titles.md).
     pub titles: Arc<crate::titles::Titles>,
@@ -97,6 +102,9 @@ pub struct AppState {
     setup_done: Arc<AtomicBool>,
 }
 
+/// How long a read waits for the counters in memory to be written out ([`AppState::flush_indexers_for_read`]).
+const READ_FLUSH_WAIT: Duration = Duration::from_secs(1);
+
 impl AppState {
     /// Builds the state; hashes the dummy password, so call it off the async path.
     pub fn new(db: SqlitePool, cfg: Config, key: SecretKey, http: HttpClient) -> Self {
@@ -108,6 +116,7 @@ impl AppState {
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
         let filter = crate::filter::Filter::new(db.clone());
         let webhooks = crate::webhook::Webhooks::new(db.clone(), key.clone(), http.clone());
+        let counts = Arc::new(counts::Counts::new(hunt.events.subscribe()));
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -116,6 +125,7 @@ impl AppState {
             hunt,
             discover,
             indexers,
+            counts,
             titles,
             filter,
             webhooks,
@@ -129,6 +139,28 @@ impl AppState {
             stream_ping: STREAM_PING,
             shutting_down: watch::channel(false).0,
             setup_done: Arc::default(),
+        }
+    }
+
+    /// Write the indexer counters held in memory out before a read shows them, waiting for that
+    /// at most [`READ_FLUSH_WAIT`]. The background flush runs every two seconds anyway; this only
+    /// makes a page current. Awaited inline, a read waited for the write lock as long as a sync, a
+    /// hunt or a VM backup's filesystem freeze held it: up to the 20 s busy timeout. The flush runs
+    /// on as its own task, so nothing it took out of memory is lost when the read goes on without it.
+    pub async fn flush_indexers_for_read(&self) {
+        let indexers = self.indexers.clone();
+        let task = tokio::spawn(async move { indexers.flush().await });
+        if tokio::time::timeout(READ_FLUSH_WAIT, task).await.is_err() {
+            tracing::debug!("the indexer counters are still being written; the answer may lag them");
+        }
+    }
+
+    /// [`Self::flush_indexers_for_read`] for the title counters and rename log.
+    pub async fn flush_titles_for_read(&self) {
+        let titles = self.titles.clone();
+        let task = tokio::spawn(async move { titles.flush().await });
+        if tokio::time::timeout(READ_FLUSH_WAIT, task).await.is_err() {
+            tracing::debug!("the title counters are still being written; the answer may lag them");
         }
     }
 
@@ -354,6 +386,13 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         // API responses are never cached, unless a handler says otherwise (posters).
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        // JSON lists shrink about tenfold, which phones on Wi-Fi or a VPN notice. The default
+        // predicate leaves out small bodies, images (posters) and the event stream, whose events
+        // must not wait in a compressor's buffer; a database download keeps its length.
+        .layer(
+            CompressionLayer::new()
+                .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))),
+        )
         .with_state(state.clone());
 
     if let Some(dir) = web_dir {

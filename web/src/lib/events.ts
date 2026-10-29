@@ -81,7 +81,9 @@ export function isLogEntry(
 /** Which query families each event makes stale. */
 const INVALIDATES: Record<string, readonly string[]> = {
   "item.updated": ["items", "facets", "stats", "item"],
-  "hunt.updated": ["hunts", "instances", "items", "item", "facets", "stats"],
+  // Not "stats": they count statuses and kinds, which a hunt does not change. When its search,
+  // grab or import changes an item, item.updated comes too.
+  "hunt.updated": ["hunts", "instances", "items", "item", "facets"],
   // Sent on every worker tick. Item counts (stats) change only with item.updated.
   "instance.status": ["instances", "preflight"],
   "queue.updated": ["queue"],

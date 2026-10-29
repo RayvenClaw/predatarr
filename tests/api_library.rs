@@ -471,6 +471,7 @@ async fn posters_are_proxied_and_checked() {
     c.radarr(&server.uri(), target).await;
     let item = c.get("/api/v1/items?q=Eng%20Only").await.body["items"][0].clone();
     assert_eq!(item["has_poster"], true);
+    // No 250 px copy (an *arr that has not made one): the original.
     let r = c.get(&format!("/api/v1/items/{}/poster", item["id"])).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers["content-type"], "image/jpeg");
@@ -478,6 +479,27 @@ async fn posters_are_proxied_and_checked() {
     // An item without a poster.
     let dual = c.get("/api/v1/items?q=Dual").await.body["items"][0]["id"].as_i64().unwrap();
     assert_eq!(c.get(&format!("/api/v1/items/{dual}/poster")).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn posters_come_as_the_arrs_small_copy_when_it_has_one() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    Mock::given(path("/MediaCover/1/poster-250.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "image/jpeg"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/MediaCover/1/poster.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 9, 9, 9], "image/jpeg"))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let target = c.create_target(arr::spec_target()).await;
+    c.radarr(&server.uri(), target).await;
+    let item = c.get("/api/v1/items?q=Eng%20Only").await.body["items"][0]["id"].as_i64().unwrap();
+    let r = c.get(&format!("/api/v1/items/{item}/poster")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.bytes, vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "the 250 px copy, not the original");
 }
 
 #[tokio::test]

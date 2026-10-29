@@ -63,10 +63,21 @@ describe("SSE events", () => {
       "items",
       "stats",
     ]);
-    invalidate.mockClear();
+  });
+
+  it("leaves the library counts alone on the run-state heartbeat", async () => {
+    const { es, invalidate } = setup();
     es.emit("instance.status", { instance_id: 1 });
-    // The run-state heartbeat leaves the whole-library counts alone.
     await waitFor(() => expect(families(invalidate)).toEqual(["instances", "preflight"]));
+  });
+
+  it("leaves the library counts alone on a hunt event", () => {
+    vi.useFakeTimers();
+    const { es, invalidate } = setup();
+    es.emit("hunt.updated", { instance_id: 1, hunt_id: 10 });
+    vi.advanceTimersByTime(300);
+    // A hunt changes no status or kind counts; when it changes an item, item.updated says so.
+    expect(families(invalidate)).toEqual(["facets", "hunts", "instances", "item", "items"]);
   });
 
   it("refreshes every discovery query on discovery.updated and on reconnect", async () => {

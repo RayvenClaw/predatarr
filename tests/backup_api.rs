@@ -217,8 +217,10 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     .await
     .unwrap();
 
-    let resp = c.get("/api/v1/backup/database").await;
+    // As a browser asks: the file still arrives as it is, with its length (no gzip on top).
+    let resp = c.app.send(get("/api/v1/backup/database").cookie(&c.cookie).header("accept-encoding", "gzip")).await;
     assert_eq!(resp.status, StatusCode::OK);
+    assert!(!resp.headers.contains_key("content-encoding"));
     assert_eq!(resp.headers["content-type"], "application/octet-stream");
     assert!(resp.headers["content-disposition"].to_str().unwrap().starts_with("attachment;"));
     assert_eq!(resp.headers["cache-control"], "no-store");

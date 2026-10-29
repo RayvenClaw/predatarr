@@ -77,7 +77,9 @@ function Poster({ id, has, title }: { id: number; has: boolean; title: string })
       // Relative to <base href>; the server proxies the *arr image (404/502 → placeholder).
       src={`api/v1/items/${id}/poster`}
       alt={`Poster for ${title}`}
-      loading="lazy"
+      // In view as soon as the drawer opens: lazy would only wait for layout. Decoded off the
+      // main thread, so the drawer's opening does not wait for it.
+      decoding="async"
       onError={() => setFailed(true)}
     />
   );

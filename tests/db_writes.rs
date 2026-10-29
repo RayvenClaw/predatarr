@@ -93,7 +93,7 @@ async fn a_library_sized_write_lets_other_writers_in() {
     let (pool, id) = open_with_instance(dir.path()).await;
     let items: Vec<lib::ItemRecord> = (0..ITEMS).map(item).collect();
     let p = pool.clone();
-    let store = async move { lib::replace_items(&p, id, &items, &[], 1).await };
+    let store = async move { lib::replace_items(&p, id, &items, &[], 1).await.map(drop) };
     alongside(&pool, id, "storing the items", "SELECT COUNT(*) FROM item", store).await;
     assert_eq!(lib::item_count(&pool, id).await.unwrap(), ITEMS as i64);
 }
@@ -124,7 +124,7 @@ async fn title_store_writes_let_other_writers_in() {
         })
         .collect();
     let p = pool.clone();
-    let store = async move { tdb::replace_library(&p, id, &titles, 1).await };
+    let store = async move { tdb::replace_library(&p, id, &titles, 1).await.map(drop) };
     alongside(&pool, id, "storing the titles", "SELECT COUNT(*) FROM media_title", store).await;
 
     let media: Vec<i64> = sqlx::query_scalar("SELECT id FROM media_title").fetch_all(&pool).await.unwrap();
@@ -524,4 +524,35 @@ async fn a_request_log_backlog_lets_other_writers_in() {
     alongside(&pool, id, "writing the request log", "SELECT COUNT(*) FROM arr_request", write).await;
     assert_eq!(count(&pool, "arr_request").await, 2_000);
     assert_eq!(count(&pool, "arr_request_release").await, 200_000);
+}
+
+/// A sync that reads the library unchanged writes nothing, and reports only the movies and
+/// series it inserted, changed or deleted (the release filter reads just those again).
+#[tokio::test]
+async fn a_sync_writes_only_what_changed() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let (pool, id) = open_with_instance(dir.path()).await;
+    let synced = |pool: sqlx::SqlitePool| async move {
+        let rows: Vec<(i64, i64)> =
+            sqlx::query_as("SELECT arr_id, synced_at FROM item ORDER BY arr_id").fetch_all(&pool).await.unwrap();
+        rows
+    };
+    // Series 1 to 4, 50 episodes each.
+    let mut items: Vec<lib::ItemRecord> = (0..200).map(item).collect();
+    let first = lib::replace_items(&pool, id, &items, &[], 1).await.unwrap();
+    assert_eq!(first.series, (1..=4).collect());
+    assert!(first.movies.is_empty());
+
+    let again = lib::replace_items(&pool, id, &items, &[], 2).await.unwrap();
+    assert!(again.is_empty(), "nothing changed, but {again:?}");
+    assert!(synced(pool.clone()).await.iter().all(|(_, at)| *at == 1), "unchanged rows were rewritten");
+
+    // One episode of series 2 changes, series 4 is gone, series 3 failed to load and keeps its rows.
+    items[60].file_json = Some("{\"relative_path\":\"new\"}".into());
+    items.truncate(100);
+    let changed = lib::replace_items(&pool, id, &items, &[3], 3).await.unwrap();
+    assert_eq!(changed.series, [2, 4].into());
+    let rows = synced(pool.clone()).await;
+    assert_eq!(rows.len(), 150);
+    assert_eq!(rows.iter().filter(|(_, at)| *at == 3).map(|(a, _)| *a).collect::<Vec<_>>(), [61]);
 }

@@ -174,7 +174,6 @@ pub struct IndexerOut {
 }
 
 async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
-    st.indexers.flush().await;
     let links = db::links_for_indexer(&st.db, r.id).await?.into_iter().map(link_out).collect();
     let caps = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()).map(|c| CapsOut::from(&c));
     let now = crate::now();
@@ -345,6 +344,7 @@ async fn load_ix(st: &AppState, id: i64) -> Result<IndexerRow, ApiError> {
 
 #[utoipa::path(get, path = "/api/v1/indexers", tag = "indexers", responses((status = 200, body = [IndexerOut])))]
 pub async fn list_indexers(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<IndexerOut>>, ApiError> {
+    st.flush_indexers_for_read().await;
     let mut out = Vec::new();
     for r in db::list(&st.db).await? {
         out.push(to_out(&st, r).await?);
@@ -361,6 +361,7 @@ pub async fn get_indexer(
     _: Principal,
     Path(id): Path<i64>,
 ) -> Result<Json<IndexerOut>, ApiError> {
+    st.flush_indexers_for_read().await;
     Ok(Json(to_out(&st, load_ix(&st, id).await?).await?))
 }
 
@@ -1104,7 +1105,7 @@ pub async fn indexer_usage(
     Query(q): Query<UsageQuery>,
 ) -> Result<Json<UsageOut>, ApiError> {
     let row = load_ix(&st, id).await?;
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let days = q.days.unwrap_or(30);
     if !(1..=365).contains(&days) {
         return Err(ApiError::invalid("days must be 1–365."));
@@ -1298,7 +1299,7 @@ pub async fn indexer_stats(
         (d, None) if !(1..=365).contains(&d.unwrap_or(30)) => return Err(ApiError::invalid("days must be 1–365.")),
         (_, h) => h,
     };
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let now = crate::now();
     let this_hour = db::hour_of(now);
     let limit_from = this_hour - LIMIT_DAYS * 24 + 1;
@@ -1553,7 +1554,7 @@ pub async fn indexer_answers(
     {
         return Err(ApiError::NOT_FOUND);
     }
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let (first, last) = crate::db::history::last_hours(crate::now(), hours);
     let s = stats::summarize_answers(&db::answers_since(&st.db, first, q.instance, q.indexer).await?);
     let instances: HashMap<i64, String> =
@@ -1739,7 +1740,7 @@ pub async fn indexer_requests(
         },
         before: positive(q.before, "before must be an id.")?,
     };
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let rows = db::requests_list(&st.db, &filter, limit + 1).await?;
     let more = rows.len() as i64 > limit;
     let requests: Vec<RequestOut> = rows.into_iter().take(limit as usize).map(request_out).collect();
@@ -1835,7 +1836,7 @@ pub async fn arr_request(
     if id < 1 {
         return Err(ApiError::NOT_FOUND);
     }
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let Some(a) = db::arr_request_get(&st.db, id).await? else { return Err(ApiError::NOT_FOUND) };
     let answers: Vec<RequestOut> = db::arr_request_legs(&st.db, id).await?.into_iter().map(request_out).collect();
     let releases = db::arr_request_releases(&st.db, id).await?;
@@ -1915,7 +1916,7 @@ pub struct CacheOut {
 
 #[utoipa::path(get, path = "/api/v1/cache", tag = "indexers", responses((status = 200, body = CacheOut)))]
 pub async fn cache_stats(State(st): State<AppState>, _: Principal) -> Result<Json<CacheOut>, ApiError> {
-    st.indexers.flush().await;
+    st.flush_indexers_for_read().await;
     let s = db::cache_stats(&st.db).await?;
     let max_age = db::cache_max_age(&st.db).await?;
     Ok(Json(CacheOut {

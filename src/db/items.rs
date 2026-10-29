@@ -150,6 +150,14 @@ pub enum Skip {
     Status,
     Kind,
     Instance,
+    /// All three: the facets apply them per dimension, in Rust (`facets`).
+    Facets,
+}
+
+impl Skip {
+    fn skips(self, dim: Skip) -> bool {
+        self == dim || self == Skip::Facets
+    }
 }
 
 fn like_lang(lang: Lang) -> String {
@@ -157,10 +165,10 @@ fn like_lang(lang: Lang) -> String {
 }
 
 fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ItemFilter, now: i64, skip: Skip) {
-    if let (Some(id), true) = (f.instance, skip != Skip::Instance) {
+    if let (Some(id), false) = (f.instance, skip.skips(Skip::Instance)) {
         qb.push(" AND i.instance_id = ").push_bind(id);
     }
-    if !f.statuses.is_empty() && skip != Skip::Status {
+    if !f.statuses.is_empty() && !skip.skips(Skip::Status) {
         qb.push(" AND ");
         push_status(qb, now);
         qb.push(" IN (");
@@ -170,7 +178,7 @@ fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ItemFilter, now: i64, ski
         }
         sep.push_unseparated(")");
     }
-    if f.kinds != 0 && skip != Skip::Kind {
+    if f.kinds != 0 && !skip.skips(Skip::Kind) {
         qb.push(" AND (COALESCE(f.kinds, 0) & ").push_bind(i64::from(f.kinds)).push(") != 0");
     }
     if let Some(m) = f.media {
@@ -332,59 +340,70 @@ pub struct Facets {
     pub total: i64,
 }
 
+/// Every count the facets need, in one pass over the library: the rows are grouped by the three
+/// dimensions a facet leaves its own filter out of (status, kinds, instance) plus `blocked`, with
+/// every other filter applied. Each facet then sums the groups that pass the other two filters.
+/// (One query per dimension and kind scanned the library eight times.)
 pub async fn facets(db: &SqlitePool, f: &ItemFilter, now: i64) -> Result<Facets, sqlx::Error> {
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT ");
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT i.instance_id, ");
     push_status(&mut qb, now);
-    qb.push(" AS s, COUNT(*)").push(FROM);
-    push_filters(&mut qb, f, now, Skip::Status);
-    qb.push(" GROUP BY s ORDER BY s");
-    let status: Counts = qb.build_query_as().fetch_all(db).await?;
-
-    let mut kind = Vec::new();
-    for (bit, name) in [(1u8, "missing"), (2, "quality"), (4, "audio"), (8, "subtitle")] {
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT COUNT(*)");
-        qb.push(FROM);
-        push_filters(&mut qb, f, now, Skip::Kind);
-        qb.push(" AND (COALESCE(f.kinds, 0) & ").push_bind(i64::from(bit)).push(") != 0");
-        // A kind only matters while the item is actionable.
-        qb.push(" AND ");
-        push_status(&mut qb, now);
-        qb.push(" IN ('violation', 'missing')");
-        let n: i64 = qb.build_query_scalar().fetch_one(db).await?;
-        kind.push((name.to_owned(), n));
-    }
-
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT CAST(i.instance_id AS TEXT), COUNT(*)");
-    qb.push(FROM);
-    push_filters(&mut qb, f, now, Skip::Instance);
-    qb.push(" GROUP BY i.instance_id");
-    let instance: Counts = qb.build_query_as().fetch_all(db).await?;
-
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT COUNT(*)");
-    qb.push(FROM);
-    push_filters(&mut qb, f, now, Skip::None);
-    qb.push(" AND f.blocked_reason IS NOT NULL AND ");
-    push_status(&mut qb, now);
-    qb.push(" = 'violation'");
-    let blocked: i64 = qb.build_query_scalar().fetch_one(db).await?;
-
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT COUNT(*)");
-    qb.push(FROM);
-    push_filters(&mut qb, f, now, Skip::None);
-    let total: i64 = qb.build_query_scalar().fetch_one(db).await?;
-
-    Ok(Facets { status, kind, instance, blocked, total })
+    qb.push(" AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*)").push(FROM);
+    push_filters(&mut qb, f, now, Skip::Facets);
+    qb.push(" GROUP BY i.instance_id, s, k, b");
+    let groups: Vec<(i64, String, i64, bool, i64)> = qb.build_query_as().fetch_all(db).await?;
+    Ok(facets_of(&groups, f))
 }
+
+/// The facets from `(instance, status, kinds, blocked, count)` groups (see `facets`).
+fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets {
+    let instance_ok = |id: i64| f.instance.is_none_or(|want| want == id);
+    let status_ok = |s: &str| f.statuses.is_empty() || f.statuses.contains(&s);
+    let kind_ok = |k: i64| f.kinds == 0 || k & i64::from(f.kinds) != 0;
+    // A kind only matters while the item is actionable.
+    let actionable = |s: &str| s == "violation" || s == "missing";
+
+    let mut status = std::collections::BTreeMap::<String, i64>::new();
+    let mut kind = [("missing", 1, 0), ("quality", 2, 0), ("audio", 4, 0), ("subtitle", 8, 0)];
+    let mut instance = std::collections::BTreeMap::<i64, i64>::new();
+    let (mut blocked, mut total) = (0, 0);
+    for (id, s, k, b, n) in groups {
+        let (i_ok, s_ok, k_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k));
+        if i_ok && k_ok {
+            *status.entry(s.clone()).or_default() += n;
+        }
+        if i_ok && s_ok && actionable(s) {
+            for (_, bit, count) in &mut kind {
+                if k & *bit != 0 {
+                    *count += n;
+                }
+            }
+        }
+        if s_ok && k_ok {
+            *instance.entry(*id).or_default() += n;
+        }
+        if i_ok && s_ok && k_ok {
+            total += n;
+            if *b && s == "violation" {
+                blocked += n;
+            }
+        }
+    }
+    Facets {
+        status: status.into_iter().collect(),
+        kind: kind.into_iter().map(|(name, _, n)| (name.to_owned(), n)).collect(),
+        instance: instance.into_iter().map(|(id, n)| (id.to_string(), n)).collect(),
+        blocked,
+        total,
+    }
+}
+
+/// Answered from the index `item_instance_profile` alone (migration 0041), not the item rows.
+const PROFILE_COUNTS: &str = "SELECT quality_profile_id, COUNT(*) FROM item
+    WHERE instance_id = ? AND quality_profile_id IS NOT NULL GROUP BY quality_profile_id";
 
 /// Items on each quality profile (for the preflight matrix).
 pub async fn profile_counts(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64, i64)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT quality_profile_id, COUNT(*) FROM item WHERE instance_id = ? AND quality_profile_id IS NOT NULL
-         GROUP BY quality_profile_id",
-    )
-    .bind(instance_id)
-    .fetch_all(db)
-    .await
+    sqlx::query_as(PROFILE_COUNTS).bind(instance_id).fetch_all(db).await
 }
 
 /// Distinct original languages of items with an audio violation.
@@ -478,4 +497,62 @@ pub async fn instances_of(db: &SqlitePool, ids: &[i64]) -> Result<Vec<i64>, sqlx
     }
     sep.push_unseparated(")");
     qb.build_query_scalar().fetch_all(db).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn g(instance: i64, status: &str, kinds: i64, blocked: bool, n: i64) -> (i64, String, i64, bool, i64) {
+        (instance, status.to_owned(), kinds, blocked, n)
+    }
+
+    #[tokio::test]
+    async fn profile_counts_read_an_index_not_the_items() {
+        let db = crate::db::open_memory().await.unwrap();
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {PROFILE_COUNTS}")).bind(1).fetch_all(&db).await.unwrap();
+        let plan: Vec<_> = plan.into_iter().map(|r| r.3).collect();
+        assert!(plan.iter().any(|d| d.contains("COVERING INDEX item_instance_profile")), "{plan:?}");
+    }
+
+    #[test]
+    fn each_facet_leaves_out_only_its_own_filter() {
+        let groups = [
+            g(1, "violation", 4, false, 10),   // audio
+            g(1, "violation", 4 | 8, true, 2), // audio + subtitle, blocked
+            g(1, "missing", 1, false, 3),
+            g(1, "ok", 0, false, 50),
+            g(2, "violation", 8, false, 7), // subtitle
+            g(2, "ignored", 4, false, 5),   // audio, but not actionable
+            g(2, "ok", 0, false, 40),
+        ];
+        let none = facets_of(&groups, &ItemFilter::default());
+        assert_eq!(none.total, 117);
+        assert_eq!(
+            none.status,
+            [("ignored", 5), ("missing", 3), ("ok", 90), ("violation", 19)].map(|(s, n)| (s.to_owned(), n)).to_vec()
+        );
+        assert_eq!(
+            none.kind,
+            [("missing", 3), ("quality", 0), ("audio", 12), ("subtitle", 9)].map(|(s, n)| (s.to_owned(), n)).to_vec()
+        );
+        assert_eq!(none.instance, vec![("1".to_owned(), 65), ("2".to_owned(), 52)]);
+        assert_eq!(none.blocked, 2);
+
+        // Instance 1, violations, audio.
+        let f = ItemFilter { instance: Some(1), statuses: vec!["violation"], kinds: 4, ..ItemFilter::default() };
+        let one = facets_of(&groups, &f);
+        assert_eq!(one.total, 12);
+        assert_eq!(one.blocked, 2);
+        // Status: instance 1 and audio, any status.
+        assert_eq!(one.status, vec![("violation".to_owned(), 12)]);
+        // Kind: instance 1 and violations, any kind.
+        assert_eq!(
+            one.kind,
+            [("missing", 0), ("quality", 0), ("audio", 12), ("subtitle", 2)].map(|(s, n)| (s.to_owned(), n)).to_vec()
+        );
+        // Instance: violations with audio, any instance (instance 2's audio item is ignored).
+        assert_eq!(one.instance, vec![("1".to_owned(), 12)]);
+    }
 }

@@ -114,6 +114,29 @@ async fn re_evaluation_writes_only_the_findings_that_changed() {
     assert_eq!(written, ["Dual", "French"], "unchanged findings are not rewritten");
 }
 
+/// The hourly sync of an unchanged library writes no item and no title again: rewriting them
+/// all cost a large library tens of MB of WAL per hour.
+#[tokio::test]
+async fn an_unchanged_library_is_not_written_again() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::radarr().await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    sqlx::query("UPDATE item SET synced_at = 0").execute(db).await.unwrap();
+    sqlx::query("UPDATE media_title SET synced_at = 0").execute(db).await.unwrap();
+    sqlx::query("UPDATE title_alias SET fetched_at = 0 WHERE source = 'arr'").execute(db).await.unwrap();
+    let items = lib::item_count(db, id).await.unwrap();
+
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let rewritten = |sql: &'static str| async move { sqlx::query_scalar::<_, i64>(sql).fetch_one(db).await.unwrap() };
+    assert_eq!(rewritten("SELECT COUNT(*) FROM item WHERE synced_at > 0").await, 0);
+    assert_eq!(rewritten("SELECT COUNT(*) FROM media_title WHERE synced_at > 0").await, 0);
+    assert_eq!(rewritten("SELECT COUNT(*) FROM title_alias WHERE fetched_at > 0 AND source = 'arr'").await, 0);
+    assert_eq!(lib::item_count(db, id).await.unwrap(), items, "nothing was deleted either");
+}
+
 #[tokio::test]
 async fn sonarr_library_and_partial_failures() {
     let app = common::app_with_user(&[]).await;

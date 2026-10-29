@@ -204,3 +204,66 @@ async fn what_is_still_pending_at_shutdown_is_written_out() {
         .unwrap();
     assert_eq!(n, 1, "the request logged just before the stop is kept");
 }
+
+#[tokio::test]
+async fn a_read_does_not_wait_out_a_held_write_lock_and_loses_nothing() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    app.add_user("admin", PASSWORD).await;
+    let cookie = app.login().await;
+    let new = idb::NewIndexer {
+        name: "mock",
+        protocol: "usenet",
+        base_url: "http://127.0.0.1:1",
+        api_path: "/api",
+        allow_http: true,
+        enabled: true,
+        priority: 25,
+        timeout_s: 20,
+        queries_per_day: None,
+        grabs_per_day: None,
+        min_interval_ms: 0,
+        max_concurrent: 2,
+        rss_prefetch_minutes: None,
+    };
+    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();
+    app.state.indexers.log_request(RequestAdd {
+        at: predatarr::now(),
+        instance_id: None,
+        indexer_id: ix,
+        kind: "rss",
+        source: "prefetch",
+        query: Some("t=search".into()),
+        title: None,
+        origin: "miss",
+        error: None,
+        ms: 12,
+        releases: 3,
+        filtered: 0,
+        extras: 0,
+    });
+    // Another writer (a sync, a hunt, a frozen filesystem) holds the write lock.
+    let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("predatarr.db"));
+    let mut holder = sqlx::ConnectOptions::connect(&opts).await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut holder).await.unwrap();
+
+    let started = std::time::Instant::now();
+    let r = app.send(get("/api/v1/indexers/requests").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited {:?}", started.elapsed());
+
+    // Once the lock is free, the write the read did not wait for lands.
+    sqlx::query("COMMIT").execute(&mut holder).await.unwrap();
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM indexer_request WHERE indexer_id = ?")
+            .bind(ix)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while count().await == 0 {
+        assert!(std::time::Instant::now() < deadline, "the logged request was lost");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
