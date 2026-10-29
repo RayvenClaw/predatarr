@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use futures_util::stream::{self, StreamExt};
+use futures_util::future::join_all;
 
 use super::article_file::{ArticleFile, Gaps};
 use super::detect::{self, Kind};
@@ -126,12 +126,13 @@ pub async fn assemble<D: Dialer>(
     fetcher: &Arc<Fetcher<D>>,
     readahead: u32,
 ) -> Result<Release, ReleaseError> {
-    let probed: Vec<Probed<D>> = stream::iter(nzb.files.iter().enumerate())
-        .map(|(i, f)| probe(fetcher, i, f, readahead))
-        .buffered(PROBE_PARALLEL)
-        .filter_map(|p| async move { p })
-        .collect()
-        .await;
+    let mut probed: Vec<Probed<D>> = Vec::new();
+    for (c, chunk) in nzb.files.chunks(PROBE_PARALLEL).enumerate() {
+        let base = c.saturating_mul(PROBE_PARALLEL);
+        let results =
+            join_all(chunk.iter().enumerate().map(|(i, f)| probe(fetcher, base.saturating_add(i), f, readahead))).await;
+        probed.extend(results.into_iter().flatten());
+    }
     if probed.is_empty() {
         return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
     }

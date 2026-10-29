@@ -23,6 +23,7 @@ pub mod retention;
 pub mod rules;
 pub mod secrets;
 pub mod settings;
+pub mod stream;
 #[doc(hidden)]
 pub mod testutil;
 pub mod titles;

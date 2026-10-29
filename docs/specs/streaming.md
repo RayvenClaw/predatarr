@@ -376,3 +376,44 @@ profile 7 is out of scope.
 `ebml` → `mkv` index (tracks, cues) → block reader with lacing → fMP4 boxes (`ftyp`/`moov`,
 `moof`/`mdat`) → codec configs → segment builder with the timing rules → playlists → real files
 (ffmpeg-generated H.264/HEVC/AV1 fixtures, checked by ffprobe in a throwaway container).
+
+## 9. Playlists, sessions and HTTP (written before the code)
+
+### 9.1 Playlists (`remux::playlist`, pure)
+
+- Media playlist for audio choice `a`: `#EXTM3U`, `#EXT-X-VERSION:7`, `#EXT-X-TARGETDURATION` (ceil
+  of the longest segment), `#EXT-X-MEDIA-SEQUENCE:0`, `#EXT-X-PLAYLIST-TYPE:VOD`,
+  `#EXT-X-INDEPENDENT-SEGMENTS`, `#EXT-X-MAP:URI="init.mp4?audio=a"`, one `#EXTINF:<s.mmm>,` +
+  `seg/<n>.m4s?audio=a` per segment, `#EXT-X-ENDLIST`. Durations are exact (from the Cues).
+- Master playlist: one `#EXT-X-STREAM-INF` with `BANDWIDTH` (file bytes × 8 / duration),
+  `CODECS="<video>,<audio>"`, `RESOLUTION`, `VIDEO-RANGE` (`SDR`, `PQ` for transfer 16, `HLG` for 18)
+  and `FRAME-RATE` when known, pointing at `index.m3u8?audio=a`. One variant per audio choice would
+  make the player switch tracks by itself; instead the audio list is returned in the session JSON
+  and the player loads `index.m3u8?audio=N` for the chosen track.
+- Text subtitles: `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME=…,LANGUAGE=…,URI="subs/k.m3u8"`
+  where each `subs/k.m3u8` is a one-segment playlist for `subs/k.vtt`.
+- Every value that comes from the file (names, languages) is escaped for quoted strings.
+
+### 9.2 Sessions (`stream::session`)
+
+- State machine: `fetching_nzb → probing → checking → opening → ready`, or `failed(reason)`. The
+  reason is a short fixed code (`nzb_unreachable`, `no_media`, `unsupported`, `incomplete`,
+  `not_seekable`, `no_video`, `too_slow`) plus a user text; internal detail goes to the log only.
+- `POST` is idempotent per (user, indexer, release token): a second call returns the running
+  session. Limits: one session per user, three in total (settings later); a new one past the
+  limit is refused with 429 and the reason.
+- A session owns the release (`vfs::release`), the health result, the `remux::segmenter::Stream`,
+  a small LRU of built segments (64 MiB), counters (segments served, stalls, gaps) and
+  `last_access`. A reaper drops sessions idle for 2 minutes and cancels their prefetching.
+- Everything is created in a background task; `GET /stream/{id}` reports progress without
+  blocking. A panic in the task fails that session only.
+
+### 9.3 HTTP
+
+Admin only (the existing Principal check; every principal is an admin in v1, but the check is
+explicit so a later role split cannot open it). Session ids are 128-bit random hex; a session
+belongs to the user who created it and any other user gets 404. Cookies carry auth, so the media
+URLs work in `<video>`/hls.js; the media routes are GET-only and send `Cache-Control: private,
+max-age=3600` for segments and `no-store` for playlists. Errors are the usual envelope with
+generic text. Segment requests honour `Range` only for `init.mp4`/`.vtt` (small); segments are
+served whole. `DELETE` stops a session at once.

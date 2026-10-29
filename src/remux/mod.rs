@@ -9,6 +9,7 @@ pub mod codec;
 pub mod ebml;
 pub mod fmp4;
 pub mod mkv;
+pub mod playlist;
 pub mod segmenter;
 
 /// The real Matroska files the tests run against (tests/fixtures/mkv/README).

@@ -603,7 +603,9 @@ mod tests {
     #[ignore = "writes files for the ffmpeg cross-check"]
     async fn dump_for_ffmpeg() {
         let dir = std::path::PathBuf::from(std::env::var("STREAM_DUMP_DIR").unwrap());
-        for (name, bytes, audio) in [("h264_aac", H264, 0usize), ("h264_ac3", H264, 1), ("hevc_opus", HEVC, 0), ("av1_flac", AV1, 0)] {
+        for (name, bytes, audio) in
+            [("h264_aac", H264, 0usize), ("h264_ac3", H264, 1), ("hevc_opus", HEVC, 0), ("av1_flac", AV1, 0)]
+        {
             let s = stream(bytes).await;
             let mut out = s.init_segment(Some(audio)).unwrap();
             for n in 0..s.segment_count() {

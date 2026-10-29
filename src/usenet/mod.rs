@@ -11,6 +11,7 @@ pub mod cache;
 pub mod client;
 pub mod connect;
 pub mod crc32;
+pub mod dialer;
 pub mod fetch;
 #[doc(hidden)]
 pub mod mock;

@@ -12,4 +12,4 @@ pub mod rar;
 pub mod read;
 pub mod release;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
