@@ -158,6 +158,8 @@ pub struct TrackReport {
     pub imported: usize,
     pub resolved: usize,
     pub failed: usize,
+    /// Items taken out of the hunt as upgrade loops.
+    pub looped: usize,
     pub refetched: usize,
     pub items_changed: bool,
 }
@@ -292,16 +294,25 @@ pub async fn track(
         };
         if ev.is_grab() {
             let indexer = ev.indexer().unwrap_or_else(|| "unknown".into());
+            let (release, group) = (ev.release(), ev.release_group());
+            let grab = outcomes::GrabEvent {
+                hunt_id: t.hunt_id,
+                indexer: &indexer,
+                download_id: ev.download(),
+                release: release.as_deref(),
+                release_group: group.as_deref(),
+                at,
+            };
             if t.state != "grabbed" {
                 hdb::set_grabbed(&deps.db, item_id, at, now).await?;
-                outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, ev.download(), at).await?;
+                outcomes::record_grab(&deps.db, inst.id, item_id, &grab).await?;
                 downloads.insert(item_id, ev.download().map(str::to_owned));
                 report.grabbed += 1;
             } else if ev.download().is_some() && !ours(&downloads) && t.grabbed_at.is_none_or(|g| at > g) {
                 // The *arr grabbed another release for the item (the first one failed, or a
                 // better one turned up): it is the download to follow now.
                 hdb::set_grabbed(&deps.db, item_id, at, now).await?;
-                outcomes::record_grab(&deps.db, inst.id, item_id, t.hunt_id, &indexer, ev.download(), at).await?;
+                outcomes::record_grab(&deps.db, inst.id, item_id, &grab).await?;
                 downloads.insert(item_id, ev.download().map(str::to_owned));
             }
         } else if ev.is_import() && ours(&downloads) {
@@ -332,13 +343,28 @@ pub async fn track(
     // Only ids still within the read window can come back.
     *refetched = touching;
 
-    // 4. Imports: resolved if the new file meets the target, else a failed attempt.
+    // 4. Imports: resolved if the new file meets the target, else a failed attempt, and after
+    //    `loop_imports` of those an upgrade loop the hunt leaves alone for `loop_retry_after`.
+    let loop_imports = i64::from(settings.loop_imports);
     let imported: Vec<i64> = imported.into_iter().collect();
     for (item, status) in hdb::statuses(&deps.db, &imported).await? {
         if status == "violation" || status == "missing" {
             hdb::end_attempt(&deps.db, item, true, false, now + cooldown, max_attempts, now).await?;
-            touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "no_fix", now).await?);
+            touched_hunts.extend(outcomes::finish_no_fix(&deps.db, item, now).await?);
             report.failed += 1;
+            if loop_imports > 0 {
+                let n = outcomes::loop_imports(&deps.db, item).await?;
+                if n >= loop_imports {
+                    hdb::set_looping(&deps.db, item, now).await?;
+                    tracing::info!(
+                        instance = inst.id,
+                        item,
+                        imports = n,
+                        "imported again without a fix: an upgrade loop, no longer hunted"
+                    );
+                    report.looped += 1;
+                }
+            }
         } else {
             hdb::set_resolved(&deps.db, item, now).await?;
             touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "fixed", now).await?);
@@ -374,6 +400,7 @@ pub async fn track(
         }
     }
     hdb::revive_exhausted(&deps.db, inst.id, i64::from(settings.exhausted_retry_after), now).await?;
+    hdb::revive_looping(&deps.db, inst.id, i64::from(settings.loop_retry_after), now).await?;
     hdb::set_history_since(&deps.db, inst.id, read_at - HISTORY_OVERLAP).await?;
 
     // Record per-hunt outcomes for the Activity page: when a hunt's command finishes, and again

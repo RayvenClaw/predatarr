@@ -96,6 +96,8 @@ pub struct TargetOutcome {
     pub unresolved_searches: i64,
     /// Open findings the hunt has given up on.
     pub exhausted: i64,
+    /// Open findings the hunt leaves alone because their imports never fixed them (upgrade loops).
+    pub looping: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -193,6 +195,7 @@ pub async fn outcomes(
                 searches: t.searches,
                 unresolved_searches: t.unresolved_searches,
                 exhausted: t.exhausted,
+                looping: t.looping,
             })
             .collect(),
     }))

@@ -123,6 +123,7 @@ export const HUNT_STATE_LABEL: Record<string, string> = {
   cooldown: "Cooldown",
   stalled: "Stalled",
   exhausted: "Exhausted",
+  looping: "Upgrade loop",
 };
 
 /** States of a hunt record (one *arr command), as opposed to an item's hunt_state. */

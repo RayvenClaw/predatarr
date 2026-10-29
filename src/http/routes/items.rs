@@ -17,9 +17,11 @@ use crate::arr::client::{ArrError, POSTER_CAP, Size};
 use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
+use crate::db::outcomes;
 use crate::db::probes::{self, CheckRow};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::hunt::loops::{self, LoopImport, UpgradeLoop, Wanted};
 use crate::hunt::preflight::fix_text;
 use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
 use crate::hunt::{Control, Event, Resolved, Resolver};
@@ -338,6 +340,9 @@ pub struct ItemDetail {
     pub hunt: HuntInfo,
     /// "Is a fix out there?": the last release check and whether one is running.
     pub release_check: ReleaseCheckState,
+    /// Imports of the hunt's grabs that did not fix the item, and whether they made an upgrade loop
+    /// the hunt now leaves alone. `None` while there are none.
+    pub upgrade_loop: Option<UpgradeLoop>,
     pub tags: Vec<String>,
     pub air_date: Option<i64>,
     pub added_at: Option<i64>,
@@ -361,13 +366,17 @@ pub async fn get_item(
     let tag_ids: Vec<i64> = serde_json::from_str(&row.tags_json).unwrap_or_default();
     let original = row.original_lang.as_deref().and_then(Lang::parse);
     let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
+    let mut wanted = Wanted::default();
     let (target, trace) = match resolver.resolve(&tag_ids) {
         Resolved::Target(id, def) => {
+            wanted.audio = def.preferred_audio_langs(original);
+            wanted.subtitles = def.subtitle_wants(original).into_iter().map(|w| w.lang).collect();
             (Some(TargetRef { id, name: def.name.clone() }), rules::evaluate(Some(def), &facts, policy).trace)
         }
         Resolved::Excluded => (None, rules::evaluate(None, &facts, policy).trace),
         Resolved::Unassigned => (None, rules::Finding::excluded("no_target").trace),
     };
+    let upgrade_loop = upgrade_loop(&st, &row, &settings, &wanted).await?;
     let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, row.instance_id).await?.as_ref());
     let tags = tag_ids
         .iter()
@@ -405,10 +414,38 @@ pub async fn get_item(
                 last: probes::get(&st.db, row.id).await?.and_then(|r| check_out(&r, valid_for, file_id, now)),
             }
         },
+        upgrade_loop,
         tags,
         air_date: row.air_date,
         added_at: row.added_at,
         file,
+    }))
+}
+
+/// The item's imports without a fix, explained; `None` while there are none.
+async fn upgrade_loop(
+    st: &AppState,
+    row: &ItemRow,
+    settings: &InstanceSettings,
+    wanted: &Wanted,
+) -> Result<Option<UpgradeLoop>, ApiError> {
+    let imports = outcomes::loop_imports(&st.db, row.id).await?;
+    if imports == 0 {
+        return Ok(None);
+    }
+    let grabs = outcomes::loop_grabs(&st.db, row.id, loops::SHOWN).await?;
+    let (summary, advice) = loops::explain(&grabs, imports, wanted);
+    let looping = row.hunt_state.as_deref() == Some(hunts::state::LOOPING);
+    let looped_at = row.looped_at.filter(|_| looping);
+    let retry_after = i64::from(settings.loop_retry_after);
+    Ok(Some(UpgradeLoop {
+        imports,
+        threshold: settings.loop_imports,
+        looped_at,
+        retry_at: looped_at.filter(|_| retry_after > 0).map(|at| at + retry_after),
+        summary,
+        advice,
+        grabs: grabs.iter().map(LoopImport::from).collect(),
     }))
 }
 

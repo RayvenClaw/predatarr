@@ -3565,6 +3565,19 @@ export interface components {
             item_cooldown: number;
             /**
              * Format: int32
+             * @description Imports without a fix after which an item counts as an upgrade loop and is no longer hunted
+             *     (0 – 20; 0 = never).
+             * @default 3
+             */
+            loop_imports: number;
+            /**
+             * Format: int32
+             * @description Seconds before an item in an upgrade loop is hunted again (0 = never).
+             * @default 5184000
+             */
+            loop_retry_after: number;
+            /**
+             * Format: int32
              * @default 3
              */
             max_attempts: number;
@@ -3824,6 +3837,7 @@ export interface components {
             target?: components["schemas"]["TargetRef"] | null;
             /** @description The evaluation, recomputed now. */
             trace: components["schemas"]["Trace"];
+            upgrade_loop?: components["schemas"]["UpgradeLoop"] | null;
             warnings: string[];
         };
         ItemPage: {
@@ -4025,6 +4039,20 @@ export interface components {
         LoginRequest: {
             password: string;
             username: string;
+        };
+        /** @description One import that did not fix the item. */
+        LoopImport: {
+            /** @description Audio languages of the imported file (ISO 639-2); `None` when the *arr had no mediaInfo. */
+            audio?: string[] | null;
+            /** Format: int64 */
+            grabbed_at: number;
+            /** Format: int64 */
+            imported_at: number;
+            indexer: string;
+            /** @description What the item still lacked after it: `missing`, `quality`, `audio`, `subtitle`. */
+            kinds: string[];
+            release?: string | null;
+            release_group?: string | null;
         };
         MappingOut: {
             confidence: components["schemas"]["Confidence"];
@@ -5222,6 +5250,11 @@ export interface components {
             exhausted: number;
             /** Format: int64 */
             fixed: number;
+            /**
+             * Format: int64
+             * @description Open findings the hunt leaves alone because their imports never fixed them (upgrade loops).
+             */
+            looping: number;
             /** @description `null` for a target that was deleted. */
             name?: string | null;
             /** Format: int64 */
@@ -5344,6 +5377,36 @@ export interface components {
         Unsupported: {
             count: number;
             implementation: string;
+        };
+        /** @description An item's imports without a fix, and whether they took it out of the hunt. */
+        UpgradeLoop: {
+            /** @description What to look at to end the loop, when the imports point at something. */
+            advice?: string | null;
+            /** @description The newest imports, newest first (at most 20). */
+            grabs: components["schemas"]["LoopImport"][];
+            /**
+             * Format: int64
+             * @description Imports without a fix that count towards a loop (since the finding opened, or the last
+             *     retry or reset).
+             */
+            imports: number;
+            /**
+             * Format: int64
+             * @description When the item was taken out of the hunt as a loop; `None` while it is not looping.
+             */
+            looped_at?: number | null;
+            /**
+             * Format: int64
+             * @description When it is hunted again; `None` when it is not looping or `loop_retry_after` is 0 (never).
+             */
+            retry_at?: number | null;
+            /** @description What the imports have in common, in one sentence. */
+            summary: string;
+            /**
+             * Format: int32
+             * @description The instance's `loop_imports`: this many make a loop (0 = loops are never flagged).
+             */
+            threshold: number;
         };
         UsageDay: {
             /**

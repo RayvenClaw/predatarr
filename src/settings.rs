@@ -124,6 +124,11 @@ pub struct InstanceSettings {
     pub max_attempts: u32,
     /// Seconds before an exhausted item is retried (0 = never).
     pub exhausted_retry_after: u32,
+    /// Imports without a fix after which an item counts as an upgrade loop and is no longer hunted
+    /// (0 – 20; 0 = never).
+    pub loop_imports: u32,
+    /// Seconds before an item in an upgrade loop is hunted again (0 = never).
+    pub loop_retry_after: u32,
     /// Seconds a grab may take to import before the hunt counts as stalled.
     pub import_timeout: u32,
     pub season_pack_threshold: f64,
@@ -248,6 +253,8 @@ impl Default for InstanceSettings {
             item_cooldown: 7 * DAY,
             max_attempts: 3,
             exhausted_retry_after: 30 * DAY,
+            loop_imports: 3,
+            loop_retry_after: 60 * DAY,
             import_timeout: 48 * HOUR,
             season_pack_threshold: 0.5,
             hunt_missing: true,
@@ -321,6 +328,8 @@ impl InstanceSettings {
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
+        range(self.loop_imports, 0, 20, "loop_imports must be 0 – 20.")?;
+        range(self.loop_retry_after, 0, 365 * DAY, "loop_retry_after must be 0 – 365 d.")?;
         range(self.import_timeout, HOUR, 30 * DAY, "import_timeout must be 1 h – 30 d.")?;
         if !(0.1..=1.0).contains(&self.season_pack_threshold) {
             return Err("season_pack_threshold must be 0.1 – 1.0.");
@@ -468,6 +477,8 @@ mod tests {
             json!({ "max_attempts": 0 }),
             json!({ "max_attempts": 21 }),
             json!({ "exhausted_retry_after": 365 * 86_400 + 1 }),
+            json!({ "loop_imports": 21 }),
+            json!({ "loop_retry_after": 365 * 86_400 + 1 }),
             json!({ "import_timeout": 30 * 86_400 + 1 }),
             json!({ "season_pack_threshold": 0.05 }),
             json!({ "season_pack_threshold": 1.5 }),

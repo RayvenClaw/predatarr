@@ -530,6 +530,30 @@ export const SETTING_GROUPS: {
     ],
   },
   {
+    section: "hunting",
+    title: "Upgrade loops",
+    description:
+      "An item the *arr imports again and again without fixing it (the release claims German but brings only a commentary track, a bad parse) is no longer searched for a while. The item says what the imports lacked and where they came from.",
+    specs: [
+      {
+        key: "loop_imports",
+        kind: "int",
+        label: "Imports without a fix before stopping",
+        hint: "0 (never stop) – 20",
+        min: 0,
+        max: 20,
+      },
+      {
+        key: "loop_retry_after",
+        kind: "duration",
+        label: "Search such items again after",
+        hint: "0 (never) – 365 days",
+        min: 0,
+        max: 365 * DAY,
+      },
+    ],
+  },
+  {
     section: "queue",
     title: "Download queue",
     description:

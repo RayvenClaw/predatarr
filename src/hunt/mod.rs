@@ -22,6 +22,7 @@ use crate::settings::{InstanceSettings, QueueMode};
 
 pub mod cycle;
 pub mod evaluate;
+pub mod loops;
 pub mod preflight;
 pub mod probe;
 pub mod sync;

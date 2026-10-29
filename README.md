@@ -155,6 +155,22 @@ caps and runs only when you ask. Hunts use a recent result (default 3 days, per 
 where nothing usable was found are skipped, items with a grabbable fix are searched first
 (`use_release_checks`).
 
+## Upgrade loops
+
+Sometimes a release says "German" but brings only a commentary track, or the *arr misreads its
+name: it is grabbed, imported, and the item still misses its target, and the next search grabs the
+same kind of release again. predatarr records what every hunt's import brought (release name,
+group, indexer, and what the item still lacked after it). After `loop_imports` imports without a
+fix (default 3; 0 never stops) it stops searching the item for `loop_retry_after` (default 60
+days; 0 = until you reset it), both under Instance → Settings → Upgrade loops.
+
+The item's details then say why, for example *"3 imports did not fix it: each still lacked German
+audio (the files had English audio), all from the group FLUX, all via one indexer"*, and what to look
+at: a group whose releases are mislabelled (score it down with a custom format), a missing language
+format, or the profile's cutoff. Findings can be filtered by the hunt state **Upgrade loop**, the
+History page's Outcomes table counts loops per target, and the AI API lists them as a problem.
+**Reset** or **Hunt now** search such an item at once.
+
 ## Indexers: replacing Prowlarr
 
 predatarr can stand between Radarr/Sonarr and your **Newznab/Torznab** indexers

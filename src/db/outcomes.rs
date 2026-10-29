@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
-use crate::rules::kinds;
+use crate::rules::{FileEvidence, kinds};
 
 /// An import or a Bazarr download is attributed to predatarr when the finding
 /// closed no longer than this many seconds before the attribution.
@@ -99,6 +99,17 @@ pub async fn label_fix(db: &SqlitePool, item_ids: &[i64], by: &str, now: i64) ->
     Ok(())
 }
 
+/// A grab event of the *arr's history, as a hunt's grab records it.
+pub struct GrabEvent<'a> {
+    pub hunt_id: Option<i64>,
+    pub indexer: &'a str,
+    pub download_id: Option<&'a str>,
+    /// The release's name and group, when the event names them.
+    pub release: Option<&'a str>,
+    pub release_group: Option<&'a str>,
+    pub at: i64,
+}
+
 /// The *arr grabbed a release for a hunted item. A second grab replaces a
 /// pending one (the first never led anywhere). It counts as an automatic
 /// upgrade (SPEC §5.2) when the cycle searched it and the item has a file.
@@ -106,27 +117,27 @@ pub async fn record_grab(
     db: &SqlitePool,
     instance_id: i64,
     item_id: i64,
-    hunt_id: Option<i64>,
-    indexer: &str,
-    download_id: Option<&str>,
-    at: i64,
+    g: &GrabEvent<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, upgrade, download_id)
+        "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, upgrade, download_id, release,
+                           release_group)
          VALUES (?1, ?2, ?3, ?4, ?5,
                  EXISTS (SELECT 1 FROM hunt WHERE id = ?3 AND trigger = 'auto')
-                 AND EXISTS (SELECT 1 FROM finding WHERE item_id = ?2 AND (kinds & ?6) = 0), ?7)
+                 AND EXISTS (SELECT 1 FROM finding WHERE item_id = ?2 AND (kinds & ?6) = 0), ?7, ?8, ?9)
          ON CONFLICT (item_id) WHERE result IS NULL DO UPDATE SET hunt_id = excluded.hunt_id,
            indexer = excluded.indexer, grabbed_at = excluded.grabbed_at, upgrade = excluded.upgrade,
-           download_id = excluded.download_id",
+           download_id = excluded.download_id, release = excluded.release, release_group = excluded.release_group",
     )
     .bind(instance_id)
     .bind(item_id)
-    .bind(hunt_id)
-    .bind(indexer)
-    .bind(at)
+    .bind(g.hunt_id)
+    .bind(g.indexer)
+    .bind(g.at)
     .bind(i64::from(kinds::MISSING))
-    .bind(download_id)
+    .bind(g.download_id)
+    .bind(g.release)
+    .bind(g.release_group)
     .execute(db)
     .await?;
     Ok(())
@@ -214,6 +225,92 @@ pub async fn finish_grab(db: &SqlitePool, item_id: i64, result: &str, now: i64) 
     .fetch_optional(db)
     .await?;
     Ok(hunt.flatten())
+}
+
+/// Close the item's pending grab as imported without a fix, keeping what the import left: the
+/// finding's violation kinds and the audio languages of the file (`None` without mediaInfo).
+pub async fn finish_no_fix(db: &SqlitePool, item_id: i64, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    let file: Option<Option<String>> =
+        sqlx::query_scalar("SELECT file_json FROM item WHERE id = ?").bind(item_id).fetch_optional(db).await?;
+    let file: Option<FileEvidence> = file.flatten().and_then(|f| serde_json::from_str(&f).ok());
+    let audio = file
+        .filter(|f| f.audio.is_some())
+        .map(|f| f.audio_langs().iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+    let hunt: Option<Option<i64>> = sqlx::query_scalar(
+        "UPDATE grab SET result = 'no_fix', finished_at = ?, audio = ?,
+           kinds = (SELECT kinds FROM finding WHERE item_id = grab.item_id)
+         WHERE item_id = ? AND result IS NULL RETURNING hunt_id",
+    )
+    .bind(now)
+    .bind(audio)
+    .bind(item_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(hunt.flatten())
+}
+
+/// A hunt's grab that was imported and left the item still violating its target.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct NoFix {
+    pub release: Option<String>,
+    pub release_group: Option<String>,
+    pub indexer: String,
+    pub grabbed_at: i64,
+    pub finished_at: i64,
+    /// Violation kinds after the import (bitmask as in `finding`); `None` for one from before.
+    pub kinds: Option<i64>,
+    /// The imported file's audio languages, comma-separated; `None` without mediaInfo.
+    pub audio: Option<String>,
+}
+
+/// Imports that count towards an upgrade loop: the item's hunt grabs imported without a fix
+/// while its finding has been open, since the hunt last started counting (a retry or a reset),
+/// newest first.
+const LOOP_WHERE: &str = "FROM grab g
+     JOIN item_outcome o ON o.item_id = g.item_id AND o.closed_at IS NULL
+     LEFT JOIN item_hunt h ON h.item_id = g.item_id
+     WHERE g.item_id = ? AND g.result = 'no_fix' AND g.grabbed_at >= o.opened_at
+       AND g.finished_at > COALESCE(h.loop_since, -1)";
+
+/// How many imports count towards the item's upgrade loop.
+pub async fn loop_imports(db: &SqlitePool, item_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(&format!("SELECT COUNT(*) {LOOP_WHERE}")).bind(item_id).fetch_one(db).await
+}
+
+/// The newest `limit` imports that count towards the item's upgrade loop.
+pub async fn loop_grabs(db: &SqlitePool, item_id: i64, limit: i64) -> Result<Vec<NoFix>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT g.release, g.release_group, g.indexer, g.grabbed_at, g.finished_at, g.kinds, g.audio {LOOP_WHERE}
+         ORDER BY g.finished_at DESC, g.id DESC LIMIT ?"
+    ))
+    .bind(item_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// How many of the instance's items are upgrade loops, and the release group most of their counted
+/// imports came from, with how many.
+pub async fn looping_summary(db: &SqlitePool, instance_id: i64) -> Result<(i64, Option<(String, i64)>), sqlx::Error> {
+    let items: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM item_hunt h JOIN item i ON i.id = h.item_id WHERE i.instance_id = ? AND h.state = 'looping'",
+    )
+    .bind(instance_id)
+    .fetch_one(db)
+    .await?;
+    if items == 0 {
+        return Ok((0, None));
+    }
+    let group: Option<(String, i64)> = sqlx::query_as(
+        "SELECT g.release_group, COUNT(*) AS n FROM grab g JOIN item_hunt h ON h.item_id = g.item_id
+         WHERE g.instance_id = ? AND h.state = 'looping' AND g.result = 'no_fix' AND g.release_group IS NOT NULL
+           AND g.finished_at > COALESCE(h.loop_since, -1)
+         GROUP BY g.release_group ORDER BY n DESC, g.release_group LIMIT 1",
+    )
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await?;
+    Ok((items, group))
 }
 
 /// Seconds → (median, 90th percentile) by nearest rank. `None` when empty.
@@ -362,6 +459,8 @@ pub struct TargetRow {
     pub unresolved_searches: i64,
     /// Items of this target the hunt has given up on.
     pub exhausted: i64,
+    /// Items of this target the hunt leaves alone as upgrade loops.
+    pub looping: i64,
 }
 
 /// Targets ranked by searches spent on findings that are still open. Counts the
@@ -378,7 +477,8 @@ pub async fn targets(
                 COALESCE(SUM(o.closed_at IS NOT NULL AND o.fixed_by IS NOT 'policy'), 0) AS fixed,
                 COALESCE(SUM(o.searches), 0) AS searches,
                 COALESCE(SUM(CASE WHEN o.closed_at IS NULL THEN o.searches ELSE 0 END), 0) AS unresolved_searches,
-                COALESCE(SUM(o.closed_at IS NULL AND h.state = 'exhausted'), 0) AS exhausted
+                COALESCE(SUM(o.closed_at IS NULL AND h.state = 'exhausted'), 0) AS exhausted,
+                COALESCE(SUM(o.closed_at IS NULL AND h.state = 'looping'), 0) AS looping
          FROM item_outcome o
          LEFT JOIN target t ON t.id = o.target_id
          LEFT JOIN item_hunt h ON h.item_id = o.item_id

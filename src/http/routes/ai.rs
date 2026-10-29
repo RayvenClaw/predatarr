@@ -560,6 +560,20 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             ));
         }
         problems.extend(queue_problems(&st, i, &scope, now).await?);
+        let (looping, group) = crate::db::outcomes::looping_summary(&st.db, i.id).await?;
+        if looping > 0 {
+            let common =
+                group.map_or_else(String::new, |(g, n)| format!(" {n} of their imports came from the group {g}."));
+            problems.push(problem(
+                "warn",
+                scope.clone(),
+                format!(
+                    "{looping} item(s) were imported again and again without a fix and are no longer hunted \
+                     (upgrade loops).{common} Each item's upgrade_loop says what the imports lacked."
+                ),
+                format!("{BASE}/items?instance={}&hunt_state=looping", i.id),
+            ));
+        }
         let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), i.id).await.map_err(|_| ApiError::INTERNAL)?;
         for c in checks.iter().filter(|c| c.kind != "notice") {
             let sev = if c.kind == "error" { "error" } else { "warn" };

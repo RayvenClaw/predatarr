@@ -958,8 +958,11 @@ describe("settings spec", () => {
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
     expect(rangeError(spec("cycle_interval"), 299)).toBe("Use 5 min – 1 day.");
     expect(rangeError(spec("exhausted_retry_after"), -1)).toBe("Use 0 – 365 days.");
-    // 52 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(62);
+    expect(rangeError(spec("loop_imports"), 0)).toBeNull();
+    expect(rangeError(spec("loop_imports"), 21)).toBe("Use 0 – 20.");
+    expect(rangeError(spec("loop_retry_after"), 366 * 86_400)).toBe("Use 0 – 365 days.");
+    // 54 fields plus the title languages (the features' master switches have no field of their own).
+    expect(all).toHaveLength(64);
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");

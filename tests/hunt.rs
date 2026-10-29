@@ -526,6 +526,120 @@ async fn failed_downloads_count_until_exhausted() {
     assert!(!h.arr.posts().iter().skip(1).any(|p| movie_ids(p).contains(&9)));
 }
 
+/// Search "French" again, and let Radarr grab and import a release that still has only French audio.
+async fn import_without_a_fix(h: &mut Hunt, n: i64) {
+    sqlx::query("UPDATE item_hunt SET cooldown_until = NULL WHERE item_id = ?")
+        .bind(h.item("French").await)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.arr.set(|s| {
+        s.status = "started";
+        s.history.clear();
+    });
+    h.tick(true).await;
+    assert!(h.arr.posts().last().is_some_and(|p| movie_ids(p).contains(&8)), "French was searched");
+    let at = rfc3339(predatarr::now() + n);
+    let download = format!("DL{n}");
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": download,
+                    "sourceTitle": format!("French.2020.German.DL.1080p.WEB.x264-FLUX{n}"),
+                    "data": { "indexer": "NZBdemo", "releaseGroup": "FLUX" } }),
+            json!({ "eventType": "downloadFolderImported", "date": at, "movieId": 8, "downloadId": download }),
+        ];
+    });
+    h.tick(false).await;
+}
+
+#[tokio::test]
+async fn imports_without_a_fix_make_an_upgrade_loop_that_is_explained_and_retried() {
+    let mut h = Hunt::new(json!({ "loop_imports": 2, "max_attempts": 10 })).await;
+    plain_french(&h).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+
+    import_without_a_fix(&mut h, 1).await;
+    assert_eq!(h.hunt_state("French").await.0, "cooldown", "one import is no loop yet");
+    let grab: (Option<String>, Option<String>, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT release, release_group, kinds, audio FROM grab WHERE result = 'no_fix'")
+            .fetch_one(&h.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        grab,
+        (Some("French.2020.German.DL.1080p.WEB.x264-FLUX1".into()), Some("FLUX".into()), Some(4), Some("fra".into()))
+    );
+
+    import_without_a_fix(&mut h, 2).await;
+    assert_eq!(h.hunt_state("French").await.0, "looping");
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    let lp = &d["upgrade_loop"];
+    assert_eq!((lp["imports"].clone(), lp["threshold"].clone()), (json!(2), json!(2)));
+    // The target takes German audio, or the original language (English) with German subtitles.
+    assert_eq!(
+        lp["summary"],
+        "2 imports did not fix it: each still lacked German or English audio (the files had French \
+         audio), all from the group FLUX, all via NZBdemo."
+    );
+    let advice = lp["advice"].as_str().unwrap();
+    assert!(advice.starts_with("Releases from FLUX keep arriving without German or English audio"), "{advice}");
+    let looped_at = lp["looped_at"].as_i64().unwrap();
+    assert_eq!(lp["retry_at"].as_i64(), Some(looped_at + 60 * 86_400), "retried after 60 days by default");
+    assert_eq!(lp["grabs"][0]["release"], "French.2020.German.DL.1080p.WEB.x264-FLUX2", "newest first");
+    assert_eq!(lp["grabs"][0]["kinds"], json!(["audio"]));
+    assert_eq!(lp["grabs"][0]["audio"], json!(["fra"]));
+    let looping = h.app.send(common::get("/api/v1/items?hunt_state=looping").cookie(&cookie)).await.body;
+    assert_eq!(looping["items"][0]["id"], json!(french));
+
+    // A cycle leaves it alone, cooldown or not.
+    sqlx::query("UPDATE item_hunt SET cooldown_until = NULL WHERE item_id = ?")
+        .bind(french)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    let before = h.arr.posts().len();
+    h.arr.set(|s| s.history.clear());
+    h.tick(true).await;
+    assert!(!h.arr.posts().iter().skip(before).any(|p| movie_ids(p).contains(&8)), "a loop is not searched");
+
+    // 60 days on it is hunted again, and imports count afresh.
+    sqlx::query("UPDATE item_hunt SET looped_at = looped_at - 60 * 86400 WHERE item_id = ?")
+        .bind(french)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "idle");
+    assert_eq!(outcomes::loop_imports(&h.app.state.db, french).await.unwrap(), 0);
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["upgrade_loop"], json!(null));
+}
+
+#[tokio::test]
+async fn a_reset_ends_a_loop_and_zero_never_flags_one() {
+    let mut h = Hunt::new(json!({ "loop_imports": 1, "loop_retry_after": 0, "max_attempts": 10 })).await;
+    plain_french(&h).await;
+    import_without_a_fix(&mut h, 1).await;
+    assert_eq!(h.hunt_state("French").await.0, "looping");
+    // With retries off, it stays a loop however long ago it began.
+    sqlx::query("UPDATE item_hunt SET looped_at = 0").execute(&h.app.state.db).await.unwrap();
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "looping");
+    let french = h.item("French").await;
+    hdb::reset_items(&h.app.state.db, &[french], predatarr::now()).await.unwrap();
+    assert_eq!(h.hunt_state("French").await.0, "idle");
+    assert_eq!(outcomes::loop_imports(&h.app.state.db, french).await.unwrap(), 0);
+
+    let mut off = Hunt::new(json!({ "loop_imports": 0, "max_attempts": 10 })).await;
+    plain_french(&off).await;
+    for n in 1..=3 {
+        import_without_a_fix(&mut off, n).await;
+    }
+    assert_eq!(off.hunt_state("French").await.0, "cooldown", "0 turns loop detection off");
+}
+
 #[tokio::test]
 async fn a_history_event_is_refetched_once_though_the_reads_overlap() {
     async fn refetches(h: &Hunt) -> usize {

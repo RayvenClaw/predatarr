@@ -104,6 +104,7 @@ const OUTCOMES: Outcomes = {
       searches: 57,
       unresolved_searches: 31,
       exhausted: 4,
+      looping: 2,
     },
     {
       target_id: 7,
@@ -113,6 +114,7 @@ const OUTCOMES: Outcomes = {
       searches: 3,
       unresolved_searches: 0,
       exhausted: 0,
+      looping: 0,
     },
   ],
 };

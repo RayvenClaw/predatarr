@@ -30,6 +30,8 @@ export const SETTINGS: Instance["settings"] = {
   daily_search_cap: 200,
   daily_upgrade_cap: 50,
   exhausted_retry_after: 2_592_000,
+  loop_imports: 3,
+  loop_retry_after: 5_184_000,
   full_sync_interval: 86_400,
   hourly_search_cap: 20,
   http_concurrency: 4,

@@ -1203,6 +1203,53 @@ describe("item drawer", () => {
     const line = await within(dialog).findByText(/Hunting until alternative 1/);
     expect(line.textContent).toMatch(/passes:.*fail/);
   });
+
+  it("says why an upgrade loop is no longer searched, and when it is again", async () => {
+    const at = 1_790_000_000;
+    server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          ...DETAIL,
+          item: item(1, { kinds: ["audio"], hunt_state: "looping" }),
+          hunt: { state: "looping", attempts: 2 },
+          upgrade_loop: {
+            imports: 2,
+            threshold: 2,
+            looped_at: at,
+            retry_at: at + 60 * 86_400,
+            summary:
+              "2 imports did not fix it: each still lacked German audio (the files had French audio), all from the group FLUX, all via NZBdemo.",
+            advice:
+              "Releases from FLUX keep arriving without German audio: give the group a negative score.",
+            grabs: [
+              {
+                release: "Movie.2020.German.DL.1080p.WEB.x264-FLUX",
+                release_group: "FLUX",
+                indexer: "NZBdemo",
+                grabbed_at: at - 600,
+                imported_at: at,
+                kinds: ["audio"],
+                audio: ["fra"],
+              },
+            ],
+          },
+        },
+      },
+      "GET /languages": { status: 200, body: [{ code: "fra", name: "French" }] },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const alert = await within(dialog).findByText(/No longer searched since/);
+    expect(alert.textContent).toContain(`Searched again from ${formatDateTime(at + 60 * 86_400)}.`);
+    expect(within(dialog).getByText(/all from the group FLUX/)).toBeTruthy();
+    expect(within(dialog).getByText(/give the group a negative score/)).toBeTruthy();
+    const imports = within(dialog).getByRole("list", { name: "Imports without a fix" });
+    expect(imports.textContent).toContain("Movie.2020.German.DL.1080p.WEB.x264-FLUX");
+    expect(imports.textContent).toMatch(
+      /group FLUX, via NZBdemo, imported .* still lacked audio · audio: French/,
+    );
+  });
 });
 
 describe("findings filters", () => {

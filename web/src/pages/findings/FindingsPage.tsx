@@ -348,7 +348,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               size="sm"
               busy={action.isPending && running === "reset"}
               disabled={action.isPending}
-              title="Clears attempts, cooldown and exhausted state."
+              title="Clears attempts, cooldown, exhausted state and an upgrade loop."
               onClick={() => run("reset", "Reset")}
             >
               Reset

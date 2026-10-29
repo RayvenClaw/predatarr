@@ -20,6 +20,7 @@ const ITEM_STYLE: Record<string, [Tone, string]> = {
   cooldown: ["neutral", "◷"],
   stalled: ["warn", "!"],
   exhausted: ["danger", "✕"],
+  looping: ["warn", "↻"],
 };
 
 /** An item's hunt state; cooldown says until when. */

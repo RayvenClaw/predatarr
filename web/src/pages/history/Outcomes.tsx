@@ -101,6 +101,9 @@ function Targets({ o }: { o: Outcomes }) {
             <th scope="col">Searches</th>
             <th scope="col">On open findings</th>
             <th scope="col">Given up</th>
+            <th scope="col" title="Imported again and again without a fix, so no longer searched">
+              Loops
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -120,6 +123,7 @@ function Targets({ o }: { o: Outcomes }) {
                 {n(t.unresolved_searches)}
               </td>
               <td>{n(t.exhausted)}</td>
+              <td className={cx(t.looping > 0 && s.warn)}>{n(t.looping)}</td>
             </tr>
           ))}
         </tbody>

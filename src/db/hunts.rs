@@ -3,7 +3,7 @@
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Item hunt states. `cooldown` and `stalled` items become eligible again
-/// once `cooldown_until` passes.
+/// once `cooldown_until` passes; `exhausted` and `looping` ones after their retry setting.
 pub mod state {
     pub const IDLE: &str = "idle";
     pub const QUEUED: &str = "queued";
@@ -14,6 +14,8 @@ pub mod state {
     pub const COOLDOWN: &str = "cooldown";
     pub const STALLED: &str = "stalled";
     pub const EXHAUSTED: &str = "exhausted";
+    /// Imported again and again without a fix (an upgrade loop): not hunted until retried.
+    pub const LOOPING: &str = "looping";
 }
 
 /// Hunt (command) states.
@@ -288,7 +290,7 @@ const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.seri
     WHERE i.instance_id = ";
 
 /// Automatic candidates (SPEC §5.2): violation or missing, not blocked, not
-/// ignored, not in cooldown, not exhausted, not already being hunted.
+/// ignored, not in cooldown, not exhausted or looping, not already being hunted.
 /// Kind toggles are applied by the caller.
 pub async fn candidates(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<Candidate>, sqlx::Error> {
     candidates_with(db, instance_id, now, false).await
@@ -310,7 +312,9 @@ pub async fn candidates_with(
     }
     q.push(" AND (h.ignored_until IS NULL OR h.ignored_until <= ").push_bind(now).push(")");
     q.push(" AND (h.cooldown_until IS NULL OR h.cooldown_until <= ").push_bind(now).push(")");
-    q.push(" AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed', 'exhausted', 'queued')");
+    q.push(
+        " AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed', 'exhausted', 'looping', 'queued')",
+    );
     q.build_query_as().fetch_all(db).await
 }
 
@@ -486,6 +490,41 @@ pub async fn revive_exhausted(
     Ok(res.rows_affected())
 }
 
+/// Take the item out of the hunt as an upgrade loop.
+pub async fn set_looping(db: &SqlitePool, item_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE item_hunt SET state = 'looping', looped_at = ?, cooldown_until = NULL, exhausted_at = NULL,
+           updated_at = ? WHERE item_id = ?",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(item_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Looping items get another chance after `retry_after` seconds (0 = never). Imports count towards
+/// a loop afresh from then on.
+pub async fn revive_looping(db: &SqlitePool, instance_id: i64, retry_after: i64, now: i64) -> Result<u64, sqlx::Error> {
+    if retry_after <= 0 {
+        return Ok(0);
+    }
+    let res = sqlx::query(
+        "UPDATE item_hunt SET state = 'idle', attempts = 0, looped_at = NULL, loop_since = ?, cooldown_until = NULL,
+           updated_at = ?
+         WHERE state = 'looping' AND looped_at <= ?
+           AND item_id IN (SELECT id FROM item WHERE instance_id = ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(now - retry_after)
+    .bind(instance_id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 fn in_list<'a>(q: &mut QueryBuilder<'a, Sqlite>, ids: &'a [i64]) {
     q.push(" item_id IN (");
     let mut sep = q.separated(", ");
@@ -504,7 +543,7 @@ pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
     for id in item_ids {
         n += sqlx::query(
             "INSERT INTO item_hunt (item_id, state, updated_at) SELECT ?, 'queued', ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
-             ON CONFLICT (item_id) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at
+             ON CONFLICT (item_id) DO UPDATE SET state = 'queued', looped_at = NULL, updated_at = excluded.updated_at
              WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')
                AND (item_hunt.ignored_until IS NULL OR item_hunt.ignored_until <= ?)",
         )
@@ -520,13 +559,15 @@ pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
     Ok(n)
 }
 
-/// Clear attempts, cooldown and exhaustion.
+/// Clear attempts, cooldown, exhaustion and an upgrade loop (imports count afresh).
 pub async fn reset_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
     if item_ids.is_empty() {
         return Ok(0);
     }
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE item_hunt SET state = 'idle', attempts = 0, ");
-    q.push("cooldown_until = NULL, exhausted_at = NULL, grabbed_at = NULL, updated_at = ").push_bind(now);
+    q.push("cooldown_until = NULL, exhausted_at = NULL, grabbed_at = NULL, looped_at = NULL, loop_since = ")
+        .push_bind(now);
+    q.push(", updated_at = ").push_bind(now);
     q.push(" WHERE state NOT IN ('dispatched', 'searched', 'grabbed') AND");
     in_list(&mut q, item_ids);
     Ok(q.build().execute(db).await?.rows_affected())

@@ -1,3 +1,5 @@
+| `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |
+| `loop_retry_after` | 60 d | 0 (never) – 365 d |
 # predatarr — specification
 
 Draft 0.1 · 2026-10-18 · status: proposed
@@ -215,7 +217,7 @@ to SSE.
 ### 5.2 Select
 
 - **Candidates:** status `violation` or `missing`, hunt toggle on for the kind, not in cooldown,
-  not `exhausted`, not `blocked` (§6.2).
+  not `exhausted` or `looping` (§5.4), not `blocked` (§6.2).
 - **Order:** `least_recently_searched` (default), `random`, `newest`, `oldest`. Missing items fill
   `batch_missing`; all other kinds fill `batch_upgrade`.
 - **Upgrades, biggest improvement first:** upgrade candidates are always ranked by expected gain,
@@ -257,7 +259,18 @@ queued → dispatched → searched ─┬─ no grab within the command  → coo
                                            ├─ downloadFailed           → attempt+1 → cooldown
                                            └─ no import in import_timeout → stalled → cooldown
 attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime)
+loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
+
+**Upgrade loops.** An import that leaves the item violating is kept with what it brought: the release
+name and group from the grab event, and the violation kinds and audio languages after the import.
+Once `loop_imports` of them have piled up while the finding is open (counting afresh after a retry
+or a reset), the item becomes `looping`: the cycle no longer searches it until `loop_retry_after`
+has passed, since another search would most likely grab the same kind of release again. The item
+detail (`upgrade_loop`, also in the AI API) says what the imports have in common — what they still
+lacked, the audio the files had, the group and indexer they came from — and what to look at: a
+group that keeps mislabelling its releases, a custom format that does not score the language, the
+profile cutoff. A manual hunt still goes out; the Outcomes report counts loops per target.
 
 A grab or import for the item in history after `dispatched_at` is attributed to the hunt.
 

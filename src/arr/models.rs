@@ -621,6 +621,9 @@ pub struct HistoryRecord {
     /// The download this event belongs to: shared by a grab and the import or failure of it.
     #[serde(default)]
     pub download_id: Option<String>,
+    /// The release the event is about, as the indexer named it.
+    #[serde(default)]
+    pub source_title: Option<String>,
     /// Event details; for a grab, `indexer` names where the release came from.
     #[serde(default)]
     pub data: Option<serde_json::Value>,
@@ -628,6 +631,31 @@ pub struct HistoryRecord {
 
 /// Longest indexer name kept.
 const INDEXER_MAX: usize = 100;
+/// Longest release name kept.
+const RELEASE_MAX: usize = 300;
+/// Longest release group kept.
+const GROUP_MAX: usize = 60;
+
+/// `raw` without control characters, trimmed and cut to `max` characters; `None` when empty.
+fn clean(raw: &str, max: usize) -> Option<String> {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).take(max).collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// The group at the end of a scene-style release name (`Movie.2020.German.DL.1080p.WEB.x264-GROUP`),
+/// as the *arr reads it: after the last `-`, a single word. `None` when the name has none.
+pub fn release_group_of(title: &str) -> Option<String> {
+    let title = title.trim();
+    let title = title.strip_suffix(".mkv").or_else(|| title.strip_suffix(".mp4")).unwrap_or(title);
+    let (_, group) = title.rsplit_once('-')?;
+    let group = group.split_once('[').map_or(group, |(g, _)| g).trim();
+    let word = !group.is_empty() && group.chars().all(|c| c.is_alphanumeric() || c == '_');
+    // A trailing year or resolution ("Title - 2020", "x264-1080p") is not a group.
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let number = digits(group) || group.strip_suffix(['p', 'P']).is_some_and(digits);
+    (word && !number).then(|| group.chars().take(GROUP_MAX).collect())
+}
 
 impl HistoryRecord {
     pub fn valid(&self) -> bool {
@@ -641,10 +669,18 @@ impl HistoryRecord {
 
     /// The indexer of a grab, cleaned for storage and display.
     pub fn indexer(&self) -> Option<String> {
-        let raw = self.data.as_ref()?.get("indexer")?.as_str()?;
-        let clean: String = raw.chars().filter(|c| !c.is_control()).take(INDEXER_MAX).collect();
-        let clean = clean.trim();
-        (!clean.is_empty()).then(|| clean.to_owned())
+        clean(self.data.as_ref()?.get("indexer")?.as_str()?, INDEXER_MAX)
+    }
+
+    /// The release's name, cleaned for storage and display.
+    pub fn release(&self) -> Option<String> {
+        clean(self.source_title.as_deref()?, RELEASE_MAX)
+    }
+
+    /// The release group: the one the *arr parsed (`data.releaseGroup`), else read from the name.
+    pub fn release_group(&self) -> Option<String> {
+        let parsed = self.data.as_ref().and_then(|d| d.get("releaseGroup")).and_then(|g| g.as_str());
+        parsed.and_then(|g| clean(g, GROUP_MAX)).or_else(|| release_group_of(&self.release()?))
     }
 
     pub fn is_grab(&self) -> bool {
@@ -1042,6 +1078,35 @@ pub struct QueueStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_groups() {
+        for (title, group) in [
+            ("Movie.2020.German.DL.1080p.WEB.x264-GROUP", Some("GROUP")),
+            ("Show.S01E02.German.720p.WEB.h264-abTV.mkv", Some("abTV")),
+            ("Movie.2020.1080p.BluRay.x264-SPARKS[rarbg]", Some("SPARKS")),
+            ("Movie - 2020", None),
+            ("Movie.2020.x264-1080p", None),
+            ("Movie.2020.German.1080p.WEB", None),
+            ("Movie.2020-Some Group", None),
+        ] {
+            assert_eq!(release_group_of(title).as_deref(), group, "{title}");
+        }
+        let ev = |data: serde_json::Value| HistoryRecord {
+            id: None,
+            event_type: "grabbed".into(),
+            date: None,
+            movie_id: Some(1),
+            episode_id: None,
+            series_id: None,
+            download_id: None,
+            source_title: Some("Movie.2020.German.1080p.WEB.x264-NAME\u{7}".into()),
+            data: Some(data),
+        };
+        assert_eq!(ev(serde_json::json!({ "releaseGroup": "Parsed" })).release_group().as_deref(), Some("Parsed"));
+        assert_eq!(ev(serde_json::json!({})).release_group().as_deref(), Some("NAME"));
+        assert_eq!(ev(serde_json::json!({})).release().as_deref(), Some("Movie.2020.German.1080p.WEB.x264-NAME"));
+    }
 
     #[test]
     fn poster_paths_are_restricted() {

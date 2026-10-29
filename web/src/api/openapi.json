@@ -10988,6 +10988,20 @@
             "default": 604800,
             "minimum": 0
           },
+          "loop_imports": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Imports without a fix after which an item counts as an upgrade loop and is no longer hunted\n(0 – 20; 0 = never).",
+            "default": 3,
+            "minimum": 0
+          },
+          "loop_retry_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds before an item in an upgrade loop is hunted again (0 = never).",
+            "default": 5184000,
+            "minimum": 0
+          },
           "max_attempts": {
             "type": "integer",
             "format": "int32",
@@ -11458,6 +11472,17 @@
           "trace": {
             "$ref": "#/components/schemas/Trace",
             "description": "The evaluation, recomputed now."
+          },
+          "upgrade_loop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpgradeLoop",
+                "description": "Imports of the hunt's grabs that did not fix the item, and whether they made an upgrade loop\nthe hunt now leaves alone. `None` while there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "warnings": {
             "type": "array",
@@ -12079,6 +12104,58 @@
           }
         },
         "additionalProperties": false
+      },
+      "LoopImport": {
+        "type": "object",
+        "description": "One import that did not fix the item.",
+        "required": [
+          "indexer",
+          "grabbed_at",
+          "imported_at",
+          "kinds"
+        ],
+        "properties": {
+          "audio": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Audio languages of the imported file (ISO 639-2); `None` when the *arr had no mediaInfo."
+          },
+          "grabbed_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "imported_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the item still lacked after it: `missing`, `quality`, `audio`, `subtitle`."
+          },
+          "release": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "MappingOut": {
         "type": "object",
@@ -15132,7 +15209,8 @@
           "fixed",
           "searches",
           "unresolved_searches",
-          "exhausted"
+          "exhausted",
+          "looping"
         ],
         "properties": {
           "exhausted": {
@@ -15143,6 +15221,11 @@
           "fixed": {
             "type": "integer",
             "format": "int64"
+          },
+          "looping": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open findings the hunt leaves alone because their imports never fixed them (upgrade loops)."
           },
           "name": {
             "type": [
@@ -15529,6 +15612,63 @@
           },
           "implementation": {
             "type": "string"
+          }
+        }
+      },
+      "UpgradeLoop": {
+        "type": "object",
+        "description": "An item's imports without a fix, and whether they took it out of the hunt.",
+        "required": [
+          "imports",
+          "threshold",
+          "summary",
+          "grabs"
+        ],
+        "properties": {
+          "advice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to look at to end the loop, when the imports point at something."
+          },
+          "grabs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoopImport"
+            },
+            "description": "The newest imports, newest first (at most 20)."
+          },
+          "imports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imports without a fix that count towards a loop (since the finding opened, or the last\nretry or reset)."
+          },
+          "looped_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the item was taken out of the hunt as a loop; `None` while it is not looping."
+          },
+          "retry_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it is hunted again; `None` when it is not looping or `loop_retry_after` is 0 (never)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What the imports have in common, in one sentence."
+          },
+          "threshold": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The instance's `loop_imports`: this many make a loop (0 = loops are never flagged).",
+            "minimum": 0
           }
         }
       },

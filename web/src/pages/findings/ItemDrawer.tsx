@@ -8,6 +8,7 @@ import {
   Alert,
   Button,
   Chip,
+  cx,
   Dialog,
   ErrorState,
   ErrorText,
@@ -20,11 +21,13 @@ import {
 import {
   BLOCKED_LABEL,
   HUNT_NOTE_LABEL,
+  KIND_LABEL,
   formatBytes,
   formatDateTime,
   isForever,
   itemTitle,
   label,
+  plural,
   WARNING_LABEL,
 } from "../../lib/format";
 import { useLiveStatus } from "../../lib/events";
@@ -82,6 +85,62 @@ function Poster({ id, has, title }: { id: number; has: boolean; title: string })
       decoding="async"
       onError={() => setFailed(true)}
     />
+  );
+}
+
+/**
+ * Imports of the hunt's grabs that left the item still violating its target, and whether they
+ * took it out of the hunt as an upgrade loop.
+ */
+function UpgradeLoop({
+  loop,
+  langs,
+}: {
+  loop: Schemas["UpgradeLoop"];
+  langs: Schemas["LanguageOut"][] | undefined;
+}) {
+  return (
+    <>
+      {loop.looped_at ? (
+        <Alert tone="warn" icon="↻">
+          <strong>
+            No longer searched since {formatDateTime(loop.looped_at)}.{" "}
+            {loop.retry_at
+              ? `Searched again from ${formatDateTime(loop.retry_at)}.`
+              : "Searched again only after Reset or Hunt now."}
+          </strong>
+          <span>{loop.summary}</span>
+        </Alert>
+      ) : (
+        <p>
+          {loop.summary}
+          {loop.threshold > 0 && (
+            <span className={ui.muted}>
+              {" "}
+              After {plural(loop.threshold, "such import")} the item is no longer searched for a
+              while.
+            </span>
+          )}
+        </p>
+      )}
+      {loop.advice && <p>{loop.advice}</p>}
+      <ul className={s.tracks} aria-label="Imports without a fix">
+        {loop.grabs.map((g) => (
+          <li key={`${g.imported_at}-${g.grabbed_at}-${g.release ?? ""}`}>
+            <code className={cx(s.raw, s.break)}>{g.release ?? "(release name unknown)"}</code>
+            <span className={ui.muted}>
+              {" · "}
+              {g.release_group ? `group ${g.release_group}, ` : ""}via {g.indexer}, imported{" "}
+              <RelTime at={g.imported_at} />
+              {g.kinds.length > 0 &&
+                ` · still lacked ${g.kinds.map((k) => label(KIND_LABEL, k).toLowerCase()).join(", ")}`}
+              {g.audio &&
+                ` · audio: ${g.audio.length > 0 ? g.audio.map((c) => languageName(langs, c)).join(", ") : "none tagged"}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -275,7 +334,7 @@ function Body({ detail }: { detail: ItemDetail }) {
               size="sm"
               busy={action.isPending && running === "reset"}
               disabled={action.isPending}
-              title="Clears attempts, cooldown and exhausted state."
+              title="Clears attempts, cooldown, exhausted state and an upgrade loop."
               onClick={() => run("reset", "Hunt state reset.")}
             >
               Reset
@@ -322,6 +381,12 @@ function Body({ detail }: { detail: ItemDetail }) {
               <span>{WARNING_LABEL[w] ?? label(BLOCKED_LABEL, w)}</span>
             </Alert>
           ))}
+        </Section>
+      )}
+
+      {detail.upgrade_loop && (
+        <Section title="Imports without a fix">
+          <UpgradeLoop loop={detail.upgrade_loop} langs={langs} />
         </Section>
       )}
 
