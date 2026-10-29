@@ -249,6 +249,13 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     // Nothing is left in the data dir.
     let tmp = c._data.path().join(".backup-tmp");
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+    // Its working directory is the owner's alone, even if it existed with a wider mode.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(c.app.send(get("/api/v1/backup/database").cookie(&c.cookie)).await.status, StatusCode::OK);
+    assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
     assert!(c.app.audit_actions().await.contains(&"database_downloaded".to_owned()));
 }
 

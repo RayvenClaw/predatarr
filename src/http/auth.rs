@@ -40,6 +40,8 @@ pub(crate) enum Noted {
     ApiKey(i64),
     AiKey(i64),
     ProxyReject(IpAddr),
+    /// A failed login for a name that doesn't exist, per address.
+    LoginUnknown(IpAddr),
     /// A live read of an instance's *arr health checks.
     HealthRefresh(i64),
 }
@@ -271,7 +273,7 @@ async fn proxy_principal(st: &AppState, value: &HeaderValue, peer: Option<IpAddr
         // Anyone who reaches the port can send the header: one audit row per peer and period, so
         // they can't grow the audit log (kept forever by default) or queue up writes.
         let now = crate::now();
-        let peer_key = peer.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let peer_key = throttle_bucket(peer.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
         if st.recent.due(Noted::ProxyReject(peer_key), PROXY_REJECT_AUDIT_SECS, now) {
             db::audit(&st.db, now, "anonymous", "proxy_header_rejected", None, serde_json::json!({ "ip": ip })).await?;
         }
@@ -326,12 +328,9 @@ async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principa
 /// State-changing requests must be JSON; unless they carry an API key, which a
 /// browser can't attach cross-site, their `Origin` must be ours.
 pub async fn csrf_guard(State(st): State<AppState>, req: Request, next: Next) -> Result<Response, ApiError> {
-    // A webhook call carries its own credential and no cookie authority (arr-webhook.md §4).
-    let hook = req
-        .uri()
-        .path()
-        .strip_prefix(st.cfg.base_path.trim_end_matches('/'))
-        .is_some_and(crate::http::routes::hooks::is_hook_path);
+    // A webhook call carries its own credential and no cookie authority (arr-webhook.md §4). This
+    // guard runs inside the router nested at the base path, which has already stripped it.
+    let hook = crate::http::routes::hooks::is_hook_path(req.uri().path());
     if !hook && matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) {
         if !is_json(req.headers()) {
             return Err(ApiError::UNSUPPORTED_MEDIA_TYPE);
@@ -383,78 +382,189 @@ fn origin_allowed(cfg: &Config, req: &Request) -> bool {
 }
 
 pub const MAX_FAILURES: usize = 5;
+/// Failed logins one address may make across all usernames in a window, so a single client can't
+/// fill the table with lockouts of made-up names.
+pub const MAX_ADDRESS_FAILURES: usize = 30;
 pub const FAILURE_WINDOW_SECS: i64 = 15 * 60;
 pub const LOCKOUT_SECS: i64 = 15 * 60;
 const MAX_TRACKED: usize = 10_000;
+/// The username of an address's entry across all names: not a valid username (`users.rs`).
+const ANY_USER: &str = "*";
 
-/// Failed logins per (lower-cased username, IP). In memory: a restart clears it.
+/// The address a throttle entry is kept under. An IPv6 client usually holds a whole /64, so each
+/// of its addresses counts as the same one.
+pub(crate) fn throttle_bucket(ip: IpAddr) -> IpAddr {
+    match canonical_ip(ip) {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
+}
+
+type Key = (String, IpAddr);
+
+/// Failed logins per (lower-cased username, address) and per address. In memory: a restart clears
+/// it.
 #[derive(Default)]
 pub struct LoginThrottle {
-    entries: Mutex<HashMap<(String, IpAddr), Attempts>>,
+    entries: Mutex<HashMap<Key, Attempts>>,
 }
 
 #[derive(Default)]
 struct Attempts {
     failures: Vec<i64>,
     locked_until: i64,
+    /// Checks under way (see [`LoginThrottle::begin`]).
+    pending: usize,
 }
 
 impl Attempts {
     fn last_activity(&self) -> i64 {
         self.failures.last().copied().unwrap_or(0).max(self.locked_until)
     }
+
+    fn fail(&mut self, now: i64, limit: usize) -> bool {
+        self.failures.retain(|&t| now - t < FAILURE_WINDOW_SECS);
+        self.failures.push(now);
+        if self.failures.len() >= limit {
+            self.failures.clear();
+            self.locked_until = now + LOCKOUT_SECS;
+            return true;
+        }
+        false
+    }
+}
+
+fn key(username: &str, ip: IpAddr) -> Key {
+    (username.to_ascii_lowercase(), throttle_bucket(ip))
+}
+
+/// Room for `key` in `map`: forget stale entries, then the least recently active idle one. False
+/// when every slot is a live lockout or a check under way.
+fn make_room(map: &mut HashMap<Key, Attempts>, key: &Key, now: i64) -> bool {
+    if map.contains_key(key) || map.len() < MAX_TRACKED {
+        return true;
+    }
+    map.retain(|_, a| a.pending > 0 || a.locked_until > now || a.last_activity() > now - FAILURE_WINDOW_SECS);
+    if map.len() < MAX_TRACKED {
+        return true;
+    }
+    let oldest = map
+        .iter()
+        .filter(|(_, a)| a.locked_until <= now && a.pending == 0)
+        .min_by_key(|(_, a)| a.last_activity())
+        .map(|(k, _)| k.clone());
+    oldest.is_some_and(|k| map.remove(&k).is_some())
 }
 
 impl LoginThrottle {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, IpAddr), Attempts>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Attempts>> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn is_locked(&self, username: &str, ip: IpAddr, now: i64) -> bool {
-        self.lock().get(&(username.to_ascii_lowercase(), ip)).is_some_and(|a| a.locked_until > now)
+        self.lock().get(&key(username, ip)).is_some_and(|a| a.locked_until > now)
     }
 
     /// Record a failure. Returns true if this failure starts a lockout.
     pub fn record_failure(&self, username: &str, ip: IpAddr, now: i64) -> bool {
         let mut map = self.lock();
-        let key = (username.to_ascii_lowercase(), ip);
-        if !map.contains_key(&key) && map.len() >= MAX_TRACKED {
-            // Forget stale entries, then the least recently active unlocked one.
-            map.retain(|_, a| a.locked_until > now || a.last_activity() > now - FAILURE_WINDOW_SECS);
-            if map.len() >= MAX_TRACKED {
-                let oldest = map
-                    .iter()
-                    .filter(|(_, a)| a.locked_until <= now)
-                    .min_by_key(|(_, a)| a.last_activity())
-                    .map(|(k, _)| k.clone());
-                match oldest {
-                    Some(k) => {
-                        map.remove(&k);
-                    }
-                    // Every slot is a live lockout; this needs ~50 000 failed
-                    // argon2 checks in 15 min, so stop tracking rather than grow.
-                    None => return false,
-                }
-            }
+        let key = key(username, ip);
+        // Every slot is a live lockout: this needs ~50 000 failures in 15 min, so stop tracking
+        // rather than grow. The keys this guards are random 256-bit secrets.
+        if !make_room(&mut map, &key, now) {
+            return false;
         }
-        let attempts = map.entry(key).or_default();
-        attempts.failures.retain(|&t| now - t < FAILURE_WINDOW_SECS);
-        attempts.failures.push(now);
-        if attempts.failures.len() >= MAX_FAILURES {
-            attempts.failures.clear();
-            attempts.locked_until = now + LOCKOUT_SECS;
-            return true;
-        }
-        false
+        map.entry(key).or_default().fail(now, MAX_FAILURES)
     }
 
     pub fn clear(&self, username: &str, ip: IpAddr) {
-        self.lock().remove(&(username.to_ascii_lowercase(), ip));
+        self.lock().remove(&key(username, ip));
+    }
+
+    /// Reserve a password check for `username` from `ip`, or `None` if it must be refused: the
+    /// name or the address is locked, or as many checks are already under way as would lock it
+    /// once they fail, or the table is full. Checks under way count against the limit, so
+    /// parallel guesses can't all pass before the first failure is recorded. Fails closed.
+    pub fn begin(self: &std::sync::Arc<Self>, username: &str, ip: IpAddr, now: i64) -> Option<Attempt> {
+        let keys = [key(username, ip), key(ANY_USER, ip)];
+        let limits = [MAX_FAILURES, MAX_ADDRESS_FAILURES];
+        let mut map = self.lock();
+        for (k, limit) in keys.iter().zip(limits) {
+            if !make_room(&mut map, k, now) {
+                return None;
+            }
+            let a = map.entry(k.clone()).or_default();
+            a.failures.retain(|&t| now - t < FAILURE_WINDOW_SECS);
+            if a.locked_until > now || a.failures.len() + a.pending >= limit {
+                return None;
+            }
+        }
+        for k in &keys {
+            map.entry(k.clone()).or_default().pending += 1;
+        }
+        drop(map);
+        Some(Attempt { throttle: self.clone(), keys: Some(keys) })
+    }
+
+    fn settle(&self, keys: &[Key; 2], outcome: Outcome) -> bool {
+        let mut map = self.lock();
+        let mut locked = false;
+        for (k, limit) in keys.iter().zip([MAX_FAILURES, MAX_ADDRESS_FAILURES]) {
+            let Some(a) = map.get_mut(k) else { continue };
+            a.pending = a.pending.saturating_sub(1);
+            if let Outcome::Failed(now) = outcome {
+                locked |= a.fail(now, limit);
+            }
+        }
+        if outcome == Outcome::Passed {
+            map.remove(&keys[0]);
+        }
+        locked
     }
 
     /// How many (name, IP) pairs have failures or a lockout on record.
     pub fn tracked(&self) -> usize {
         self.lock().len()
+    }
+}
+
+/// A password check reserved by [`LoginThrottle::begin`]. Dropped unsettled (the request timed
+/// out), it is released without counting as a failure.
+pub struct Attempt {
+    throttle: std::sync::Arc<LoginThrottle>,
+    keys: Option<[Key; 2]>,
+}
+
+impl Attempt {
+    /// The check failed. Returns true if this failure starts a lockout.
+    pub fn failed(mut self, now: i64) -> bool {
+        self.keys.take().is_some_and(|keys| self.throttle.settle(&keys, Outcome::Failed(now)))
+    }
+
+    /// The check passed: the name's failures from this address are forgotten.
+    pub fn succeeded(mut self) {
+        if let Some(keys) = self.keys.take() {
+            self.throttle.settle(&keys, Outcome::Passed);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Failed(i64),
+    Passed,
+    /// Neither: the reservation is released and nothing else changes.
+    Abandoned,
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        if let Some(keys) = self.keys.take() {
+            self.throttle.settle(&keys, Outcome::Abandoned);
+        }
     }
 }
 
@@ -513,6 +623,73 @@ mod tests {
             t.record_failure("u", ip, i * FAILURE_WINDOW_SECS);
         }
         assert!(!t.is_locked("u", ip, 4 * FAILURE_WINDOW_SECS));
+    }
+
+    #[test]
+    fn checks_under_way_count_against_the_limit() {
+        let t = std::sync::Arc::new(LoginThrottle::default());
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        let held: Vec<_> = (0..MAX_FAILURES).map(|_| t.begin("admin", ip, 100).expect("free")).collect();
+        assert!(t.begin("Admin", ip, 100).is_none(), "a sixth parallel guess is refused");
+        assert!(t.begin("other", ip, 100).is_some(), "another name is not");
+        for a in held {
+            a.failed(100);
+        }
+        assert!(t.is_locked("admin", ip, 101));
+    }
+
+    #[test]
+    fn an_abandoned_check_frees_its_slot_and_a_pass_forgets_failures() {
+        let t = std::sync::Arc::new(LoginThrottle::default());
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        for _ in 0..MAX_FAILURES - 1 {
+            t.begin("u", ip, 100).unwrap().failed(100);
+        }
+        drop(t.begin("u", ip, 100).unwrap());
+        let last = t.begin("u", ip, 100).expect("the dropped check released its slot");
+        last.succeeded();
+        for _ in 0..MAX_FAILURES - 1 {
+            t.begin("u", ip, 100).unwrap().failed(100);
+        }
+        assert!(!t.is_locked("u", ip, 100), "the pass cleared the earlier failures");
+    }
+
+    #[test]
+    fn one_address_cannot_try_unlimited_names() {
+        let t = std::sync::Arc::new(LoginThrottle::default());
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        for i in 0..MAX_ADDRESS_FAILURES {
+            t.begin(&format!("u{i}"), ip, 100).expect("under the address limit").failed(100);
+        }
+        assert!(t.begin("admin", ip, 100).is_none());
+        assert!(t.begin("admin", "10.0.0.2".parse().unwrap(), 100).is_some());
+        assert!(t.begin("admin", ip, 100 + LOCKOUT_SECS).is_some(), "the address lockout ends");
+    }
+
+    #[test]
+    fn an_ipv6_slash_64_is_one_address() {
+        let t = std::sync::Arc::new(LoginThrottle::default());
+        for i in 0..MAX_FAILURES {
+            let ip: IpAddr = format!("2001:db8:1:2::{:x}", i + 1).parse().unwrap();
+            t.begin("admin", ip, 100).unwrap().failed(100);
+        }
+        assert!(t.begin("admin", "2001:db8:1:2:ffff::9".parse().unwrap(), 100).is_none());
+        assert!(t.begin("admin", "2001:db8:1:3::1".parse().unwrap(), 100).is_some());
+        assert_eq!(throttle_bucket("::ffff:10.0.0.1".parse().unwrap()), "10.0.0.1".parse::<IpAddr>().unwrap());
+    }
+
+    #[test]
+    fn a_full_table_refuses_new_checks() {
+        let t = std::sync::Arc::new(LoginThrottle::default());
+        let mut held = Vec::new();
+        // Checks under way can't be evicted; fill the table with them.
+        for i in 0..MAX_TRACKED / 2 {
+            let ip = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i as u32));
+            held.push(t.begin("x", ip, 100).unwrap());
+        }
+        assert!(t.begin("admin", "192.0.2.1".parse().unwrap(), 100).is_none(), "fails closed");
+        drop(held);
+        assert!(t.begin("admin", "192.0.2.1".parse().unwrap(), 100).is_some());
     }
 
     #[test]

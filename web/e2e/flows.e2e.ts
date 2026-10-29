@@ -101,6 +101,7 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   const QUERY: Record<string, string> = {
     "/release-filter/explain": "?title=Movie.2020.1080p.WEB-DL-GRP",
     "/tvdb-suggestions": "?instance_id=2",
+    "/tmdb-suggestions": "?instance_id=1",
     "/titles/match": "?instance=1&release=Der.Pate.1972.German.1080p.BluRay-GRP",
   };
   // Instance 1 is Radarr, 2 is Sonarr: Sonarr-only endpoints get 2.

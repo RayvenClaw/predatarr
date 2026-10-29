@@ -61,6 +61,8 @@ impl ApiError {
     );
     pub const TOO_MANY_ATTEMPTS: Self =
         Self::new(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", "Too many failed attempts. Try again later.");
+    pub const BUSY: Self =
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "busy", "The server is busy. Try again in a moment.");
     pub const NOT_FOUND: Self = Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.");
     pub const METHOD_NOT_ALLOWED: Self =
         Self::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed.");

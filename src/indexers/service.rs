@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
@@ -16,6 +17,7 @@ use super::params::{Kind, Mode as QueryMode, Query};
 use super::stats;
 use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
+use crate::arr::client::local_ip;
 use crate::arr::{HttpClient, validate_base_url};
 use crate::db::indexers::{self as db, ArrRequestAdd, CachePut, IndexerRow, Logged, RequestAdd};
 use crate::hex;
@@ -157,6 +159,9 @@ pub struct Indexers {
     pub(crate) sync_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// Per-indexer pacing and concurrency (spec §8.1).
     limiters: Mutex<HashMap<i64, Arc<Limiter>>>,
+    /// The shared client restricted to public addresses, for release links a public indexer
+    /// points elsewhere (built on first use).
+    public: std::sync::OnceLock<Option<HttpClient>>,
     /// Clients that go through an indexer's outbound proxy, rebuilt when the proxy changes.
     proxied: Mutex<HashMap<i64, (Vec<u8>, HttpClient)>>,
     /// Hits and usage counted since the last flush: written in batches, never per request.
@@ -291,6 +296,23 @@ fn prefetch_secs(ix: &IndexerRow) -> Option<i64> {
     ix.rss_prefetch_minutes.filter(|m| PREFETCH_MINUTES.contains(m)).map(|m| m * 60)
 }
 
+/// Whether `url`'s host is on this host or the local network: an IP literal there, or a name any
+/// of whose addresses is. A name that doesn't resolve counts as public, the stricter side.
+async fn on_local_network(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => local_ip(ip.into()),
+        Some(url::Host::Ipv6(ip)) => local_ip(ip.into()),
+        Some(url::Host::Domain(name)) => {
+            let port = url.port_or_known_default().unwrap_or(443);
+            match tokio::net::lookup_host((name, port)).await {
+                Ok(mut addrs) => addrs.any(|a| local_ip(a.ip())),
+                Err(_) => false,
+            }
+        }
+        None => false,
+    }
+}
+
 fn map_parse(e: ParseError) -> FetchError {
     match e {
         ParseError::Api { code } => FetchError::from_api_code(code),
@@ -308,6 +330,7 @@ impl Indexers {
             syncing: Mutex::new(Default::default()),
             sync_locks: Mutex::new(HashMap::new()),
             limiters: Mutex::new(HashMap::new()),
+            public: std::sync::OnceLock::new(),
             proxied: Mutex::new(HashMap::new()),
             pending: Mutex::new(Pending::default()),
             key_touched: Mutex::new(HashMap::new()),
@@ -433,6 +456,27 @@ impl Indexers {
         let client = self.http.through(std::str::from_utf8(&url).ok()?).ok()?;
         clients.insert(ix.id, (enc.clone(), client.clone()));
         Some(client)
+    }
+
+    /// The client to fetch the release file at `link` with, and whether its addresses must be
+    /// public. An indexer on this host or the local network is trusted with its links, like its
+    /// base URL. A public one is not: a link elsewhere must lead to a public address, or a hostile
+    /// indexer could make predatarr call services on the local network. Through the indexer's
+    /// proxy, the proxy resolves names; IP literals are still checked by `upstream::download`.
+    pub async fn download_client(&self, ix: &IndexerRow, link: &str) -> Option<(HttpClient, bool)> {
+        let link = Url::parse(link).ok()?;
+        let base = Url::parse(&ix.base_url).ok()?;
+        let public_only = link.host() != base.host() && !on_local_network(&base).await;
+        if public_only && ix.proxy_url_enc.is_none() {
+            let public = self.public.get_or_init(|| {
+                self.http
+                    .public_only()
+                    .map_err(|e| tracing::warn!(error = %e, "building the public client failed"))
+                    .ok()
+            });
+            return public.clone().map(|c| (c, true));
+        }
+        self.client_for(ix).map(|c| (c, public_only))
     }
 
     /// A client through `proxy_url` (to test a proxy before it is saved), or the shared one.
@@ -1315,6 +1359,16 @@ fn caps_query() -> Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn indexers_on_the_local_network_are_told_apart() {
+        let local = |u: &'static str| async move { on_local_network(&Url::parse(u).unwrap()).await };
+        assert!(local("http://127.0.0.1:9696/1/").await);
+        assert!(local("http://192.168.0.2:9117/api/v2.0/indexers/x/results/torznab/").await);
+        assert!(local("http://localhost:9696/").await, "a name that resolves locally");
+        assert!(!local("https://203.0.113.9/").await);
+        assert!(!local("https://name.invalid/").await, "an unresolvable name counts as public");
+    }
 
     async fn service() -> Arc<Indexers> {
         crate::tls::install_provider();

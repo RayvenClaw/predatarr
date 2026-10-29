@@ -92,6 +92,21 @@ impl LogBuffer {
         before: Option<u64>,
         limit: usize,
     ) -> Vec<LogEntry> {
+        self.query_window_as(min_level, q, after, before, limit, |s| std::borrow::Cow::Borrowed(s))
+    }
+
+    /// [`Self::query_window`], with `q` matched against `view` of each entry's text rather than
+    /// the text itself. A reader that only sees scrubbed entries must search scrubbed text too:
+    /// matched against the raw text, `q` would tell a redacted value apart one guess at a time.
+    pub fn query_window_as(
+        &self,
+        min_level: Level,
+        q: Option<&str>,
+        after: Option<u64>,
+        before: Option<u64>,
+        limit: usize,
+        view: impl for<'a> Fn(&'a str) -> std::borrow::Cow<'a, str>,
+    ) -> Vec<LogEntry> {
         let q = q.map(str::to_lowercase);
         let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: Vec<LogEntry> = entries
@@ -102,9 +117,10 @@ impl LogBuffer {
             .filter(|e| level_of(&e.level) <= min_level)
             .filter(|e| {
                 q.as_deref().is_none_or(|q| {
-                    e.message.to_lowercase().contains(q)
-                        || e.target.to_lowercase().contains(q)
-                        || serde_json::Value::Object(e.fields.clone()).to_string().to_lowercase().contains(q)
+                    let fields = serde_json::Value::Object(e.fields.clone()).to_string();
+                    [e.message.as_str(), e.target.as_str(), fields.as_str()]
+                        .into_iter()
+                        .any(|text| view(text).to_lowercase().contains(q))
                 })
             })
             .take(limit)

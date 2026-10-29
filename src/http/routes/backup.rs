@@ -14,7 +14,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 use axum::Json;
 use axum::body::Body;
@@ -855,22 +855,36 @@ async fn apply(
     responses((status = 200, content_type = "application/octet-stream", description = "A SQLite database file")),
 )]
 pub async fn download_database(State(st): State<AppState>, principal: Principal) -> Result<Response, ApiError> {
-    let _one_at_a_time = backup::SNAPSHOT.lock().await;
+    let one_at_a_time = backup::SNAPSHOT.lock().await;
     let dir = st.cfg.data_dir.join(TMP_DIR);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(ApiError::internal)?;
+    // `mode` above only applies to a directory it creates.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(ApiError::internal)?;
     // Leftovers from a crash between creating a snapshot and unlinking it.
     for entry in std::fs::read_dir(&dir).map_err(ApiError::internal)?.flatten() {
         let _ = std::fs::remove_file(entry.path());
     }
     let path = dir.join(format!("{}.db", random_token()));
-    let result = backup::snapshot_to(&st.db, &path).await.map_err(ApiError::from);
-    let file = match result {
-        Ok(()) => tokio::fs::File::open(&path).await.map_err(ApiError::internal),
-        Err(e) => Err(e),
-    };
-    // Unlinked once open: the stream keeps the data, nothing is left on disk afterwards.
-    let _ = tokio::fs::remove_file(&path).await;
-    let file = file?;
+    // Owner-only from the start: `VACUUM INTO` would create it with the umask's mode.
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(ApiError::internal)?;
+    // On a task of its own: a request that times out mid-way would otherwise leave the copy on
+    // disk before its sessions and keys were deleted. The task finishes and unlinks it either way.
+    let db = st.db.clone();
+    let file = tokio::spawn(async move {
+        // The task, not the request, holds the lock: the next download's sweep of leftovers must
+        // not delete this copy while it is still being made.
+        let _held = one_at_a_time;
+        let result = backup::snapshot_to(&db, &path).await.map_err(ApiError::from);
+        let file = match result {
+            Ok(()) => tokio::fs::File::open(&path).await.map_err(ApiError::internal),
+            Err(e) => Err(e),
+        };
+        // Unlinked once open: the stream keeps the data, nothing is left on disk afterwards.
+        let _ = tokio::fs::remove_file(&path).await;
+        file
+    })
+    .in_current_span()
+    .await??;
     let size = file.metadata().await.map_err(ApiError::internal)?.len();
 
     audit(&st.db, crate::now(), &principal.actor(), "database_downloaded", None, json!({ "bytes": size })).await?;

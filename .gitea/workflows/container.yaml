@@ -122,6 +122,9 @@ jobs:
       # Unique per run so parallel runs on one host never share a stack.
       COMPOSE_PROJECT_NAME: predatarr-ci-${{ gitea.run_id }}
       LOCAL_TAG: predatarr:ci-${{ gitea.run_id }}
+      # Passed to scripts through the environment, never spliced into their text: a tag name may
+      # hold `$(...)`, which the shell would run before the format check.
+      VERSION: ${{ gitea.ref_name }}
       # The public host, not gitea.server_url: the runner may reach Gitea over
       # an internal http address, but the registry is served over https on the
       # public name (docker always uses https unless told otherwise).
@@ -143,7 +146,7 @@ jobs:
             echo "::error::Repository secret REGISTRY_TOKEN is not set (needs a personal access token with write:package)"
             exit 1
           fi
-          version="${{ gitea.ref_name }}"
+          version=$VERSION
           printf '%s' "$version" | grep -Eq '^v[0-9A-Za-z._-]{1,120}$' || { echo "bad version tag" >&2; exit 1; }
           printf '%s' "$REGISTRY" | grep -Eq '^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$' || { echo "bad REGISTRY host" >&2; exit 1; }
           registry=$REGISTRY
@@ -170,7 +173,7 @@ jobs:
           set -eu
           image="$REGISTRY/$(printf '%s' "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')"
           # Validated in the login step.
-          tags="${{ gitea.ref_name }} latest sha-$(printf '%s' "${{ gitea.sha }}" | cut -c1-12)"
+          tags="$VERSION latest sha-$(printf '%s' "${{ gitea.sha }}" | cut -c1-12)"
           for t in $tags; do
             docker tag "$LOCAL_TAG" "$image:$t"
             docker push -q "$image:$t"

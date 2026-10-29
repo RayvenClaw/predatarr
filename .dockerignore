@@ -6,3 +6,11 @@ data
 secrets
 .env
 .env.*
+# Secrets anywhere in the tree, not only at the top: `COPY web/ ./` would take a web/.env into
+# the build stage, and Vite inlines its VITE_* values into the shipped bundle.
+**/.env
+**/.env.*
+**/secrets
+**/*.pem
+**/*.key
+.claude

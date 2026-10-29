@@ -586,7 +586,7 @@ fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
         client: r.download_client.as_deref(),
         protocol: r.protocol.as_deref(),
         arr_block: g.arr_block.map(ArrBlock::as_str),
-        size: g.records.iter().map(|r| r.size as i64).sum(),
+        size: crate::media::sum_sizes(g.records.iter().map(|r| r.size as i64)),
         waited_secs: since.map(|s| (now - s).max(0)),
         entries: g.records.len(),
     })

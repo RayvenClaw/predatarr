@@ -153,6 +153,12 @@ pub struct FileRecord {
     pub detail: FileDetail,
 }
 
+/// The total of byte sizes an *arr reported: negatives count as 0 and the sum stops at
+/// `i64::MAX`, so hostile or broken values can't wrap it (or panic a debug build).
+pub(crate) fn sum_sizes(sizes: impl IntoIterator<Item = i64>) -> i64 {
+    sizes.into_iter().map(|s| s.max(0)).fold(0, i64::saturating_add)
+}
+
 fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((at, _)) => s[..at].to_owned(),
@@ -356,7 +362,7 @@ pub fn series(s: &Series, episodes: &[Episode], files: &[MediaFile], now: i64) -
         status: text(s.info.status.as_deref(), 32),
         genres: genre_column(&detail.genres),
         quality_profile_id: Some(s.quality_profile_id).filter(|&p| p > 0),
-        size_on_disk: stats.size_on_disk.unwrap_or_else(|| files.iter().map(|f| f.detail.size).sum()).max(0),
+        size_on_disk: stats.size_on_disk.unwrap_or_else(|| sum_sizes(files.iter().map(|f| f.detail.size))).max(0),
         file_count: stats.episode_file_count.unwrap_or(files.len() as i64).max(0),
         wanted_count: stats.episode_count.unwrap_or(wanted).max(0),
         rating: headline(&detail.ratings),
@@ -399,6 +405,14 @@ fn file_detail(f: &MediaFile, season: Option<i64>) -> FileDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reported_sizes_add_up_without_wrapping() {
+        assert_eq!(sum_sizes([1, 2, 3]), 6);
+        assert_eq!(sum_sizes([9_000_000_000_000_000_000, 9_000_000_000_000_000_000]), i64::MAX);
+        assert_eq!(sum_sizes([-5, 10]), 10);
+        assert_eq!(sum_sizes([]), 0);
+    }
 
     fn movie_json() -> serde_json::Value {
         serde_json::json!({

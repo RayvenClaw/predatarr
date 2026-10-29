@@ -1,5 +1,8 @@
 //! `/auth/*`: login, logout, whoami, password change.
 
+use std::sync::OnceLock;
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -7,11 +10,12 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
 use crate::db::auth as db;
-use crate::http::auth::{PeerIp, Principal, SESSION_ABSOLUTE_SECS, SESSION_COOKIE};
+use crate::http::auth::{Noted, PeerIp, Principal, SESSION_ABSOLUTE_SECS, SESSION_COOKIE, throttle_bucket};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::secrets::{random_token, sha256};
 use crate::users::{self, PASSWORD_MAX};
@@ -60,10 +64,40 @@ fn session_cookie(st: &AppState, token: &str, max_age: i64) -> String {
     format!("{SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path={}; Max-Age={max_age}", st.cfg.base_path)
 }
 
+/// How long a password check waits for an argon2 slot before answering "busy".
+const ARGON2_WAIT: Duration = Duration::from_secs(10);
+/// A failed login for an unknown name is audited at most this often per address.
+const UNKNOWN_AUDIT_SECS: i64 = 60;
+
+/// Argon2 runs (19 MiB and a core each) at a time, about one per core. Unbounded, a flood of
+/// sign-ins queued hundreds on the blocking pool: gigabytes of memory, and every check kept running
+/// after its request timed out.
+fn argon2_slots() -> &'static Semaphore {
+    static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Semaphore::new(cores.clamp(1, 8))
+    })
+}
+
+/// Run argon2 work on a blocking thread once a slot is free, or answer "busy". The slot is held
+/// until the work ends, even if the request is dropped first.
+async fn argon2<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+    let slot = tokio::time::timeout(ARGON2_WAIT, argon2_slots().acquire())
+        .await
+        .map_err(|_| ApiError::BUSY)?
+        .map_err(|_| ApiError::INTERNAL)?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        work()
+    })
+    .await?)
+}
+
 /// Check `password` against `hash` on a blocking thread (argon2 is CPU-bound).
 async fn verify(password: String, hash: String) -> Result<bool, ApiError> {
     let password = Zeroizing::new(password);
-    Ok(tokio::task::spawn_blocking(move || users::verify_password(&password, &hash)).await?)
+    argon2(move || users::verify_password(&password, &hash)).await
 }
 
 /// Sign in with username and password; sets the session cookie.
@@ -86,19 +120,26 @@ pub async fn login(
     if users::validate_username(&username).is_err() || password.chars().count() > PASSWORD_MAX {
         return Err(ApiError::INVALID_CREDENTIALS);
     }
-    if st.throttle.is_locked(&username, ip, now) {
+    // Reserved before the check, so parallel guesses can't all pass before the first one fails.
+    let Some(attempt) = st.throttle.begin(&username, ip, now) else {
         return Err(ApiError::TOO_MANY_ATTEMPTS);
-    }
+    };
 
     let user = db::find_user(&st.db, &username).await?;
     // Unknown users still cost one argon2 verification.
     let hash = user.as_ref().map_or_else(|| st.dummy_hash.to_string(), |u| u.password_hash.clone());
     let user = match (verify(password, hash).await?, user) {
         (true, Some(user)) => user,
-        _ => {
-            let locked = st.throttle.record_failure(&username, ip, now);
+        (_, user) => {
+            let locked = attempt.failed(now);
             let detail = json!({ "ip": ip.to_string() });
-            db::audit(&st.db, now, "anonymous", "login_failed", Some(&username), detail.clone()).await?;
+            // Made-up names are audited once a minute per address: anyone can send them, and the
+            // audit log is kept forever by default.
+            let audit =
+                user.is_some() || st.recent.due(Noted::LoginUnknown(throttle_bucket(ip)), UNKNOWN_AUDIT_SECS, now);
+            if audit {
+                db::audit(&st.db, now, "anonymous", "login_failed", Some(&username), detail.clone()).await?;
+            }
             if locked {
                 tracing::warn!(%username, %ip, "login locked after repeated failures");
                 db::audit(&st.db, now, "anonymous", "login_locked", Some(&username), detail).await?;
@@ -106,7 +147,7 @@ pub async fn login(
             return Err(ApiError::INVALID_CREDENTIALS);
         }
     };
-    st.throttle.clear(&username, ip);
+    attempt.succeeded();
 
     let token = Zeroizing::new(random_token());
     db::insert_session(&st.db, &sha256(token.as_bytes()), user.id, now, now + SESSION_ABSOLUTE_SECS).await?;
@@ -151,17 +192,18 @@ pub async fn change_password(
     let new_password = Zeroizing::new(new_password);
     users::validate_password(&new_password).map_err(ApiError::invalid)?;
     let now = crate::now();
-    if st.throttle.is_locked(username, ip, now) {
+    let Some(attempt) = st.throttle.begin(username, ip, now) else {
         return Err(ApiError::TOO_MANY_ATTEMPTS);
-    }
+    };
     let user = db::user_by_id(&st.db, *id).await?.ok_or(ApiError::UNAUTHORIZED)?;
     if current_password.chars().count() > PASSWORD_MAX || !verify(current_password, user.password_hash).await? {
-        st.throttle.record_failure(username, ip, now);
+        attempt.failed(now);
         db::audit(&st.db, now, &principal.actor(), "password_change_failed", None, json!({ "ip": ip.to_string() }))
             .await?;
         return Err(ApiError::WRONG_PASSWORD);
     }
-    let hash = tokio::task::spawn_blocking(move || users::hash_password(&new_password)).await?;
+    attempt.succeeded();
+    let hash = argon2(move || users::hash_password(&new_password)).await?;
     db::set_password(&st.db, *id, &hash).await?;
     let revoked = db::delete_user_sessions(&st.db, *id, Some(*session_id)).await?;
     db::audit(&st.db, now, &principal.actor(), "password_changed", None, json!({ "revoked_sessions": revoked }))

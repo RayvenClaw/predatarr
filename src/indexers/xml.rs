@@ -120,6 +120,27 @@ fn url_ok(v: &str) -> Option<String> {
     (v.starts_with("https://") || v.starts_with("http://")).then_some(v)
 }
 
+/// Query parameters that carry an indexer credential in a URL.
+const CREDENTIAL_PARAMS: [&str; 6] = ["apikey=", "api_key=", "passkey=", "torrent_pass=", "authkey=", "token="];
+
+/// The guid passed on to the *arr, which stores and shows it. A missing guid used to become the
+/// upstream link, and some indexers send the link as their guid: either way the indexer's key went
+/// to the *arr (spec §5.4: the upstream URL never leaves predatarr). Such a guid is replaced by a
+/// digest of itself, which is just as stable.
+fn safe_guid(guid: Option<String>, link: &str) -> String {
+    let raw = guid.as_deref().unwrap_or(link);
+    let lower = raw.to_ascii_lowercase();
+    let query = link.split_once('?').map(|(_, q)| q).filter(|q| !q.is_empty());
+    let leaks = guid.is_none()
+        || query.is_some_and(|q| raw.contains(q))
+        || CREDENTIAL_PARAMS.iter().any(|p| lower.contains(&format!("?{p}")) || lower.contains(&format!("&{p}")));
+    if leaks {
+        format!("predatarr-{}", crate::hex::encode(&crate::secrets::sha256(raw.as_bytes())[..16]))
+    } else {
+        raw.to_owned()
+    }
+}
+
 #[derive(Default)]
 struct Item {
     title: String,
@@ -142,7 +163,7 @@ impl Item {
         if size == 0 {
             return None;
         }
-        let guid = clean(&self.guid, MAX_URL).unwrap_or_else(|| link.clone());
+        let guid = safe_guid(clean(&self.guid, MAX_URL), &link);
         let mut categories = self.categories;
         for (k, v) in &self.attrs {
             if k == "category"
@@ -573,6 +594,26 @@ pub fn page_xml(page: &Page, torrent: bool, link_for: impl Fn(&Release) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guid_never_carries_the_upstream_key() {
+        let link = "https://idx.example/dl/7?apikey=SECRET&id=7";
+        let hidden = |guid: Option<&str>| {
+            let g = safe_guid(guid.map(str::to_owned), link);
+            assert!(g.starts_with("predatarr-") && !g.contains("SECRET"), "{g}");
+            g
+        };
+        // Missing, the link itself, or any guid with the link's query or a credential in it.
+        let missing = hidden(None);
+        assert_eq!(missing, hidden(None), "stable across fetches");
+        hidden(Some(link));
+        hidden(Some("https://idx.example/details/7?apikey=SECRET&id=7"));
+        hidden(Some("https://other.example/t?id=7&passkey=abc"));
+        // Ordinary guids pass unchanged.
+        for kept in ["mock-0", "https://idx.example/details/7", "https://idx.example/details?id=7", "a1b2c3"] {
+            assert_eq!(safe_guid(Some(kept.to_owned()), link), kept);
+        }
+    }
 
     const TORZNAB: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>x</title>

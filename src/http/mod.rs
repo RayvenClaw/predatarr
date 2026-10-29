@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE};
+use axum::http::header::{
+    ACCEPT, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE,
+};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -456,7 +458,7 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         HeaderValue::from_static("same-origin"),
     ))
     // No Strict-Transport-Security, on purpose (SPEC §8.2).
-    .layer(from_fn(timeout_except_streams))
+    .layer(from_fn_with_state(state.clone(), timeout_except_streams))
     .layer(from_fn_with_state(state.clone(), body_limit))
     .layer(from_fn_with_state(state.clone(), plain_guard))
     .layer(from_fn(catch_panics))
@@ -634,20 +636,19 @@ async fn catch_panics(req: Request, next: Next) -> Response {
 
 /// A 30 s limit on producing the response head, except for the SSE stream,
 /// whose response legitimately stays open, and the database snapshot, which gets 2 min.
-async fn timeout_except_streams(req: Request, next: Next) -> Response {
-    match time_limit(req.uri().path()) {
+async fn timeout_except_streams(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    match time_limit(&st.cfg.base_path, req.uri().path()) {
         Some(limit) => within(limit, next.run(req)).await,
         None => next.run(req).await,
     }
 }
 
-fn time_limit(path: &str) -> Option<Duration> {
-    if path.ends_with("/api/v1/events") {
-        None
-    } else if path.ends_with("/api/v1/backup/database") {
-        Some(SNAPSHOT_TIMEOUT)
-    } else {
-        Some(REQUEST_TIMEOUT)
+/// Exact paths under the base path: any other path ending the same way gets the usual limit.
+fn time_limit(base_path: &str, path: &str) -> Option<Duration> {
+    match path.strip_prefix(base_path.trim_end_matches('/')) {
+        Some("/api/v1/events") => None,
+        Some("/api/v1/backup/database") => Some(SNAPSHOT_TIMEOUT),
+        _ => Some(REQUEST_TIMEOUT),
     }
 }
 
@@ -690,9 +691,14 @@ async fn request_context(mut req: Request, next: Next) -> Response {
     resp
 }
 
-/// Download tokens are bearer credentials: they never reach the log.
+/// Download tokens are bearer credentials: they never reach the log. The proxy's
+/// (`/torznab/…/dl/<token>`) and manual search's (`/api/v1/search/download/<indexer>/<token>`)
+/// are cut after the part before the token.
 fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
-    match path.find("/torznab/").and_then(|i| path[i..].find("/dl/").map(|j| i + j + 4)) {
+    const MANUAL: &str = "/api/v1/search/download/";
+    let proxy = path.find("/torznab/").and_then(|i| path[i..].find("/dl/").map(|j| i + j + 4));
+    let manual = || path.find(MANUAL).map(|i| i + MANUAL.len());
+    match proxy.or_else(manual) {
         Some(end) => format!("{}…", &path[..end]).into(),
         None => path.into(),
     }
@@ -705,6 +711,8 @@ fn envelope(resp: Response, info: ErrorInfo, request_id: &str) -> Response {
     let (mut parts, _) = resp.into_parts();
     parts.extensions.remove::<ErrorInfo>();
     parts.headers.remove(CONTENT_LENGTH);
+    // A framework rejection's text body may have been compressed on its way out; the envelope is not.
+    parts.headers.remove(CONTENT_ENCODING);
     parts.headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Response::from_parts(parts, Body::from(body.to_string())).into_response()
 }
@@ -748,11 +756,45 @@ mod tests {
         assert_eq!(call("/ok").await.unwrap().status(), StatusCode::OK);
     }
 
+    /// A rejection's text body gets gzipped, then replaced by the envelope: the envelope must not
+    /// claim the gzip encoding it doesn't have.
+    #[tokio::test]
+    async fn an_error_envelope_over_a_compressed_rejection_is_not_marked_gzip() {
+        #[derive(serde::Deserialize)]
+        struct Q {
+            #[allow(dead_code)]
+            instance_id: i64,
+        }
+        let app = Router::new()
+            .route("/q", get(|_: axum::extract::Query<Q>| async { "ok" }))
+            .layer(CompressionLayer::new())
+            .layer(from_fn(request_context));
+        let req =
+            axum::http::Request::builder().uri("/q").header("accept-encoding", "gzip").body(Body::empty()).unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(resp.headers().get(CONTENT_ENCODING).is_none());
+        let body: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[test]
+    fn download_tokens_stay_out_of_the_access_log() {
+        assert_eq!(loggable_path("/torznab/1/2/dl/secret"), "/torznab/1/2/dl/…");
+        assert_eq!(loggable_path("/pdr/api/v1/search/download/7/secret"), "/pdr/api/v1/search/download/…");
+        assert_eq!(loggable_path("/api/v1/search"), "/api/v1/search");
+    }
+
     #[test]
     fn the_database_snapshot_gets_longer_and_the_event_stream_no_limit() {
-        assert_eq!(time_limit("/pdr/api/v1/backup/database"), Some(SNAPSHOT_TIMEOUT));
-        assert_eq!(time_limit("/api/v1/backup/config"), Some(REQUEST_TIMEOUT));
-        assert_eq!(time_limit("/api/v1/events"), None);
+        assert_eq!(time_limit("/pdr", "/pdr/api/v1/backup/database"), Some(SNAPSHOT_TIMEOUT));
+        assert_eq!(time_limit("/", "/api/v1/backup/config"), Some(REQUEST_TIMEOUT));
+        assert_eq!(time_limit("/", "/api/v1/events"), None);
+        assert_eq!(time_limit("/pdr/", "/pdr/api/v1/events"), None);
+        // Only the exact paths: an unknown path that ends the same way still has a limit.
+        assert_eq!(time_limit("/", "/x/api/v1/events"), Some(REQUEST_TIMEOUT));
+        assert_eq!(time_limit("/pdr", "/api/v1/events"), Some(REQUEST_TIMEOUT));
         assert!(SNAPSHOT_TIMEOUT > REQUEST_TIMEOUT);
     }
 

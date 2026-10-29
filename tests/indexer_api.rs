@@ -200,6 +200,18 @@ async fn testing_an_indexer_fetches_its_capabilities() {
         )
         .await;
     assert_eq!((other.status, other.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
+    // Nor through a proxy it never went through: that proxy would see a plain-http request whole.
+    let proxied = s
+        .app
+        .send(
+            post(
+                "/api/v1/indexers/test",
+                json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer, "proxy_url": "http://127.0.0.1:3128" }),
+            )
+            .cookie(c),
+        )
+        .await;
+    assert_eq!((proxied.status, proxied.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
     let nokey =
         s.app.send(post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true })).cookie(c)).await;
     assert_eq!(nokey.code(), "api_key_required");

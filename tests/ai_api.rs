@@ -230,6 +230,19 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
     let logs = app.send(bearer("/api/v1/ai/logs?level=error&q=upstream%20said", &key)).await;
     let message = logs.body.as_array().unwrap().last().unwrap()["message"].as_str().unwrap().to_owned();
     assert_eq!(message, "upstream said X-Api-Key: [redacted] and apikey=[redacted] and https://[redacted]@h/x");
+    // The search sees only what the answer shows: a guess at a redacted value finds nothing.
+    let found = |q: String| {
+        let app = &app;
+        let key = &key;
+        async move {
+            let r = app.send(bearer(&format!("/api/v1/ai/logs?level=error&q={q}"), key)).await;
+            r.body.as_array().unwrap().iter().any(|e| e["message"].as_str().unwrap().starts_with("upstream said"))
+        }
+    };
+    assert!(found("apikey%3D%5Bredacted%5D".into()).await);
+    assert!(!found(format!("apikey%3D{}", &ARR_KEY[..4])).await, "the *arr key can't be probed");
+    assert!(!found(secret[..4].to_owned()).await, "nor the indexer key");
+    assert!(!found("hunter".into()).await, "nor a scrubbed field");
     assert_eq!(app.send(bearer("/api/v1/ai/logs?level=loud", &key)).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(app.send(bearer("/api/v1/ai/logs?limit=0", &key)).await.status, StatusCode::BAD_REQUEST);
 

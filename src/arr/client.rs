@@ -197,15 +197,29 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url, &'static str> {
     Ok(url)
 }
 
-/// Resolves names but drops forbidden addresses, so a hostname can't point
-/// the client at link-local space after validation.
-struct GuardedResolver;
+/// Addresses on this host or the local network: loopback, private (RFC 1918), shared (RFC 6598),
+/// unique local (fc00::/7), and everything [`forbidden_ip`] refuses.
+pub fn local_ip(ip: IpAddr) -> bool {
+    forbidden_ip(ip)
+        || match canonical_ip(ip) {
+            IpAddr::V4(v4) => {
+                let o = v4.octets();
+                v4.is_loopback() || v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64) || o[0] == 0
+            }
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+        }
+}
+
+/// Resolves names but drops the addresses `refused` names, so a hostname can't point the client
+/// there after validation (or by changing its DNS answer later).
+struct GuardedResolver(fn(IpAddr) -> bool);
 
 impl Resolve for GuardedResolver {
     fn resolve(&self, name: Name) -> Resolving {
+        let refused = self.0;
         Box::pin(async move {
             let addrs: Vec<SocketAddr> =
-                tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| !forbidden_ip(a.ip())).collect();
+                tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| !refused(a.ip())).collect();
             if addrs.is_empty() {
                 return Err("the host resolves only to forbidden addresses".into());
             }
@@ -227,18 +241,29 @@ impl HttpClient {
 
     /// `extra_ca_pem`: PEM bundle added to the built-in roots; verification stays on.
     pub fn new(extra_ca_pem: Option<&[u8]>) -> Result<Self, String> {
-        Self::build(extra_ca_pem, None, READ_STALL)
+        Self::build(extra_ca_pem, None, READ_STALL, forbidden_ip)
     }
 
     /// The same hardened client, with its extra CA, reaching the world through an http(s) or
     /// socks5 proxy (`socks5h` resolves names at the proxy). For indexers behind a proxy. Built
     /// without the CA, as it was, such an indexer failed TLS verification where it passed direct.
     pub fn through(&self, proxy_url: &str) -> Result<Self, String> {
-        Self::build(self.1.as_deref(), Some(proxy_url), READ_STALL)
+        Self::build(self.1.as_deref(), Some(proxy_url), READ_STALL, forbidden_ip)
+    }
+
+    /// The same hardened client, connecting to public addresses only ([`local_ip`] refused). For
+    /// addresses a remote party chose, such as a public indexer's release links.
+    pub fn public_only(&self) -> Result<Self, String> {
+        Self::build(self.1.as_deref(), None, READ_STALL, local_ip)
     }
 
     /// `read_stall`: longest wait for the next bytes of a response, whatever its total timeout.
-    fn build(extra_ca_pem: Option<&[u8]>, proxy_url: Option<&str>, read_stall: Duration) -> Result<Self, String> {
+    fn build(
+        extra_ca_pem: Option<&[u8]>,
+        proxy_url: Option<&str>,
+        read_stall: Duration,
+        refused: fn(IpAddr) -> bool,
+    ) -> Result<Self, String> {
         // reqwest has no provider of its own here and panics without one.
         crate::tls::install_provider();
         // The bundled Mozilla roots plus the extra CA, never the host's store: the trust set is
@@ -261,7 +286,7 @@ impl HttpClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(read_stall)
             .tcp_keepalive(TCP_KEEPALIVE)
-            .dns_resolver(Arc::new(GuardedResolver))
+            .dns_resolver(Arc::new(GuardedResolver(refused)))
             .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
             .pool_idle_timeout(Duration::from_secs(60));
         if let Some(url) = proxy_url {
@@ -691,6 +716,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_addresses() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.0.10",
+            "100.64.0.1",
+            "0.0.0.0",
+            "169.254.169.254",
+            "::1",
+            "fd12::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            assert!(local_ip(local.parse().unwrap()), "{local}");
+        }
+        for public in ["203.0.113.9", "8.8.8.8", "100.128.0.1", "172.32.0.1", "2001:db8::1", "::ffff:8.8.8.8"] {
+            assert!(!local_ip(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    /// The public-only client can't be sent to the local network by a name either.
+    #[tokio::test]
+    async fn the_public_client_refuses_names_that_resolve_locally() {
+        crate::tls::install_provider();
+        let public = HttpClient::new(None).unwrap().public_only().unwrap();
+        let err = public.0.get("http://localhost:9/").send().await.unwrap_err();
+        assert!(format!("{err:?}").contains("forbidden addresses"), "{err:?}");
+    }
+
+    #[test]
     fn a_proxied_client_keeps_the_extra_ca() {
         let (cert, _) = crate::tls::generate(&["ca.test".to_owned()]).unwrap();
         let http = HttpClient::new(Some(cert.as_bytes())).unwrap();
@@ -761,7 +817,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(60)).await;
             drop(conn);
         });
-        let http = HttpClient::build(None, None, Duration::from_millis(500)).unwrap();
+        let http = HttpClient::build(None, None, Duration::from_millis(500), forbidden_ip).unwrap();
         let started = std::time::Instant::now();
         // No total timeout on the request, as the IMDb download has none.
         let resp = http.reqwest().get(format!("http://{addr}/")).send().await.unwrap();

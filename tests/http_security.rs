@@ -223,6 +223,30 @@ async fn login_locks_out_after_five_failures() {
 }
 
 #[tokio::test]
+async fn parallel_guesses_cannot_outrun_the_lockout() {
+    let app = app_with_user(&[]).await;
+    let bad = json!({ "username": "admin", "password": "wrong password!" });
+    let guesses = (0..12).map(|_| app.send(post("/api/v1/auth/login", bad.clone())));
+    let statuses: Vec<_> = futures_util::future::join_all(guesses).await.into_iter().map(|r| r.status).collect();
+    let checked = statuses.iter().filter(|s| **s == StatusCode::UNAUTHORIZED).count();
+    assert_eq!(checked, 5, "only five guesses reach the password check: {statuses:?}");
+}
+
+#[tokio::test]
+async fn failed_logins_for_made_up_names_are_audited_once_a_minute_per_address() {
+    let app = app_with_user(&[]).await;
+    for i in 0..4 {
+        let r = app
+            .send(post("/api/v1/auth/login", json!({ "username": format!("ghost{i}"), "password": "nope nope nope" })));
+        assert_eq!(r.await.status, StatusCode::UNAUTHORIZED);
+    }
+    let bad = json!({ "username": "admin", "password": "wrong password!" });
+    assert_eq!(app.send(post("/api/v1/auth/login", bad)).await.status, StatusCode::UNAUTHORIZED);
+    let failed = app.audit_actions().await.into_iter().filter(|a| a == "login_failed").count();
+    assert_eq!(failed, 2, "one for the made-up names, one for the real one");
+}
+
+#[tokio::test]
 async fn csrf_requires_json_and_same_origin() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
@@ -431,6 +455,19 @@ async fn request_bodies_are_capped() {
         |path: &str| post(path, Value::Null).body(body.clone()).header("content-length", &body.len().to_string());
     assert_eq!(app.send(sized("/predatarr/api/v1/backup/config")).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(app.send(sized("/predatarr/api/v1/targets")).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// The *arr's webhook call carries no `Origin` and maybe no JSON type; under a base path it must
+/// still reach its own credential check, not stop at the CSRF guard.
+#[tokio::test]
+async fn webhooks_pass_the_csrf_guard_under_a_base_path() {
+    let app = app_with_user(&[("PREDATARR_BASE_PATH", "/predatarr")]).await;
+    let hook = req(Method::POST, "/predatarr/hooks/1").without("origin").header("content-type", "text/plain");
+    let r = app.send(hook.body("{}".to_owned())).await;
+    assert_eq!((r.status, r.code()), (StatusCode::UNAUTHORIZED, "unauthorized"), "{}", r.raw);
+    // Everything else under the base path is still guarded.
+    let other = req(Method::POST, "/predatarr/api/v1/targets").without("origin");
+    assert_eq!(app.send(other.body("{}".to_owned())).await.code(), "origin_rejected");
 }
 
 #[tokio::test]

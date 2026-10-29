@@ -552,13 +552,24 @@ pub async fn test_indexer(
         (None, Some(_)) => return Err(key_required()),
         (None, None) => return Err(key_required()),
     };
-    let proxy: Option<String> = match req.proxy_url.as_deref().map(str::trim) {
-        Some("") => None,
-        Some(u) => Some(validate_proxy_url(u).map_err(url_error)?.to_string()),
-        None => existing.as_ref().and_then(|r| r.proxy_url_enc.as_ref()).and_then(|enc| {
+    let saved_proxy = || {
+        existing.as_ref().and_then(|r| r.proxy_url_enc.as_ref()).and_then(|enc| {
             let plain = st.key.decrypt(enc, &db::outbound_proxy_aad(existing.as_ref()?.id)).ok()?;
             String::from_utf8(plain.to_vec()).ok()
-        }),
+        })
+    };
+    let proxy: Option<String> = match req.proxy_url.as_deref().map(str::trim) {
+        Some("") => None,
+        Some(u) => {
+            let new = validate_proxy_url(u).map_err(url_error)?.to_string();
+            // The saved key goes only where it went before: through a new proxy, which sees the
+            // whole request of a plain-http indexer, it needs to be typed again (as a new URL does).
+            if stored.is_some() && saved_proxy().as_deref() != Some(new.as_str()) {
+                return Err(key_required());
+            }
+            Some(new)
+        }
+        None => saved_proxy(),
     };
     let client =
         st.indexers.client_via(proxy.as_deref()).ok_or_else(|| ApiError::invalid("The proxy URL is not usable."))?;

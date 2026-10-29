@@ -1010,7 +1010,8 @@ async fn logs(Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
     if search.is_some_and(|s| s.chars().count() > 200) {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
-    as_json(&LogBuffer::global().query_window(level, search, q.after, q.before, limit)).map(Json)
+    // Searched in the scrubbed text the answer shows, so `q` can't probe what was redacted.
+    as_json(&LogBuffer::global().query_window_as(level, search, q.after, q.before, limit, scrub)).map(Json)
 }
 
 #[cfg(test)]

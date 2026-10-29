@@ -8,6 +8,7 @@ use reqwest::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
 
 use crate::arr::HttpClient;
+use crate::arr::client::{forbidden_ip, local_ip};
 use crate::secrets::SecretString;
 
 pub const PAGE_CAP: usize = 5 * 1024 * 1024;
@@ -185,11 +186,25 @@ pub struct Download {
     pub content_type: &'static str,
 }
 
+/// Whether `url`'s host is an IP literal the download may not connect to. The client's resolver
+/// guards names only; a literal never reaches it.
+fn refused_literal(url: &Url, public_only: bool) -> bool {
+    let refused = if public_only { local_ip } else { forbidden_ip };
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => refused(ip.into()),
+        Some(url::Host::Ipv6(ip)) => refused(ip.into()),
+        _ => false,
+    }
+}
+
 /// Fetch a release file. Follows up to three redirects, to the same host only, each re-checked.
+/// `public_only`: the link came from a public indexer and leads elsewhere, so it must not reach
+/// the local network (`Indexers::download_client`).
 pub async fn download(
     http: &HttpClient,
     url: &str,
     allow_http: bool,
+    public_only: bool,
     timeout: Duration,
     rules: &DownloadRules,
 ) -> Result<Download, FetchError> {
@@ -197,7 +212,11 @@ pub async fn download(
     let origin_host = url.host_str().map(str::to_owned).ok_or(FetchError::Invalid)?;
     for _ in 0..=MAX_REDIRECTS {
         let scheme_ok = url.scheme() == "https" || (url.scheme() == "http" && allow_http);
-        if !scheme_ok || !url.username().is_empty() || url.host_str() != Some(origin_host.as_str()) {
+        if !scheme_ok
+            || !url.username().is_empty()
+            || url.host_str() != Some(origin_host.as_str())
+            || refused_literal(&url, public_only)
+        {
             return Err(FetchError::Invalid);
         }
         let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
@@ -235,6 +254,33 @@ pub async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ip_literal_links_are_checked_on_every_hop() {
+        let refused = |u: &str, public_only| refused_literal(&Url::parse(u).unwrap(), public_only);
+        // Cloud metadata and other link-local space: never, whoever sent the link.
+        assert!(refused("http://169.254.169.254/latest/meta-data/", false));
+        assert!(refused("http://[fe80::1]/x", false));
+        assert!(refused("http://[::ffff:169.254.169.254]/x", false));
+        // The local network: only when the link came from a public indexer.
+        for local in ["http://192.168.0.1/reboot", "http://127.0.0.1:8989/", "http://10.0.0.1/", "http://[fd00::1]/"] {
+            assert!(!refused(local, false), "{local}");
+            assert!(refused(local, true), "{local}");
+        }
+        assert!(!refused("https://203.0.113.9/dl/1", true));
+        assert!(!refused("https://tracker.example/dl/1", true), "names are left to the resolver");
+    }
+
+    #[tokio::test]
+    async fn a_refused_link_is_never_requested() {
+        let http = HttpClient::new(None).unwrap();
+        let fetch = |u: &'static str, public_only| {
+            let http = http.clone();
+            async move { download(&http, u, true, public_only, Duration::from_secs(1), &TORRENT_RULES).await.map(|_| ()) }
+        };
+        assert_eq!(fetch("http://169.254.169.254/x", false).await, Err(FetchError::Invalid));
+        assert_eq!(fetch("http://127.0.0.1:9/x", true).await, Err(FetchError::Invalid));
+    }
 
     #[test]
     fn a_newznab_error_in_place_of_a_file_is_the_failure_it_names() {
