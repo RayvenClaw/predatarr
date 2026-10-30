@@ -1,0 +1,26 @@
+Compressed RAR archives from the libarchive test suite (https://github.com/libarchive/libarchive,
+libarchive/test/*.rar.uu, BSD-2-Clause), uudecoded unchanged. They are the real-data check of the
+compressed-RAR decoders in src/vfs/rarlz.rs (RAR5 LZ + filters, RAR4 LZ, PPMd and VM filters).
+
+expected.tsv: archive <TAB> member <TAB> size <TAB> sha256 of the member's extracted bytes.
+Produced by libarchive's own reader in a throwaway container:
+  docker run --rm -u 0:0 alpine:3.22 sh -c 'apk add libarchive-tools; bsdtar -xf X.rar -C dir;
+  find dir -type f | while read p; do sha256sum < "$p"; done'
+(Alpine's 7-Zip has no RAR handler and unrar is not packaged there, so bsdtar is the one extractor;
+every member is additionally checked by the decoder against the CRC32 / BLAKE2sp stored in the
+archive's own headers.)
+
+  test_read_format_rar5_compressed      RAR5, one compressed file
+  test_read_format_rar5_blake2          RAR5 with BLAKE2sp hashes
+  test_read_format_rar5_arm             RAR5, an ARM executable (ARM filter)
+  test_read_format_rar5_multiple_files  RAR5, four files
+  test_read_format_rar5_solid           RAR5 solid archive (members depend on each other)
+  test_read_format_rar5_win32           RAR5, x86 executable data (E8 filter)
+  test_read_format_rar5_loop_bug        RAR5 fuzz artifact: the data ends long before the 196608 stated zeros; libarchive pads
+                                        them, the decoder here must call it damaged (no expected hash)
+  test_read_format_rar_compress_normal  RAR4, normal compression
+  test_read_format_rar_compress_best    RAR4, best compression
+  test_read_format_rar_filter            RAR4, an executable with the VM filters
+  test_read_format_rar_multi_lzss_blocks RAR4, a 20 MB text in many LZ blocks
+  test_read_format_rar_ppmd_lzss_conversion RAR4, PPMd with switches to LZ (241 MB output)
+  test_read_format_rar3_lowdist_reset   RAR4, low-distance reset

@@ -1,14 +1,20 @@
-//! RAR 4.x and 5.x volumes, **stored** files only (docs/specs/streaming.md §7.3).
+//! RAR 4.x and 5.x volumes (docs/specs/streaming.md §7.3): stored files are read in place,
+//! compressed ones are unpacked on the fly by [`super::rarlz`].
 //!
 //! Only headers are read: the driver walks a volume block by block, reading each header (never the
 //! data areas) and skipping to the next one. `assemble` then chains the pieces of each file across
-//! the volumes into extents, which `InnerFile::open` turns into a [`Composite`]. Compressed,
-//! encrypted and solid archives are refused with a reason, and every length is checked against the
+//! the volumes into extents, which `InnerFile::open` turns into a [`Composite`]. Encrypted and
+//! solid archives are refused with a reason, and every length is checked against the
 //! bytes actually there.
 
+use std::io::Read;
 use std::sync::Arc;
 
+use tokio::runtime::Handle;
+
+use super::rarlz::{Params, RarStream};
 use super::read::{Composite, Extent, ReadAt, ReadError};
+use super::seqread::{Factory, Producer, SeqFile};
 use crate::usenet::crc32::crc32;
 
 pub(crate) const SIG5: &[u8] = b"Rar!\x1a\x07\x01\x00";
@@ -55,6 +61,13 @@ pub struct FileEntry {
     pub encrypted: bool,
     /// Depends on the files before it (a solid archive), so it cannot be read alone.
     pub solid: bool,
+    /// The CRC32 of the unpacked file as the header states it (the last piece of a split file holds
+    /// the one of the whole file).
+    pub crc: Option<u32>,
+    /// The unpack version: RAR5 0 (RAR 5) or 1 (RAR 7); RAR4 the "version needed" byte (29, 36, ...).
+    pub unp_ver: u8,
+    /// The dictionary (window) size the compressor used.
+    pub dict: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +162,13 @@ fn name_of(bytes: &[u8]) -> Result<String, RarError> {
 
 // ---- RAR5 ----------------------------------------------------------------------------------
 
+/// The dictionary size of a RAR5 compression-info field: 128 KiB << bits 10..14, and for RAR 7 a
+/// fraction of 1/32 steps in bits 15..19.
+fn dict5(comp: u64) -> u64 {
+    let base = 0x20000u64 << ((comp >> 10) & 0xF);
+    if comp & 0x3F == 1 { base.saturating_add((base >> 5).saturating_mul((comp >> 15) & 0x1F)) } else { base }
+}
+
 /// Total length of the RAR5 header that starts with `prefix` (needs at least 4 + 10 bytes, or fewer
 /// when the header is shorter).
 fn header_len5(prefix: &[u8]) -> Result<usize, RarError> {
@@ -192,9 +212,7 @@ fn parse5(header: &[u8], block_start: u64) -> Result<Parsed, RarError> {
             if ff & 0x2 != 0 {
                 c.u32()?; // mtime
             }
-            if ff & 0x4 != 0 {
-                c.u32()?; // data CRC
-            }
+            let crc = if ff & 0x4 != 0 { Some(c.u32()?) } else { None };
             let comp = c.vint()?;
             c.vint()?; // host OS
             let nlen = usize::try_from(c.vint()?).map_err(|_| RarError::Corrupt("file name"))?;
@@ -232,11 +250,15 @@ fn parse5(header: &[u8], block_start: u64) -> Result<Parsed, RarError> {
                     stored: (comp >> 7) & 0x7 == 0,
                     encrypted,
                     solid: comp & 0x40 != 0,
+                    crc,
+                    unp_ver: (comp & 0x3F) as u8,
+                    dict: dict5(comp),
                 })
             }
         }
         4 => Block::EncryptedHeaders,
-        5 => Block::End { more: c.vint()? & 0x1 != 0 },
+        // The end-flags field may be absent (libarchive's loop-bug archive has a two-byte end header).
+        5 => Block::End { more: c.remaining() > 0 && c.vint()? & 0x1 != 0 },
         _ => Block::Other,
     };
     Ok(Parsed { block, data_len })
@@ -277,9 +299,9 @@ fn parse4(header: &[u8], block_start: u64) -> Result<Parsed, RarError> {
             let pack = u64::from(c.u32()?);
             let unp = u64::from(c.u32()?);
             c.u8()?; // host OS
-            c.u32()?; // data CRC
+            let crc = c.u32()?;
             c.u32()?; // time
-            c.u8()?; // version needed
+            let unp_ver = c.u8()?;
             let method = c.u8()?;
             let nlen = usize::from(c.u16()?);
             c.u32()?; // attributes
@@ -307,6 +329,9 @@ fn parse4(header: &[u8], block_start: u64) -> Result<Parsed, RarError> {
                 stored: method == 0x30,
                 encrypted: flags & 0x04 != 0,
                 solid: flags & 0x10 != 0,
+                crc: Some(crc),
+                unp_ver,
+                dict: 0x10000u64 << ((flags >> 5) & 0x7),
             });
             Ok(Parsed { block, data_len: pack })
         }
@@ -398,24 +423,76 @@ pub async fn read_volume(src: &dyn ReadAt) -> Result<Volume, RarError> {
 
 // ---- assembling the files of a set of volumes ------------------------------------------------
 
+/// How a compressed member is to be unpacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompInfo {
+    pub v5: bool,
+    pub unp_ver: u8,
+    pub dict: u64,
+    /// The CRC32 of the whole unpacked file.
+    pub crc: Option<u32>,
+}
+
 /// A file of the archive and where its bytes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InnerFile {
     pub name: String,
+    /// The unpacked size.
     pub size: u64,
-    /// (volume index, offset in that volume, length), in file order.
+    /// (volume index, offset in that volume, length) of the stored or packed data, in file order.
     pub pieces: Vec<(usize, u64, u64)>,
+    /// Set when the data is compressed: the pieces then hold the packed stream.
+    pub comp: Option<CompInfo>,
 }
 
 impl InnerFile {
-    /// The file as one seekable source over the volumes' sources.
-    pub fn open(&self, volumes: &[Arc<dyn ReadAt>]) -> Result<Composite, RarError> {
+    /// The file as one seekable source over the volumes' sources. A compressed file is unpacked as
+    /// it is read (see [`super::seqread`]); this must be called inside the async runtime.
+    pub fn open(&self, volumes: &[Arc<dyn ReadAt>]) -> Result<Arc<dyn ReadAt>, RarError> {
         let mut extents = Vec::with_capacity(self.pieces.len());
         for &(vi, start, len) in &self.pieces {
             let source = volumes.get(vi).ok_or(RarError::MissingVolume)?;
             extents.push(Extent { source: Arc::clone(source), start, len });
         }
-        Ok(Composite::new(extents)?)
+        let packed = Composite::new(extents)?;
+        let Some(c) = self.comp else { return Ok(Arc::new(packed)) };
+        let params = Params { v5: c.v5, unp_ver: c.unp_ver, dict: c.dict, size: self.size, crc: c.crc };
+        let packed: Arc<dyn ReadAt> = Arc::new(packed);
+        let make: Factory = Arc::new(move |handle: Handle| -> Result<Box<dyn Producer>, ReadError> {
+            let src = Box::new(PackedReader { src: Arc::clone(&packed), off: 0, handle });
+            let stream = RarStream::new(src, &params).map_err(|e| ReadError::Corrupt(e.reason()))?;
+            Ok(Box::new(RarProducer { stream }))
+        });
+        Ok(Arc::new(SeqFile::new(self.size, make)))
+    }
+}
+
+/// Feeds a [`RarStream`] from a member's packed bytes; it runs on the blocking pool, where waiting
+/// on the async source is allowed.
+struct PackedReader {
+    src: Arc<dyn ReadAt>,
+    off: u64,
+    handle: Handle,
+}
+
+impl Read for PackedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let want = buf.len().min(1 << 16);
+        let dest = buf.get_mut(..want).ok_or_else(|| std::io::Error::other("range"))?;
+        let n = self.handle.block_on(self.src.read_at(self.off, dest)).map_err(std::io::Error::other)?;
+        self.off = self.off.saturating_add(n as u64);
+        Ok(n)
+    }
+}
+
+/// Hands the unpacked bytes of a [`RarStream`] to the sequential reader.
+struct RarProducer {
+    stream: RarStream,
+}
+
+impl Producer for RarProducer {
+    fn produce(&mut self, want: usize, out: &mut Vec<u8>) -> Result<(), ReadError> {
+        self.stream.read(out, want).map(|_| ()).map_err(|e| ReadError::Corrupt(e.reason()))
     }
 }
 
@@ -426,6 +503,8 @@ struct Building {
     sizes: Vec<u64>,
     /// (volume index, offset in that volume, length)
     pieces: Vec<(usize, u64, u64)>,
+    /// Set for compressed files, taken from the first piece; `crc` is the last piece's.
+    comp: Option<CompInfo>,
 }
 
 /// Chains file pieces across `volumes`, given in volume order. Refuses what cannot be streamed.
@@ -454,15 +533,21 @@ pub fn assemble(volumes: &[Volume]) -> Result<Vec<InnerFile>, RarError> {
             if f.solid {
                 return Err(RarError::Unsupported("solid archive"));
             }
-            if !f.stored {
-                return Err(RarError::Unsupported("compressed files (only stored archives can be streamed)"));
-            }
+            let comp = (!f.stored).then_some(CompInfo {
+                v5: vol.format == Format::V5,
+                unp_ver: f.unp_ver,
+                dict: f.dict,
+                crc: f.crc,
+            });
             let piece = (vi, f.data_off, f.data_len);
             if f.split_before {
                 match open.as_mut() {
-                    Some(b) if b.name == f.name => {
+                    Some(b) if b.name == f.name && b.comp.is_some() == comp.is_some() => {
                         b.sizes.push(f.unpacked);
                         b.pieces.push(piece);
+                        if let (Some(c), Some(new)) = (b.comp.as_mut(), comp) {
+                            c.crc = new.crc;
+                        }
                     }
                     Some(_) => return Err(RarError::Corrupt("a file continues under another name")),
                     None => return Err(RarError::MissingVolume),
@@ -471,21 +556,31 @@ pub fn assemble(volumes: &[Volume]) -> Result<Vec<InnerFile>, RarError> {
                 if open.is_some() {
                     return Err(RarError::MissingVolume);
                 }
-                open = Some(Building { name: f.name.clone(), sizes: vec![f.unpacked], pieces: vec![piece] });
+                open = Some(Building { name: f.name.clone(), sizes: vec![f.unpacked], pieces: vec![piece], comp });
             }
             if f.split_after {
                 if fi.saturating_add(1) != count {
                     return Err(RarError::Corrupt("a file continues but is not the last in its volume"));
                 }
-            } else if let Some(Building { name, sizes, pieces }) = open.take() {
-                let size = pieces
+            } else if let Some(Building { name, sizes, pieces, comp }) = open.take() {
+                let packed = pieces
                     .iter()
                     .try_fold(0u64, |a, p| a.checked_add(p.2))
                     .ok_or(RarError::Corrupt("file size overflows"))?;
-                if !sizes.contains(&size) {
-                    return Err(RarError::Corrupt("file pieces do not add up to its size"));
-                }
-                done.push(InnerFile { name, size, pieces });
+                let size = if comp.is_some() {
+                    // Every part states the size of the whole file.
+                    let first = sizes.first().copied().unwrap_or(0);
+                    if sizes.iter().any(|&s| s != first) {
+                        return Err(RarError::Corrupt("file parts disagree about its size"));
+                    }
+                    first
+                } else {
+                    if !sizes.contains(&packed) {
+                        return Err(RarError::Corrupt("file pieces do not add up to its size"));
+                    }
+                    packed
+                };
+                done.push(InnerFile { name, size, pieces, comp });
             }
         }
     }
@@ -575,20 +670,11 @@ mod tests {
             assemble(&vols).unwrap_err()
         };
         let mut p = piece("m.mkv", 100, &data, false, false);
-        p.method = 3;
-        assert!(
-            matches!(check(vec![volume5(None, &[p], false)]).await, RarError::Unsupported(m) if m.contains("compressed"))
-        );
-        let mut p = piece("m.mkv", 100, &data, false, false);
         p.encrypted = true;
         assert_eq!(check(vec![volume5(None, &[p], false)]).await, RarError::Unsupported("encrypted files"));
         let mut p = piece("m.mkv", 100, &data, false, false);
         p.solid = true;
         assert_eq!(check(vec![volume5(None, &[p], false)]).await, RarError::Unsupported("solid archive"));
-        assert!(matches!(
-            check(vec![volume4(&[file4("m.mkv", 100, &data, false, false, 0x33, 0)], false, 0)]).await,
-            RarError::Unsupported(m) if m.contains("compressed")
-        ));
         assert_eq!(
             check(vec![volume4(&[file4("m.mkv", 100, &data, false, false, 0x30, 0x04)], false, 0)]).await,
             RarError::Unsupported("encrypted files")
@@ -687,17 +773,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_real_multi_volume_rar5_archive_is_chained_then_refused_as_compressed() {
+    async fn a_real_multi_volume_compressed_rar5_archive_is_chained_and_an_incomplete_set_is_caught() {
         let (vols, _) = volumes_of(&REAL5_MULTI.map(<[u8]>::to_vec)).await;
         assert_eq!(vols.iter().map(|v| v.number).collect::<Vec<_>>(), vec![None, Some(1), Some(2)]);
         assert!(vols[0].files[0].split_after && vols[1].files[0].split_before && vols[1].files[0].split_after);
         assert!(vols.iter().all(|v| v.files.iter().all(|f| !f.stored)));
-        assert!(matches!(assemble(&vols).unwrap_err(), RarError::Unsupported(m) if m.contains("compressed")));
+        // The three parts are the start of a longer set: the file is still open at the end.
+        assert_eq!(assemble(&vols).unwrap_err(), RarError::MissingVolume);
         // A volume missing from the middle of the real set is still caught by the numbering.
         let (gap, _) = volumes_of(&[REAL5_MULTI[0].to_vec(), REAL5_MULTI[2].to_vec()]).await;
         assert!(assemble(&gap).is_err());
     }
 
+    #[tokio::test]
+    async fn a_compressed_member_split_over_volumes_unpacks_and_reads_at_random() {
+        // The packed stream of a real member, cut into three volumes.
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/rar/compressed/test_read_format_rar5_multiple_files.rar"
+        ))
+        .unwrap();
+        let real = read_volume(&MemFile(bytes.clone())).await.unwrap();
+        let f = real.files.iter().find(|f| f.unpacked > 500 && !f.stored).unwrap().clone();
+        let packed = bytes[f.data_off as usize..(f.data_off + f.data_len) as usize].to_vec();
+        let (a, rest) = packed.split_at(packed.len() / 3);
+        let (b, c) = rest.split_at(rest.len() / 2);
+        fn mk<'a>(data: &'a [u8], size: u64, crc: u32, before: bool, after: bool) -> Piece5<'a> {
+            let mut p = piece("Doc.txt", size, data, before, after);
+            p.method = 3;
+            p.crc = crc;
+            p
+        }
+        let (size, crc) = (f.unpacked, f.crc.unwrap());
+        let raw = vec![
+            volume5(None, &[mk(a, size, crc, false, true)], true),
+            volume5(Some(1), &[mk(b, size, crc, true, true)], true),
+            volume5(Some(2), &[mk(c, size, crc, true, false)], false),
+        ];
+        let (vols, srcs) = volumes_of(&raw).await;
+        let files = assemble(&vols).unwrap();
+        assert_eq!((files.len(), files[0].pieces.len(), files[0].size), (1, 3, f.unpacked));
+        let whole = read_all(&files[0], &srcs).await;
+        assert_eq!(whole.len() as u64, f.unpacked);
+        let r = files[0].open(&srcs).unwrap();
+        for off in [whole.len() as u64 - 7, 0, 100, 333] {
+            let mut buf = vec![0u8; 50];
+            let n = r.read_at(off, &mut buf).await.unwrap();
+            assert_eq!(&buf[..n], &whole[off as usize..off as usize + n]);
+        }
+        // A damaged byte in the packed data is caught by the checksum or the decoder.
+        let mut bad = raw.clone();
+        let mid = bad[1].len() - 40;
+        bad[1][mid] ^= 0x55;
+        let (vols, srcs) = volumes_of(&bad).await;
+        let files = assemble(&vols).unwrap();
+        let r = files[0].open(&srcs).unwrap();
+        let mut buf = vec![0u8; whole.len()];
+        assert!(r.read_at(0, &mut buf).await.is_err());
+    }
     #[test]
     fn varints() {
         for v in [0u64, 1, 127, 128, 300, u32::MAX as u64, u64::MAX] {

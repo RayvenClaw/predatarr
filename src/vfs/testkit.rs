@@ -54,13 +54,15 @@ pub(crate) struct Piece5<'a> {
     pub(crate) method: u64,
     pub(crate) encrypted: bool,
     pub(crate) solid: bool,
+    /// The CRC32 of the unpacked file, as the header states it.
+    pub(crate) crc: u32,
 }
 
 pub(crate) fn file5(p: &Piece5) -> Vec<u8> {
     let mut f = vint(4); // file flags: CRC present
     f.extend(vint(p.unpacked));
     f.extend(vint(0)); // attributes
-    f.extend(0u32.to_le_bytes()); // data CRC (not checked)
+    f.extend(p.crc.to_le_bytes()); // data CRC (only checked for compressed members)
     f.extend(vint((p.method << 7) | if p.solid { 0x40 } else { 0 }));
     f.extend(vint(0)); // host OS
     f.extend(vint(p.name.len() as u64));
@@ -142,7 +144,7 @@ pub(crate) fn payload(n: usize) -> Vec<u8> {
 }
 
 pub(crate) fn piece<'a>(name: &'a str, unpacked: u64, data: &'a [u8], before: bool, after: bool) -> Piece5<'a> {
-    Piece5 { name, unpacked, data, before, after, method: 0, encrypted: false, solid: false }
+    Piece5 { name, unpacked, data, before, after, method: 0, encrypted: false, solid: false, crc: 0 }
 }
 
 use std::sync::Arc;

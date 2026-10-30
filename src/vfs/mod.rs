@@ -12,6 +12,8 @@ pub mod health;
 pub mod layout;
 pub mod lzma;
 pub mod rar;
+pub mod rarlz;
+pub mod rarppm;
 pub mod read;
 pub mod release;
 pub mod seqread;

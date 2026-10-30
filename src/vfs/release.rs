@@ -325,7 +325,7 @@ async fn from_rar<'a, D: Dialer>(rars: &[&'a Probed<D>]) -> Result<Result<RarMed
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let kind = detect::sniff(head.get(..got).unwrap_or_default());
         if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| file.size > *s) {
-            best = Some((file.size, file.name.clone(), kind, Arc::new(opened)));
+            best = Some((file.size, file.name.clone(), kind, opened));
         }
     }
     Ok(match best {
@@ -454,14 +454,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compressed_and_encrypted_archives_are_refused_with_a_reason() {
+    async fn encrypted_archives_are_refused_with_a_reason() {
+        let s = MockServer::new();
+        let data = fake_mkv(2000);
+        let mut p = piece("Film.mkv", 2000, &data, false, false);
+        p.encrypted = true;
+        let files = vec![post_file(&s, "c-", "Film.rar", &volume5(None, &[p], false), 700)];
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert_eq!(e, ReleaseError::Unsupported("encrypted files".into()));
+    }
+
+    #[tokio::test]
+    async fn a_compressed_member_that_is_not_a_valid_stream_is_an_error_not_a_panic() {
         let s = MockServer::new();
         let data = fake_mkv(2000);
         let mut p = piece("Film.mkv", 2000, &data, false, false);
         p.method = 3;
         let files = vec![post_file(&s, "c-", "Film.rar", &volume5(None, &[p], false), 700)];
         let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
-        assert!(matches!(&e, ReleaseError::Unsupported(m) if m.contains("compressed")), "{e}");
+        assert!(matches!(e, ReleaseError::Corrupt(_)), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_really_compressed_archive_is_unpacked_to_find_out_what_it_holds() {
+        let s = MockServer::new();
+        let rar = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/rar/compressed/test_read_format_rar5_compressed.rar"
+        ))
+        .unwrap();
+        let files = vec![post_file(&s, "c-", "Docs.rar", &rar, 700)];
+        // Its only member is not a video: the answer lists it, which needed the unpacked bytes.
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert!(matches!(&e, ReleaseError::NoMedia(n) if n.iter().any(|x| x == "test.bin")), "{e}");
     }
 
     #[tokio::test]

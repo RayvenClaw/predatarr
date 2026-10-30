@@ -6,6 +6,7 @@ pinned by lockfile, and `cargo deny check` holds the crates to an allow-list.
 | Where | From | License |
 |---|---|---|
 | `src/filter/language.rs` | Ported from `LanguageParser` and `Language` of [Sonarr](https://github.com/Sonarr/Sonarr) and [Radarr](https://github.com/Radarr/Radarr), Copyright 2010-2025 their contributors | GPL-3.0 |
+| `src/vfs/rarppm.rs` | Follows Dmitry Shkarin's PPMd var.H; libarchive's `archive_ppmd7.c` (Igor Pavlov) is the same model and range coder | Public domain |
 | `tests/fixtures/rar/` | Archives of the [libarchive](https://github.com/libarchive/libarchive) test suite; not in the image | BSD-2-Clause |
 
 The decoders and encoders for AC-3, E-AC-3, DTS and H.264 are written from the published standards. A copyright license

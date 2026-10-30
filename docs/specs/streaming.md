@@ -66,8 +66,9 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
   binary search as the fallback.
 - `detect`: files are identified by magic bytes (RAR4/5, EBML, `ftyp`, PAR2). The PAR2 index maps
   real names to the MD5 of each file's first 16 KiB, which undoes obfuscated names.
-- `rar`: RAR4 and RAR5 headers of multi-volume archives stored without compression. Compressed,
-  encrypted, header-encrypted and solid archives are refused with a reason. Checked arithmetic.
+- `rar`: RAR4 and RAR5 headers of multi-volume archives. Stored members are read in place;
+  compressed ones are unpacked on the fly (`rarlz`, `rarppm`, §15.6). Encrypted,
+  header-encrypted and solid archives are refused with a reason. Checked arithmetic.
 - `split`: `.001`, `.002`, … joined in order.
 - `reader`: `read_at(offset, buf)` over the inner media file, detecting sequential reads to drive
   readahead.
@@ -253,14 +254,15 @@ Readahead: after a read ending in part `k`, parts `k+1..k+W` are fetched at `Rea
 
 ### 7.3 RAR
 
-Only what streaming needs: headers of RAR 4.x and 5.x volumes, **stored** (method 0) files.
+Only what streaming needs: headers of RAR 4.x and 5.x volumes. Stored (method 0) members are
+played in place; compressed members are unpacked (§15.6).
 
 - RAR5: signature `52 61 72 21 1A 07 01 00`; blocks `CRC32(4) size(vint) type(vint) flags(vint)
   [extra size] [data size] …`; file header gives name, unpacked size, compression info (method),
   `split_before`/`split_after`, data CRC. End-of-archive header has "next volume" flag.
 - RAR4: signature `52 61 72 21 1A 07 00`; headers `crc(2) type(1) flags(2) size(2)`, file header
   `0x74` with pack/unpack size (+ high 32 bits with the LARGE flag), method `0x30` = stored.
-- Refused with a reason: any method but stored, encrypted data or headers, solid archives, a file
+- Refused with a reason: encrypted data or headers, solid archives, a file
   that does not continue in the next volume as the flags say, a size that overflows or exceeds
   its volume. Each header length is checked against the bytes actually available.
 - Output: for the first media file found (largest by size), a `Composite` of extents, one per
@@ -307,7 +309,7 @@ MD5 of each file's first 16 KiB). RAR5 carries its volume numbers, and the commo
 their names or their NZB order, so these cases are the exception.
 
 Errors name the reason shown to the user: `NoMedia` (lists what was found), `Unsupported`
-(compressed/encrypted/solid RAR, 7z, ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
+(encrypted/solid RAR, 7z, ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
 missing), `Corrupt`.
 
 ## 8. M3 in detail (written before the code): the remuxer
@@ -778,3 +780,35 @@ checked against 7-Zip 24.09 (`tests/fixtures/7z/gen.sh`). Refused by name: AES, 
 methods, dictionaries over 256 MiB, a file in the middle of a compressed block. File CRCs are not
 verified while streaming (header CRCs are). A far seek in a compressed film re-decodes from its
 start; that cost is inherent to LZMA and is why solid blocks stay refused beyond the first file.
+
+### 15.6 Compressed RAR as built (`vfs::rarlz`, `vfs::rarppm`)
+
+Status: done and checked against libarchive on its own test archives.
+
+- **Layers.** `rar` reads the headers (it now also keeps each member's unpack version, dictionary
+  size and CRC32) and chains the packed pieces of a member across volumes like stored data.
+  `rarlz::RarStream` unpacks one member front to back from a `Read`; `seqread::SeqFile` (§15.5)
+  turns that into `ReadAt`; `InnerFile::open` returns the stored `Composite` or the `SeqFile`.
+- **RAR5.** Block headers with their checksum byte, the 20-symbol bit-length code, the four Huffman
+  tables (main 306, distance 64, low distance 16, repeat 44), LZ with the four recent distances,
+  and the filters Delta, E8, E8E9 and ARM. A filter is applied to a copy when its block has been
+  decoded; the window keeps the unfiltered bytes because later matches refer to them.
+- **RAR 3.x/4.x** (unpack versions 29 and 36). LZ with delta-coded tables, the low-distance
+  repeat, PPMd variant H (`rarppm`: the model, its sub-allocator and RAR's range coder, which keeps
+  `(range / total) * (total - low)` after an escape where 7z's keeps the remainder), switching
+  between the two inside a file, and the VM filters. The VM is not interpreted: a filter program is
+  accepted only when its length and CRC32 are those of one of RAR's standard programs (E8, E8E9,
+  Itanium, Delta, RGB, Audio), the way unrar itself recognises them; anything else is refused by
+  name ("custom RAR filter program"). Versions 15, 20 and 26 are refused.
+- **Limits.** The window is the dictionary the header states (at least 8 MiB when the member is
+  larger, at most the member's size), never above 1 GiB; a match may not reach before the first
+  byte; no more than 8192 pending filters, none over 4 MiB or overlapping; output stops at the
+  stated size; the CRC32 is checked when the member is complete; a stream that ends early is an
+  error. Not done on purpose: BLAKE2sp verification (CRC32 only), solid archives, encryption.
+- **Random access.** Through `SeqFile`: a read inside its window is a copy, a read ahead decodes
+  forward, a read before the window restarts the decoder from the start of the member.
+- **Fixtures** (`tests/fixtures/rar/compressed`, libarchive's, with `expected.tsv` from `bsdtar`):
+  every member decodes to the same SHA-256 as `bsdtar` extracts, including the 20 MB many-block
+  text and the 241 MB PPMd/LZ switching one (`cargo test --release -- --ignored`). 7-Zip (`7zz`)
+  cannot open these RAR files and `unrar` is not packaged for Alpine, so libarchive is the oracle.
+  Damaged, cut and random inputs end in an error or in the right bytes, never a panic or a hang.
