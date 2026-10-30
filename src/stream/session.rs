@@ -13,7 +13,9 @@ use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
 use super::diag::{Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag};
+use crate::remux::codec::CodecError;
 use crate::remux::mkv::{MkvError, Track};
+use crate::remux::mp4::Mp4Error as Mp4ReadError;
 use crate::remux::segmenter::{Stream, StreamError};
 use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
@@ -96,7 +98,19 @@ impl From<&StreamError> for StreamFailure {
             }
             StreamError::Mkv(MkvError::NotMatroska) => StreamFailure::new(
                 "unsupported",
-                "This release cannot be streamed: only Matroska video is supported so far.",
+                "This release cannot be streamed: only Matroska and MP4/MOV video is supported so far.",
+            ),
+            StreamError::Mp4Read(Mp4ReadError::NotMp4) => StreamFailure::new(
+                "unsupported",
+                "This release cannot be streamed: only Matroska and MP4/MOV video is supported so far.",
+            ),
+            StreamError::Mp4Read(Mp4ReadError::Unsupported(what)) => StreamFailure::new(
+                "unsupported",
+                format!("This release cannot be streamed: {what} is not supported yet."),
+            ),
+            StreamError::Codec(CodecError::Unsupported(codec)) => StreamFailure::new(
+                "unsupported",
+                format!("This release cannot be streamed: its video codec ({codec}) cannot be played by a browser."),
             ),
             StreamError::Codec(_) => StreamFailure::new(
                 "unsupported",
@@ -379,12 +393,12 @@ impl Session {
         let cell = r.vtt.get(k)?;
         let built = cell
             .get_or_init(|| async {
-                let frames =
-                    vtt::read_frames(r.stream.source().as_ref(), r.stream.index(), track).await.map_err(|e| {
-                        tracing::warn!(session = %self.id, track = k, error = %e, "subtitle track unreadable");
-                    })?;
+                let Some(index) = r.stream.mkv_index() else { return Err(()) };
+                let frames = vtt::read_frames(r.stream.source().as_ref(), index, track).await.map_err(|e| {
+                    tracing::warn!(session = %self.id, track = k, error = %e, "subtitle track unreadable");
+                })?;
                 let offset_ms = r.stream.shift_ticks() / 90;
-                vtt::to_webvtt(&frames, track, r.stream.index().timecode_scale, offset_ms).map(Arc::new).map_err(|e| {
+                vtt::to_webvtt(&frames, track, index.timecode_scale, offset_ms).map(Arc::new).map_err(|e| {
                     tracing::warn!(session = %self.id, track = k, error = %e, "subtitle conversion failed");
                 })
             })

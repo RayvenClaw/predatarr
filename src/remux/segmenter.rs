@@ -3,10 +3,14 @@
 
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
+
 use super::blocks::{Frame, TrackRule, parse_cluster};
 use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
 use super::fmp4::{self, Fragment, Handler, InitTrack, Mp4Error, NON_SYNC, SYNC, Sample};
 use super::mkv::{self, MkvError, MkvIndex, Track, TrackKind};
+use super::mp4::Mp4Error as Mp4ReadError;
+use super::mp4stream::Mp4Stream;
 use crate::vfs::read::ReadAt;
 
 /// Shortest segment, and the length segments are cut to, in milliseconds.
@@ -35,6 +39,8 @@ pub enum StreamError {
     Codec(#[from] CodecError),
     #[error(transparent)]
     Mp4(#[from] Mp4Error),
+    #[error(transparent)]
+    Mp4Read(#[from] Mp4ReadError),
 }
 
 /// One audio track the player can choose.
@@ -52,7 +58,7 @@ struct SegmentPlan {
     cluster_pos: u64,
 }
 
-pub struct Stream {
+pub struct MkvStream {
     src: Arc<dyn ReadAt>,
     index: MkvIndex,
     video: Track,
@@ -70,7 +76,7 @@ struct Collected {
     audio: Vec<Frame>,
 }
 
-impl Stream {
+impl MkvStream {
     pub async fn open(src: Arc<dyn ReadAt>) -> Result<Self, StreamError> {
         let index = mkv::open(src.as_ref()).await?;
         let video = index
@@ -96,7 +102,7 @@ impl Stream {
             }
         }
 
-        let mut s = Stream { src, index, video, video_entry, audio: Vec::new(), plan, shift: 0 };
+        let mut s = MkvStream { src, index, video, video_entry, audio: Vec::new(), plan, shift: 0 };
         s.audio = s.load_audio().await?;
         s.shift = s.measure_shift().await?;
         Ok(s)
@@ -376,6 +382,185 @@ impl Stream {
     /// The reorder shift in video ticks (exposed for tests and diagnostics).
     pub fn shift_ticks(&self) -> u64 {
         self.shift
+    }
+}
+
+/// One container format's way of playing a file (docs/specs/streaming.md §15.1): video and audio
+/// choices with ready sample entries, the segment plan, and segments built on demand as pure
+/// functions of the file. Text tracks and the Matroska index are optional.
+pub trait StreamBackend: Send + Sync {
+    fn video(&self) -> &Track;
+    fn video_entry(&self) -> &Entry;
+    fn audio(&self) -> &[AudioChoice];
+    fn segment_count(&self) -> usize;
+    /// Duration of segment `n` in milliseconds.
+    fn segment_ms(&self, n: usize) -> Option<u64>;
+    fn duration_ms(&self) -> u64;
+    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError>;
+    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>>;
+    /// The file the stream reads from.
+    fn source(&self) -> &Arc<dyn ReadAt>;
+    /// The Matroska index, for the text tracks (other formats have none yet).
+    fn mkv_index(&self) -> Option<&MkvIndex> {
+        None
+    }
+    /// The text tracks that convert to WebVTT.
+    fn subtitle_tracks(&self) -> Vec<Track> {
+        Vec::new()
+    }
+    /// The constant a backend shifted its timeline by, in video ticks (0 when it keeps the file's own).
+    fn shift_ticks(&self) -> u64 {
+        0
+    }
+}
+
+impl StreamBackend for MkvStream {
+    fn video(&self) -> &Track {
+        MkvStream::video(self)
+    }
+    fn video_entry(&self) -> &Entry {
+        MkvStream::video_entry(self)
+    }
+    fn audio(&self) -> &[AudioChoice] {
+        MkvStream::audio(self)
+    }
+    fn segment_count(&self) -> usize {
+        MkvStream::segment_count(self)
+    }
+    fn segment_ms(&self, n: usize) -> Option<u64> {
+        MkvStream::segment_ms(self, n)
+    }
+    fn duration_ms(&self) -> u64 {
+        MkvStream::duration_ms(self)
+    }
+    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        MkvStream::init_segment(self, audio)
+    }
+    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
+        Box::pin(MkvStream::segment(self, n, audio))
+    }
+    fn source(&self) -> &Arc<dyn ReadAt> {
+        MkvStream::source(self)
+    }
+    fn mkv_index(&self) -> Option<&MkvIndex> {
+        Some(MkvStream::index(self))
+    }
+    fn subtitle_tracks(&self) -> Vec<Track> {
+        MkvStream::subtitle_tracks(self)
+    }
+    fn shift_ticks(&self) -> u64 {
+        MkvStream::shift_ticks(self)
+    }
+}
+
+impl StreamBackend for Mp4Stream {
+    fn video(&self) -> &Track {
+        Mp4Stream::video(self)
+    }
+    fn video_entry(&self) -> &Entry {
+        Mp4Stream::video_entry(self)
+    }
+    fn audio(&self) -> &[AudioChoice] {
+        Mp4Stream::audio(self)
+    }
+    fn segment_count(&self) -> usize {
+        Mp4Stream::segment_count(self)
+    }
+    fn segment_ms(&self, n: usize) -> Option<u64> {
+        Mp4Stream::segment_ms(self, n)
+    }
+    fn duration_ms(&self) -> u64 {
+        Mp4Stream::duration_ms(self)
+    }
+    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Mp4Stream::init_segment(self, audio)
+    }
+    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
+        Box::pin(Mp4Stream::segment(self, n, audio))
+    }
+    fn source(&self) -> &Arc<dyn ReadAt> {
+        Mp4Stream::source(self)
+    }
+}
+
+/// A playable file of any supported format: the format is recognised from the first bytes and
+/// everything else (sessions, playlists, the player) goes through this type.
+pub struct Stream {
+    inner: Box<dyn StreamBackend>,
+}
+
+impl Stream {
+    pub fn new(backend: impl StreamBackend + 'static) -> Self {
+        Stream { inner: Box::new(backend) }
+    }
+
+    /// Sniffs the first bytes and opens the backend for the format.
+    pub async fn open(src: Arc<dyn ReadAt>) -> Result<Self, StreamError> {
+        let mut head = [0u8; 16];
+        let n = src.read_at(0, &mut head).await.map_err(|e| StreamError::Mkv(MkvError::Read(e)))?;
+        let head = head.get(..n).unwrap_or_default();
+        if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+            return Ok(Stream::new(MkvStream::open(src).await?));
+        }
+        // Other formats are added below, one block each (docs/specs/streaming.md §15.1).
+
+        // [ts]
+
+        // [avi]
+
+        // [flv]
+
+        // Anything else is tried as MP4/MOV, which refuses what it is not.
+        Ok(Stream::new(Mp4Stream::open(src).await?))
+    }
+
+    pub fn video(&self) -> &Track {
+        self.inner.video()
+    }
+
+    pub fn video_entry(&self) -> &Entry {
+        self.inner.video_entry()
+    }
+
+    pub fn audio(&self) -> &[AudioChoice] {
+        self.inner.audio()
+    }
+
+    pub fn segment_count(&self) -> usize {
+        self.inner.segment_count()
+    }
+
+    /// Duration of segment `n` in milliseconds.
+    pub fn segment_ms(&self, n: usize) -> Option<u64> {
+        self.inner.segment_ms(n)
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        self.inner.duration_ms()
+    }
+
+    pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        self.inner.init_segment(audio)
+    }
+
+    pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        self.inner.segment(n, audio).await
+    }
+
+    pub fn mkv_index(&self) -> Option<&MkvIndex> {
+        self.inner.mkv_index()
+    }
+
+    pub fn source(&self) -> &Arc<dyn ReadAt> {
+        self.inner.source()
+    }
+
+    pub fn subtitle_tracks(&self) -> Vec<Track> {
+        self.inner.subtitle_tracks()
+    }
+
+    pub fn shift_ticks(&self) -> u64 {
+        self.inner.shift_ticks()
     }
 }
 

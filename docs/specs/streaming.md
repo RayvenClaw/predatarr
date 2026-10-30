@@ -579,3 +579,80 @@ ones expire after the link lifetime, so replaying them would make Play fail). St
 validated field by field and dropped when anything is off; a full or blocked storage just means the
 page forgets, as before. "Stop and go back" and the browser's back button both land on the page as
 it was.
+
+## 14. More formats, natively (written before the code)
+
+Decision (2026-10-30): fully native, no transcoding. A container is playable when its codecs are
+ones a browser can decode; the rest is refused with a message naming the codec, never a black
+player. Order of work: MP4/MOV, MPEG-TS/M2TS, AVI/FLV, compressed RAR and 7z.
+
+### 14.1 What is playable, what is refused
+
+| Source | Playable | Refused (reason shown) |
+|---|---|---|
+| Matroska/WebM | H.264, HEVC, AV1 + AAC, Opus, FLAC, MP3, AC-3, E-AC-3 | VP8/VP9 without usable config, MPEG-2, VC-1, MPEG-4 ASP (Xvid/DivX), DTS, TrueHD, PGS |
+| MP4 / MOV / M4V | the same video codecs + AAC, MP3, Opus, FLAC, AC-3, E-AC-3 | the codecs above, QuickTime-only audio entries, fragmented files (first version) |
+
+The browser, not the server, decides what it can decode (the player's codec check stays); the server
+only refuses what it cannot put into fMP4 at all.
+
+### 14.2 The facade
+
+`remux::segmenter::Stream` becomes a facade over a backend chosen by sniffing the first bytes
+(EBML → Matroska, `ftyp`/`moov`/`mdat`/`wide`/`free` → MP4). Sessions, playlists and the player use
+the facade and need no change. Everything a backend must offer is what the Matroska one offers now:
+the video and playable audio tracks with ready sample entries and codec strings, the segment plan,
+`init_segment(audio)` and `segment(n, audio)` as pure functions, the duration, and optional text
+tracks (Matroska only for now).
+
+### 14.3 MP4 backend (`remux::mp4`)
+
+- **Reading the structure.** Top-level boxes are walked by header only (64-bit sizes supported,
+  `mdat` is jumped over), so `moov` at the end costs one small read. `moov` is read whole (capped at
+  64 MiB): per track `tkhd` (id, size), `mdhd` (timescale, language), `hdlr` (video/sound/text),
+  `stsd` (the first sample entry, kept as bytes), `stts`, `ctts` (version 0 and 1), `stss`, `stsz`,
+  `stsc`, `stco`/`co64`, and `edts/elst`. Every count is checked against the box length and the file
+  size; a table that points past the file is an error. Up to 5 million samples in all.
+- **Sample tables.** Decode time, composition offset, size, file offset and sync flag per sample,
+  built once. Unlike Matroska, MP4 stores real decode times and composition offsets, so nothing is
+  derived: a fragment's `tfdt` is the source's own decode time, durations are the source's own
+  (`stts`), segments tile exactly and no shift is needed.
+- **Edit lists.** A leading empty edit delays the track by its duration; the first real edit's
+  `media_time` is subtracted from the composition offsets (the usual B-frame case: presentation =
+  decode + offset − media_time, so the offset may go negative, which `trun` version 1 allows). Audio
+  priming (a positive `media_time` on audio) is not trimmed.
+- **Sample entries are copied.** The `avc1`/`hvc1`/`av01`/`mp4a`/`ac-3`/`ec-3`/`Opus`/`fLaC` entry
+  from the file goes into the init segment unchanged, so configuration, colour (`colr`), pixel
+  aspect and HDR boxes survive. The codec string comes from the config box inside (`avcC`, `hvcC`,
+  `av1C`, `esds` → object type and audio object type, `dOps`, `dfLa`, `dac3`, `dec3`).
+- **Segments.** Cut at the video track's sync samples into pieces of at least 4 s. A segment holds
+  the video samples from one sync sample to the next, and the audio samples whose decode time falls
+  in the same interval (by time, across timescales). The bytes come from ranges merged when the gap
+  between samples is under 128 KiB (interleaved files), read in parallel; an unwanted interleaved
+  track is skipped, not downloaded.
+- **Not in the first version.** Fragmented MP4 (`moof`), QuickTime version-1/2 audio entries, text
+  tracks, `sidx`.
+
+### 14.4 Status (2026-10-30) and what is left
+
+Done and verified: Matroska/WebM, MP4/MOV/M4V (non-fragmented, ISO and QuickTime v1 audio entries),
+both against ffprobe's packet lists and an independent ffmpeg decode, and in the real player.
+These two cover nearly every video release on Usenet.
+
+Not done, and why each is harder than a container reader:
+
+- **MPEG-TS / M2TS.** There is no index. An exact VOD playlist needs the time of every keyframe,
+  which means reading the whole file from Usenet. Options: (a) estimate segment durations from the
+  first and last PTS and the byte offsets, cut each segment at the first keyframe at or after its
+  nominal start (a pure function of the file), accept EXTINF values that are off by up to a GOP,
+  and let the player re-sync on the real PTS; (b) a growing index built as playback proceeds
+  (seeking ahead is limited). Annex B to length-prefixed conversion and building `avcC`/`hvcC` from
+  the in-band parameter sets are needed either way.
+- **AVI / FLV / WMV.** Containers are easy (AVI has `idx1`/OpenDML, FLV has tags), but the usual
+  codecs are not browser-decodable (Xvid/DivX = MPEG-4 ASP, VC-1, Sorenson, WMA): with no
+  transcoding they would be refused by name. H.264 in AVI or FLV is the only playable case.
+- **Compressed RAR / 7z.** A compressed member can only be decoded from its start, so seeking
+  costs fetching and decoding everything before the target; playback from the start works. RAR5
+  and RAR3 need LZ (and RAR3 PPMd) decoders with filters, 7z needs LZMA/LZMA2.
+
+The next step for any of these is its own design pass; none of them blocks the common cases.

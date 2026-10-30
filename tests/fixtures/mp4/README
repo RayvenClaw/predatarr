@@ -1,0 +1,15 @@
+Small MP4/MOV files made with ffmpeg 6.1.2 (Alpine 3.22, `sh gen.sh` in a throwaway container) from
+ffmpeg's own synthetic sources: no third-party content.
+
+  h264_aac_faststart.mp4     H.264 with B-frames + AAC, moov first (an edit list is written)
+  h264_aac_ac3_moovend.mp4   H.264 + AAC + AC-3 (two languages), moov at the end
+  hevc_eac3.mp4              HEVC (hvc1) with B-frames + E-AC-3
+  av1_opus.mp4               AV1 + Opus
+  h264_aac.mov               QuickTime container, H.264 + AAC
+
+*.streams.json        ffprobe -show_format -show_streams
+*.video-packets.csv   ffprobe packets of the video track in file order: pts,dts,duration,size,pos,flags
+*.audio0-packets.csv  same for the first audio track
+Times are in each track's own time base (integers). The CSVs are the oracle for the demuxer tests
+(src/remux/mp4.rs): ffprobe applies the edit list, so its pts equals decode time + composition
+offset - media_time, and its dts is shifted by media_time too.

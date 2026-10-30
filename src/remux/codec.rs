@@ -114,7 +114,7 @@ fn colr_box(c: &Colour) -> Result<Option<Vec<u8>>, Mp4Error> {
 }
 
 /// `hvc1.<profile>.<compat reversed>.<tier+level>[.constraint bytes]` from an hvcC record.
-fn hevc_string(cp: &[u8]) -> Result<String, CodecError> {
+pub(crate) fn hevc_string(cp: &[u8]) -> Result<String, CodecError> {
     let b1 = at(cp, 1)?;
     let space = match b1 >> 6 {
         1 => "A",
@@ -138,7 +138,7 @@ fn hevc_string(cp: &[u8]) -> Result<String, CodecError> {
 }
 
 /// `av01.<profile>.<level><tier>.<bit depth>` from an av1C record.
-fn av1_string(cp: &[u8]) -> Result<String, CodecError> {
+pub(crate) fn av1_string(cp: &[u8]) -> Result<String, CodecError> {
     let b1 = at(cp, 1)?;
     let b2 = at(cp, 2)?;
     let profile = b1 >> 5;
@@ -213,7 +213,7 @@ pub fn audio_entry(t: &Track, first_frame: Option<&[u8]>) -> Result<Entry, Codec
 }
 
 /// The audio object type of an AudioSpecificConfig (5 bits; 31 escapes to 32 + 6 more bits).
-fn aac_object_type(asc: &[u8]) -> Result<u32, CodecError> {
+pub(crate) fn aac_object_type(asc: &[u8]) -> Result<u32, CodecError> {
     let b0 = at(asc, 0)?;
     let b1 = at(asc, 1)?;
     let aot = u32::from(b0 >> 3);

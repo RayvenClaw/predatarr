@@ -37,7 +37,8 @@ pub fn sniff(head: &[u8]) -> Kind {
         Kind::Rar
     } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         Kind::Ebml
-    } else if head.get(4..8) == Some(b"ftyp") {
+    } else if matches!(head.get(4..8), Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip")) {
+        // ISO files start with ftyp; QuickTime ones may start with the movie or media box.
         Kind::Mp4
     } else if head.starts_with(b"PAR2\0PKT") {
         Kind::Par2
@@ -97,6 +98,9 @@ mod tests {
         assert_eq!(sniff(b"Rar!\x1a\x07\x00xxxxx"), Kind::Rar);
         assert_eq!(sniff(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42]), Kind::Ebml);
         assert_eq!(sniff(b"\0\0\0\x20ftypisom\0\0"), Kind::Mp4);
+        assert_eq!(sniff(b"\0\0\0\x08wide\0\0\0\x10mdat"), Kind::Mp4, "QuickTime");
+        assert_eq!(sniff(b"\0\0\x10\0mdat\0\0"), Kind::Mp4);
+        assert_eq!(sniff(b"\0\0\0\x20abcdisom\0\0"), Kind::Other, "an unknown box type up front is not enough");
         assert_eq!(sniff(b"PAR2\0PKT\x40\0\0\0"), Kind::Par2);
         assert_eq!(sniff(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4]), Kind::SevenZip);
         assert_eq!(sniff(b"PK\x03\x04\x14\0"), Kind::Zip);
