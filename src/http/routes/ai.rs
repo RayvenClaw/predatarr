@@ -285,7 +285,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/streams"), get(super::ai_streams::streams))
         .route(&format!("{BASE}/streams/history"), get(super::ai_streams::streams_history))
         .route(&format!("{BASE}/streams/{{id}}"), get(super::ai_streams::stream_one))
-        .route(&format!("{BASE}/usenet/providers"), get(super::usenet::list_providers))
+        .route(&format!("{BASE}/usenet/providers"), get(super::ai_streams::providers))
         .route(&format!("{BASE}/usenet/guide"), get(super::usenet::guide))
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
         .route(&format!("{BASE}/system/status"), get(system::status))

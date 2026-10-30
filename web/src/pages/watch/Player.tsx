@@ -86,6 +86,9 @@ function Menu({
   );
 }
 
+/** Fatal hls.js errors in a row (no fragment loaded in between) before the player gives up. */
+const MAX_RECOVERIES = 4;
+
 export function Player({
   id,
   ready,
@@ -119,6 +122,11 @@ export function Player({
   const duration =
     Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : ready.duration_ms / 1000;
   const sliderId = useId();
+  // What a rebuilt pipeline (an audio switch) has to restore on the new element state.
+  const keepRef = useRef({ speed: 1, sub: -1, paused: true });
+  useEffect(() => {
+    keepRef.current = { speed, sub, paused };
+  }, [speed, sub, paused]);
 
   // The media pipeline: one hls.js per (stream, audio track).
   useEffect(() => {
@@ -147,20 +155,39 @@ export function Player({
       backBufferLength: 30,
     });
     hlsRef.current = hls;
+    let first = true;
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      hls.subtitleDisplay = false;
-      hls.subtitleTrack = -1;
-      tryPlay();
+      const keep = keepRef.current;
+      hls.subtitleTrack = keep.sub;
+      hls.subtitleDisplay = keep.sub >= 0;
+      video.playbackRate = keep.speed;
+      // A paused video stays paused across an audio switch.
+      if (first || !keep.paused) tryPlay();
+      first = false;
+    });
+    // Recovery is bounded: a segment that keeps failing ends in the error screen, not a tight loop.
+    let failures = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    hls.on(Hls.Events.FRAG_LOADED, () => {
+      failures = 0;
     });
     hls.on(Hls.Events.ERROR, (_e, data) => {
       if (!data.fatal) return;
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      failures += 1;
+      if (failures > MAX_RECOVERIES) {
+        setBroken(true);
+        return;
+      }
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        clearTimeout(retry);
+        retry = setTimeout(() => hls.startLoad(), 1000 * failures);
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
       else setBroken(true);
     });
     hls.loadSource(url);
     hls.attachMedia(video);
     return () => {
+      clearTimeout(retry);
       hls.destroy();
       hlsRef.current = null;
     };

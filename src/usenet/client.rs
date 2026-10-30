@@ -22,6 +22,9 @@ pub const MAX_BODY: usize = 4 << 20;
 pub const MAX_PIPELINE: usize = 4;
 const READ_CHUNK: usize = 64 * 1024;
 
+/// A whole article body must arrive within this, however steadily the bytes trickle in.
+const BODY_DEADLINE: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     /// Longest wait for a status line.
@@ -255,6 +258,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
     async fn read_body(&mut self) -> Result<Vec<u8>, ClientError> {
         let mut body = MultiLine::new(MAX_BODY);
+        let started = tokio::time::Instant::now();
+        let deadline = started.checked_add(BODY_DEADLINE).unwrap_or(started);
         loop {
             if !self.inbuf.is_empty() {
                 match body.feed(&self.inbuf).map_err(|_| ClientError::Protocol("multi-line body"))? {
@@ -265,7 +270,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
                     Fed::More => self.inbuf.clear(),
                 }
             }
-            self.fill(self.t.stall).await?;
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(ClientError::Timeout);
+            }
+            self.fill(self.t.stall.min(left)).await?;
         }
     }
 }

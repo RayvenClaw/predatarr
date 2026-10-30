@@ -31,7 +31,7 @@ const PROBE: usize = 256 << 10;
 const SCAN: usize = 1 << 20;
 /// The most a search reads forward looking for a keyframe.
 const MAX_SCAN: u64 = 96 << 20;
-const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 const MAX_AUDIO: usize = 8;
 /// Longer files could not unwrap their 33-bit clock unambiguously.
 const MAX_TICKS: i64 = 12 * 3600 * CLOCK;
@@ -224,9 +224,11 @@ impl TsStream {
         let key_pts: Vec<i64> = keys.iter().filter_map(|(i, _)| units.get(*i)).map(|p| rel(p.pts)).collect();
         let mut gop = key_pts.windows(2).filter_map(|w| Some(w.get(1)? - w.first()?)).max().unwrap_or(0);
         if key_pts.len() < 2 {
-            gop = units.last().map_or(0, |p| rel(p.pts)) - first_key.pts;
+            // Only one keyframe in the head: the next one lies beyond it, so the GOP is longer than the
+            // head. Twice that is a safe step (a longer segment never hurts; a too short one is empty).
+            gop = units.last().map_or(0, |p| rel(p.pts)).saturating_sub(first_key.pts).saturating_mul(2);
         }
-        let nominal = (CLOCK * 6).max(gop.saturating_add(CLOCK - 1) / CLOCK * CLOCK);
+        let mut nominal = (CLOCK * 6).max(gop.saturating_add(CLOCK - 1) / CLOCK * CLOCK);
 
         // Audio the player can use.
         let mut audio = Vec::new();
@@ -257,8 +259,10 @@ impl TsStream {
 
         // The end: the last presentation time in the tail.
         let mut tail_len = TAIL;
+        let mut tail_keys: Vec<i64> = Vec::new();
         let (mut last_pts, mut last_key): (Option<i64>, Option<i64>) = (None, None);
         loop {
+            tail_keys.clear();
             let from = end_off.saturating_sub(tail_len).max(first_off);
             let from = first_off + (from - first_off) / layout.size as u64 * layout.size as u64;
             let buf = read(src.as_ref(), from, usize::try_from(end_off - from).unwrap_or(0)).await?;
@@ -268,6 +272,7 @@ impl TsStream {
                 last_pts = last_pts.max(Some(t));
                 if is_key(video_codec, &es::annexb_nals(&p.payload)) {
                     last_key = last_key.max(Some(t));
+                    tail_keys.push(t);
                 }
             }
             if (last_pts.is_some() && last_key.is_some()) || from <= first_off || tail_len >= 32 << 20 {
@@ -275,6 +280,10 @@ impl TsStream {
             }
             tail_len *= 2;
         }
+        // The tail shows the GOP length too: keep the larger.
+        tail_keys.sort_unstable();
+        let tail_gop = tail_keys.windows(2).filter_map(|w| Some(w.get(1)? - w.first()?)).max().unwrap_or(0);
+        nominal = nominal.max(tail_gop.saturating_add(CLOCK - 1) / CLOCK * CLOCK);
         let total = last_pts.map_or(0, |t| t + frame - origin);
         if total <= 0 || total > MAX_TICKS {
             return Err(StreamError::Ts("the stream's length cannot be determined"));

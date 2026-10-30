@@ -433,10 +433,20 @@ fn parse_stbl(stbl: &[u8], file_len: u64) -> Result<(Vec<u8>, [u8; 4], Samples),
         None => parse_chunk_offsets(need(stbl, b"co64", "no chunk offsets")?, true)?,
     };
     let mut offset = Vec::with_capacity(total);
+    if stsc.windows(2).any(|w| matches!(w, [a, b] if a.0 >= b.0)) {
+        return Err(bad("sample-to-chunk table is not ascending"));
+    }
     let mut sample = 0usize;
+    let mut next = 0usize; // the stsc entry in force: walked forward, never searched
     for (ci, chunk_off) in offsets.iter().enumerate() {
+        if sample >= total {
+            break;
+        }
         let chunk_no = u32::try_from(ci).map_err(|_| bad("chunk number"))?.saturating_add(1);
-        let per = stsc.iter().rev().find(|(first, _)| *first <= chunk_no).map_or(0, |(_, p)| *p);
+        while stsc.get(next).is_some_and(|(first, _)| *first <= chunk_no) {
+            next = next.saturating_add(1);
+        }
+        let per = next.checked_sub(1).and_then(|k| stsc.get(k)).map_or(0, |(_, p)| *p);
         let mut at = *chunk_off;
         for _ in 0..per {
             let Some(sz) = sizes.get(sample) else { break };
@@ -943,5 +953,17 @@ mod tests {
         let mut cut = MP4_H264_END[..mdat_at + 8 + 100].to_vec();
         cut.extend_from_slice(&MP4_H264_END[moov_at..]);
         assert!(matches!(open(&MemFile(cut)).await, Err(Mp4Error::Corrupt(_))));
+    }
+
+    #[tokio::test]
+    async fn a_sample_to_chunk_table_that_does_not_ascend_is_refused() {
+        // Two entries with the same first chunk: a lookup per chunk used to scan them all.
+        let mut b = MP4_H264_END.to_vec();
+        let at = b.windows(4).position(|w| w == b"stsc").unwrap() + 4;
+        let entries = u32::from_be_bytes(b[at + 4..at + 8].try_into().unwrap());
+        assert!(entries >= 2, "the fixture has two stsc entries");
+        let first = [b[at + 8], b[at + 9], b[at + 10], b[at + 11]];
+        b[at + 20..at + 24].copy_from_slice(&first);
+        assert!(matches!(open(&MemFile(b)).await, Err(Mp4Error::Corrupt(_))));
     }
 }

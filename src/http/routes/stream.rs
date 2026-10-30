@@ -24,7 +24,7 @@ use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::stats;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
-use crate::stream::session::{CreateError, Session, StreamFailure, StreamInfo};
+use crate::stream::session::{CreateError, SegmentError, Session, StreamFailure, StreamInfo};
 use crate::usenet::dialer::ProviderConfig;
 use crate::usenet::nzb::{self, Nzb};
 
@@ -171,6 +171,12 @@ fn audio_of(q: &AudioQuery) -> Result<Option<usize>, ApiError> {
         Some(a) if a > MAX_AUDIO_INDEX => Err(ApiError::INVALID_REQUEST),
         other => Ok(other),
     }
+}
+
+/// A segment that could not be built (a provider failed, an article was missing): not a missing
+/// resource, so the player does not take it for the end of the stream.
+fn build_failed() -> ApiError {
+    ApiError::new(StatusCode::BAD_GATEWAY, "segment_failed", "The segment could not be built. Try again.")
 }
 
 fn not_ready() -> ApiError {
@@ -332,7 +338,11 @@ pub async fn init_segment(
     let s = session_of(&st, &p, &id).await?;
     let bytes = s.init_segment(audio_of(&q)?).ok_or_else(not_ready)?.map_err(|e| {
         tracing::warn!(session = %s.id, error = %e, "init segment failed");
-        ApiError::NOT_FOUND
+        if matches!(e, crate::remux::segmenter::StreamError::NoSuchAudio(_)) {
+            ApiError::NOT_FOUND
+        } else {
+            build_failed()
+        }
     })?;
     Ok(ranged(&headers, bytes, "video/mp4", "private, max-age=3600"))
 }
@@ -353,7 +363,10 @@ pub async fn media_segment(
     let n: usize = file.strip_suffix(".m4s").and_then(|n| n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
     let s = session_of(&st, &p, &id).await?;
     let built = s.segment(n, audio_of(&q)?).await.ok_or_else(not_ready)?;
-    let bytes = built.map_err(|_| ApiError::NOT_FOUND)?;
+    let bytes = built.map_err(|e| match e {
+        SegmentError::Missing => ApiError::NOT_FOUND,
+        SegmentError::Failed => build_failed(),
+    })?;
     // The bytes are shared with the session's cache; the response owns a copy of the Arc's data.
     Ok(ranged(&headers, bytes.as_ref().clone(), "video/mp4", "private, max-age=3600"))
 }

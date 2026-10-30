@@ -18,6 +18,20 @@ use crate::usenet::pool::{Dialer, Priority};
 
 /// Files probed at once.
 const PROBE_PARALLEL: usize = 16;
+/// Files named like this cannot be media or archives, so their first article is not worth fetching
+/// (docs/specs/streaming.md §16).
+const SKIPPED_EXTENSIONS: &[&str] =
+    &[".par2", ".nfo", ".sfv", ".srr", ".srs", ".txt", ".jpg", ".jpeg", ".png", ".diz", ".url", ".md5", ".sha1"];
+/// Most files probed; a release with more is refused (each probe downloads an article).
+const MAX_PROBED_FILES: usize = 2000;
+/// Entries of a 7z archive looked into when searching for the film.
+const MAX_7Z_PROBED: usize = 200;
+
+fn skipped_by_name(f: &NzbFile) -> bool {
+    f.name_from_subject()
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|n| SKIPPED_EXTENSIONS.iter().any(|e| n.ends_with(e)))
+}
 /// Bytes of a file kept to recognise it.
 const HEAD_LEN: usize = 1024;
 /// Segments tried to learn a file's size and part size.
@@ -140,12 +154,19 @@ pub async fn assemble<D: Dialer>(
     fetcher: &Arc<Fetcher<D>>,
     readahead: u32,
 ) -> Result<Release, ReleaseError> {
+    let (wanted, skipped): (Vec<_>, Vec<_>) = nzb.files.iter().enumerate().partition(|(_, f)| !skipped_by_name(f));
+    let skipped_names: Vec<String> =
+        skipped.iter().filter_map(|(_, f)| f.name_from_subject().map(str::to_owned)).collect();
+    if wanted.len() > MAX_PROBED_FILES {
+        return Err(ReleaseError::Unsupported(format!("the release has more than {MAX_PROBED_FILES} files")));
+    }
     let mut probed: Vec<Probed<D>> = Vec::new();
-    for (c, chunk) in nzb.files.chunks(PROBE_PARALLEL).enumerate() {
-        let base = c.saturating_mul(PROBE_PARALLEL);
-        let results =
-            join_all(chunk.iter().enumerate().map(|(i, f)| probe(fetcher, base.saturating_add(i), f, readahead))).await;
+    for chunk in wanted.chunks(PROBE_PARALLEL) {
+        let results = join_all(chunk.iter().map(|(i, f)| probe(fetcher, *i, f, readahead))).await;
         probed.extend(results.into_iter().flatten());
+    }
+    if probed.is_empty() && !skipped_names.is_empty() && wanted.is_empty() {
+        return Err(ReleaseError::NoMedia(skipped_names));
     }
     if probed.is_empty() {
         return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
@@ -246,6 +267,7 @@ pub async fn assemble<D: Dialer>(
         return Err(ReleaseError::Unsupported(format!("the release is a {what}")));
     }
     found.extend(probed.iter().filter(|p| !matches!(p.kind, Kind::Par2 | Kind::Rar)).map(|p| p.name().to_owned()));
+    found.extend(skipped_names);
     Err(ReleaseError::NoMedia(found))
 }
 
@@ -262,7 +284,8 @@ async fn from_sevenz(
     let mut names = Vec::new();
     let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
     let mut refusal: Option<ReleaseError> = None;
-    for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir) {
+    // Each opened entry may cost a packed read: look at a bounded number only.
+    for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).take(MAX_7Z_PROBED) {
         names.push(e.name.clone());
         let opened = match archive.open(i, source) {
             Ok(f) => f,
@@ -395,8 +418,29 @@ mod tests {
         ]);
         let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
         assert_eq!((r.name.as_str(), r.kind), ("movie.mkv", Kind::Ebml));
+        assert_eq!(r.files.len(), 1, "the nfo and the par2 are not probed");
+        assert_eq!(
+            s.stats.bodies.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "only the video's first article was fetched, not the nfo's or the par2's"
+        );
         assert_eq!(read_all(&r).await, film);
-        assert_eq!(r.files.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_release_of_thousands_of_files_is_refused_before_anything_is_downloaded() {
+        let s = MockServer::new();
+        let files: Vec<NzbFile> = (0..2001)
+            .map(|i| NzbFile {
+                subject: format!("\"part{i}.rar\" yEnc (1/1)"),
+                poster: "p".into(),
+                groups: vec![],
+                segments: vec![crate::usenet::nzb::Segment { number: 1, bytes: 10, id: format!("x{i}@t") }],
+            })
+            .collect();
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert_eq!(e, ReleaseError::Unsupported("the release has more than 2000 files".into()));
+        assert_eq!(s.stats.accepted.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing was fetched");
     }
 
     #[tokio::test]

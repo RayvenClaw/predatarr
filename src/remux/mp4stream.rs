@@ -16,7 +16,7 @@ use crate::vfs::read::ReadAt;
 
 /// Samples closer than this in the file are read in one piece (interleaved audio and video).
 const GAP: u64 = 128 << 10;
-const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 
 /// `ticks` of a track with timescale `from` in a track with timescale `to`, rounded down.
 fn scale(ticks: u64, from: u32, to: u32) -> u64 {

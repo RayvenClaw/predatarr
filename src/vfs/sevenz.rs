@@ -18,6 +18,8 @@ const SIGNATURE: [u8; 6] = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
 const SIG_HEADER: u64 = 32;
 /// Largest header (packed or unpacked) accepted.
 const MAX_HEADER: u64 = 64 << 20;
+/// Files and folders one archive may hold; a header claiming more is refused before anything is allocated for it.
+const MAX_ITEMS: usize = 100_000;
 /// Encoded headers nested at most this deep.
 const MAX_NESTING: usize = 4;
 const MAX_CODERS: usize = 32;
@@ -294,6 +296,9 @@ fn read_unpack_info(c: &mut Cur) -> Result<Vec<RawFolder>> {
         return Err(SevenZipError::Corrupt("folder list"));
     }
     let n = c.count()?;
+    if n > MAX_ITEMS {
+        return Err(SevenZipError::Unsupported("too many folders"));
+    }
     if c.byte()? != 0 {
         return Err(SevenZipError::Unsupported("external header data"));
     }
@@ -613,6 +618,9 @@ fn parse_header(c: &mut Cur) -> Result<Archive> {
 
 fn read_files(c: &mut Cur) -> Result<Vec<(String, bool, bool)>> {
     let n = c.count()?;
+    if n > MAX_ITEMS {
+        return Err(SevenZipError::Unsupported("too many files"));
+    }
     let mut names: Vec<String> = vec![String::new(); n];
     let mut empty_stream = vec![false; n];
     let mut empty_file: Vec<bool> = Vec::new();
@@ -899,6 +907,14 @@ impl<S: ByteSource + Send> Decoder<S> {
 mod tests {
     use super::*;
     use crate::vfs::read::MemFile;
+
+    #[test]
+    fn a_header_claiming_hundreds_of_thousands_of_files_is_refused_before_allocating() {
+        // 200000 as a 7z number (0xC3 0x40 0x0D), followed by enough bytes to pass the "fits" check.
+        let mut h = vec![0xC3, 0x40, 0x0D];
+        h.resize(300_000, 0);
+        assert!(matches!(read_files(&mut Cur::new(&h)), Err(SevenZipError::Unsupported("too many files"))));
+    }
 
     fn dir() -> String {
         format!("{}/tests/fixtures/7z", env!("CARGO_MANIFEST_DIR"))

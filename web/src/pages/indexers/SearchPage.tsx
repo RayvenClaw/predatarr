@@ -249,8 +249,7 @@ export function SearchPage() {
       ...(tv && season !== "" && { season: Number(season) }),
       ...(tv && season !== "" && ep !== "" && { ep: Number(ep) }),
     };
-    setLastRequest(body);
-    search.mutate(body);
+    search.mutate(body, { onSuccess: () => setLastRequest(body) });
   };
 
   const result = search.data;

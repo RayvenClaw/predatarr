@@ -28,6 +28,10 @@ use crate::vfs::article_file::Gaps;
 use crate::vfs::health::{self, Health, Target, Verdict};
 use crate::vfs::release::{self, ReleaseError};
 
+/// Segments being built at this moment, in the whole process: a segment is built in memory (up to
+/// 384 MiB), so three at once bound what hostile content can make the server hold.
+static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub per_user: usize,
@@ -446,10 +450,10 @@ impl Session {
     }
 
     /// Segment `n`, built on demand; identical concurrent requests share one build.
-    pub async fn segment(&self, n: usize, audio: Option<usize>) -> Option<Result<Arc<Vec<u8>>, StreamError>> {
+    pub async fn segment(&self, n: usize, audio: Option<usize>) -> Option<Result<Arc<Vec<u8>>, SegmentError>> {
         let r = self.ready()?;
         if n >= r.stream.segment_count() || audio.is_some_and(|a| a >= r.stream.audio().len()) {
-            return Some(Err(StreamError::NoSuchSegment(n)));
+            return Some(Err(SegmentError::Missing));
         }
         let key = format!("{n}/{}", audio.map_or(-1, |a| a as i64));
         if let Some(hit) = self.cache.get(&key) {
@@ -458,6 +462,7 @@ impl Session {
         let cell = Arc::clone(lock(&self.building).entry(key.clone()).or_default());
         let built = cell
             .get_or_init(|| async {
+                let Ok(_permit) = BUILDS.acquire().await else { return Err(()) };
                 match r.stream.segment(n, audio).await {
                     Ok(bytes) => {
                         let bytes = Arc::new(bytes);
@@ -475,8 +480,17 @@ impl Session {
             .await
             .clone();
         lock(&self.building).remove(&key);
-        Some(built.map_err(|()| StreamError::NoSuchSegment(n)))
+        Some(built.map_err(|()| SegmentError::Failed))
     }
+}
+
+/// Why a segment was not served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentError {
+    /// The stream has no such segment or audio track.
+    Missing,
+    /// Building it failed (a provider, a missing article, a damaged file); trying again may work.
+    Failed,
 }
 
 pub struct Sessions<D: Dialer> {
@@ -1055,5 +1069,21 @@ mod tests {
             history.push(failing.diag(false), "idle");
         }
         assert_eq!(history.len(), crate::stream::diag::HISTORY_CAP);
+    }
+
+    #[tokio::test]
+    async fn at_most_three_segments_are_built_at_once() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("alice", 1, "k", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        // All three build permits taken: a build has to wait for one.
+        let held = [BUILDS.acquire().await.unwrap(), BUILDS.acquire().await.unwrap(), BUILDS.acquire().await.unwrap()];
+        let waiting = tokio::time::timeout(Duration::from_millis(150), s.segment(0, Some(0))).await;
+        assert!(waiting.is_err(), "the build waited for a permit");
+        drop(held);
+        let built =
+            tokio::time::timeout(Duration::from_secs(5), s.segment(0, Some(0))).await.unwrap().unwrap().unwrap();
+        assert!(built.windows(4).any(|w| w == b"moof"));
     }
 }

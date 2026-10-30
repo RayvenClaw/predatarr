@@ -287,6 +287,12 @@ fn parse_ix(b: &[u8], file_len: u64, out: &mut Vec<Chunk>) -> Option<()> {
 }
 
 async fn read_ix(src: &dyn ReadAt, off: u64, size: u32) -> Result<Vec<Chunk>, AviError> {
+    // Look at the first bytes before committing to the whole read: most targets of a hostile super
+    // index are not index chunks, and each claimed size could be 32 MiB.
+    let head = read_up_to(src, off, 8).await?;
+    if head.get(..2) != Some(b"ix") {
+        return Ok(Vec::new());
+    }
     let want = u64::from(size).saturating_add(8).min(MAX_IX);
     let buf = read_up_to(src, off, usize::try_from(want).map_err(|_| bad("index size"))?).await?;
     let mut out = Vec::new();

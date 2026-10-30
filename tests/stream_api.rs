@@ -446,6 +446,15 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     ] {
         assert!(paths.contains(&p), "{p} is listed in the index");
     }
+
+    // The AI view of the settings omits the account name.
+    assert!(ai(&r, &key, "/usenet/providers").await.body[0].get("username").is_none());
+
+    // Deleting the provider ends the stream that runs on it.
+    let gone = r.app.send(req(Method::DELETE, "/api/v1/usenet/providers/1").cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
+    let hist = ai(&r, &key, "/streams/history").await;
+    assert_eq!(hist.body["history"][0]["ended_by"], "settings_changed");
 }
 
 // ---- an MP4 release plays through the same chain (docs/specs/streaming.md §14) ----

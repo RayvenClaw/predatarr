@@ -308,10 +308,24 @@ describe("the player", () => {
     act(() => h?.emit("error", "error", { fatal: false, type: "networkError" }));
     expect(h?.startLoad).not.toHaveBeenCalled();
     act(() => h?.emit("error", "error", { fatal: true, type: "networkError" }));
-    expect(h?.startLoad).toHaveBeenCalledTimes(1);
+    // The retry waits a moment instead of hammering the server.
+    expect(h?.startLoad).not.toHaveBeenCalled();
+    await waitFor(() => expect(h?.startLoad).toHaveBeenCalledTimes(1), { timeout: 3000 });
     act(() => h?.emit("error", "error", { fatal: true, type: "mediaError" }));
     expect(h?.recoverMediaError).toHaveBeenCalledTimes(1);
     act(() => h?.emit("error", "error", { fatal: true, type: "otherError" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/stream could not be read/);
+  });
+
+  it("gives up when a fatal network error keeps coming back", async () => {
+    installMedia();
+    setup();
+    await screen.findByRole("slider", { name: "Seek" });
+    await waitFor(() => expect(hls.instances.length).toBeGreaterThan(0));
+    const h = lastHls();
+    for (let i = 0; i < 6; i++) {
+      act(() => h?.emit("error", "error", { fatal: true, type: "networkError" }));
+    }
     expect((await screen.findByRole("alert")).textContent).toMatch(/stream could not be read/);
   });
 

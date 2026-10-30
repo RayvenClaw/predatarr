@@ -19,7 +19,7 @@ use crate::vfs::read::ReadAt;
 
 /// Samples closer than this in the file are read in one piece (interleaved audio and video).
 const GAP: u64 = 128 << 10;
-const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 /// Frames whose slice headers measure the display delay, and how much of each is read for it.
 const PROBE_FRAMES: usize = 48;
 const PROBE_BYTES: u32 = 8 << 10;

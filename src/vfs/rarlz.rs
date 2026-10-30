@@ -18,7 +18,7 @@ use super::rarppm::Ppmd;
 use crate::usenet::crc32::Crc32;
 
 /// Largest window accepted (RAR 7 allows 4 GiB; nothing a player needs is bigger).
-const MAX_WINDOW: u64 = 1 << 30;
+const MAX_WINDOW: u64 = 512 << 20;
 /// Smallest window allocated, and the working room kept free when decoding ahead of the output.
 const MIN_WINDOW: usize = 1 << 17;
 const MARGIN: usize = 1 << 15;

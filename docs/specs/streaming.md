@@ -774,6 +774,24 @@ by name (`CodecError::Unsupported`), never played as a black picture.
 - **Both** stay behind the same limits as the rest: output size caps, window caps (dictionary up to
   the archive's own limit but never above 1 GiB), step counters so hostile input cannot spin.
 
+## 16. Resource limits found in review (written before the code)
+
+Three gaps found while reviewing the streaming code for abuse by hostile content (an uploader
+controls the NZB, the articles and the video; the admin only chooses what to play):
+
+1. **Memory.** A segment is built in memory (up to 1 GiB), and several can be built at once. The
+   cap drops to 384 MiB (a 6 s segment of a 4K remux at 100 Mbit/s is about 75 MB) and at most three
+   segments are built at any moment in the whole process (a semaphore); the others wait. Worst case
+   is about 1.2 GiB, not 3 GiB per session.
+2. **Bandwidth.** Assembling a release fetches the first article of every file to learn its size,
+   name and first bytes. Files that cannot be media or archives are not fetched: names ending in
+   `.par2 .nfo .sfv .srr .srs .txt .jpg .jpeg .png .diz .url .md5 .sha1`. At most 2000 files are
+   probed; a release with more is refused by name (a hostile NZB of 10 000 files would otherwise cost
+   about 7 GB of Usenet quota before anything plays).
+3. **Untrusted text in the AI API.** Subjects, file names and error details come from posters and
+   are returned by `/ai/streams*`. Those answers now say so (`untrusted_text`) so an agent treats
+   them as data, never as instructions; lengths are already capped.
+
 ### 15.5 7z details (decisions made while building it)
 
 - **Decoder shape.** `vfs::lzma` is a *resumable* decoder over a sync byte source: it decodes whole

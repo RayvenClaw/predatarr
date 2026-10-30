@@ -149,6 +149,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
                             return Err(NzbError::TooManyFiles);
                         }
                         let mut subject = attr(e, "subject").unwrap_or_default();
+                        subject.retain(|c| !c.is_control());
                         subject.truncate(floor_boundary(&subject, MAX_SUBJECT));
                         let mut poster = attr(e, "poster").unwrap_or_default();
                         poster.truncate(floor_boundary(&poster, MAX_SUBJECT));
@@ -293,6 +294,13 @@ mod tests {
   <segments><segment bytes="500" number="1">c1@news.example</segment></segments>
  </file>
 </nzb>"#;
+
+    #[test]
+    fn control_characters_are_dropped_from_subjects() {
+        let xml = r#"<nzb><file subject="a&#10;b&#9;c &quot;n.mkv&quot;"><segments><segment bytes="1" number="1">a@b</segment></segments></file></nzb>"#;
+        let nzb = parse(xml.as_bytes()).unwrap();
+        assert!(!nzb.files[0].subject.chars().any(char::is_control), "{:?}", nzb.files[0].subject);
+    }
 
     #[test]
     fn parses_files_segments_and_groups() {

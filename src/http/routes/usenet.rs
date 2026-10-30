@@ -251,9 +251,22 @@ pub async fn update_provider(
     if db::name_taken(&st.db, &name, Some(row.id)).await? {
         return Err(name_taken());
     }
+    // Only a change a running stream feels ends the streams; a rename or an empty save does not.
+    let connection_changed = sealed.is_some()
+        || host != row.host
+        || port != row.port
+        || username != row.username
+        || new.max_connections != row.max_connections
+        || new.pipeline_depth != row.pipeline_depth
+        || new.priority != row.priority
+        || new.enabled != row.enabled
+        || new.ca_pem != row.ca_pem.as_deref();
     let now = crate::now();
     if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await? {
         return Err(ApiError::NOT_FOUND);
+    }
+    if connection_changed {
+        st.streams.drop_all().await;
     }
     audit(
         &st.db,
@@ -280,6 +293,7 @@ pub async fn delete_provider(
     if !db::delete(&st.db, row.id).await? {
         return Err(ApiError::NOT_FOUND);
     }
+    st.streams.drop_all().await;
     audit(
         &st.db,
         crate::now(),

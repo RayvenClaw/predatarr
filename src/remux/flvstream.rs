@@ -19,7 +19,7 @@ use super::mkv::{AudioInfo, Colour, Track, TrackKind, VideoInfo};
 use super::segmenter::{AudioChoice, MIN_SEGMENT_MS, StreamError};
 use crate::vfs::read::ReadAt;
 
-const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 /// FLV timestamps are milliseconds.
 const TIMESCALE: u32 = 1000;
 

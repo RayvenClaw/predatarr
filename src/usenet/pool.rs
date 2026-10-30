@@ -51,7 +51,7 @@ impl PoolConfig {
         PoolConfig {
             max_connections,
             reserve: (max_connections / 4).max(1),
-            idle_timeout: Duration::from_secs(60),
+            idle_timeout: Duration::from_secs(20),
             breaker_threshold: 5,
             open_base: Duration::from_secs(30),
             open_max: Duration::from_secs(300),
@@ -343,6 +343,9 @@ impl<D: Dialer> Drop for Lease<D> {
             // The work was cancelled with a request on the wire: the connection cannot be reused,
             // but that says nothing about the provider.
             self.pool.stats.cancelled_returns.fetch_add(1, Ordering::Relaxed);
+            // If this lease was the half-open probe, nobody will report its outcome: let the next
+            // request probe instead of refusing everything for good.
+            lock(&self.pool.breaker).probe_cancelled(now);
             return;
         }
         if conn.is_broken() {
@@ -506,6 +509,25 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(60)).await;
         p.reap();
         assert_eq!(p.idle_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_probe_cancelled_with_a_request_on_the_wire_does_not_wedge_the_breaker() {
+        let s = MockServer::new();
+        let p = pool(&s, PoolConfig { breaker_threshold: 1, ..quick(4) });
+        p.dialer.fail.store(true, Ordering::SeqCst);
+        assert!(p.acquire(Priority::Blocking).await.is_err());
+        p.dialer.fail.store(false, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        // The probe dials fine, then its BODY is cancelled while the article never comes.
+        s.fault("a@t", Fault::Stall);
+        let mut probe = p.acquire(Priority::Blocking).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_millis(20), probe.bodies(&["a@t"], 1)).await;
+        drop(probe);
+        assert_eq!(p.snapshot().breaker, "open", "not stuck half-open");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        s.clear_fault("a@t");
+        assert!(p.acquire(Priority::Blocking).await.is_ok(), "the next request may probe");
     }
 
     #[tokio::test]

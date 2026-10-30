@@ -19,7 +19,7 @@ use crate::vfs::read::ReadAt;
 pub const MIN_SEGMENT_MS: u64 = 4_000;
 /// Most clusters read for one segment, and most bytes (a corrupt index must not read a whole film).
 const MAX_CLUSTERS_PER_SEGMENT: usize = 5_000;
-const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 /// Segments fetched to measure the reorder shift.
 const SHIFT_PROBE_SEGMENTS: usize = 2;
 
@@ -310,7 +310,8 @@ impl MkvStream {
         };
         let c = self.collect(n, choice.map(|a| &a.track)).await?;
         let mut fragments = vec![self.video_fragment(&c.video)];
-        if let Some(a) = choice {
+        // No audio frames in this segment: no audio fragment (an empty one carries a bogus time base).
+        if let Some(a) = choice.filter(|_| !c.audio.is_empty()) {
             fragments.push(self.audio_fragment(&c.audio, a));
         }
         let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;

@@ -2,6 +2,7 @@
 //! §15.5): the decoder runs on a blocking thread, a window of the latest output serves nearby
 //! re-reads, a forward seek decodes and discards, and a seek behind the window restarts the decoder.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -62,7 +63,7 @@ impl SeqFile {
 }
 
 impl Inner {
-    fn read(&self, handle: Handle, off: u64, n: usize) -> Result<Vec<u8>, ReadError> {
+    fn read(&self, handle: Handle, off: u64, n: usize, cancelled: &AtomicBool) -> Result<Vec<u8>, ReadError> {
         let mut st = self.state.lock().map_err(|_| ReadError::Corrupt("decoder state"))?;
         let end = off.checked_add(n as u64).ok_or(ReadError::Corrupt("offset"))?;
         let window_start = st.pos.saturating_sub(st.window.len() as u64);
@@ -81,6 +82,9 @@ impl Inner {
             out.extend_from_slice(st.window.get(from..to).ok_or(ReadError::Corrupt("window"))?);
         }
         while st.pos < end {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(ReadError::Corrupt("the read was abandoned"));
+            }
             let want = usize::try_from(end.saturating_sub(st.pos)).unwrap_or(usize::MAX).min(STEP);
             let mut chunk = Vec::with_capacity(want);
             let State { producer, .. } = &mut *st;
@@ -105,6 +109,15 @@ impl Inner {
     }
 }
 
+/// Sets the flag when dropped: the read it belongs to ended or was cancelled.
+struct Abandon(Arc<AtomicBool>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 impl ReadAt for SeqFile {
     fn len(&self) -> u64 {
         self.len
@@ -117,8 +130,11 @@ impl ReadAt for SeqFile {
                 return Ok(0);
             }
             let inner = Arc::clone(&self.inner);
+            // Dropping this future (the client left) stops the decode at its next step.
+            let flag = Arc::new(AtomicBool::new(false));
+            let _abandon = Abandon(Arc::clone(&flag));
             let handle = Handle::current();
-            let data = tokio::task::spawn_blocking(move || inner.read(handle, off, n))
+            let data = tokio::task::spawn_blocking(move || inner.read(handle, off, n, &flag))
                 .await
                 .map_err(|_| ReadError::Corrupt("decoder task"))??;
             if data.len() != n {
@@ -219,5 +235,31 @@ mod tests {
         let f = SeqFile::new(1000, Arc::new(|_| Ok(Box::new(Counter { at: 0, total: 10 }) as Box<dyn Producer>)));
         let mut buf = [0u8; 50];
         assert!(f.read_at(0, &mut buf).await.is_err());
+    }
+
+    static STEPS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Endless and slow: every step counts.
+    struct Slow;
+
+    impl Producer for Slow {
+        fn produce(&mut self, want: usize, out: &mut Vec<u8>) -> Result<(), ReadError> {
+            STEPS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            out.extend(std::iter::repeat_n(0u8, want.min(10)));
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_read_stops_decoding() {
+        let f = SeqFile::new(u64::MAX / 2, Arc::new(|_| Ok(Box::new(Slow) as Box<dyn Producer>)));
+        let mut buf = [0u8; 4];
+        let r = tokio::time::timeout(std::time::Duration::from_millis(100), f.read_at(1 << 40, &mut buf)).await;
+        assert!(r.is_err(), "the far read is still running when the caller gives up");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let then = STEPS.load(Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(STEPS.load(Ordering::SeqCst), then, "no decoding after the read was dropped");
     }
 }
