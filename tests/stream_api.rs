@@ -510,3 +510,69 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
     assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.A.mp4"), Some("mp4")));
     assert_eq!(d["health"]["verdict"], "ok");
 }
+
+// ---- a film inside a 7z archive plays through the same chain (docs/specs/streaming.md §15.4) ----
+
+async fn rig_for(files: [(&str, &[u8]); 2]) -> Rig {
+    let news = News::new();
+    let a = post_film(&news, "a-", files[0].0, files[0].1);
+    let b = post_film(&news, "b-", files[1].0, files[1].1);
+    let (port, ca) = serve_tls(&news).await;
+    let indexer_server = newznab([a, b]).await;
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let created = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "nzb", "protocol": "usenet", "base_url": indexer_server.uri(), "allow_http": true, "api_key": UPSTREAM_KEY }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    let indexer = created.body["id"].as_i64().unwrap();
+    let p = app
+        .send(
+            post(
+                "/api/v1/usenet/providers",
+                json!({ "name": "local", "host": "localhost", "port": port, "username": "u", "password": "pw", "ca_pem": ca }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
+    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    Rig { app, cookie, indexer, tokens: vec![token], _newznab: indexer_server, news }
+}
+
+#[tokio::test]
+async fn a_film_in_a_7z_archive_plays_stored_and_lzma2_compressed() {
+    let stored: &[u8] = include_bytes!("fixtures/7z/streamfilm_copy.7z");
+    let packed: &[u8] = include_bytes!("fixtures/7z/streamfilm_lzma2.7z");
+    assert!(packed.len() < stored.len(), "the fixture is really compressed");
+    for (label, archive) in [("stored", stored), ("lzma2", packed)] {
+        let r = rig_for([("Film.A.7z", archive), ("Film.B.7z", archive)]).await;
+        let token = r.tokens[0].clone();
+        let id = r.start(&token).await.body["id"].as_str().unwrap().to_owned();
+        let info = r.until_done(&id).await;
+        assert_eq!(info["phase"], "ready", "{label}: {info}");
+        assert_eq!(info["ready"]["video_codec"], "avc1.64000c", "{label}");
+        let base = format!("/api/v1/stream/{id}");
+        let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+        assert_eq!(&init.bytes[4..8], b"ftyp", "{label}");
+        let seg = r.get(&format!("{base}/seg/1.m4s?audio=0")).await;
+        assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]), "{label}");
+        // a later segment too, which after a restart-free forward skip must decode the same
+        let last = info["ready"]["segments"].as_u64().unwrap() - 1;
+        let seg = r.get(&format!("{base}/seg/{last}.m4s?audio=0")).await;
+        assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]), "{label} last segment");
+
+        let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+        let key = made.body["key"].as_str().unwrap().to_owned();
+        let one = ai(&r, &key, &format!("/streams/{id}")).await;
+        let d = &one.body["session"];
+        assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.mkv"), Some("ebml")));
+        assert_eq!(d["health"]["verdict"], "ok", "{label}");
+    }
+}

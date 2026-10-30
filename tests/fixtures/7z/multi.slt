@@ -1,0 +1,48 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 20480 bytes (20 KiB)
+
+Listing archive: multi.7z.001
+
+--
+Path = multi.7z.001
+Type = Split
+Physical Size = 20480
+Volumes = 2
+Total Physical Size = 22614
+----
+Path = multi.7z
+Size = 22614
+--
+Path = multi.7z
+Type = 7z
+Physical Size = 22614
+Headers Size = 170
+Method = LZMA2:14
+Solid = +
+Blocks = 1
+
+----------
+Path = a.txt
+Size = 62990
+Packed Size = 22444
+Modified = 2026-10-30 01:45:55.0800000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = -
+Method = LZMA2:14
+Block = 0
+
+Path = c.bin
+Size = 60004
+Packed Size = 
+Modified = 2026-10-30 01:45:55.2520000
+Attributes = A -rw-r--r--
+CRC = 5DA7A25D
+Encrypted = -
+Method = LZMA2:14
+Block = 0
+

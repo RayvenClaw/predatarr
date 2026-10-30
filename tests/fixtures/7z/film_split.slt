@@ -1,0 +1,38 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 30720 bytes (30 KiB)
+
+Listing archive: film_split.7z.001
+
+--
+Path = film_split.7z.001
+Type = Split
+Physical Size = 30720
+Volumes = 3
+Total Physical Size = 70126
+----
+Path = film_split.7z
+Size = 70126
+--
+Path = film_split.7z
+Type = 7z
+Physical Size = 70126
+Headers Size = 122
+Method = Copy
+Solid = -
+Blocks = 1
+
+----------
+Path = film.mkv
+Size = 70004
+Packed Size = 70004
+Modified = 2026-10-30 01:45:55.4720000
+Attributes = A -rw-r--r--
+CRC = 1F836178
+Encrypted = -
+Method = Copy
+Block = 0
+

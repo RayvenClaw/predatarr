@@ -11,6 +11,7 @@ use super::detect::{self, Kind};
 use super::layout::FileLayout;
 use super::rar::{self, RarError, Volume};
 use super::read::{Composite, ReadAt};
+use super::sevenz::{self, SevenZipError};
 use crate::usenet::fetch::Fetcher;
 use crate::usenet::nzb::{Nzb, NzbFile};
 use crate::usenet::pool::{Dialer, Priority};
@@ -64,6 +65,9 @@ pub struct MediaFile {
     pub name: String,
     pub layout: FileLayout,
 }
+
+/// An archive source and the posted files it is made of.
+type ArchiveSet<'a, D> = (Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
 
 /// A split file: its name without the number, and its pieces by number.
 type SplitSet<'a, D> = (String, Vec<(u64, &'a Probed<D>)>);
@@ -183,6 +187,32 @@ pub async fn assemble<D: Dialer>(
             }
         }
     }
+    // A 7z archive (one file or split volumes) holds the film; it beats loose media next to it.
+    let mut archives: Vec<ArchiveSet<D>> = Vec::new();
+    for p in
+        probed.iter().filter(|p| p.kind == Kind::SevenZip && !p.names.iter().any(|n| detect::split_part(n).is_some()))
+    {
+        archives.push((Arc::clone(&p.file) as Arc<dyn ReadAt>, vec![p]));
+    }
+    for (_, pieces) in &mut sets {
+        pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
+        if pieces.first().is_some_and(|(_, p)| p.kind == Kind::SevenZip) {
+            let parts: Vec<Arc<dyn ReadAt>> =
+                pieces.iter().map(|(_, p)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
+            let joined = Composite::concat(parts).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+            archives.push((Arc::new(joined), pieces.iter().map(|(_, p)| *p).collect()));
+        }
+    }
+    for (source, volumes) in &archives {
+        match from_sevenz(source).await? {
+            Ok((name, kind, media)) => {
+                let media_files = volumes.iter().map(|p| media_file(p)).collect();
+                return Ok(done(name, kind, media, media_files));
+            }
+            Err(inner) => found.extend(inner),
+        }
+    }
+
     let mut best: Option<(u64, Release)> = None;
     for (stem, mut pieces) in sets {
         pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
@@ -217,6 +247,44 @@ pub async fn assemble<D: Dialer>(
     }
     found.extend(probed.iter().filter(|p| !matches!(p.kind, Kind::Par2 | Kind::Rar)).map(|p| p.name().to_owned()));
     Err(ReleaseError::NoMedia(found))
+}
+
+/// The media file inside a 7z archive. The inner `Err` carries the names of what it holds when
+/// none of it is playable.
+async fn from_sevenz(
+    source: &Arc<dyn ReadAt>,
+) -> Result<Result<(String, Kind, Arc<dyn ReadAt>), Vec<String>>, ReleaseError> {
+    let archive = sevenz::read_archive(source.as_ref()).await.map_err(|e| match e {
+        SevenZipError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
+        SevenZipError::Incomplete => ReleaseError::Incomplete("a 7z volume is missing".into()),
+        other => ReleaseError::Corrupt(other.to_string()),
+    })?;
+    let mut names = Vec::new();
+    let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
+    let mut refusal: Option<ReleaseError> = None;
+    for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir) {
+        names.push(e.name.clone());
+        let opened = match archive.open(i, source) {
+            Ok(f) => f,
+            Err(SevenZipError::Unsupported(m)) => {
+                refusal.get_or_insert(ReleaseError::Unsupported(m.to_owned()));
+                continue;
+            }
+            Err(SevenZipError::Incomplete) => return Err(ReleaseError::Incomplete("a 7z volume is missing".into())),
+            Err(other) => return Err(ReleaseError::Corrupt(other.to_string())),
+        };
+        let mut head = [0u8; HEAD_LEN];
+        let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let kind = detect::sniff(head.get(..got).unwrap_or_default());
+        if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| e.size > *s) {
+            best = Some((e.size, e.name.clone(), kind, opened));
+        }
+    }
+    match (best, refusal) {
+        (Some((_, name, kind, media)), _) => Ok(Ok((name, kind, media))),
+        (None, Some(r)) => Err(r),
+        (None, None) => Ok(Err(names)),
+    }
 }
 
 /// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
@@ -489,5 +557,55 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(split.media_files.len(), 2);
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/7z/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_film_in_a_7z_archive_plays_stored_or_compressed() {
+        let film = fixture("in/film.mkv");
+        for archive in ["film_copy.7z", "film_lzma2.7z"] {
+            let s = MockServer::new();
+            let nzb = nzb(vec![
+                post_file(&s, "n-", "movie.nfo", b"just text", 700),
+                post_file(&s, "a-", "film.7z", &fixture(archive), 5000),
+            ]);
+            let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+            assert_eq!((r.name.as_str(), r.kind), ("film.mkv", Kind::Ebml), "{archive}");
+            assert_eq!(read_all(&r).await, film, "{archive}");
+            assert_eq!(r.media_files.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_film_in_split_7z_volumes_plays() {
+        let film = fixture("in/film.mkv");
+        let s = MockServer::new();
+        let nzb = nzb(["001", "002", "003"]
+            .iter()
+            .map(|n| {
+                post_file(&s, &format!("v{n}-"), &format!("film.7z.{n}"), &fixture(&format!("film_split.7z.{n}")), 4000)
+            })
+            .collect());
+        let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+        assert_eq!(r.name, "film.mkv");
+        assert_eq!(read_all(&r).await, film);
+        assert_eq!(r.media_files.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn unsupported_7z_archives_are_refused_by_name() {
+        for (archive, what) in
+            [("aes.7z", "encrypted"), ("ppmd.7z", "compression method"), ("solid.7z", "middle of a compressed block")]
+        {
+            let s = MockServer::new();
+            let nzb = nzb(vec![post_file(&s, "a-", "x.7z", &fixture(archive), 5000)]);
+            match assemble(&nzb, &fetcher(&s), 2).await {
+                Err(ReleaseError::Unsupported(m)) => assert!(m.contains(what), "{archive}: {m}"),
+                other => panic!("{archive}: {:?}", other.map(|r| r.name)),
+            }
+        }
     }
 }

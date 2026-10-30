@@ -1,0 +1,29 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 285 bytes (1 KiB)
+
+Listing archive: delta.7z
+
+--
+Path = delta.7z
+Type = 7z
+Physical Size = 285
+Headers Size = 114
+Method = Delta LZMA2:15
+Solid = -
+Blocks = 1
+
+----------
+Path = d.raw
+Size = 30000
+Packed Size = 171
+Modified = 2026-10-30 01:45:55.2880000
+Attributes = A -rw-r--r--
+CRC = 725B81FA
+Encrypted = -
+Method = Delta:2 LZMA2:15
+Block = 0
+

@@ -1,0 +1,223 @@
+//! Random access over a stream that can only be decoded front to back (docs/specs/streaming.md
+//! §15.5): the decoder runs on a blocking thread, a window of the latest output serves nearby
+//! re-reads, a forward seek decodes and discards, and a seek behind the window restarts the decoder.
+
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::BoxFuture;
+use tokio::runtime::Handle;
+
+use super::read::{ReadAt, ReadError, clamp_read};
+
+/// Output kept behind the read position, for the small backward jumps of a demuxer.
+const WINDOW: usize = 8 << 20;
+/// Decoded per step while skipping or filling.
+const STEP: usize = 1 << 20;
+
+/// A decoder that yields its output from the start, in order.
+pub trait Producer: Send {
+    /// Appends up to `want` bytes; fewer only at the end of the stream.
+    fn produce(&mut self, want: usize, out: &mut Vec<u8>) -> Result<(), ReadError>;
+}
+
+/// Starts a decoder from the beginning; given the runtime handle it may block on.
+pub type Factory = Arc<dyn Fn(Handle) -> Result<Box<dyn Producer>, ReadError> + Send + Sync>;
+
+struct State {
+    producer: Option<Box<dyn Producer>>,
+    /// Output position of the producer (bytes handed out so far).
+    pos: u64,
+    /// The last `WINDOW` bytes ending at `pos`.
+    window: Vec<u8>,
+}
+
+struct Inner {
+    make: Factory,
+    window: usize,
+    state: Mutex<State>,
+}
+
+/// A decoded file of `len` bytes.
+pub struct SeqFile {
+    len: u64,
+    inner: Arc<Inner>,
+}
+
+impl SeqFile {
+    pub fn new(len: u64, make: Factory) -> Self {
+        Self::with_window(len, make, WINDOW)
+    }
+
+    /// Like [`SeqFile::new`] with a window of `window` bytes.
+    pub fn with_window(len: u64, make: Factory, window: usize) -> Self {
+        SeqFile {
+            len,
+            inner: Arc::new(Inner {
+                make,
+                window,
+                state: Mutex::new(State { producer: None, pos: 0, window: Vec::new() }),
+            }),
+        }
+    }
+}
+
+impl Inner {
+    fn read(&self, handle: Handle, off: u64, n: usize) -> Result<Vec<u8>, ReadError> {
+        let mut st = self.state.lock().map_err(|_| ReadError::Corrupt("decoder state"))?;
+        let end = off.checked_add(n as u64).ok_or(ReadError::Corrupt("offset"))?;
+        let window_start = st.pos.saturating_sub(st.window.len() as u64);
+        if st.producer.is_none() || off < window_start {
+            st.producer = Some((self.make)(handle)?);
+            st.pos = 0;
+            st.window.clear();
+        }
+        let mut out = Vec::with_capacity(n);
+        // the part already behind the position comes from the window
+        if off < st.pos {
+            let from = usize::try_from(off.saturating_sub(st.pos.saturating_sub(st.window.len() as u64)))
+                .map_err(|_| ReadError::Corrupt("offset"))?;
+            let to = usize::try_from(end.min(st.pos).saturating_sub(st.pos.saturating_sub(st.window.len() as u64)))
+                .map_err(|_| ReadError::Corrupt("offset"))?;
+            out.extend_from_slice(st.window.get(from..to).ok_or(ReadError::Corrupt("window"))?);
+        }
+        while st.pos < end {
+            let want = usize::try_from(end.saturating_sub(st.pos)).unwrap_or(usize::MAX).min(STEP);
+            let mut chunk = Vec::with_capacity(want);
+            let State { producer, .. } = &mut *st;
+            producer.as_mut().ok_or(ReadError::Corrupt("decoder"))?.produce(want, &mut chunk)?;
+            if chunk.is_empty() {
+                return Err(ReadError::Corrupt("the decoded data ends early"));
+            }
+            let chunk_start = st.pos;
+            st.pos = st.pos.saturating_add(chunk.len() as u64);
+            if st.pos > off {
+                let skip = usize::try_from(off.saturating_sub(chunk_start)).unwrap_or(0);
+                let take = usize::try_from(end.min(st.pos).saturating_sub(chunk_start.max(off))).unwrap_or(0);
+                out.extend_from_slice(chunk.get(skip..skip.saturating_add(take)).ok_or(ReadError::Corrupt("chunk"))?);
+            }
+            st.window.extend_from_slice(&chunk);
+            if st.window.len() > self.window {
+                let cut = st.window.len().saturating_sub(self.window);
+                st.window.drain(..cut);
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl ReadAt for SeqFile {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at<'a>(&'a self, off: u64, buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>> {
+        Box::pin(async move {
+            let n = clamp_read(off, buf.len(), self.len);
+            if n == 0 {
+                return Ok(0);
+            }
+            let inner = Arc::clone(&self.inner);
+            let handle = Handle::current();
+            let data = tokio::task::spawn_blocking(move || inner.read(handle, off, n))
+                .await
+                .map_err(|_| ReadError::Corrupt("decoder task"))??;
+            if data.len() != n {
+                return Err(ReadError::Corrupt("short decode"));
+            }
+            buf.get_mut(..n).ok_or(ReadError::Corrupt("range"))?.copy_from_slice(&data);
+            Ok(n)
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// Yields `(i * 7 + i / 251) as u8` and counts how often it was started.
+    struct Counter {
+        at: usize,
+        total: usize,
+    }
+
+    impl Producer for Counter {
+        fn produce(&mut self, want: usize, out: &mut Vec<u8>) -> Result<(), ReadError> {
+            let n = want.min(self.total - self.at).min(1000);
+            out.extend((self.at..self.at + n).map(byte));
+            self.at += n;
+            Ok(())
+        }
+    }
+
+    fn byte(i: usize) -> u8 {
+        (i * 7 + i / 251) as u8
+    }
+
+    fn file(total: usize, window: usize, starts: &Arc<AtomicUsize>) -> SeqFile {
+        let starts = Arc::clone(starts);
+        SeqFile::with_window(
+            total as u64,
+            Arc::new(move |_| {
+                starts.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Counter { at: 0, total }) as Box<dyn Producer>)
+            }),
+            window,
+        )
+    }
+
+    async fn check(f: &SeqFile, off: usize, n: usize) {
+        let mut buf = vec![0u8; n];
+        let got = f.read_at(off as u64, &mut buf).await.unwrap();
+        assert_eq!(got, n.min(f.len() as usize - off.min(f.len() as usize)));
+        for (i, b) in buf[..got].iter().enumerate() {
+            assert_eq!(*b, byte(off + i), "at {}", off + i);
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_forward_skips_and_serves_nearby_rereads_from_the_window() {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let f = file(100_000, 5000, &starts);
+        check(&f, 0, 10).await;
+        check(&f, 20_000, 3000).await; // forward skip
+        check(&f, 21_000, 100).await; // behind the position, inside the window
+        check(&f, 22_990, 10).await;
+        check(&f, 99_990, 100).await; // clamped at the end
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "no restart so far");
+        check(&f, 100, 50).await; // far behind the window
+        assert_eq!(starts.load(Ordering::SeqCst), 2, "restarted once");
+        check(&f, 0, 0).await;
+        check(&f, 100_000, 5).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_reads_all_see_the_right_bytes() {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let f = Arc::new(file(200_000, 4000, &starts));
+        let mut tasks = Vec::new();
+        for t in 0..8usize {
+            let f = Arc::clone(&f);
+            tasks.push(tokio::spawn(async move {
+                for k in 0..20usize {
+                    let off = (t * 37_117 + k * 9_001) % 190_000;
+                    let mut buf = vec![0u8; 777];
+                    assert_eq!(f.read_at(off as u64, &mut buf).await.unwrap(), 777);
+                    assert!(buf.iter().enumerate().all(|(i, b)| *b == byte(off + i)));
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_decoder_that_ends_early_is_an_error() {
+        let f = SeqFile::new(1000, Arc::new(|_| Ok(Box::new(Counter { at: 0, total: 10 }) as Box<dyn Producer>)));
+        let mut buf = [0u8; 50];
+        assert!(f.read_at(0, &mut buf).await.is_err());
+    }
+}

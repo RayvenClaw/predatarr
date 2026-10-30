@@ -7,10 +7,14 @@
 
 pub mod article_file;
 pub mod detect;
+pub mod filters;
 pub mod health;
 pub mod layout;
+pub mod lzma;
 pub mod rar;
 pub mod read;
 pub mod release;
+pub mod seqread;
+pub mod sevenz;
 #[cfg(test)]
 pub(crate) mod testkit;

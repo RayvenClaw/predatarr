@@ -1,0 +1,49 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 15931 bytes (16 KiB)
+
+Listing archive: lzma.7z
+
+--
+Path = lzma.7z
+Type = 7z
+Physical Size = 15931
+Headers Size = 192
+Method = LZMA:16
+Solid = -
+Blocks = 3
+
+----------
+Path = a.txt
+Size = 62990
+Packed Size = 7615
+Modified = 2026-10-30 01:45:55.0800000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = -
+Method = LZMA:16
+Block = 0
+
+Path = b.bin
+Size = 8000
+Packed Size = 8105
+Modified = 2026-10-30 01:45:55.0840000
+Attributes = A -rw-r--r--
+CRC = EF50793F
+Encrypted = -
+Method = LZMA:16
+Block = 1
+
+Path = nfo.txt
+Size = 14
+Packed Size = 19
+Modified = 2026-10-30 01:45:55.4720000
+Attributes = A -rw-r--r--
+CRC = 021A0811
+Encrypted = -
+Method = LZMA:16
+Block = 2
+

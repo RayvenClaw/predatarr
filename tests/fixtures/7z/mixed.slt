@@ -1,0 +1,59 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 126172 bytes (124 KiB)
+
+Listing archive: mixed.7z
+
+--
+Path = mixed.7z
+Type = 7z
+Physical Size = 126172
+Headers Size = 192
+Method = Copy
+Solid = -
+Blocks = 2
+
+----------
+Path = sub
+Size = 0
+Packed Size = 0
+Modified = 2026-10-30 01:45:55.4720000
+Attributes = D drwxr-xr-x
+CRC = 
+Encrypted = -
+Method = 
+Block = 
+
+Path = empty.txt
+Size = 0
+Packed Size = 0
+Modified = 2026-10-30 01:45:55.4720000
+Attributes = A -rw-r--r--
+CRC = 
+Encrypted = -
+Method = 
+Block = 
+
+Path = a.txt
+Size = 62990
+Packed Size = 62990
+Modified = 2026-10-30 01:45:55.0800000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = -
+Method = Copy
+Block = 0
+
+Path = sub/a2.txt
+Size = 62990
+Packed Size = 62990
+Modified = 2026-10-30 01:45:55.4720000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = -
+Method = Copy
+Block = 1
+

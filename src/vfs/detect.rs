@@ -23,7 +23,6 @@ impl Kind {
     /// A container this streamer does not handle, for the refusal message.
     pub fn unsupported_name(self) -> Option<&'static str> {
         match self {
-            Kind::SevenZip => Some("7z archive"),
             Kind::Zip => Some("zip archive"),
             Kind::Avi => Some("AVI video"),
             _ => None,

@@ -656,3 +656,103 @@ Not done, and why each is harder than a container reader:
   and RAR3 need LZ (and RAR3 PPMd) decoders with filters, 7z needs LZMA/LZMA2.
 
 The next step for any of these is its own design pass; none of them blocks the common cases.
+
+## 15. Native formats, second round (written before the code)
+
+Rule for this round: everything in Rust, built here when no good Rust implementation exists, and
+every new piece tested until it behaves like the non-Rust tool it replaces: ffprobe and ffmpeg for
+container and codec facts, 7-Zip for 7z, libarchive/unrar for RAR. Fixtures are generated or fetched
+in throwaway containers and kept small; oracles are the tools' own output, compared exactly.
+
+### 15.1 Backend interface
+
+`segmenter::Stream` wraps a `Box<dyn StreamBackend>`. A backend is one container format:
+video and audio choices with ready sample entries and codec strings, the segment plan
+(`segment_count`, `segment_ms`, `duration_ms`), `init_segment(audio)` and `segment(n, audio)` as pure
+functions of the file, and optional text tracks (`mkv_index`, `source`, `subtitle_tracks`,
+`shift_ticks` have defaults). `Stream::open` sniffs the first bytes and tries the backends in turn;
+a format is added by one sniff block and one backend file. A codec a browser cannot play is refused
+by name (`CodecError::Unsupported`), never played as a black picture.
+
+### 15.2 MPEG-TS and M2TS (`remux::ts`, `remux::tsstream`)
+
+- **Framing.** 188-byte packets, 192 (M2TS: a 4-byte timestamp before each packet) or 204
+  (Reed-Solomon trailer): chosen by checking sync bytes (0x47) at the stride over the first
+  kilobytes, and re-synchronised after damage.
+- **Tables.** PAT → PMT: elementary streams by PID and `stream_type` (0x1B H.264, 0x24 HEVC, 0x0F AAC
+  ADTS, 0x11 LATM refused, 0x81/0x06+descriptor AC-3, 0x87/0x06+descriptor E-AC-3, 0x03/0x04 MP3
+  (layer III only); MPEG-2 video, VC-1, DTS, TrueHD, PCM and graphics are refused or ignored by name).
+  Language comes from the ISO-639 descriptor.
+- **Elementary streams.** PES reassembly with PTS/DTS (33 bit, unwrapped). H.264/HEVC arrive as
+  Annex B: converted to length-prefixed NAL units, with `avcC`/`hvcC` built from the in-band
+  SPS/PPS/VPS (profile, level, chroma, bit depth, NAL length size 4). ADTS AAC becomes raw frames
+  plus an AudioSpecificConfig; AC-3/E-AC-3/MP3 frames are cut on their own syncwords with sizes from
+  their headers (and `dac3`/`dec3` from the first frame, as for Matroska).
+- **No index, so no exact keyframe list.** The playlist is **time based**: segment `n` nominally
+  covers `[n·6 s, (n+1)·6 s)` of the presentation timeline starting at the first PTS. Its real
+  boundaries snap to the first video keyframe (random-access indicator, else an IDR/IRAP NAL) at or
+  after each nominal time, found by a **PTS search over byte offsets** (interpolating from the
+  measured bitrate, then bisecting; each probe reads about one article), a pure function of the
+  file. Segment `n` is the bytes between boundary `n` and `n+1`; audio is read with a margin either
+  side (it trails video in the multiplex) and selected by PTS. Playlist time and real time differ
+  by less than one GOP at any point and never accumulate, so seeking stays right on a two-hour film.
+  Duration comes from the first and last PTS (the tail is read once at open).
+- **Timing.** Decode and presentation times come from PES DTS/PTS in 90 kHz, so fragments tile as
+  they do for MP4 (the next `tfdt` equals the previous end), with the video's start offset applied
+  to audio and video alike.
+- **Refused.** Scrambled streams, MPEG-2/VC-1/DTS/TrueHD, files without a keyframe in the first
+  megabytes. Test oracle: ffprobe packet lists (pts, dts, size, keyframe) of ffmpeg-made TS and
+  M2TS files; an independent ffmpeg decode of the output.
+
+### 15.3 AVI and FLV (`remux::avi`, `remux::flv`)
+
+- **AVI.** RIFF `hdrl` (avih, strl: strh, strf, indx), `idx1` and OpenDML `indx`/`ix##` super
+  indexes give every chunk's offset and keyframe flag; chunks are frames. Playable only when the
+  codec is: H.264 (`H264`/`avc1`, Annex B or length-prefixed, `avcC` built when absent), HEVC, and
+  audio MP3 (0x55), AAC (0xFF/0x00FF), AC-3 (0x2000), E-AC-3. XviD, DivX, MPEG-4 ASP, MJPEG,
+  WMV, MS-MPEG4 and PCM are refused by name.
+- **FLV.** Tag walk with `onMetaData` (duration, keyframes `times`/`filepositions` when present),
+  AVC/HEVC (enhanced FLV) and AAC/MP3 tags; without keyframe metadata the index is built by
+  scanning the video tag headers (tags are contiguous, so this reads the whole file; a size cap
+  refuses what it cannot scan cheaply).
+- **Refused** like AVI: Sorenson H.263, VP6, Screen Video, Speex, Nellymoser.
+
+### 15.4 7z (`vfs::sevenz`) and compressed RAR (`vfs::rarlz`)
+
+- **7z.** Signature header, (possibly LZMA-encoded) header with streams info, folders, coders,
+  substreams, file names and sizes, and multi-volume `.7z.001`. Methods: Copy (the case for video:
+  streamed by offset like stored RAR), LZMA, LZMA2 (own decoder in Rust), Delta/BCJ x86 filters.
+  Encrypted (AES) and solid folders that start before the wanted file are refused unless they are
+  Copy. Oracle: 7-Zip (`7zz`) lists and extracts the same archives byte for byte.
+- **Compressed RAR.** RAR5 LZ + filters (E8/E8E9/ARM/delta), RAR4 LZ and PPMd variant H in Rust, as
+  a sequential decoder behind the `ReadAt` interface: a forward seek decodes ahead, a backward seek
+  inside the retained window is free, one before it restarts from the member's start. Oracle:
+  libarchive (`bsdtar`) and `unrar` extract the same members byte for byte.
+- **Both** stay behind the same limits as the rest: output size caps, window caps (dictionary up to
+  the archive's own limit but never above 1 GiB), step counters so hostile input cannot spin.
+
+### 15.5 7z details (decisions made while building it)
+
+- **Decoder shape.** `vfs::lzma` is a *resumable* decoder over a sync byte source: it decodes whole
+  symbols until a requested number of output bytes is reached, keeping range coder, probabilities,
+  state, repeat distances and the dictionary between calls. The dictionary is a ring that grows
+  with the output (never allocated up front from a header's claim) and is capped at 1 GiB. A match
+  is clamped to the remaining output; an LZMA2 chunk's header, sizes and reset bits are validated.
+  Filters (Delta, BCJ x86) wrap a decoder and process the output with a carried tail.
+- **Reader shape.** `vfs::seqread` runs a pull decoder on a blocking thread, feeding it bytes from
+  an async `ReadAt` through `Handle::block_on`, and presents the output as a `ReadAt`: a forward
+  read decodes ahead, the last N MiB of output stay in a ring (backward reads inside it are free,
+  earlier ones restart the decoder from the start), the decoder is never more than a read-ahead
+  bound beyond what was asked, and dropping the reader stops the thread.
+- **7z reader.** Copy members are streamed by offset (extents of the packed streams, volumes joined
+  with `Composite`); LZMA/LZMA2 members go through `seqread`. Anything not reachable without
+  decoding something else first is refused with a reason: AES, solid folders where the wanted
+  member is not first and the coder chain is not Copy, unknown coders, headers over the caps.
+
+**Status (7z, implemented).** `vfs::lzma` (LZMA, LZMA2), `vfs::filters` (Delta, BCJ x86),
+`vfs::sevenz` (container, encoded headers, multi-volume through the joined source), `vfs::seqread`
+(window 8 MiB, forward skip by decoding, restart for far backward seeks) and the release glue are
+checked against 7-Zip 24.09 (`tests/fixtures/7z/gen.sh`). Refused by name: AES, BCJ2, PPMd, other
+methods, dictionaries over 256 MiB, a file in the middle of a compressed block. File CRCs are not
+verified while streaming (header CRCs are). A far seek in a compressed film re-decodes from its
+start; that cost is inherent to LZMA and is why solid blocks stay refused beyond the first file.
