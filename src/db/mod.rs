@@ -18,6 +18,7 @@ pub mod indexers;
 pub mod items;
 pub mod library;
 pub mod media;
+pub mod nzb_library;
 pub mod outcomes;
 pub mod probes;
 pub mod queue;

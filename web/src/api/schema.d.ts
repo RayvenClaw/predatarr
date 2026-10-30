@@ -1565,6 +1565,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_saved_nzbs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_saved_nzb"];
+        options?: never;
+        head?: never;
+        patch: operations["rename_saved_nzb"];
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The NZB as the indexer delivered it. */
+        get: operations["download_saved_nzb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a stream of an entry, or joins the one running. No search, no indexer, no grab. */
+        post: operations["stream_saved_nzb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prowlarr/inventory": {
         parameters: {
             query?: never;
@@ -1973,6 +2039,23 @@ export interface paths {
         get: operations["master_playlist"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Saves the NZB of a running stream. Saving the same NZB again answers with its entry. */
+        post: operations["save_nzb"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5124,6 +5207,33 @@ export interface components {
             id: number;
             name: string;
         };
+        NzbEntry: {
+            /** Format: int64 */
+            files: number;
+            /** Format: int64 */
+            id: number;
+            /** @description The indexer it came from, as it was named then. */
+            indexer?: string | null;
+            /** Format: int64 */
+            last_played_at?: number | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description What the NZB file itself weighs.
+             */
+            nzb_bytes: number;
+            /**
+             * Format: int64
+             * @description What the release weighs on Usenet.
+             */
+            posted_bytes: number;
+            /** Format: int64 */
+            saved_at: number;
+        };
+        NzbRename: {
+            /** @description 1–255 characters after trimming, no control characters. */
+            name: string;
+        };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
         OutcomeSummary: {
@@ -6408,8 +6518,15 @@ export interface components {
         StreamInfo: {
             failure?: components["schemas"]["StreamFailure"] | null;
             id: string;
+            /**
+             * Format: int64
+             * @description The NZB Library entry holding this NZB, if it is saved.
+             */
+            library_id?: number | null;
             phase: string;
             ready?: components["schemas"]["StreamReady"] | null;
+            /** @description The NZB arrived, so it can be saved to the NZB Library. */
+            saveable: boolean;
         };
         StreamReady: {
             audio: components["schemas"]["StreamAudio"][];
@@ -10824,6 +10941,169 @@ export interface operations {
             };
         };
     };
+    list_saved_nzbs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"][];
+                };
+            };
+        };
+    };
+    delete_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rename_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-nzb": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stream_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            /** @description No usable Usenet provider is set up */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream limit is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     inventory: {
         parameters: {
             query?: never;
@@ -11683,6 +11963,53 @@ export interface operations {
                     "application/vnd.apple.mpegurl": unknown;
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This NZB was already saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The NZB has not arrived yet, or the library is full */
             409: {
                 headers: {
                     [name: string]: unknown;

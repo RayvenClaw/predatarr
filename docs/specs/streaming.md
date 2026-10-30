@@ -1168,9 +1168,10 @@ until one works (at most 8 candidates):
 3. nothing else: no guessing, no common-password list, no key typed by hand in this version.
 
 `nzb::Password` carries it: `Debug` prints nothing, the bytes are wiped on drop, at most 256 bytes
-without control characters. It lives in memory for the life of the stream session and is never stored,
-logged, shown on the page or returned by the AI API. The title is stripped of `{{key}}` before the
-grab is written to the request log.
+without control characters. It lives in memory for the life of the stream session and is never logged,
+shown on the page or returned by the AI API. It is stored only when the user saves the release to the
+NZB Library, and then sealed (nzb-library.md). The title is stripped of `{{key}}` before the grab is
+written to the request log.
 
 ### 18.2 What is supported
 

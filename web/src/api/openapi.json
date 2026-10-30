@@ -5520,6 +5520,211 @@
         }
       }
     },
+    "/api/v1/nzb-library": {
+      "get": {
+        "tags": [
+          "nzb-library"
+        ],
+        "operationId": "list_saved_nzbs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NzbEntry"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}": {
+      "delete": {
+        "tags": [
+          "nzb-library"
+        ],
+        "operationId": "delete_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "nzb-library"
+        ],
+        "operationId": "rename_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/download": {
+      "get": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "The NZB as the indexer delivered it.",
+        "operationId": "download_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-nzb": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/stream": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Starts a stream of an entry, or joins the one running. No search, no indexer, no grab.",
+        "operationId": "stream_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No usable Usenet provider is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The stream limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prowlarr/inventory": {
       "post": {
         "tags": [
@@ -6885,6 +7090,65 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/save": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Saves the NZB of a running stream. Saving the same NZB again answers with its entry.",
+        "operationId": "save_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This NZB was already saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The NZB has not arrived yet, or the library is full",
             "content": {
               "application/json": {
                 "schema": {
@@ -15445,6 +15709,71 @@
           }
         }
       },
+      "NzbEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "files",
+          "posted_bytes",
+          "nzb_bytes",
+          "saved_at"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The indexer it came from, as it was named then."
+          },
+          "last_played_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nzb_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the NZB file itself weighs."
+          },
+          "posted_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the release weighs on Usenet."
+          },
+          "saved_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "NzbRename": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1–255 characters after trimming, no control characters."
+          }
+        },
+        "additionalProperties": false
+      },
       "Order": {
         "type": "string",
         "enum": [
@@ -18753,7 +19082,8 @@
         "type": "object",
         "required": [
           "id",
-          "phase"
+          "phase",
+          "saveable"
         ],
         "properties": {
           "failure": {
@@ -18769,6 +19099,14 @@
           "id": {
             "type": "string"
           },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The NZB Library entry holding this NZB, if it is saved."
+          },
           "phase": {
             "type": "string"
           },
@@ -18781,6 +19119,10 @@
                 "type": "null"
               }
             ]
+          },
+          "saveable": {
+            "type": "boolean",
+            "description": "The NZB arrived, so it can be saved to the NZB Library."
           }
         }
       },

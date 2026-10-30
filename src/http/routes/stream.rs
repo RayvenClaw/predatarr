@@ -3,6 +3,7 @@
 //! the whole authorisation; a stream belongs to whoever started it and nobody else can see it. The
 //! media routes are GET-only and cookie-authenticated, so `<video>` and hls.js need no headers.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -25,8 +26,9 @@ use crate::indexers::stats;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
 use crate::stream::session::{CreateError, SegmentError, Session, StreamFailure, StreamInfo};
+use crate::stream::source::{Fetched, NzbSource};
 use crate::usenet::dialer::ProviderConfig;
-use crate::usenet::nzb::{self, Nzb};
+use crate::usenet::nzb;
 
 const MAX_TOKEN: usize = 4096;
 /// Audio tracks a file can offer; anything above is not a track.
@@ -75,7 +77,7 @@ async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> 
 
 /// Fetches the NZB inside the session, counting against the indexer's grab budget like a manual
 /// download and logged the same way.
-async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<String>) -> Result<Nzb, StreamFailure> {
+async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<String>) -> Result<Fetched, StreamFailure> {
     let started = Instant::now();
     // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
     // the archive and kept out of the request log.
@@ -89,7 +91,7 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
         kind: "grab",
         source: "manual",
         query: None,
-        title,
+        title: title.clone(),
         origin: fetched.as_ref().map_or("error", |f| f.origin),
         error: fetched.as_ref().err().copied(),
         ms: stats::millis(started.elapsed()),
@@ -108,13 +110,54 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
         tracing::info!(error = %e, "an indexer's release file is not a usable NZB");
         StreamFailure::new("bad_nzb", "The indexer's release file is not a usable NZB.").with_detail(e.to_string())
     })?;
-    if let Some(p) = title_password
-        && parsed.passwords.len() < nzb::MAX_PASSWORDS
-        && !parsed.passwords.contains(&p)
-    {
-        parsed.passwords.push(p);
+    if let Some(p) = title_password.clone() {
+        parsed.offer_password(p);
     }
-    Ok(parsed)
+    let source = NzbSource::new(file.body, &parsed, title, title_password, Some(ix.name));
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)) })
+}
+
+/// Starts the session `key`, or joins the one running: the checks every start shares, then `nzb`
+/// runs inside the session.
+pub(super) async fn begin<F>(
+    st: &AppState,
+    p: &Principal,
+    indexer_id: i64,
+    key: &str,
+    nzb: F,
+) -> Result<Arc<Session>, ApiError>
+where
+    F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
+{
+    let providers = load_providers(st).await?;
+    let sessions = st.streams.sessions(&providers).await.map_err(|e| match e {
+        HubError::NoProviders => ApiError::invalid("Set up a Usenet provider in the settings first."),
+        HubError::Unusable => ApiError::invalid("None of the Usenet providers can be used. Check their settings."),
+    })?;
+    // The setting is read per stream: changing it needs no restart.
+    sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
+    sessions.create(&p.actor(), indexer_id, key, nzb).map_err(|e| match e {
+        CreateError::UserLimit => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "stream_limit",
+            "You already have a stream running. Stop it first.",
+        ),
+        CreateError::TotalLimit => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "stream_server_limit",
+            "The server is already streaming as many releases as it is set to.",
+        ),
+    })
+}
+
+/// A session's state and whether its NZB is in the library. The entry can go at any time, so it is
+/// read on each answer rather than kept in the session.
+pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
+    let mut info = s.info();
+    if let Some(source) = s.source() {
+        info.library_id = crate::db::nzb_library::id_of(&st.db, &source.digest).await?;
+    }
+    Ok(info)
 }
 
 /// Starts preparing a release for playback, or returns the stream already running for it.
@@ -142,36 +185,17 @@ pub async fn start_stream(
     if ix.protocol != "usenet" {
         return Err(ApiError::invalid("Only Usenet releases can be streamed."));
     }
-    let providers = load_providers(&st).await?;
-    let sessions = st.streams.sessions(&providers).await.map_err(|e| match e {
-        HubError::NoProviders => ApiError::invalid("Set up a Usenet provider in the settings first."),
-        HubError::Unusable => ApiError::invalid("None of the Usenet providers can be used. Check their settings."),
-    })?;
     // One stream per release and user: the same release again joins the running one.
     let key = {
         let digest = crate::secrets::sha256(url.as_bytes());
         format!("{indexer_id}:{}", crate::hex::encode(digest))
     };
-    // The setting is read per stream: changing it needs no restart.
-    sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
-    let session =
-        sessions.create(&p.actor(), indexer_id, &key, fetch_nzb(st.clone(), ix, url, title)).map_err(|e| match e {
-            CreateError::UserLimit => ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "stream_limit",
-                "You already have a stream running. Stop it first.",
-            ),
-            CreateError::TotalLimit => ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "stream_server_limit",
-                "The server is already streaming as many releases as it is set to.",
-            ),
-        })?;
-    Ok(Json(session.info()))
+    let session = begin(&st, &p, indexer_id, &key, fetch_nzb(st.clone(), ix, url, title)).await?;
+    Ok(Json(info_of(&st, &session).await?))
 }
 
 /// The session `id` of this principal, or 404.
-async fn session_of(st: &AppState, p: &Principal, id: &str) -> Result<Arc<Session>, ApiError> {
+pub(super) async fn session_of(st: &AppState, p: &Principal, id: &str) -> Result<Arc<Session>, ApiError> {
     if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(ApiError::NOT_FOUND);
     }
@@ -192,7 +216,7 @@ fn build_failed() -> ApiError {
     ApiError::new(StatusCode::BAD_GATEWAY, "segment_failed", "The segment could not be built. Try again.")
 }
 
-fn not_ready() -> ApiError {
+pub(super) fn not_ready() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, "not_ready", "The stream is not ready yet.")
 }
 
@@ -285,7 +309,7 @@ pub async fn get_stream(
     p: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<StreamInfo>, ApiError> {
-    Ok(Json(session_of(&st, &p, &id).await?.info()))
+    Ok(Json(info_of(&st, &*session_of(&st, &p, &id).await?).await?))
 }
 
 /// Stops a stream and frees its connections.

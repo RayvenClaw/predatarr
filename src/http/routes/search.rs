@@ -523,7 +523,7 @@ pub async fn search_cancel(
 }
 
 /// The release title as a file name: ASCII letters, digits, `.`, `-` and `_`, other runs as `_`.
-fn file_name(title: Option<&str>, ext: &str) -> String {
+pub(super) fn file_name(title: Option<&str>, ext: &str) -> String {
     let mut name = String::new();
     for c in title.unwrap_or("").chars() {
         if name.len() >= FILE_NAME_MAX {

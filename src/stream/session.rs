@@ -13,6 +13,7 @@ use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
 use super::diag::{Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag};
+use super::source::{Fetched, NzbSource};
 use crate::remux::avi::AviError;
 use crate::remux::codec::CodecError;
 use crate::remux::flv::FlvError;
@@ -22,7 +23,6 @@ use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
 use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
-use crate::usenet::nzb::Nzb;
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
 use crate::vfs::health::{self, Health, Target, Verdict};
@@ -220,6 +220,8 @@ pub struct Session {
     nzb_summary: Mutex<Option<NzbSummary>>,
     release_summary: Mutex<Option<ReleaseSummary>>,
     health_summary: Mutex<Option<HealthSummary>>,
+    /// The NZB as it arrived, for saving it to the library.
+    source: Mutex<Option<Arc<NzbSource>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -296,6 +298,10 @@ pub struct StreamInfo {
     pub phase: &'static str,
     pub failure: Option<StreamFailure>,
     pub ready: Option<StreamReady>,
+    /// The NZB arrived, so it can be saved to the NZB Library.
+    pub saveable: bool,
+    /// The NZB Library entry holding this NZB, if it is saved.
+    pub library_id: Option<i64>,
 }
 
 impl Session {
@@ -355,9 +361,22 @@ impl Session {
         self.last_access.store(crate::now(), Ordering::Relaxed);
     }
 
+    /// The NZB behind this stream, once it arrived.
+    pub fn source(&self) -> Option<Arc<NzbSource>> {
+        lock(&self.source).clone()
+    }
+
     pub fn info(&self) -> StreamInfo {
+        let saveable = lock(&self.source).is_some();
         let phase = lock(&self.phase);
-        let mut info = StreamInfo { id: self.id.clone(), phase: phase.name(), failure: None, ready: None };
+        let mut info = StreamInfo {
+            id: self.id.clone(),
+            phase: phase.name(),
+            failure: None,
+            ready: None,
+            saveable,
+            library_id: None,
+        };
         match &*phase {
             Phase::Failed(f) => info.failure = Some(f.clone()),
             Phase::Ready(r) => {
@@ -570,7 +589,7 @@ impl<D: Dialer> Sessions<D> {
 
     /// Starts preparing the release `key` for `owner`, or returns the one already running.
     /// `nzb` fetches the NZB; it runs inside the session so the caller does not wait for it.
-    pub fn create<F>(
+    pub fn create<F, T>(
         self: &Arc<Self>,
         owner: &str,
         indexer_id: i64,
@@ -578,7 +597,8 @@ impl<D: Dialer> Sessions<D> {
         nzb: F,
     ) -> Result<Arc<Session>, CreateError>
     where
-        F: Future<Output = Result<Nzb, StreamFailure>> + Send + 'static,
+        F: Future<Output = Result<T, StreamFailure>> + Send + 'static,
+        T: Into<Fetched> + Send + 'static,
     {
         let mut map = lock(&self.map);
         if let Some(existing) = map.values().find(|s| s.owner == owner && s.key == key).cloned() {
@@ -618,6 +638,7 @@ impl<D: Dialer> Sessions<D> {
             nzb_summary: Mutex::new(None),
             release_summary: Mutex::new(None),
             health_summary: Mutex::new(None),
+            source: Mutex::new(None),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -720,16 +741,24 @@ fn stop(s: &Session) {
         h.abort();
     }
     s.cache.clear();
+    *lock(&s.source) = None;
 }
 
-async fn prepare<D: Dialer, F>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, readahead: u32, nzb: F, opts: OpenOptions)
-where
-    F: Future<Output = Result<Nzb, StreamFailure>>,
+async fn prepare<D: Dialer, F, T>(
+    s: &Arc<Session>,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+    nzb: F,
+    opts: OpenOptions,
+) where
+    F: Future<Output = Result<T, StreamFailure>>,
+    T: Into<Fetched>,
 {
-    let nzb = match nzb.await {
-        Ok(n) => n,
+    let Fetched { nzb, source } = match nzb.await {
+        Ok(n) => n.into(),
         Err(f) => return s.set(Phase::Failed(f)),
     };
+    *lock(&s.source) = source;
     *lock(&s.nzb_summary) = Some(NzbSummary::of(&nzb));
     s.set(Phase::Probing);
     let release = match release::assemble(&nzb, fetcher, readahead).await {
@@ -796,6 +825,7 @@ mod tests {
     use crate::remux::fixtures::H264;
     use crate::usenet::fetch::{FetchConfig, ProviderSlot};
     use crate::usenet::mock::{MockDialer, MockServer};
+    use crate::usenet::nzb::Nzb;
     use crate::usenet::pool::{Pool, PoolConfig};
     use crate::vfs::testkit::post_file;
 
@@ -889,7 +919,9 @@ mod tests {
     async fn failures_have_fixed_codes_and_no_internal_detail() {
         let (srv, sessions) = rig(Limits::default());
         let s = sessions
-            .create("u", 1, "1", async { Err(StreamFailure::new("nzb_unreachable", "The indexer did not answer.")) })
+            .create("u", 1, "1", async {
+                Err::<Nzb, _>(StreamFailure::new("nzb_unreachable", "The indexer did not answer."))
+            })
             .unwrap();
         let i = wait_ready(&s).await;
         assert_eq!((i.phase, i.failure.unwrap().code), ("failed", "nzb_unreachable"));
@@ -961,7 +993,7 @@ mod tests {
     #[tokio::test]
     async fn a_panic_in_preparation_fails_only_that_session() {
         let (srv, sessions) = rig(Limits { per_user: 2, total: 5, ..Limits::default() });
-        let bad = sessions.create("u", 1, "boom", async { panic!("test panic") }).unwrap();
+        let bad = sessions.create::<_, Nzb>("u", 1, "boom", async { panic!("test panic") }).unwrap();
         let nzb = film_nzb(&srv, "f-");
         let good = sessions.create("u", 1, "fine", async move { Ok(nzb) }).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1080,7 +1112,7 @@ mod tests {
         let sessions = Sessions::new(f, Limits { per_user: 1, total: 1, ..Limits::default() }, 2, Arc::clone(&history));
 
         let bad = sessions
-            .create("u", 1, "rel", async {
+            .create::<_, Nzb>("u", 1, "rel", async {
                 Err(StreamFailure::new("nzb_unreachable", "no").with_detail("grab failed: indexer_failed"))
             })
             .unwrap();
@@ -1098,13 +1130,14 @@ mod tests {
         wait_ready(&again).await;
 
         // The running session fills the only slot; a failed one holds none.
-        let blocked = sessions.create("other", 1, "x", async { Err(StreamFailure::new("bad_nzb", "no")) });
+        let blocked = sessions.create("other", 1, "x", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) });
         assert_eq!(blocked.err(), Some(CreateError::TotalLimit));
         assert!(sessions.remove(&again.id, "u"));
-        let failing = sessions.create("a", 1, "k1", async { Err(StreamFailure::new("bad_nzb", "no")) }).unwrap();
+        let failing =
+            sessions.create("a", 1, "k1", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).unwrap();
         wait_ready(&failing).await;
         assert!(
-            sessions.create("b", 1, "k2", async { Err(StreamFailure::new("bad_nzb", "no")) }).is_ok(),
+            sessions.create("b", 1, "k2", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).is_ok(),
             "a failed session holds no slot"
         );
 

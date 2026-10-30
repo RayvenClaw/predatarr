@@ -1,0 +1,78 @@
+/* A release name is one long word: let it break anywhere rather than widen the table. */
+.name {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  min-width: 16rem;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  white-space: nowrap;
+}
+
+.actions > * + * {
+  margin-left: var(--sp-2);
+}
+
+/* On a phone a row is a block, so Watch stays on screen; the name and the size are what is left. */
+@media (max-width: 639px) {
+  /* The shared table's minimum width is for sideways scrolling, which these blocks replace. */
+  table.list.list {
+    min-width: 0;
+  }
+
+  .list thead,
+  .list .wide {
+    display: none;
+  }
+
+  .list,
+  .list tbody,
+  .list tr,
+  .list tbody th,
+  .list tbody td {
+    display: block;
+  }
+
+  .list tr {
+    padding-block: var(--sp-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .list tbody th,
+  .list tbody td {
+    padding-block: var(--sp-1);
+    border: 0;
+  }
+
+  .name {
+    min-width: 0;
+  }
+
+  .num {
+    text-align: left;
+  }
+
+  .list tbody td.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    white-space: normal;
+  }
+
+  .actions > * + * {
+    margin-left: 0;
+  }
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-2) 0;
+}

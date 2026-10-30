@@ -35,6 +35,7 @@ const ICON = {
   download: "M12 3v12m0 0-4-4m4 4 4-4M4 21h16",
   sparkle: "M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1z",
   search: "M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z",
+  bookmark: "M6 3h12v18l-6-4-6 4z",
   indexers: "M4 6h16M4 12h10M4 18h16M18 9l3 3-3 3",
   sync: "M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2M18 3v4h-4M6 21v-4h4",
   bars: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
@@ -150,6 +151,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Manual search",
         hint: "Search every indexer at once yourself, without Radarr or Sonarr.",
         icon: ICON.search,
+        end: false,
+      },
+      {
+        to: "/nzb-library",
+        label: "NZB Library",
+        hint: "Releases you saved from a stream: watch them again, download or rename them.",
+        icon: ICON.bookmark,
         end: false,
       },
       {

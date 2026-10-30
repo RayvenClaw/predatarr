@@ -15,6 +15,25 @@ fn committed_openapi_document_matches_the_server() {
     );
 }
 
+/// utoipa names an operation after the handler function, and the generated web types key on that
+/// name: two handlers called the same give one of them the other's answer type, with no error here.
+#[test]
+fn operation_ids_are_unique() {
+    let doc = serde_json::to_value(predatarr::http::openapi()).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut dupes = Vec::new();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for op in item.as_object().unwrap().values() {
+            if let Some(id) = op["operationId"].as_str()
+                && !seen.insert(id.to_owned())
+            {
+                dupes.push(format!("{id} at {path}"));
+            }
+        }
+    }
+    assert!(dupes.is_empty(), "handlers share an operation id: {dupes:?}");
+}
+
 /// utoipa names schemas after the Rust type and silently keeps only one of two
 /// same-named types, so a collision corrupts the document without any error.
 #[test]

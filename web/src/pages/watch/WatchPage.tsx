@@ -2,11 +2,22 @@
  * `/watch/:id`: the page of one stream (docs/specs/streaming.md §12). It polls the session, runs
  * the codec check, offers to resume, and hands the playing part to the player.
  */
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
-import { ApiError, errorMessage } from "../../api/client";
-import { buttonClass, Button, Card, EmptyState, Loading, PageHeader } from "../../components/ui";
+import { Link, useParams, useSearchParams } from "react-router";
+import { api, ApiError, errorMessage, unwrap } from "../../api/client";
+import {
+  buttonClass,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorText,
+  Loading,
+  PageHeader,
+} from "../../components/ui";
 import { formatBytes } from "../../lib/format";
+import { NZB_LIBRARY_KEY } from "../nzb-library/model";
 import {
   acceptHigh10,
   audioName,
@@ -17,7 +28,7 @@ import {
   type Supported,
 } from "./codec";
 import { clock, loadPosition } from "./resume";
-import { useStopOnLeave, useStream, type StreamInfo } from "./stream";
+import { streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
 // The player (Video.js, hls.js, the skin's styles: about 250 kB gzipped) is its own chunk, not
@@ -34,22 +45,60 @@ const PHASES = [
   ["opening", "Reading the video"],
 ] as const;
 
-const BACK = "/indexers/search";
+/** Where the stream was started from: the library says so in the link it opens this page with. */
+function useOrigin() {
+  const [params] = useSearchParams();
+  const library = params.get("from") === "library";
+  return library
+    ? { library, to: "/nzb-library", name: "library" }
+    : { library, to: "/indexers/search", name: "search" };
+}
 
-function BackLink({ label = "Back to the search" }: { label?: string }) {
+function BackLink({ label }: { label?: string }) {
+  const origin = useOrigin();
   return (
-    <Link to={BACK} className={buttonClass()}>
-      {label}
+    <Link to={origin.to} className={buttonClass()}>
+      {label ?? `Back to the ${origin.name}`}
     </Link>
   );
 }
 
+/** Not a link once saved: leaving this page stops the film. */
+function SaveNzb({ info }: { info: StreamInfo }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/stream/{id}/save", { params: { path: { id: info.id } } })),
+    onSuccess: (entry) => {
+      queryClient.setQueryData<StreamInfo>(
+        streamKey(info.id),
+        (old) => old && { ...old, library_id: entry.id },
+      );
+      void queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
+    },
+  });
+  if (info.library_id !== null && info.library_id !== undefined) {
+    return <Chip tone="ok">Saved to the NZB Library</Chip>;
+  }
+  if (!info.saveable) return null;
+  return (
+    <>
+      {save.error && <ErrorText error={save.error} />}
+      <Button busy={save.isPending} onClick={() => save.mutate()}>
+        Save NZB
+      </Button>
+    </>
+  );
+}
+
 function Preparing({ phase }: { phase: string }) {
-  const at = PHASES.findIndex(([p]) => p === phase);
+  // A saved release needs nothing from the indexer.
+  const steps = useOrigin().library ? PHASES.slice(1) : PHASES;
+  const at = steps.findIndex(([p]) => p === phase);
   return (
     <Card>
       <ol className={s.phases} aria-label="Getting the stream ready">
-        {PHASES.map(([p, text], i) => (
+        {steps.map(([p, text], i) => (
           <li
             key={p}
             aria-current={i === at ? "step" : undefined}
@@ -205,6 +254,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
   const { id = "" } = useParams();
   const q = useStream(id);
   useStopOnLeave(id);
+  const origin = useOrigin();
 
   const info = q.data;
   const title = info?.ready?.release_name ?? "Watch";
@@ -218,7 +268,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
         action={<BackLink />}
       >
         {gone
-          ? "Streams stop after a few minutes without a viewer. Start it again from the search."
+          ? `Streams stop after a few minutes without a viewer. Start it again from the ${origin.name}.`
           : errorMessage(q.error)}
       </EmptyState>
     );
@@ -238,7 +288,15 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
 
   return (
     <>
-      <PageHeader title={title} actions={<BackLink label="Stop and go back" />} />
+      <PageHeader
+        title={title}
+        actions={
+          <>
+            {info && <SaveNzb info={info} />}
+            <BackLink label="Stop and go back" />
+          </>
+        }
+      />
       {body}
     </>
   );

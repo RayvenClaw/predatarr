@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, type Call } from "../../test/mockApi";
@@ -56,6 +56,8 @@ const info = (
   phase,
   ready: r ?? null,
   failure: failure ?? null,
+  saveable: false,
+  library_id: null,
 });
 
 const yes: Supported = async () => true;
@@ -63,16 +65,14 @@ const yes: Supported = async () => true;
 function setup(
   get: StreamInfo | ((n: number) => StreamInfo) = info("ready", ready()),
   supported: Supported = yes,
+  path = "/watch/s1",
 ) {
   let n = 0;
   const api = mockApi({
     "GET /stream/{id}": () => ({ status: 200, body: typeof get === "function" ? get(n++) : get }),
     "DELETE /stream/{id}": { status: 204 },
   });
-  const view = renderPage(<WatchPage supported={supported} />, {
-    path: "/watch/s1",
-    route: "/watch/:id",
-  });
+  const view = renderPage(<WatchPage supported={supported} />, { path, route: "/watch/:id" });
   return { api, ...view };
 }
 
@@ -119,6 +119,63 @@ describe("preparing and failing", () => {
       "/indexers/search",
     );
     expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("saves the NZB once it arrived, whatever became of the stream, and says so", async () => {
+    const user = userEvent.setup();
+    const api = mockApi({
+      "GET /stream/{id}": {
+        status: 200,
+        body: {
+          ...info("failed", undefined, { code: "unsupported", message: "No." }),
+          saveable: true,
+        },
+      },
+      "DELETE /stream/{id}": { status: 204 },
+      "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    await user.click(await screen.findByRole("button", { name: "Save NZB" }));
+    expect(await screen.findByText("Saved to the NZB Library")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save NZB" })).toBeNull();
+    expect(api.find("POST", "/stream/s1/save")).toHaveLength(1);
+  });
+
+  it("offers no save before the NZB is there", async () => {
+    setup(info("fetching_nzb"));
+    await screen.findByRole("list", { name: "Getting the stream ready" });
+    expect(screen.queryByRole("button", { name: "Save NZB" })).toBeNull();
+  });
+
+  it("shows an entry that is already saved, and why a save failed", async () => {
+    const user = userEvent.setup();
+    setup({ ...info("ready", ready()), saveable: true, library_id: 3 });
+    expect(await screen.findByText("Saved to the NZB Library")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Saved/ })).toBeNull();
+    cleanup();
+
+    mockApi({
+      "GET /stream/{id}": { status: 200, body: { ...info("probing"), saveable: true } },
+      "DELETE /stream/{id}": { status: 204 },
+      "POST /stream/{id}/save": {
+        status: 409,
+        body: {
+          error: { code: "library_full", message: "The NZB Library is full.", request_id: "r" },
+        },
+      },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    await user.click(await screen.findByRole("button", { name: "Save NZB" }));
+    expect(await screen.findByText(/The NZB Library is full/)).toBeTruthy();
+  });
+
+  it("goes back to the library, and skips the indexer step, for a stream started there", async () => {
+    setup(info("probing"), yes, "/watch/s1?from=library");
+    const steps = await screen.findByRole("list", { name: "Getting the stream ready" });
+    expect(within(steps).queryByText(/Getting the release file/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Stop and go back" }).getAttribute("href")).toBe(
+      "/nzb-library",
+    );
   });
 
   it("says a stream that is gone has ended", async () => {

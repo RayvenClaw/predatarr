@@ -67,6 +67,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "The last 100 streams that ended (failed, stopped, idle, settings_changed, retried), newest first, with the same detail. In memory: only since the last start.",
     ),
+    (
+        "/nzb-library",
+        "",
+        "The NZB Library: every saved entry's id, indexer, sizes and when it was saved and last played. Release names, the NZBs and their keys are never returned.",
+    ),
     ("/usenet/providers", "", "Usenet provider settings (password and CA never returned)."),
     (
         "/usenet/guide",
@@ -285,6 +290,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/streams"), get(super::ai_streams::streams))
         .route(&format!("{BASE}/streams/history"), get(super::ai_streams::streams_history))
         .route(&format!("{BASE}/streams/{{id}}"), get(super::ai_streams::stream_one))
+        .route(&format!("{BASE}/nzb-library"), get(super::ai_streams::nzb_library))
         .route(&format!("{BASE}/usenet/providers"), get(super::ai_streams::providers))
         .route(&format!("{BASE}/usenet/guide"), get(super::usenet::guide))
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
