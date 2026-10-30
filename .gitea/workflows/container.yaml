@@ -107,8 +107,8 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges \
             predatarr-web-dev:ci-${{ gitea.run_id }} \
             sh -euc 'mkdir /tmp/src && tar -x -C /tmp/src && cd /tmp/src/web \
-              && npm ci --no-audit --no-fund --loglevel=error \
-              && npm run typecheck && npm run lint && npm test'
+              && pnpm install --frozen-lockfile --reporter=silent \
+              && pnpm run typecheck && pnpm run lint && pnpm test'
       - name: Remove the web image
         if: always()
         run: docker image rm -f predatarr-web-dev:ci-${{ gitea.run_id }} || true

@@ -10,11 +10,20 @@ import type { HtmlTagDescriptor, Plugin } from "vite";
 export interface Chunk {
   type: "chunk";
   fileName: string;
+  /** The chunk's name: the module it was split out for, e.g. `Player`. */
+  name?: string;
   isEntry: boolean;
   isDynamicEntry: boolean;
   imports: string[];
   viteMetadata?: { importedCss: Set<string> };
 }
+
+/**
+ * Chunks that are loaded on demand and never prefetched: heavy, and wanted only by the few visitors
+ * who press Play. The video player (Video.js, hls.js and the skin's styles, about 250 kB gzipped) is
+ * fetched by the watch page itself while the stream is being prepared.
+ */
+export const ON_DEMAND = new Set(["Player"]);
 
 /** The `<link>` tags for the files of the lazily loaded pages that the entry does not load. */
 export function pagePrefetches(
@@ -35,7 +44,8 @@ export function pagePrefetches(
     return files;
   };
   const loaded = closure(chunks.filter((c) => c.isEntry));
-  const pages = [...closure(chunks.filter((c) => c.isDynamicEntry))].filter((f) => !loaded.has(f));
+  const wanted = chunks.filter((c) => c.isDynamicEntry && !ON_DEMAND.has(c.name ?? ""));
+  const pages = [...closure(wanted)].filter((f) => !loaded.has(f));
   return pages.sort().map((f) => ({
     tag: "link",
     // crossorigin as the module scripts and stylesheets are fetched: a prefetch in another mode

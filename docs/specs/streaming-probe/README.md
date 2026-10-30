@@ -14,7 +14,7 @@ docker run --rm -u 0:0 --cap-drop ALL --security-opt no-new-privileges \
   -v $PWD:/src:ro,Z -v /tmp/nm:/src/web/node_modules:Z -v /tmp/webdist:/out:Z -w /src/web \
   -e npm_config_cache=/tmp/npmcache -e HOME=/tmp \
   mcr.microsoft.com/playwright:v1.64.1-noble@sha256:7852dc5a7d72f5fe458a597d690f6c42fbc8e9e26ddfa95f8e6ef552558d9bbf \
-  sh -c 'npm ci --no-audit --no-fund && node node_modules/vite/bin/vite.js build --outDir /out --emptyOutDir'
+  sh -c 'corepack pnpm install --frozen-lockfile --reporter=silent && node node_modules/vite/bin/vite.js build --outDir /out --emptyOutDir'
 
 # 2. The demo server (prints one READY line with the address and the admin login).
 docker run -d --name stream-demo --network host -u 0:0 --cap-drop ALL --security-opt no-new-privileges \
@@ -31,7 +31,7 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 
 # 3c. The Video.js player (spec 12.3): audio menu and switch (position, paused, speed and caption
 #     track kept), the Content Security Policy, a phone-sized touch session. Exit code 1 on a failed check.
-#     Same docker run as 3a with `node /e2e/player.cjs`; /tmp/nm needs the web node_modules (npm ci).
+#     Same docker run as 3a with `node /e2e/player.cjs`; /tmp/nm needs the web node_modules (pnpm install).
 
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \

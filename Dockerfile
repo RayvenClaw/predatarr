@@ -5,11 +5,15 @@
 
 FROM node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS web
 WORKDIR /web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# pnpm comes through corepack at the version and integrity hash pinned in web/package.json
+# ("packageManager"); the install fails on any mismatch and on a lockfile that is out of date.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY web/ ./
 # Brotli and gzip copies next to each bundle file; the server sends them as they are.
-RUN npm run build && node scripts/precompress.mjs dist
+RUN pnpm run build && node scripts/precompress.mjs dist
 
 FROM rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa AS build
 RUN apk add --no-cache musl-dev

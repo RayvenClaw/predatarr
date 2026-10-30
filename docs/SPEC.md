@@ -648,7 +648,7 @@ and the indexers table.
 | Errors | Generic message + `request_id` to the client. Details to logs, scrubbed. |
 | Headers | `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`. No HSTS: it covers every port on the host (it would force other plain-http services on the same name to https) and browsers ignore it with the default self-signed certificate; a TLS-terminating proxy owns it. |
 | Containers | §10 |
-| Supply chain | `Cargo.lock` and `web/package-lock.json` committed. `cargo deny check` (advisories, licenses, sources) and `npm audit --omit=dev` gate releases. Images pinned by tag + digest. |
+| Supply chain | `Cargo.lock` and `web/pnpm-lock.yaml` committed (integrity hashes). `cargo deny check` (advisories, licenses, sources) and `pnpm audit --prod` gate releases; `web/pnpm-workspace.yaml` adds a release-age gate, a trust policy, no git/tarball subdependencies and blocked dependency install scripts. Images pinned by tag + digest. |
 
 ## 9. Web GUI
 
@@ -686,7 +686,7 @@ types are generated from `/openapi.json` by `openapi-typescript` into `web/src/a
 ## 10. Packaging
 
 - **Dockerfile**, multi-stage, every `FROM` pinned by tag + digest:
-  1. `node:24-alpine` builds `web/` with `npm ci && npm run build`.
+  1. `node:24-alpine` builds `web/` with `pnpm install --frozen-lockfile && pnpm run build` (pnpm through corepack, pinned by hash in `web/package.json`).
   2. `rust:<stable>-alpine` builds the static musl binary with `cargo build --release --locked`.
   3. `gcr.io/distroless/static` (`nonroot`) holds `/predatarr`, `/web`, `USER 65532:65532`,
      `EXPOSE 9797`, `HEALTHCHECK CMD ["/predatarr","healthcheck"]`.
@@ -717,7 +717,7 @@ secrets:
 | Unit | §4.3 table, Kleene logic, 639-2/B aliases, subtitle filename parsing, violation-kind split, settings ranges | `docker compose run --rm dev cargo test --lib` |
 | Integration | wiremock *arr serving recorded fixtures: sync + incremental history, caps/queue gate/one-outstanding-command, cooldown/attempts/exhausted, crash recovery of `dispatching`, no redirect follow, body cap, 401 → paused | `docker compose run --rm dev cargo test --test '*'` |
 | HTTP security | Every route 401 without credentials. CSRF origin check. `api_key` absent from every response and log line. Login lockout. Proxy header from an untrusted peer rejected. | same |
-| Frontend | Target builder, URL filter state, table actions; schema drift | `docker compose run --rm web npm test` |
+| Frontend | Target builder, URL filter state, table actions; schema drift | `docker compose run --rm web pnpm test` |
 | E2E | Real Radarr + Sonarr (pinned images, internal network). A fixture container generates 1-second MKVs with ffmpeg (`-metadata:s:a:0 language=ger`, embedded/external subs). Playwright: login → add instances → findings match the expected table → hunt dispatched. | `docker compose -f compose.test.yaml run --rm e2e` |
 | Image | Starts with `--read-only --cap-drop ALL --security-opt no-new-privileges`, healthcheck passes, runs as uid 65532 | `docker compose -f compose.test.yaml run --rm smoke` |
 | Lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check`; `tsc --noEmit`, `oxlint`, `oxfmt --check` | `docker compose run --rm dev …` / `web …` |

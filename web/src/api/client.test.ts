@@ -66,7 +66,7 @@ describe("api client", () => {
   });
 
   it("rejects unknown paths, missing parameters and wrong bodies when type-checked", () => {
-    // Never called: `npm run typecheck` fails if any of these compiles.
+    // Never called: `pnpm run typecheck` fails if any of these compiles.
     const misuse = () => [
       // @ts-expect-error: no such path
       api.GET("/api/v1/nope"),

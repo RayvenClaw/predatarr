@@ -15,7 +15,22 @@ export default defineConfig({
   ],
   // Relative asset URLs resolve against <base href>, so one build works under any base path.
   base: "./",
-  build: { outDir: "dist", sourcemap: false },
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    // The video player chunk (Video.js and hls.js, about 800 kB, 250 kB gzipped) is loaded only by the
+    // watch page and never prefetched; the default 500 kB warning would flag it on every build.
+    chunkSizeWarningLimit: 900,
+    rolldownOptions: {
+      onLog(level, log, handler) {
+        // React Compiler's runtime starts with a "use no memo" directive, which only means something to
+        // the compiler, not in a bundle: the notice is noise.
+        if (log.code === "MODULE_LEVEL_DIRECTIVE" && log.id?.includes("react-compiler-runtime"))
+          return;
+        handler(level, log);
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["src/test/setup.ts"],

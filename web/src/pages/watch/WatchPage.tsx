@@ -2,7 +2,7 @@
  * `/watch/:id`: the page of one stream (docs/specs/streaming.md §12). It polls the session, runs
  * the codec check, offers to resume, and hands the playing part to the player.
  */
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, errorMessage } from "../../api/client";
 import { buttonClass, Button, Card, EmptyState, Loading, PageHeader } from "../../components/ui";
@@ -15,10 +15,16 @@ import {
   type Ready,
   type Supported,
 } from "./codec";
-import { Player } from "./Player";
 import { clock, loadPosition } from "./resume";
 import { useStopOnLeave, useStream, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
+
+// The player (Video.js, hls.js, the skin's styles: about 250 kB gzipped) is its own chunk, not
+// prefetched with the pages (web/scripts/prefetch-pages.ts) because few visitors watch. It is
+// requested as soon as this page loads, so it arrives while the stream is being prepared.
+const loadPlayer = () => import("./Player").then((m) => ({ default: m.Player }));
+void loadPlayer();
+const Player = lazy(loadPlayer);
 
 const PHASES = [
   ["fetching_nzb", "Getting the release file from the indexer"],
@@ -156,7 +162,9 @@ function Playable({
           No sound: this browser cannot decode {play.missing.join(", ")}.
         </p>
       )}
-      <Player id={info.id} ready={ready} initialAudio={play.audio} startAt={choice ?? 0} />
+      <Suspense fallback={<Loading label="Loading the player…" />}>
+        <Player id={info.id} ready={ready} initialAudio={play.audio} startAt={choice ?? 0} />
+      </Suspense>
       <p className={s.meta}>
         {ready.width}×{ready.height} · {ready.video_codec}
         {ready.audio[0] && ` · ${audioName(ready.audio[0].codec)}`} · measured{" "}

@@ -426,10 +426,10 @@ Everything runs in containers; the host needs only Docker.
 |---|---|
 | Rust tests | `docker compose run --rm dev cargo test` |
 | Rust lint | `docker compose run --rm dev sh -c 'cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo deny check'` |
-| Web tests | `docker compose run --rm web sh -c 'npm ci && npm test'` |
-| Web lint | `docker compose run --rm web sh -c 'npm run typecheck && npm run lint'` |
-| Web build | `docker compose run --rm web sh -c 'npm ci && npm run build'` |
-| Regenerate API types | `docker compose run --rm web npm run gen:api` (after `web/src/api/openapi.json` changes; a test fails on drift) |
+| Web tests | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm test'` |
+| Web lint | `docker compose run --rm web sh -c 'pnpm run typecheck && pnpm run lint'` |
+| Web build | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run build'` |
+| Regenerate API types | `docker compose run --rm web pnpm run gen:api` (after `web/src/api/openapi.json` changes; a test fails on drift) |
 | Image smoke test | `docker compose -f compose.test.yaml run --rm smoke && docker compose -f compose.test.yaml down -v` |
 | E2E, real Radarr + Sonarr | `docker compose -f compose.test.yaml run --rm e2e` |
 | E2E, browser (after the line above) | `docker compose -f compose.test.yaml run --rm ui` |

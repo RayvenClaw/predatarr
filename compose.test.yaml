@@ -245,7 +245,11 @@ services:
       E2E_PREDATARR: http://localhost:9797
       E2E_SECRETS: /run/secrets
       HOME: /tmp
-      npm_config_cache: /tmp/npm
+      # pnpm through corepack (no shims: the image is read-only outside /tmp), verified by the hash in
+      # web/package.json.
+      COREPACK_HOME: /tmp/corepack
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      npm_config_store_dir: /tmp/pnpm-store
     volumes:
       - .:/src:ro,Z
       - smoke-secrets:/run/secrets:ro
@@ -253,7 +257,7 @@ services:
       - type: tmpfs
         target: /src/web/node_modules
         tmpfs: { mode: 01777 }
-    command: ["sh", "-c", "npm ci --no-audit --no-fund --loglevel=error && node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts"]
+    command: ["sh", "-c", "corepack pnpm install --frozen-lockfile --reporter=silent && node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts"]
     depends_on:
       predatarr: { condition: service_healthy }
       indexer: { condition: service_started }

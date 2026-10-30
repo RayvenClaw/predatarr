@@ -1,4 +1,5 @@
 //! CLI: serve | healthcheck | user add|passwd <name> | gen-key | gen-cert --out <dir> <host>... | openapi
+#![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, IsTerminal, Read, Write};

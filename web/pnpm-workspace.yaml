@@ -1,0 +1,29 @@
+# pnpm settings for the web GUI (docs/SPEC.md, supply chain). The lockfile pins every version and
+# its integrity hash; these settings stop a new install from pulling something fresh or odd.
+
+# A version must be at least a day old before an install may pick it: the window in which a
+# hijacked release is usually found and pulled. (pnpm's default, written down so it stays.)
+minimumReleaseAge: 1440
+
+# A package whose publisher authentication got weaker than an earlier release of it is refused.
+trustPolicy: no-downgrade
+
+# Dependencies come from the registry only: no git or tarball URLs behind a dependency.
+blockExoticSubdeps: true
+
+# Install scripts of dependencies do not run unless listed here, and an unlisted one fails the
+# install. None of the dependencies needs one (checked 2026-10-30), so the list is empty.
+strictDepBuilds: true
+allowBuilds: {}
+
+# openapi-typescript 7 declares typescript ^5 as a peer; the project builds with TypeScript 6 (and
+# the native 7 preview for the compiler check) on purpose, and the gates prove it works.
+peerDependencyRules:
+  allowedVersions:
+    "openapi-typescript>typescript": "6"
+
+# Known false alarm, excluded by exact version: semver 6.3.1 (a dependency of Babel) is the last
+# release of the 6.x line, published in 2022 after 7.x existed, which the policy reads as a
+# trust downgrade. The lockfile pins its integrity hash.
+trustPolicyExclude:
+  - semver@6.3.1

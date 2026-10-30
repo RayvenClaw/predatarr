@@ -12,13 +12,19 @@ async function start(ctx, page, who) {
   await page.goto("/indexers/search");
   await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
+  await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
+  // The heavy player chunk is not fetched (nor prefetched) by the pages before the watch page.
+  check(!page.__reqs.some((u) => /assets\/Player-/.test(u)), "pages before the watch page do not download the player chunk", page.__reqs.filter((u) => /Player-/.test(u)));
   await page.getByRole("button", { name: DUAL }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.8 && !e.paused; }, null, { timeout: 40000 });
+  check(page.__reqs.some((u) => /assets\/Player-.*\.js/.test(u)), "the watch page loads the player chunk on demand");
 }
 const state = (page) => page.evaluate(() => { const e = document.querySelector("video"); return { t: +e.currentTime.toFixed(2), paused: e.paused, rate: e.playbackRate, ended: e.ended, src: performance.getEntriesByType("resource").map((r) => r.name).filter((n) => n.includes("master.m3u8")).slice(-1)[0] || "", subs: [...e.textTracks].map((t) => t.mode) }; });
 const wake = (page) => page.mouse.move(500 + Math.random() * 50, 350);
 const hooks = (page, problems) => {
+  page.__reqs = [];
+  page.on("request", (r) => page.__reqs.push(r.url()));
   page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
   page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text().slice(0, 200)); });
   page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective + " " + e.blockedURI)); });

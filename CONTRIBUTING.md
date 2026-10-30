@@ -21,7 +21,8 @@ Every change keeps to this list:
 - **Transport**: TLS for anything leaving the host, with certificate verification on.
 - **Errors**: users see a generic message; details go to logs, scrubbed of secrets.
 - **Containers**: non-root `USER`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges`, ports bound to `127.0.0.1` unless meant to be public.
-- **Supply chain**: base images pinned by tag and digest; dependencies pinned through a committed lockfile; no `latest`.
+- **Memory safety**: no `unsafe` in the product crate; `#![forbid(unsafe_code)]` at both crate roots (`src/lib.rs`, `src/main.rs`) makes the compiler enforce it. Needing it means a vetted dependency, not an `unsafe` block here.
+- **Supply chain**: base images pinned by tag and digest; dependencies pinned through a committed lockfile; no `latest`. Web dependencies go through pnpm, pinned by version and hash in `web/package.json`; `web/pnpm-workspace.yaml` sets a release-age gate, a trust policy, no git or tarball subdependencies and blocked install scripts, and the install runs with `--frozen-lockfile`.
 
 ## License
 

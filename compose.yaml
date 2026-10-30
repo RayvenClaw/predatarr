@@ -1,7 +1,7 @@
 # Development services. Every build, lint and test runs in here (CONTRIBUTING.md).
 #
 #   docker compose run --rm dev cargo test
-#   docker compose run --rm web npm test
+#   docker compose run --rm web pnpm test
 #
 # Both run as PREDATARR_DEV_UID (default 1000) so files written into the
 # bind-mounted tree belong to the host user.
@@ -29,7 +29,7 @@ services:
     working_dir: /src/web
     volumes:
       - .:/src:Z
-      - npm-cache:/npm-cache
+      - pnpm-store:/pnpm-store
       - web-node-modules:/src/web/node_modules
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -37,5 +37,5 @@ services:
 volumes:
   cargo-home:
   cargo-target:
-  npm-cache:
+  pnpm-store:
   web-node-modules:

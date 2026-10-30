@@ -41,4 +41,25 @@ describe("pagePrefetches", () => {
       injectTo: "head",
     });
   });
+
+  it("leaves out chunks that load on demand, with their styles, but keeps what pages share with them", () => {
+    const css = (...f: string[]) => ({ importedCss: new Set(f) });
+    const tags = pagePrefetches({
+      "assets/index.js": chunk("assets/index.js", { isEntry: true }),
+      "assets/Watch.js": chunk("assets/Watch.js", {
+        name: "WatchPage",
+        isDynamicEntry: true,
+        imports: ["assets/shared.js"],
+      }),
+      "assets/Player.js": chunk("assets/Player.js", {
+        name: "Player",
+        isDynamicEntry: true,
+        imports: ["assets/shared.js", "assets/hls.js"],
+        viteMetadata: css("assets/Player.css"),
+      }),
+      "assets/shared.js": chunk("assets/shared.js"),
+      "assets/hls.js": chunk("assets/hls.js"),
+    });
+    expect(tags.map((t) => t.attrs?.href)).toEqual(["./assets/Watch.js", "./assets/shared.js"]);
+  });
 });
