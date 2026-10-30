@@ -38,6 +38,7 @@ pub mod auth;
 pub mod counts;
 pub(crate) mod error;
 pub mod routes;
+pub mod search_store;
 mod web;
 
 use error::ErrorInfo;
@@ -99,6 +100,8 @@ pub struct AppState {
     pub images: Arc<crate::media::images::Images>,
     /// Streaming sessions (docs/specs/streaming.md).
     pub streams: Arc<crate::stream::hub::Hub>,
+    /// Manual searches in memory (docs/specs/indexer-proxy.md §8.7).
+    pub searches: Arc<search_store::SearchStore>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -140,6 +143,7 @@ impl AppState {
             webhooks,
             images,
             streams: crate::stream::hub::Hub::new(Default::default(), Default::default()),
+            searches: search_store::SearchStore::new(),
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             key_throttle: Arc::default(),
@@ -331,6 +335,9 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::indexers::purge_cache))
         .routes(routes!(routes::indexers::put_cache_settings))
         .routes(routes!(routes::search::manual_search))
+        .routes(routes!(routes::search::search_status, routes::search::search_cancel))
+        .routes(routes!(routes::search::search_releases))
+        .routes(routes!(routes::search::search_stop))
         .routes(routes!(routes::search::manual_download))
         .routes(routes!(routes::titles::list_titles))
         .routes(routes!(routes::titles::title_sources))

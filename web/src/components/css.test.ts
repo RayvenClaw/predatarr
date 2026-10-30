@@ -9,6 +9,7 @@ const fs = (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
 const styles = fs.readFileSync("src/styles.css", "utf8");
 const ui = fs.readFileSync("src/components/ui.module.css", "utf8");
 const picker = fs.readFileSync("src/components/LanguagePicker.module.css", "utf8");
+const search = fs.readFileSync("src/pages/indexers/Search.module.css", "utf8");
 
 /** What sits between the braces of the first `header {` in `css`, nested blocks included. */
 function block(css: string, header: string) {
@@ -22,6 +23,26 @@ function block(css: string, header: string) {
   }
   throw new Error(`"${header}" is not closed`);
 }
+
+describe("the manual search table", () => {
+  it("keeps a row's actions on one line, or the column shrinks to one and every row is tall", () => {
+    expect(block(search, ".actions")).not.toContain("flex-wrap");
+  });
+
+  it("right-aligns numbers over the shared table's left-aligned cells", () => {
+    expect(block(search, ".tableScroll .table td.num")).toContain("text-align: right;");
+  });
+
+  it("keeps the rows scrolling under a sticky cell out of sight", () => {
+    expect(block(search, ".tableScroll .table tbody tr:hover > .stickyEnd")).toContain(
+      "var(--surface));",
+    );
+  });
+
+  it("pins the title only where the box can spare it: on a phone it would fill the screen", () => {
+    expect(block(search, "@container (min-width: 40rem)")).toContain("position: sticky;");
+  });
+});
 
 describe("reduced motion", () => {
   it("runs endless animations once instead of restarting them every frame", () => {

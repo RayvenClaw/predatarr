@@ -129,7 +129,7 @@ async fn rig(with_provider: bool) -> Rig {
             .await;
         assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
     }
-    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     assert_eq!(found.status, StatusCode::OK, "{}", found.raw);
     let tokens = found.body["releases"]
         .as_array()
@@ -496,7 +496,7 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
         )
         .await;
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
-    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
     let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news };
 
@@ -561,7 +561,7 @@ async fn rig_nzbs(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str) -
         )
         .await;
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
-    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
     Rig { app, cookie, indexer, tokens: vec![token], _newznab: indexer_server, news }
 }
@@ -630,7 +630,7 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
         )
         .await;
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
-    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
     let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news };
 

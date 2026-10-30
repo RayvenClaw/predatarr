@@ -172,3 +172,26 @@ impl TestApp {
         sqlx::query_scalar("SELECT action FROM audit ORDER BY id").fetch_all(&self.state.db).await.unwrap()
     }
 }
+
+/// Starts a manual search, waits until it has finished and returns the first page of its releases
+/// (500 of them): `body["releases"]`, `body["facets"]` and so on.
+pub async fn run_search(app: &TestApp, cookie: &str, body: Value) -> Resp {
+    let start = app.send(post("/api/v1/search", body).cookie(cookie)).await;
+    assert_eq!(start.status, StatusCode::ACCEPTED, "{}", start.raw);
+    let id = start.body["id"].as_str().expect("a search id").to_owned();
+    wait_search(app, cookie, &id).await;
+    app.send(get(&format!("/api/v1/search/{id}/releases?limit=500")).cookie(cookie)).await
+}
+
+/// Polls a search's status until it is no longer running; returns the status.
+pub async fn wait_search(app: &TestApp, cookie: &str, id: &str) -> Value {
+    for _ in 0..200 {
+        let st = app.send(get(&format!("/api/v1/search/{id}")).cookie(cookie)).await;
+        assert_eq!(st.status, StatusCode::OK, "{}", st.raw);
+        if st.body["state"] != "running" {
+            return st.body;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the search is still running");
+}

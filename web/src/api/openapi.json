@@ -5984,7 +5984,7 @@
         "tags": [
           "indexers"
         ],
-        "summary": "Search every chosen indexer at once. Each answer comes through the proxy's cache and the\nindexer's budgets; an indexer that fails or cannot search this way is reported, not fatal.",
+        "summary": "Starts a search of every chosen indexer; they are paged through in the background until each has\ngiven everything it has for the query (docs/specs/indexer-proxy.md §8.7).",
         "operationId": "manual_search",
         "requestBody": {
           "content": {
@@ -5997,16 +5997,25 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SearchOut"
+                  "$ref": "#/components/schemas/SearchStarted"
                 }
               }
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6049,6 +6058,355 @@
             "description": "The .torrent or .nzb file",
             "content": {
               "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/{id}": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "How a search is going: its state and, per indexer, the pages and releases so far.",
+        "operationId": "search_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Stops a running search and drops it.",
+        "operationId": "search_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/{id}/releases": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "One page of a search's releases, sorted, filtered and text-searched on the server, with the facet\ncounts.",
+        "operationId": "search_releases",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words that must all be in the title; `\"phrases\"` and `-word` work.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`published` (default), `title`, `indexer`, `protocol`, `size`, `grabs`, `seeders`, `peers`,\n`files`, `resolution`, `source`, `codec`, `audio`, `group`, `year` or `category`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "`asc` or `desc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "indexer",
+            "in": "query",
+            "description": "Indexer ids.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "codec",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hdr",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_age",
+            "in": "query",
+            "description": "Days.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "min_seeders",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "min_grabs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "password",
+            "in": "query",
+            "description": "`any` (default), `no` or `yes`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "playable",
+            "in": "query",
+            "description": "`true`: only releases with a Play button (Usenet with a download link).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/{id}/stop": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Stops a running search and keeps the releases it has collected (state `cancelled`); a search that\nis already finished is left as it is.",
+        "operationId": "search_stop",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchStatus"
+                }
+              }
             }
           },
           "404": {
@@ -10558,6 +10916,29 @@
           }
         }
       },
+      "FacetValue": {
+        "type": "object",
+        "description": "One choice of a facet and how many releases have it.",
+        "required": [
+          "value",
+          "label",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string",
+            "description": "What to show."
+          },
+          "value": {
+            "type": "string",
+            "description": "What to send back as the filter (an indexer id, `1080`, `bluray`, …)."
+          }
+        }
+      },
       "Facets": {
         "type": "object",
         "required": [
@@ -12434,6 +12815,88 @@
             "description": "Never imported within the import timeout."
           }
         }
+      },
+      "IndexerProgress": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "state",
+          "pages",
+          "releases",
+          "more",
+          "ms"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stopped early or gave nothing: `not_supported`, `timeout`, or the request log's codes\n(`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "The search stopped at its page or release cap while the indexer had more."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long this indexer has been working, milliseconds."
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did."
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Pages fetched.",
+            "minimum": 0
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`usenet` or `torrent`."
+          },
+          "releases": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reported_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the indexer says it has for the query.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/IndexerState"
+          }
+        }
+      },
+      "IndexerState": {
+        "type": "string",
+        "description": "Where one indexer stands within a search.",
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed",
+          "skipped"
+        ]
       },
       "IndexerStatsOut": {
         "type": "object",
@@ -15102,6 +15565,102 @@
           }
         }
       },
+      "ParsedRelease": {
+        "type": "object",
+        "description": "What was read from one title; every field is `None`/empty when the title does not say.",
+        "required": [
+          "season_pack",
+          "languages",
+          "flags"
+        ],
+        "properties": {
+          "audio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The best audio named: `atmos`, `truehd`, `dts-hd`, `dts`, `ddp`, `ac3`, `aac`, `flac`, `opus`, `mp3`."
+          },
+          "codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`h264`, `h265`, `av1`, `xvid`, `mpeg2`, `vc1`."
+          },
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`proper`, `repack`, `internal`, `3d`, `sample`, `extended` …"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The release group (after the last dash)."
+          },
+          "hdr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lower-case language words found: `german`, `french`, `multi`, `vostfr` …"
+          },
+          "resolution": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Lines of vertical resolution: 480, 576, 720, 1080 or 2160.",
+            "minimum": 0
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "season_pack": {
+            "type": "boolean",
+            "description": "A whole season (`S01` without an episode)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`bluray`, `remux`, `web-dl`, `webrip`, `hdtv`, `dvd`, `cam`, `telesync`, `vhs` …"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "PartialDate": {
         "type": "object",
         "description": "A date where month and day may be unknown (\"2027\", \"Jan 2027\").",
@@ -17118,6 +17677,85 @@
           "exclude"
         ]
       },
+      "SearchFacets": {
+        "type": "object",
+        "description": "The facets, each counted over the releases that pass every filter except its own.",
+        "required": [
+          "indexers",
+          "protocols",
+          "resolutions",
+          "sources",
+          "codecs",
+          "audios",
+          "hdrs",
+          "categories",
+          "languages",
+          "groups"
+        ],
+        "properties": {
+          "audios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "codecs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            },
+            "description": "The 30 most common groups."
+          },
+          "hdrs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "protocols": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            }
+          }
+        }
+      },
       "SearchIn": {
         "type": "object",
         "required": [
@@ -17169,51 +17807,6 @@
         },
         "additionalProperties": false
       },
-      "SearchIndexer": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "protocol",
-          "releases",
-          "ms"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it gave nothing: `not_supported` (it cannot search this way), `timeout`, or the request\nlog's error code (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …)."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "ms": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "name": {
-            "type": "string"
-          },
-          "origin": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`hit`, `miss`, `coalesced` or `stale` when it answered; `null` when it failed."
-          },
-          "protocol": {
-            "type": "string",
-            "description": "`usenet` or `torrent`."
-          },
-          "releases": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
       "SearchKind": {
         "type": "string",
         "enum": [
@@ -17222,36 +17815,59 @@
           "tv"
         ]
       },
-      "SearchOut": {
+      "SearchPage": {
         "type": "object",
+        "description": "One page of a search's releases.",
         "required": [
+          "total",
+          "matched",
+          "offset",
+          "limit",
           "releases",
-          "indexers"
+          "facets"
         ],
         "properties": {
-          "indexers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SearchIndexer"
-            },
-            "description": "How each indexer asked fared, in indexer name order."
+          "facets": {
+            "$ref": "#/components/schemas/SearchFacets"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "description": "The ones that pass the filters.",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
           },
           "releases": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SearchRelease"
-            },
-            "description": "Every indexer's releases, newest first."
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Every release of the search.",
+            "minimum": 0
           }
         }
       },
       "SearchRelease": {
         "type": "object",
+        "description": "One release of a search.",
         "required": [
+          "id",
           "indexer_id",
+          "indexer",
+          "protocol",
           "title",
           "size",
-          "categories"
+          "categories",
+          "parsed"
         ],
         "properties": {
           "categories": {
@@ -17262,12 +17878,27 @@
               "minimum": 0
             }
           },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`movies`, `tv`, `audio`, `pc`, `console`, `xxx`, `books` or `other`, from the main category."
+          },
           "download": {
             "type": [
               "string",
               "null"
             ],
             "description": "Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;\n`null` when no link could be made."
+          },
+          "files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many files the release has, when the indexer says."
           },
           "grabs": {
             "type": [
@@ -17276,6 +17907,15 @@
             ],
             "format": "int64",
             "description": "How often the release was downloaded, when the indexer says."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row's number within the search.",
+            "minimum": 0
+          },
+          "indexer": {
+            "type": "string"
           },
           "indexer_id": {
             "type": "integer",
@@ -17295,12 +17935,27 @@
             ],
             "description": "`magnet:?…` when the indexer gives one."
           },
+          "parsed": {
+            "$ref": "#/components/schemas/ParsedRelease",
+            "description": "What the title says."
+          },
+          "passworded": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The indexer flags the release as password protected."
+          },
           "peers": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64"
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`usenet` or `torrent`."
           },
           "published": {
             "type": [
@@ -17325,6 +17980,70 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "SearchStarted": {
+        "type": "object",
+        "description": "`202` answer of `POST /search`.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "32 hex digits."
+          }
+        }
+      },
+      "SearchState": {
+        "type": "string",
+        "description": "Where a search stands.",
+        "enum": [
+          "running",
+          "done",
+          "cancelled"
+        ]
+      },
+      "SearchStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "started",
+          "total",
+          "indexers"
+        ],
+        "properties": {
+          "finished": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndexerProgress"
+            },
+            "description": "In indexer name order."
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SearchState"
+          },
+          "total": {
+            "type": "integer",
+            "description": "Releases collected so far, over all indexers.",
+            "minimum": 0
           }
         }
       },

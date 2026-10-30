@@ -1,49 +1,285 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { ui } from "../../components/ui";
 import { indexer } from "../../test/fixtures";
-import { apiError, mockApi } from "../../test/mockApi";
+import { apiError, mockApi, type Call, type Reply } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
-import { arrange, indexerError, SearchPage, type FoundRelease } from "./SearchPage";
-import { loadSaved } from "./savedSearch";
+import { loadPrefs, loadSaved } from "./savedSearch";
+import { SearchPage, indexerError } from "./SearchPage";
+import { COLUMNS } from "./searchColumns";
+import {
+  amount,
+  filterChips,
+  releaseQuery,
+  DEFAULT_VIEW,
+  EMPTY_FILTERS,
+  type Facets,
+  type FoundRelease,
+  type IndexerProgress,
+  type SearchResults,
+  type SearchStatus,
+} from "./searchModel";
+
+// ---- builders -----------------------------------------------------------------------------
 
 function release(over: Partial<FoundRelease> = {}): FoundRelease {
   return {
+    id: 1,
     indexer_id: 1,
+    indexer: "NZBs",
+    protocol: "usenet",
     title: "Some.Movie.2020.1080p.BluRay.x264-GRP",
     size: 1_500_000_000,
     published: 1_700_000_000,
     categories: [2040],
-    seeders: 12,
-    peers: 15,
-    grabs: null,
-    info_url: "https://tracker.example/details/1",
+    category: "movies",
+    seeders: null,
+    peers: null,
+    grabs: 7,
+    files: 42,
+    passworded: null,
+    info_url: "https://nzbs.example/details/1",
     magnet_url: null,
     download: "/api/v1/search/download/1/abcd",
+    parsed: {
+      resolution: 1080,
+      source: "bluray",
+      codec: "h264",
+      audio: "dts",
+      hdr: null,
+      group: "GRP",
+      year: 2020,
+      season: null,
+      episode: null,
+      season_pack: false,
+      languages: ["german"],
+      flags: [],
+    },
     ...over,
   };
+}
+
+const rows = (n: number, from = 1): FoundRelease[] =>
+  Array.from({ length: n }, (_, i) =>
+    release({
+      id: from + i,
+      title: `Row.${String(from + i).padStart(3, "0")}.2020.1080p-GRP`,
+      download: `/api/v1/search/download/1/t${from + i}`,
+    }),
+  );
+
+function progress(over: Partial<IndexerProgress> = {}): IndexerProgress {
+  return {
+    id: 1,
+    name: "NZBs",
+    protocol: "usenet",
+    state: "done",
+    origin: "miss",
+    error: null,
+    pages: 3,
+    releases: 250,
+    reported_total: 250,
+    more: false,
+    ms: 1200,
+    ...over,
+  };
+}
+
+function status(over: Partial<SearchStatus> = {}): SearchStatus {
+  return {
+    id: "ab12",
+    state: "done",
+    started: 1_700_000_000,
+    finished: 1_700_000_005,
+    total: 250,
+    indexers: [progress()],
+    ...over,
+  };
+}
+
+const facet = (value: string, label: string, count: number) => ({ value, label, count });
+
+function facets(over: Partial<Facets> = {}): Facets {
+  return {
+    indexers: [facet("1", "NZBs", 120), facet("2", "Tracker", 5)],
+    protocols: [facet("usenet", "Usenet", 120), facet("torrent", "Torrent", 5)],
+    resolutions: [facet("1080", "1080p", 100), facet("720", "720p", 20)],
+    sources: [facet("bluray", "BluRay", 80)],
+    codecs: [facet("h264", "H.264", 90)],
+    audios: [],
+    hdrs: [],
+    categories: [facet("movies", "Movies", 120)],
+    languages: [facet("german", "German", 10)],
+    groups: [facet("GRP", "GRP", 50)],
+    ...over,
+  };
+}
+
+function results(over: Partial<SearchResults> = {}): SearchResults {
+  const list = over.releases ?? rows(3);
+  return {
+    total: 125,
+    matched: 125,
+    offset: 0,
+    limit: 50,
+    releases: list,
+    facets: facets(),
+    ...over,
+  };
+}
+
+interface Server {
+  status: () => SearchStatus | Reply;
+  page: (params: Record<string, string>) => SearchResults | Reply;
+  stream?: Reply;
+}
+
+const isReply = (v: unknown): v is Reply => typeof v === "object" && v !== null && "status" in v;
+
+/** A search server that answers from `server`, whose fields a test may swap while it runs. */
+function routes(server: Server) {
+  return {
+    "GET /indexers": {
+      status: 200,
+      body: [
+        indexer({ id: 1, name: "NZBs" }),
+        indexer({ id: 2, name: "Tracker", protocol: "torrent" }),
+      ],
+    },
+    "POST /search": { status: 202, body: { id: "ab12" } },
+    "GET /search/{id}": () => {
+      const s = server.status();
+      return isReply(s) ? s : { status: 200, body: s };
+    },
+    "GET /search/{id}/releases": (c: Call) => {
+      const p = server.page(Object.fromEntries(c.url.searchParams));
+      return isReply(p) ? p : { status: 200, body: p };
+    },
+    "DELETE /search/{id}": { status: 204 },
+    "POST /search/{id}/stop": () => ({ status: 200, body: status({ state: "cancelled" }) }),
+    "POST /stream": server.stream ?? { status: 200, body: { id: "s1", phase: "fetching_nzb" } },
+  };
+}
+
+function serve(over: Partial<Server> = {}) {
+  const server: Server = { status: () => status(), page: () => results(), ...over };
+  const api = mockApi(routes(server));
+  return { server, api };
 }
 
 const renderSearch = () =>
   renderPage(<SearchPage />, { path: "/indexers/search", route: "/indexers/search" });
 
-// The page remembers itself for the tab (savedSearch.ts); every test starts as a fresh tab.
-beforeEach(() => sessionStorage.clear());
+/** The params of the last releases request. */
+const lastParams = (api: ReturnType<typeof mockApi>) => {
+  const calls = api.find("GET", "/search/ab12/releases");
+  const last = calls[calls.length - 1];
+  return last ? Object.fromEntries(last.url.searchParams) : {};
+};
 
-describe("manual search helpers", () => {
-  it("filters by every word and sorts", () => {
-    const a = release({ title: "Alpha.2020.1080p", published: 10, seeders: 1, size: 5 });
-    const b = release({ title: "Beta.2020.2160p", published: 30, seeders: 9, size: 1 });
-    const c = release({ title: "Gamma.2019.1080p", published: 20, seeders: null, size: 9 });
-    const titles = (rs: FoundRelease[]) => rs.map((r) => r.title.split(".")[0]);
-    expect(titles(arrange([a, b, c], "", "new"))).toEqual(["Beta", "Gamma", "Alpha"]);
-    expect(titles(arrange([a, b, c], "", "seeders"))).toEqual(["Beta", "Alpha", "Gamma"]);
-    expect(titles(arrange([a, b, c], "", "size"))).toEqual(["Gamma", "Alpha", "Beta"]);
-    expect(titles(arrange([c, b, a], "", "title"))).toEqual(["Alpha", "Beta", "Gamma"]);
-    expect(titles(arrange([a, b, c], "1080P 2020", "new"))).toEqual(["Alpha"]);
+const form = () => screen.getByRole("search", { name: "Manual search" });
+
+async function startSearch(text = "some movie") {
+  renderSearch();
+  await screen.findByRole("heading", { name: "Manual search" });
+  fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: text } });
+  fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+  return screen.findByRole("table", undefined, { timeout: 3000 });
+}
+
+// The panel starts closed; the tests that work in it open it first.
+const filtersPanel = () => {
+  const panel = screen.getByRole("complementary", { name: "Filters" });
+  const toggle = within(panel).getByRole("button", { name: /^Filters/ });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  return panel;
+};
+// Generous: the whole suite runs in parallel, and a request is a few round trips through react-query.
+const settle = { timeout: 6000 };
+
+// The page remembers itself for the tab and the browser (savedSearch.ts): every test starts fresh.
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+// ---- the model ------------------------------------------------------------------------------
+
+describe("the search model", () => {
+  it("builds the query from the view: only what is set, lists comma separated, sizes in bytes", () => {
+    expect(releaseQuery(DEFAULT_VIEW)).toEqual({
+      sort: "published",
+      dir: "desc",
+      offset: 0,
+      limit: 50,
+    });
+    const q = releaseQuery({
+      ...DEFAULT_VIEW,
+      text: "  1080p -hdr ",
+      offset: 100,
+      filters: {
+        ...EMPTY_FILTERS,
+        indexer: ["1", "2"],
+        resolution: ["1080"],
+        minSize: "1.5",
+        maxSize: "4",
+        sizeUnit: "GB",
+        maxAge: "7",
+        minSeeders: "3",
+        minGrabs: "x",
+        password: "no",
+        playable: true,
+      },
+    });
+    expect(q).toEqual({
+      sort: "published",
+      dir: "desc",
+      offset: 100,
+      limit: 50,
+      q: "1080p -hdr",
+      indexer: "1,2",
+      resolution: "1080",
+      min_size: 1.5 * 1024 ** 3,
+      max_size: 4 * 1024 ** 3,
+      max_age: 7,
+      min_seeders: 3,
+      password: "no",
+      playable: true,
+    });
+  });
+
+  it("reads typed numbers strictly", () => {
+    expect([amount(""), amount(" 12 "), amount("1.5"), amount("-1"), amount("abc")]).toEqual([
+      null,
+      12,
+      1.5,
+      null,
+      null,
+    ]);
+  });
+
+  it("names the filters in chips with the facets' labels and removes one at a time", () => {
+    const view = {
+      ...DEFAULT_VIEW,
+      text: "x",
+      offset: 50,
+      filters: { ...EMPTY_FILTERS, resolution: ["1080", "720"], playable: true },
+    };
+    const chips = filterChips(view, facets());
+    expect(chips.map((c) => c.label)).toEqual([
+      "Text: x",
+      "Resolution: 1080p",
+      "Resolution: 720p",
+      "Playable only",
+    ]);
+    const without = chips[1]?.remove(view);
+    expect(without?.filters.resolution).toEqual(["720"]);
+    expect(without?.offset).toBe(0);
   });
 
   it("names why an indexer gave nothing", () => {
     expect(indexerError("not_supported")).toBe("Cannot search this way");
+    expect(indexerError("timeout")).toBe("Did not answer in time");
     expect(indexerError("indexer_rate_limited")).toBe(
       "The indexer says its request limit is reached.",
     );
@@ -51,106 +287,40 @@ describe("manual search helpers", () => {
   });
 });
 
-describe("SearchPage", () => {
-  it("searches every enabled indexer and lists what they found", async () => {
-    const api = mockApi({
-      "GET /indexers": {
-        status: 200,
-        body: [
-          indexer({ id: 1, name: "NZBs" }),
-          indexer({ id: 2, name: "Tracker", protocol: "torrent" }),
-          indexer({ id: 3, name: "Off", enabled: false }),
-        ],
-      },
-      "POST /search": {
-        status: 200,
-        body: {
-          releases: [
-            release({ magnet_url: "magnet:?xt=urn:btih:abc" }),
-            release({ indexer_id: 2, title: "Other.Release", download: null }),
-          ],
-          indexers: [
-            {
-              id: 1,
-              name: "NZBs",
-              protocol: "usenet",
-              origin: "miss",
-              error: null,
-              releases: 1,
-              ms: 420,
-            },
-            {
-              id: 2,
-              name: "Tracker",
-              protocol: "torrent",
-              origin: null,
-              error: "indexer_rate_limited",
-              releases: 0,
-              ms: 3,
-            },
-          ],
-        },
-      },
-    });
-    renderSearch();
-    expect(await screen.findByRole("heading", { name: "Manual search" })).toBeTruthy();
-    const form = screen.getByRole("search", { name: "Manual search" });
-    const button = within(form).getByRole("button", { name: "Search" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(within(form).getByRole("searchbox"), { target: { value: "  some movie " } });
-    fireEvent.click(button);
+// ---- the flow -------------------------------------------------------------------------------
 
-    const table = await screen.findByRole("table");
+describe("starting a search", () => {
+  it("sends the trimmed form, and shows the rows and the counts once the answer is there", async () => {
+    const { api } = serve();
+    expect((await startSearch("  some movie ")).querySelectorAll("tbody tr")).toHaveLength(3);
     expect(api.find("POST", "/search")[0]?.body).toEqual({
       q: "some movie",
       kind: "search",
       categories: [],
       indexers: [],
     });
-    const rows = within(table).getAllByRole("row");
-    expect(rows).toHaveLength(3);
-    const first = rows[1] as HTMLElement;
-    expect(
-      within(first)
-        .getByRole("link", { name: /^Some\.Movie/ })
-        .getAttribute("href"),
-    ).toBe("https://tracker.example/details/1");
-    expect(
-      within(first)
-        .getByRole("link", { name: /^Download Some/ })
-        .getAttribute("href"),
-    ).toMatch(/\/api\/v1\/search\/download\/1\/abcd$/);
-    expect(
-      within(first)
-        .getByRole("link", { name: /^Magnet link/ })
-        .getAttribute("href"),
-    ).toBe("magnet:?xt=urn:btih:abc");
-    expect(within(first).getByText("12 / 15")).toBeTruthy();
-    const asked = screen.getByRole("list", { name: "Indexers asked" });
-    expect(within(asked).getByText(/NZBs: 1 release/)).toBeTruthy();
-    expect(within(asked).getByText(/Tracker: The indexer says its request limit/)).toBeTruthy();
+    expect(lastParams(api)).toEqual({ sort: "published", dir: "desc", offset: "0", limit: "50" });
+    expect(screen.getAllByText("1–3 of 125").length).toBeGreaterThan(0);
   });
 
-  it("sends a TV search with season, episode, indexers and categories", async () => {
-    const api = mockApi({
-      "GET /indexers": { status: 200, body: [indexer({ id: 1 }), indexer({ id: 2, name: "B" })] },
-      "POST /search": { status: 200, body: { releases: [], indexers: [] } },
-    });
+  it("keeps Search off until there is text, and sends a TV search with season and episode", async () => {
+    const { api } = serve();
     renderSearch();
-    const form = await screen.findByRole("search", { name: "Manual search" });
-    await waitFor(() => expect(api.find("GET", "/indexers")).toHaveLength(1));
-    fireEvent.change(within(form).getByRole("searchbox"), { target: { value: "show" } });
-    fireEvent.change(within(form).getByRole("combobox", { name: "Kind" }), {
+    await screen.findByRole("heading", { name: "Manual search" });
+    const button = within(form()).getByRole("button", { name: "Search" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "show" } });
+    fireEvent.change(within(form()).getByRole("combobox", { name: "Kind" }), {
       target: { value: "tv" },
     });
-    fireEvent.change(within(form).getByRole("textbox", { name: "Season" }), {
+    fireEvent.change(within(form()).getByRole("textbox", { name: "Season" }), {
       target: { value: "2x" },
     });
-    fireEvent.change(within(form).getByRole("textbox", { name: "Episode" }), {
+    fireEvent.change(within(form()).getByRole("textbox", { name: "Episode" }), {
       target: { value: "3" },
     });
-    fireEvent.click(within(form).getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("Nothing found")).toBeTruthy();
+    fireEvent.click(button);
+    await screen.findByRole("table", undefined, settle);
     expect(api.find("POST", "/search")[0]?.body).toEqual({
       q: "show",
       kind: "tv",
@@ -161,7 +331,7 @@ describe("SearchPage", () => {
     });
   });
 
-  it("shows why a search failed", async () => {
+  it("shows why a search could not start", async () => {
     mockApi({
       "GET /indexers": { status: 200, body: [indexer()] },
       "POST /search": {
@@ -170,9 +340,9 @@ describe("SearchPage", () => {
       },
     });
     renderSearch();
-    const form = await screen.findByRole("search", { name: "Manual search" });
-    fireEvent.change(within(form).getByRole("searchbox"), { target: { value: "x" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Search" }));
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/Search for 1–256 characters/)).toBeTruthy();
   });
 
@@ -183,156 +353,870 @@ describe("SearchPage", () => {
   });
 });
 
-describe("playing a Usenet release", () => {
-  function found(status = 200, stream: unknown = { id: "s1", phase: "fetching_nzb" }) {
-    return mockApi({
-      "GET /indexers": {
-        status: 200,
-        body: [
-          indexer({ id: 1, name: "NZBs" }),
-          indexer({ id: 2, name: "Tracker", protocol: "torrent" }),
-        ],
-      },
-      "POST /search": {
-        status: 200,
-        body: {
+describe("while the search runs", () => {
+  it("shows each indexer's progress and lets rows appear as pages arrive, then settles", async () => {
+    let step = 0;
+    const { server } = serve({
+      status: () =>
+        step === 0
+          ? status({
+              state: "running",
+              finished: null,
+              total: 100,
+              indexers: [
+                progress({ state: "running", pages: 1, releases: 100, reported_total: 250 }),
+                progress({ id: 2, name: "Tracker", state: "waiting", pages: 0, releases: 0 }),
+              ],
+            })
+          : status({
+              total: 250,
+              indexers: [
+                progress({ releases: 250, pages: 3 }),
+                progress({ id: 2, name: "Tracker", releases: 0, pages: 1, reported_total: 0 }),
+              ],
+            }),
+      page: () =>
+        step === 0
+          ? results({ total: 100, matched: 100, releases: rows(2) })
+          : results({ releases: rows(4) }),
+    });
+    await startSearch();
+    const strip = await screen.findByRole("region", { name: "Search progress" });
+    expect(within(strip).getByRole("status").textContent).toBe(
+      "Searching 2 indexers… 100 releases so far",
+    );
+    const asked = within(strip).getByRole("list", { name: "Indexers asked" });
+    expect(within(asked).getByText(/NZBs: reading page 2 · 100 releases so far/)).toBeTruthy();
+    expect(within(asked).getByText(/Tracker: waiting/)).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+
+    step = 1;
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(5), settle);
+    expect(
+      within(screen.getByRole("region", { name: "Search progress" })).getByRole("status")
+        .textContent,
+    ).toBe("250 releases from 2 indexers");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(server).toBeTruthy();
+  });
+
+  it("names an indexer that stopped early, one that cannot search this way and one with more", async () => {
+    serve({
+      status: () =>
+        status({
+          indexers: [
+            progress({
+              name: "Limited",
+              state: "failed",
+              error: "indexer_rate_limited",
+              releases: 80,
+              more: true,
+            }),
+            progress({
+              id: 2,
+              name: "Plain",
+              state: "skipped",
+              error: "not_supported",
+              pages: 0,
+              releases: 0,
+            }),
+            progress({ id: 3, name: "Big", releases: 20000, pages: 40, more: true }),
+          ],
+        }),
+    });
+    await startSearch();
+    const asked = await screen.findByRole("list", { name: "Indexers asked" });
+    expect(
+      within(asked).getByText(
+        /Limited: stopped: The indexer says its request limit is reached\. · 80 releases so far/,
+      ),
+    ).toBeTruthy();
+    expect(within(asked).getByText(/Plain: Cannot search this way/)).toBeTruthy();
+    expect(within(asked).getByText(/Big: 20,000 releases · 40 pages/)).toBeTruthy();
+    expect(within(asked).getAllByText("stopped at the limit")).toHaveLength(2);
+  });
+
+  it("stops the search on the server and keeps what it found", async () => {
+    const stops = { count: () => 0 };
+    const { api } = serve({
+      status: () =>
+        stops.count()
+          ? status({ state: "cancelled" })
+          : status({
+              state: "running",
+              finished: null,
+              indexers: [progress({ state: "running" })],
+            }),
+    });
+    stops.count = () => api.find("POST", "/search/ab12/stop").length;
+    await startSearch();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(api.find("POST", "/search/ab12/stop")).toHaveLength(1));
+    expect(await screen.findByText(/The search was stopped/)).toBeTruthy();
+    expect(api.find("DELETE", "/search/ab12")).toHaveLength(0);
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("says what is going on before the first row, and when nothing was found", async () => {
+    let state: SearchStatus["state"] = "running";
+    serve({
+      status: () =>
+        status({
+          state,
+          total: 0,
+          indexers: [progress({ state: "running", pages: 0, releases: 0 })],
+        }),
+      page: () => results({ total: 0, matched: 0, releases: [] }),
+    });
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "none" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("Waiting for the first results")).toBeTruthy();
+    state = "done";
+    expect(await screen.findByText("Nothing found", undefined, settle)).toBeTruthy();
+  });
+});
+
+// ---- sorting --------------------------------------------------------------------------------
+
+describe("sorting", () => {
+  const sortable = COLUMNS.filter((c) => c.sort);
+  const withTorrents = () => status({ indexers: [progress({ protocol: "torrent" })] });
+
+  it("starts newest first and marks the column", async () => {
+    serve();
+    await startSearch();
+    const age = screen.getByRole("columnheader", { name: /^Age/ });
+    expect(age.getAttribute("aria-sort")).toBe("descending");
+    expect(screen.getByRole("columnheader", { name: /^Size/ }).getAttribute("aria-sort")).toBe(
+      "none",
+    );
+    // What cannot be sorted says nothing.
+    expect(
+      screen.getByRole("columnheader", { name: /Actions/ }).getAttribute("aria-sort"),
+    ).toBeNull();
+  });
+
+  it.each(sortable.map((c) => [c.label, c.sort, c.first] as const))(
+    "sorts by %s (%s) in its natural direction first, then the other way",
+    async (label, key, first) => {
+      const { api } = serve({ status: withTorrents });
+      await startSearch();
+      // The columns that are hidden at first are shown through the menu.
+      if (!screen.queryByRole("columnheader", { name: new RegExp(`^${label}`) })) {
+        fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+        fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: label }));
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      }
+      const header = () => screen.getByRole("columnheader", { name: new RegExp(`^${label}`) });
+      const click = () => fireEvent.click(within(header()).getByRole("button"));
+      const other = first === "asc" ? "desc" : "asc";
+      // The default sort is Age (published, newest first): a first click on it flips it.
+      if (key === "published") {
+        click();
+        await waitFor(
+          () => expect(lastParams(api)).toMatchObject({ sort: "published", dir: "asc" }),
+          settle,
+        );
+        click();
+        await waitFor(
+          () => expect(lastParams(api)).toMatchObject({ sort: "published", dir: "desc" }),
+          settle,
+        );
+        return;
+      }
+      click();
+      await waitFor(
+        () => expect(lastParams(api)).toMatchObject({ sort: key, dir: first, offset: "0" }),
+        settle,
+      );
+      expect(header().getAttribute("aria-sort")).toBe(first === "asc" ? "ascending" : "descending");
+      click();
+      await waitFor(() => expect(lastParams(api)).toMatchObject({ sort: key, dir: other }), settle);
+      expect(header().getAttribute("aria-sort")).toBe(other === "asc" ? "ascending" : "descending");
+    },
+  );
+
+  it("goes back to the first page when the order changes", async () => {
+    const { api } = serve();
+    await startSearch();
+    fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    fireEvent.click(
+      within(screen.getByRole("columnheader", { name: /^Size/ })).getByRole("button"),
+    );
+    await waitFor(
+      () => expect(lastParams(api)).toMatchObject({ sort: "size", offset: "0" }),
+      settle,
+    );
+  });
+});
+
+// ---- the text and the filters -----------------------------------------------------------------
+
+describe("searching and filtering the results", () => {
+  const resultsBox = () => screen.getByRole("searchbox", { name: "Search the results" });
+
+  it("sends the text once it settles, with phrases and exclusions as typed", async () => {
+    const { api } = serve();
+    await startSearch();
+    const before = api.find("GET", "/search/ab12/releases").length;
+    fireEvent.change(resultsBox(), { target: { value: '"blu ray" -hdr' } });
+    // Nothing yet: the box waits for the typing to settle.
+    expect(api.find("GET", "/search/ab12/releases").length).toBe(before);
+    await waitFor(
+      () => expect(lastParams(api)).toMatchObject({ q: '"blu ray" -hdr', offset: "0" }),
+      settle,
+    );
+    expect(lastParams(api)).toEqual({
+      q: '"blu ray" -hdr',
+      sort: "published",
+      dir: "desc",
+      offset: "0",
+      limit: "50",
+    });
+    expect(screen.getByRole("list", { name: "Active filters" }).textContent).toContain(
+      'Text: "blu ray" -hdr',
+    );
+  });
+
+  it("filters by facet, shows the server's counts, names the choice and removes it", async () => {
+    const { api } = serve();
+    await startSearch();
+    const panel = within(filtersPanel());
+    const box = panel.getByRole("checkbox", { name: /1080p/ });
+    expect(box.closest("label")?.textContent).toContain("100");
+    fireEvent.click(box);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080" }), settle);
+    fireEvent.click(panel.getByRole("checkbox", { name: /720p/ }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080,720" }), settle);
+    fireEvent.click(panel.getByRole("checkbox", { name: /NZBs/ }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ indexer: "1" }), settle);
+    const chips = within(screen.getByRole("list", { name: "Active filters" }));
+    expect(chips.getByRole("button", { name: "Remove filter Resolution: 1080p" })).toBeTruthy();
+    expect(chips.getByRole("button", { name: "Remove filter Indexer: NZBs" })).toBeTruthy();
+    fireEvent.click(chips.getByRole("button", { name: "Remove filter Resolution: 1080p" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "720" }), settle);
+    fireEvent.click(chips.getByRole("button", { name: "Clear all" }));
+    await waitFor(() => {
+      const p = lastParams(api);
+      expect(p.resolution).toBeUndefined();
+      expect(p.indexer).toBeUndefined();
+    }, settle);
+    expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull();
+  });
+
+  it("narrows a long facet list with its own box", async () => {
+    const many = Array.from({ length: 14 }, (_, i) => facet(`G${i}`, `Group${i}`, 14 - i));
+    serve({ page: () => results({ facets: facets({ groups: many }) }) });
+    await startSearch();
+    const panel = within(filtersPanel());
+    expect(panel.getByRole("checkbox", { name: /Group13/ })).toBeTruthy();
+    fireEvent.change(panel.getByRole("searchbox", { name: "Narrow the group list" }), {
+      target: { value: "group1" },
+    });
+    expect(panel.queryByRole("checkbox", { name: /Group3/ })).toBeNull();
+    expect(panel.getByRole("checkbox", { name: /Group12/ })).toBeTruthy();
+  });
+
+  it("sends size, age, seeders, grabs, password and playable filters", async () => {
+    const { api } = serve();
+    await startSearch();
+    const panel = within(filtersPanel());
+    fireEvent.change(panel.getByRole("textbox", { name: "Size from" }), {
+      target: { value: "500" },
+    });
+    fireEvent.change(panel.getByRole("textbox", { name: "Size up to" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(panel.getByRole("combobox", { name: "Size unit" }), {
+      target: { value: "GB" },
+    });
+    await waitFor(
+      () =>
+        expect(lastParams(api)).toMatchObject({
+          min_size: String(500 * 1024 ** 3),
+          max_size: String(2 * 1024 ** 3),
+        }),
+      settle,
+    );
+    fireEvent.change(panel.getByRole("combobox", { name: "Size unit" }), {
+      target: { value: "MB" },
+    });
+    await waitFor(
+      () =>
+        expect(lastParams(api)).toMatchObject({
+          min_size: String(500 * 1024 ** 2),
+          max_size: String(2 * 1024 ** 2),
+        }),
+      settle,
+    );
+    fireEvent.change(panel.getByRole("combobox", { name: "Age" }), { target: { value: "7" } });
+    fireEvent.change(panel.getByRole("textbox", { name: "Seeders at least" }), {
+      target: { value: "5" },
+    });
+    fireEvent.change(panel.getByRole("textbox", { name: "Grabs at least" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(panel.getByRole("combobox", { name: "Password protected" }), {
+      target: { value: "no" },
+    });
+    fireEvent.click(panel.getByRole("checkbox", { name: /Playable only/ }));
+    await waitFor(
+      () =>
+        expect(lastParams(api)).toMatchObject({
+          max_age: "7",
+          min_seeders: "5",
+          min_grabs: "2",
+          password: "no",
+          playable: "true",
+        }),
+      settle,
+    );
+    const chips = screen.getByRole("list", { name: "Active filters" }).textContent ?? "";
+    for (const part of [
+      "Size from 500 MB",
+      "Size up to 2 MB",
+      "Last 7 days",
+      "Seeders ≥ 5",
+      "Grabs ≥ 2",
+      "Not password protected",
+      "Playable only",
+    ]) {
+      expect(chips).toContain(part);
+    }
+    // Clearing a typed filter through its chip empties its box too.
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Seeders ≥ 5" }));
+    await waitFor(() => expect(lastParams(api).min_seeders).toBeUndefined(), settle);
+    expect(
+      (panel.getByRole("textbox", { name: "Seeders at least" }) as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("goes back to the first page when a filter changes", async () => {
+    const { api } = serve();
+    await startSearch();
+    fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
+    await waitFor(
+      () => expect(lastParams(api)).toMatchObject({ resolution: "1080", offset: "0" }),
+      settle,
+    );
+  });
+});
+
+describe("what the filters leave", () => {
+  it("shows an empty state with a way back when nothing matches", async () => {
+    const calls: Record<string, string>[] = [];
+    mockApi(
+      routes({
+        status: () => status(),
+        page: (p) => {
+          calls.push(p);
+          return p.resolution
+            ? results({ matched: 0, releases: [] })
+            : results({ releases: rows(2) });
+        },
+      }),
+    );
+    await startSearch();
+    fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
+    expect(await screen.findByText("No release matches", undefined, settle)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
+    expect(await screen.findByRole("table", undefined, settle)).toBeTruthy();
+    expect(calls[calls.length - 1]?.resolution).toBeUndefined();
+  });
+});
+
+// ---- the pager --------------------------------------------------------------------------------
+
+describe("the pager", () => {
+  const nav = () =>
+    within(screen.getAllByRole("navigation", { name: "Pages of results" })[0] as HTMLElement);
+
+  it("shows where the rows are and walks the pages", async () => {
+    const { api } = serve({
+      page: (p) =>
+        results({
+          offset: Number(p.offset),
+          limit: Number(p.limit),
+          releases: rows(Math.min(50, 125 - Number(p.offset)), Number(p.offset) + 1),
+          matched: 125,
+          total: 300,
+        }),
+    });
+    await startSearch();
+    expect(nav().getByText("1–50 of 125 (300 in this search)")).toBeTruthy();
+    expect(nav().getByText("Page 1 of 3")).toBeTruthy();
+    expect((nav().getByRole("button", { name: "First page" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (nav().getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(nav().getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    expect(await nav().findByText("Page 2 of 3")).toBeTruthy();
+    fireEvent.click(nav().getByRole("button", { name: "Last page" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }), settle);
+    expect(await nav().findByText("101–125 of 125 (300 in this search)")).toBeTruthy();
+    expect((nav().getByRole("button", { name: "Next page" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(nav().getByRole("button", { name: "Previous page" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    fireEvent.click(nav().getByRole("button", { name: "First page" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }), settle);
+  });
+
+  it("changes and remembers the page size", async () => {
+    const { api } = serve();
+    await startSearch();
+    fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    expect(
+      within(nav().getByRole("combobox", { name: "Rows per page" }))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["25", "50", "100", "250", "500"]);
+    fireEvent.change(nav().getByRole("combobox", { name: "Rows per page" }), {
+      target: { value: "250" },
+    });
+    await waitFor(
+      () => expect(lastParams(api)).toMatchObject({ limit: "250", offset: "0" }),
+      settle,
+    );
+    expect(loadPrefs().limit).toBe(250);
+  });
+
+  it("moves back to the last page that has rows when the result set shrinks", async () => {
+    let matched = 125;
+    const { api } = serve({
+      status: () =>
+        status({ state: "running", finished: null, indexers: [progress({ state: "running" })] }),
+      page: (p) =>
+        results({
+          matched,
+          total: matched,
+          offset: Number(p.offset),
+          releases: rows(Math.min(50, Math.max(0, matched - Number(p.offset)))),
+        }),
+    });
+    await startSearch();
+    fireEvent.click(screen.getAllByRole("button", { name: "Last page" })[0] as HTMLElement);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }), settle);
+    matched = 30;
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }), settle);
+  });
+});
+
+// ---- the columns ------------------------------------------------------------------------------
+
+describe("the columns", () => {
+  it("shows the usual ones, hides and shows others, and remembers the choice", async () => {
+    serve({ status: () => status({ indexers: [progress({ protocol: "torrent" })] }) });
+    const first = renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await screen.findByRole("table", undefined, settle);
+    const names = () =>
+      screen.getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, "").trim());
+    expect(names()).toEqual([
+      "Title",
+      "Indexer",
+      "Age",
+      "Size",
+      "Resolution",
+      "Source",
+      "Codec",
+      "Group",
+      "Grabs",
+      "Seeders / peers",
+      "Actions",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    expect(screen.queryByRole("menuitemcheckbox", { name: "Title" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Codec" }));
+    expect(screen.queryByRole("columnheader", { name: /^Codec/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Languages" }));
+    expect(screen.getByRole("columnheader", { name: "Languages" })).toBeTruthy();
+    expect(loadPrefs().columns).toContain("languages");
+    expect(loadPrefs().columns).not.toContain("codec");
+    first.unmount();
+    sessionStorage.clear();
+
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await screen.findByRole("table", undefined, settle);
+    expect(screen.queryByRole("columnheader", { name: /^Codec/ })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Languages" })).toBeTruthy();
+  });
+
+  it("uses the look every table in the app shares", async () => {
+    serve();
+    expect((await startSearch()).classList.contains(ui.table as string)).toBe(true);
+  });
+
+  it("leaves seeders out of a search no torrent indexer is part of, without forgetting them", async () => {
+    serve();
+    await startSearch();
+    expect(screen.queryByRole("columnheader", { name: /^Seeders/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    await screen.findByRole("menuitemcheckbox", { name: "Codec" });
+    expect(screen.queryByRole("menuitemcheckbox", { name: /^Seeders/ })).toBeNull();
+    expect(loadPrefs().columns).toContain("peers");
+  });
+
+  it("lets a long release name wrap between its words and keeps it whole", async () => {
+    const title = "Some.Show.S01E02-GRP_x";
+    serve({ page: () => results({ releases: [release({ title })] }) });
+    const table = await startSearch();
+    const link = within(table).getByRole("link", { name: title });
+    expect(link.textContent).toBe(title);
+    expect(link.querySelectorAll("wbr")).toHaveLength(4);
+  });
+
+  it("names the sources as the filters do and keeps an unknown one readable", async () => {
+    const source = (id: number, value: string | null) =>
+      release({ id, parsed: { ...release().parsed, source: value } });
+    serve({
+      page: () =>
+        results({
           releases: [
-            release(),
+            source(1, "web-dl"),
+            source(2, "webrip"),
+            source(3, "laserdisc"),
+            source(4, null),
+          ],
+        }),
+    });
+    const table = await startSearch();
+    for (const text of ["WEB-DL", "WEBRip", "LASERDISC"]) {
+      expect(within(table).getByText(text)).toBeTruthy();
+    }
+  });
+
+  it("gives every icon action a name and a tooltip", async () => {
+    serve({
+      page: () => results({ releases: [release({ magnet_url: "magnet:?xt=urn:btih:abc" })] }),
+    });
+    const table = await startSearch();
+    const named = [
+      within(table).getByRole("button", { name: /^Play Some/ }),
+      within(table).getByRole("link", { name: /^Download Some/ }),
+      within(table).getByRole("link", { name: /^Magnet link for Some/ }),
+      within(table).getByRole("link", { name: /^Details of Some/ }),
+    ];
+    expect(named.map((el) => el.getAttribute("title"))).toEqual([
+      "Play",
+      "Download",
+      "Magnet link",
+      "Details",
+    ]);
+  });
+
+  it("puts what the title says in the cells", async () => {
+    serve({
+      status: () => status({ indexers: [progress({ protocol: "torrent" })] }),
+      page: () =>
+        results({
+          releases: [
             release({
+              passworded: true,
+              parsed: {
+                ...release().parsed,
+                season: 1,
+                episode: 2,
+                flags: ["proper"],
+                languages: ["german", "french"],
+              },
+            }),
+            release({
+              id: 2,
               indexer_id: 2,
+              indexer: "Tracker",
+              protocol: "torrent",
               title: "Torrent.Release",
+              seeders: 12,
+              peers: 30,
+              grabs: null,
               download: "/api/v1/search/download/2/ffee",
+              magnet_url: "magnet:?xt=urn:btih:abc",
+              parsed: {
+                ...release().parsed,
+                resolution: null,
+                source: null,
+                codec: null,
+                group: null,
+              },
             }),
           ],
-          indexers: [
-            {
-              id: 1,
-              name: "NZBs",
-              protocol: "usenet",
-              origin: "miss",
-              error: null,
-              releases: 1,
-              ms: 5,
-            },
-            {
-              id: 2,
-              name: "Tracker",
-              protocol: "torrent",
-              origin: "miss",
-              error: null,
-              releases: 1,
-              ms: 5,
-            },
-          ],
-        },
-      },
-      "POST /stream": { status, body: stream },
+        }),
     });
-  }
+    await startSearch();
+    const table = screen.getByRole("table");
+    const [first, second] = within(table).getAllByRole("row").slice(1) as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    for (const text of [
+      "1080p",
+      "BluRay",
+      "H.264",
+      "GRP",
+      "7",
+      "S01E02",
+      "PROPER",
+      "Password",
+      "NZBs",
+    ]) {
+      expect(first.textContent).toContain(text);
+    }
+    expect(first.querySelector("time")).toBeTruthy();
+    expect(within(second).getByText("12 / 30")).toBeTruthy();
+    expect(
+      within(second)
+        .getByRole("link", { name: /^Magnet link/ })
+        .getAttribute("href"),
+    ).toBe("magnet:?xt=urn:btih:abc");
+    expect(
+      within(first)
+        .getByRole("link", { name: /^Download Some/ })
+        .getAttribute("href"),
+    ).toMatch(/\/api\/v1\/search\/download\/1\/abcd$/);
+    expect(
+      within(first)
+        .getByRole("link", { name: /^Details of Some/ })
+        .getAttribute("href"),
+    ).toBe("https://nzbs.example/details/1");
+  });
+});
 
-  async function search() {
-    renderSearch();
-    const form = await screen.findByRole("search", { name: "Manual search" });
-    fireEvent.change(within(form).getByRole("searchbox"), { target: { value: "movie" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Search" }));
-    return screen.findByRole("table");
-  }
+// ---- playing ----------------------------------------------------------------------------------
+
+describe("playing a Usenet release", () => {
+  const torrent = () =>
+    release({
+      id: 2,
+      indexer_id: 2,
+      indexer: "Tracker",
+      protocol: "torrent",
+      title: "Torrent.Release",
+      download: "/api/v1/search/download/2/ffee",
+    });
 
   it("starts the stream with the release token and opens the watch page", async () => {
-    const api = found();
-    const table = await search();
+    const { api } = serve({ page: () => results({ releases: [release(), torrent()] }) });
+    const table = await startSearch();
+    expect(within(table).getAllByRole("button", { name: /^Play / })).toHaveLength(1);
     fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
     await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
     expect(api.find("POST", "/stream")[0]?.body).toEqual({ indexer: 1, token: "abcd" });
   });
 
-  it("offers Play on Usenet results only", async () => {
-    found();
-    const table = await search();
-    expect(within(table).getAllByRole("button", { name: /^Play / })).toHaveLength(1);
-    expect(within(table).queryByRole("button", { name: /^Play Torrent/ })).toBeNull();
-  });
-
   it("shows why a stream could not start and stays on the search", async () => {
-    found(400, apiError("invalid_request", "Set up a Usenet provider in the settings first."));
-    const table = await search();
-    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
+    serve({
+      stream: {
+        status: 400,
+        body: apiError("invalid_request", "Set up a Usenet provider in the settings first."),
+      },
+    });
+    const table = await startSearch();
+    fireEvent.click(within(table).getAllByRole("button", { name: /^Play / })[0] as HTMLElement);
     expect(await screen.findByText("Set up a Usenet provider in the settings first.")).toBeTruthy();
     expect(currentLocation()).toBe("/indexers/search");
   });
 });
 
+// ---- coming back ------------------------------------------------------------------------------
+
 describe("coming back to the search", () => {
-  const found = {
-    releases: [
-      release({ title: "Alpha.2020.1080p" }),
-      release({ title: "Beta.2020.2160p", download: "/api/v1/search/download/1/beef" }),
-    ],
-    indexers: [
-      { id: 1, name: "NZBs", protocol: "usenet", origin: "miss", error: null, releases: 2, ms: 5 },
-    ],
-  };
-  const routes = {
-    "GET /indexers": { status: 200, body: [indexer({ id: 1, name: "NZBs" })] },
-    "POST /search": { status: 200, body: found },
-  } as const;
+  const queryBox = () => within(form()).getByRole("searchbox") as HTMLInputElement;
 
-  const queryBox = () =>
-    within(screen.getByRole("search", { name: "Manual search" })).getByRole(
-      "searchbox",
-    ) as HTMLInputElement;
-
-  it("restores the form, the filter and the results, running the last search again", async () => {
-    const api = mockApi(routes);
+  it("restores the form, the filters, the sort and the page, asking the same search again", async () => {
+    const { api } = serve();
     const first = renderSearch();
     await screen.findByRole("heading", { name: "Manual search" });
     fireEvent.change(queryBox(), { target: { value: "some movie" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await screen.findByRole("table", undefined, settle);
+    fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
     fireEvent.click(
-      within(screen.getByRole("search", { name: "Manual search" })).getByRole("button", {
-        name: "Search",
-      }),
+      within(screen.getByRole("columnheader", { name: /^Size/ })).getByRole("button"),
     );
-    await screen.findByRole("table");
-    fireEvent.change(screen.getByPlaceholderText("Title contains…"), { target: { value: "beta" } });
-    await waitFor(() =>
-      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2),
+    fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
+    await waitFor(
+      () =>
+        expect(lastParams(api)).toMatchObject({ resolution: "1080", sort: "size", offset: "50" }),
+      settle,
     );
+    const expected = lastParams(api);
 
     // Leave (open a stream, visit another page) and come back.
     first.unmount();
     renderSearch();
     expect(queryBox().value).toBe("some movie");
-    const table = await screen.findByRole("table");
-    expect(within(table).getAllByRole("row")).toHaveLength(2);
-    expect((screen.getByPlaceholderText("Title contains…") as HTMLInputElement).value).toBe("beta");
-    const asked = api.find("POST", "/search");
-    expect(asked).toHaveLength(2);
-    expect(asked[1]?.body).toEqual(asked[0]?.body);
+    await screen.findByRole("table", undefined, settle);
+    expect(api.find("POST", "/search")).toHaveLength(1);
+    expect(lastParams(api)).toEqual(expected);
+    expect(
+      (within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.getByRole("columnheader", { name: /^Size/ }).getAttribute("aria-sort")).toBe(
+      "descending",
+    );
   });
 
-  it("starts empty on a tab that never searched, and ignores damaged storage", async () => {
-    const api = mockApi(routes);
-    sessionStorage.setItem("predatarr.manual-search.v1", "{not json");
-    renderSearch();
-    await screen.findByRole("heading", { name: "Manual search" });
-    expect(queryBox().value).toBe("");
-    expect(api.find("POST", "/search")).toHaveLength(0);
-    for (const bad of [
-      { q: 5 },
-      {
-        q: "x",
-        kind: "music",
+  it("runs the saved search again, quietly, once, when the server no longer knows it", async () => {
+    sessionStorage.setItem(
+      "predatarr.manual-search.v2",
+      JSON.stringify({
+        q: "old",
+        kind: "search",
         season: "",
         ep: "",
         chosen: [],
         categories: [],
-        filter: "",
-        sort: "new",
-        shown: 200,
+        request: { q: "old", kind: "search", categories: [], indexers: [] },
+        searchId: "dead",
+        text: "beta",
+        filters: EMPTY_FILTERS,
+        sort: "title",
+        dir: "asc",
+        offset: 0,
+      }),
+    );
+    let posted = 0;
+    // The generic routes come last: the first route that matches answers, so the dead id goes first.
+    const { "POST /search": _start, ...rest } = routes({
+      status: () => status(),
+      page: () => results(),
+    });
+    mockApi({
+      "GET /search/dead": { status: 404, body: apiError("not_found", "Not found.") },
+      "GET /search/dead/releases": { status: 404, body: apiError("not_found", "Not found.") },
+      "POST /search": () => {
+        posted++;
+        return { status: 202, body: { id: "ab12" } };
       },
+      ...rest,
+    });
+    renderSearch();
+    expect(await screen.findByRole("table", undefined, settle)).toBeTruthy();
+    expect(posted).toBe(1);
+    // No error was shown, and the text filter and the sort came through.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      (screen.getByRole("searchbox", { name: "Search the results" }) as HTMLInputElement).value,
+    ).toBe("beta");
+    expect(loadSaved()?.searchId).toBe("ab12");
+  });
+
+  it("runs a saved request again when it has no search id", async () => {
+    sessionStorage.setItem(
+      "predatarr.manual-search.v2",
+      JSON.stringify({
+        q: "old",
+        kind: "search",
+        season: "",
+        ep: "",
+        chosen: [],
+        categories: [],
+        request: { q: "old", kind: "search", categories: [], indexers: [] },
+        searchId: null,
+        text: "",
+        filters: EMPTY_FILTERS,
+        sort: "published",
+        dir: "desc",
+        offset: 0,
+      }),
+    );
+    const { api } = serve();
+    renderSearch();
+    await screen.findByRole("table", undefined, settle);
+    expect(api.find("POST", "/search")).toHaveLength(1);
+  });
+
+  it("starts empty on a tab that never searched, and ignores damaged storage", async () => {
+    const { api } = serve();
+    sessionStorage.setItem("predatarr.manual-search.v2", "{not json");
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    expect(queryBox().value).toBe("");
+    expect(api.find("POST", "/search")).toHaveLength(0);
+    const good = {
+      q: "x",
+      kind: "search",
+      season: "",
+      ep: "",
+      chosen: [],
+      categories: [],
+      request: null,
+      searchId: null,
+      text: "",
+      filters: EMPTY_FILTERS,
+      sort: "published",
+      dir: "desc",
+      offset: 0,
+    };
+    for (const bad of [
+      { q: 5 },
+      { ...good, kind: "music" },
+      { ...good, sort: "nonsense" },
+      { ...good, dir: "sideways" },
+      { ...good, offset: -1 },
+      { ...good, searchId: "../etc" },
+      { ...good, filters: { ...EMPTY_FILTERS, password: "maybe" } },
+      { ...good, filters: { ...EMPTY_FILTERS, resolution: [5] } },
     ]) {
-      sessionStorage.setItem("predatarr.manual-search.v1", JSON.stringify(bad));
+      sessionStorage.setItem("predatarr.manual-search.v2", JSON.stringify(bad));
       expect(loadSaved()).toBeNull();
     }
+    sessionStorage.setItem("predatarr.manual-search.v2", JSON.stringify(good));
+    expect(loadSaved()?.q).toBe("x");
+  });
+
+  it("ignores damaged preferences", () => {
+    localStorage.setItem(
+      "predatarr.manual-search.prefs.v1",
+      JSON.stringify({ limit: 7, columns: ["nope", "codec"] }),
+    );
+    const p = loadPrefs();
+    expect(p.limit).toBe(50);
+    // Title and the actions are always there.
+    expect(p.columns).toEqual(["title", "codec", "actions"]);
+  });
+});
+
+// ---- accessibility ----------------------------------------------------------------------------
+
+describe("accessibility", () => {
+  it("labels the controls, announces progress politely and keeps the filters reachable", async () => {
+    serve();
+    await startSearch();
+    const panel = within(filtersPanel());
+    for (const name of ["Size from", "Size up to", "Seeders at least", "Grabs at least"]) {
+      expect(panel.getByRole("textbox", { name })).toBeTruthy();
+    }
+    for (const name of ["Age", "Password protected", "Size unit"]) {
+      expect(panel.getByRole("combobox", { name })).toBeTruthy();
+    }
+    expect(screen.getByRole("searchbox", { name: "Search the results" })).toBeTruthy();
+    expect(screen.getByRole("toolbar", { name: "Narrow the results" })).toBeTruthy();
+    const toggle = panel.getByRole("button", { name: /^Filters/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBeTruthy();
+    expect(screen.getAllByRole("navigation", { name: /pages of results/i }).length).toBe(2);
+    await act(async () => {});
   });
 });

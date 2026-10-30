@@ -1,0 +1,98 @@
+import { Button, Chip, ui, type Tone } from "../../components/ui";
+import { formatCount, formatMs, plural } from "../../lib/format";
+import { errorText } from "./RequestsPage";
+import type { IndexerProgress, SearchStatus } from "./searchModel";
+import s from "./Search.module.css";
+
+/** Why an indexer gave nothing, beyond the request log's codes. */
+const SEARCH_ERROR: Record<string, string> = {
+  not_supported: "Cannot search this way",
+  timeout: "Did not answer in time",
+};
+
+export function indexerError(code: string): string {
+  return SEARCH_ERROR[code] ?? errorText(code) ?? code;
+}
+
+/** What one indexer is doing, in words. */
+export function progressText(ix: IndexerProgress): string {
+  const releases = plural(ix.releases, "release");
+  switch (ix.state) {
+    case "waiting":
+      return "waiting";
+    case "running":
+      return ix.pages === 0
+        ? "asking…"
+        : `reading page ${formatCount(ix.pages + 1)} · ${releases} so far`;
+    case "skipped":
+      return indexerError(ix.error ?? "not_supported");
+    case "failed":
+      return `stopped: ${indexerError(ix.error ?? "failed")} · ${releases} so far`;
+    default:
+      return `${releases} · ${plural(ix.pages, "page")}`;
+  }
+}
+
+function tone(ix: IndexerProgress): Tone {
+  if (ix.state === "failed") return "danger";
+  if (ix.state === "skipped") return "neutral";
+  if (ix.state === "done") return ix.releases > 0 ? "ok" : "outline";
+  return "info";
+}
+
+function headline(status: SearchStatus): string {
+  const asked = status.indexers.filter((i) => i.state !== "skipped").length;
+  const total = plural(status.total, "release");
+  if (status.state === "running") {
+    return `Searching ${plural(asked, "indexer")}… ${total} so far`;
+  }
+  return `${total} from ${plural(asked, "indexer")}`;
+}
+
+/** One chip per indexer with its pages and releases while the search runs, and Stop. */
+export function ProgressStrip({
+  status,
+  onStop,
+  stopping,
+}: {
+  status: SearchStatus;
+  onStop: () => void;
+  stopping: boolean;
+}) {
+  const running = status.state === "running";
+  return (
+    <section className={s.progress} aria-label="Search progress">
+      <div className={s.progressHead}>
+        <p role="status" className={s.progressText}>
+          {headline(status)}
+        </p>
+        {running && (
+          <Button size="sm" onClick={onStop} busy={stopping}>
+            Stop
+          </Button>
+        )}
+      </div>
+      <ul className={s.indexers} aria-label="Indexers asked">
+        {status.indexers.map((ix) => (
+          <li key={ix.id}>
+            <Chip tone={tone(ix)}>
+              {ix.name}: {progressText(ix)}
+            </Chip>
+            {ix.more && (
+              <span
+                className={ui.hint}
+                title="The search stops at its page limit; the indexer has more."
+              >
+                {" "}
+                stopped at the limit
+              </span>
+            )}
+            {ix.state === "done" && !ix.more && (
+              <span className={ui.hint}> {ix.origin === "hit" ? "cached" : formatMs(ix.ms)}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

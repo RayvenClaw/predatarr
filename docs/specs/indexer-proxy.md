@@ -598,29 +598,140 @@ the indexers left out and why, and every release with what happened to it and wh
 and profile, the seeder minimum, the title it was renamed from or would be renamed to), filterable
 by sent, not sent and renamed.
 
-### 8.7 Manual search **[built]**
+### 8.7 Manual search **[being rebuilt, 2026-10-30]**
 
 The signed-in user searches every enabled indexer at once, the way Prowlarr's search page does,
 without Radarr or Sonarr. Links, tags and link categories of §6 do not apply: every enabled indexer
 is asked unless the request names some. Nothing reaches an *arr.
 
-- `POST /api/v1/search` `{q, kind?: search|movie|tv, categories?, indexers?, season?, ep?}`: `q`
-  1–256 characters, at most 32 categories and 200 indexers, season/episode only for `tv`. Each
-  indexer gets the query fitted to its caps (§5.6 `combine::fit`: a movie or TV search becomes a
-  text search where the function is missing) through the cache and the budgets (§7, §8.1), all at
-  once, each cut off after 25 s so the answer fits the API's 30 s limit. The answer lists every
-  release (newest first) and, per indexer, the origin or a stable error (`not_supported`, `timeout`,
-  or the log's codes). One page (100 releases) per indexer.
-- Release files come through `GET /api/v1/search/download/{indexer}/{token}` (session or API key),
-  never straight from the indexer, so its key stays inside predatarr. The token is the §5.4 one with
-  its own AAD (`manualdl:<indexer>`): it opens nothing on `/torznab`, and a token handed to an *arr
-  opens nothing here. The download shares the file copy and the grab budget of an *arr grab, and is
-  named after the release title (ASCII letters, digits, `.`, `-`, `_`).
-- Each indexer asked and each download is a request log row with `source = manual` and no
-  instance (§8.5); an indexer that cannot search this way was not asked and is not logged.
-- GUI: **Manual search** (`/indexers/search`) in the Indexers group: text, kind, season/episode,
-  indexer and category pickers; per-indexer chips; the releases as a table, filtered and sorted in
-  the browser, with Download, Magnet and the indexer's details page.
+**It shows everything an indexer has for the query**, not the first page. The search runs in the
+background and pages through each indexer until it is out of releases; the page shows what has
+arrived while it runs. The releases are kept in memory on the server and served a page at a time,
+sorted, filtered and text-searched there, so a few thousand rows cost the browser nothing.
+
+#### Endpoints
+
+- `POST /api/v1/search` `{q, kind?: search|movie|tv, categories?, indexers?, season?, ep?}` (the
+  validation of before: `q` 1–256 characters, at most 32 categories and 200 indexers, season and
+  episode only for `tv`) starts a search and answers `202 {"id": "<32 hex>"}` at once.
+- `GET /api/v1/search/{id}` is the status (below); 404 once the search is gone.
+- `GET /api/v1/search/{id}/releases?…` is one page of the releases, with the facet counts (below).
+- `POST /api/v1/search/{id}/stop` stops the collecting at once and keeps what came: the releases stay
+  readable, the state becomes `cancelled`, the answer is the status (200; a finished search is left
+  as it is; 404 when gone). Indexers still working end as `done` with `error: "cancelled"` and
+  `more: true`.
+- `DELETE /api/v1/search/{id}` stops a running search and drops it with its releases (204; 404 when gone).
+- `GET /api/v1/search/download/{indexer}/{token}` is unchanged: the release file comes through
+  predatarr, never straight from the indexer, with its own token (AAD `manualdl:<indexer>`).
+- Every call needs a session or an API key. A search is shared by every principal that knows its id
+  (all principals are admins in v1); the id is 128 random bits.
+
+#### Collecting
+
+Per indexer, in parallel across indexers and one page after the other within one: the query is
+fitted to the indexer's caps (§5.6 `combine::fit`) and sent through the cache and the budgets (§7,
+§8.1) with `limit` = the caps' `max` (clamped to 50–500; 100 when unknown) and an `offset` that
+advances by what came back. It stops when a page comes back short, when the indexer's reported
+`total` is reached, on an error (the releases so far stay, the error is recorded), at 40 pages or
+20 000 releases (then `more` is true and the status says so), or after 5 minutes. A page that the
+budget refuses (`indexer_rate_limited`, `indexer_backing_off`) ends that indexer with that error.
+Each page is a request log row with `source = manual` (§8.5); an indexer that cannot search this
+way was not asked and is not logged. A search holds at most 100 000 releases; the server keeps at
+most 6 searches and drops one after 30 minutes without a call.
+
+#### Status
+
+```
+{ id, state: "running" | "done" | "cancelled", started, finished|null, total,   // releases collected
+  indexers: [ { id, name, protocol, state: "waiting" | "running" | "done" | "failed" | "skipped",
+                origin|null, error|null, pages, releases, reported_total|null, more, ms } ] }
+```
+
+`skipped` = it cannot search this way (`error: "not_supported"`). Times are Unix seconds, `ms` the
+time that indexer has been working.
+
+#### Releases
+
+Query parameters (anything else is a 400): `q`, `sort`, `dir` (`asc`|`desc`), `offset`, `limit`
+(1–500, default 50) and the filters below, each a comma list where it says so.
+
+- `q`: words that must all appear in the title (case-insensitive; dots, underscores and dashes
+  count as spaces), `"quoted phrases"`, and `-word` to exclude one.
+- `sort`: `published` (default, newest first), `title`, `indexer`, `protocol`, `size`, `grabs`,
+  `seeders`, `peers`, `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year`, `category`.
+  A missing value sorts last whatever the direction; ties break on `published` then `title`.
+- Filters: `indexer` (ids), `protocol` (`usenet`,`torrent`), `resolution` (`2160`,`1080`,…), `source`,
+  `codec`, `audio`, `hdr`, `group`, `category` (`movies`,`tv`,`audio`,`pc`,`console`,`xxx`,`books`,
+  `other`), `language`, `min_size`, `max_size` (bytes), `max_age` (days), `min_seeders`, `min_grabs`,
+  `password` (`any` default | `no` | `yes`), `playable` (`true`: a Usenet release with a download
+  link, i.e. the Play button works).
+
+Answer: `{ total, matched, offset, limit, releases: [Release], facets }` where `total` is every
+release of the search and `matched` those passing the filters. A `Release` is
+`{ id, indexer_id, indexer, protocol, title, size, published|null, categories: [u32], category|null,
+seeders|null, peers|null, grabs|null, files|null, passworded|null, info_url|null, magnet_url|null,
+download|null, parsed: { resolution|null, source|null, codec|null, audio|null, hdr|null, group|null,
+year|null, season|null, episode|null, season_pack, languages: [], flags: [] } }`. `id` is the row's
+number within the search. `facets` holds, for `indexers` (value = id), `protocols`, `resolutions`,
+`sources`, `codecs`, `audios`, `hdrs`, `categories`, `languages` and `groups` (the 30 most common),
+a list of `{value, label, count}` counted over the releases that pass every filter **except that
+facet's own**, so choosing 1080p still shows how many 720p there are.
+
+#### Reading a title (`indexers::relinfo`)
+
+A lenient, table-driven reader of release names, pure and bounded (titles above 1 KiB are not
+read): resolution (480/576/720/1080/2160 from `p`/`i` forms and `4K`/`UHD`), source (`bluray`, `remux`,
+`web-dl`, `webrip`, `hdtv`, `dvd`, `cam`, …), codec (`h264` for x264/AVC, `h265` for x265/HEVC, `av1`,
+`xvid`, `mpeg2`, `vc1`), audio (the best of `atmos`, `truehd`, `dts-hd`, `dts`, `ddp`, `ac3`, `aac`,
+`flac`, `opus`, `mp3`), `hdr` (`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`), the release group (after the
+last dash, when it looks like one), the year, season and episode (`S01E02`, `1x02`, `S01` alone is a
+`season_pack`), language words (`german`, `french`, `multi`, `vostfr`, …) and flags (`proper`,
+`repack`, `internal`, `3d`, `sample`, `extended`, …). This is for browsing; it is not the *arr's
+quality parser and never decides a download.
+
+#### GUI
+
+**Manual search** (`/indexers/search`) in the Indexers group: text, kind, season/episode, indexer
+and category pickers; a progress strip with one chip per indexer (pages, releases, state) while it
+runs, and a Stop button; then a table:
+
+- columns (sortable by clicking the header, `aria-sort`): Title, Indexer, Age, Size, Resolution,
+  Source, Codec, Audio, Group, Category, Grabs, Seeders/Peers, Files, Languages, Year, with Play (a
+  Usenet release), Download, Magnet and Details as actions; columns can be hidden and the choice is
+  kept;
+- a text box for the results and a filter panel above the table (closed until opened, so the table is
+  what the page shows) built from the facets (indexer, protocol, resolution, source, codec, audio,
+  HDR, category, language, group), size range, age, minimum seeders and grabs, password and
+  playable only; chosen filters show as removable chips with a "clear all", also while the panel is
+  closed; Stop keeps what was found (`POST /search/{id}/stop`);
+- a pager with the page size (25, 50, 100, 250, 500), first/previous/next/last and "x–y of N
+  (of M)";
+- the whole state (search, text, filters, sort, page size) survives a visit to a stream and back, as
+  before (§13 of the streaming spec); a search the server forgot is run again.
+
+#### As built (backend, 2026-10-30)
+
+Where the contract left a choice, or the implementation differs from the first draft:
+
+- **Default direction** of a column when `dir` is missing: `published`, `size`, `grabs`, `seeders`,
+  `peers`, `files`, `resolution` and `year` newest/biggest first, the text columns A to Z.
+- **`max_age`** drops releases without a date (they cannot be shown to be that recent); `min_seeders`
+  and `min_grabs` drop releases that carry no such number (a Usenet release has no seeders);
+  `playable=false` is no filter; `password=no` keeps releases the indexer did not flag.
+- **A total that does not count.** An answer without a `total` makes the parser report the page's own
+  size, so a total is believed (and stops the paging, and shows as `reported_total`) only when it is
+  larger than the page; otherwise a page shorter than the one asked for ends the indexer. An indexer
+  that answers with fewer releases than asked while its total says more is paged on by what came back.
+- **Stopping.** `POST …/stop` and `DELETE` abort the collecting task; indexers still working end as
+  `done` with `error: "cancelled"` and `more: true`. A stopped search stays in the store (and can be
+  replaced like any finished one); an idle one is dropped after 30 minutes by a sweeper that runs once a
+  minute, so a forgotten search does not hold its releases in memory.
+- **The store is full** (six searches, all still running): `POST /search` answers `429`
+  `searches_busy`. A finished or stopped search is dropped, oldest first, to make room.
+- Sorting picks the rows of the requested page in linear time before ordering them (the order is total,
+  so this equals sorting everything). Measured in a release build over 100 000 rows: 10 to 27 ms for the
+  four queries of `speed_of_a_hundred_thousand_rows`, facets included (target 150 ms).
+- Request log: one row per page (`query` carries the `offset`), not one per indexer.
 
 ## 9. Outbound requests
 
@@ -690,7 +801,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
 | `GET /indexers/answers?hours=&instance=&indexer=` **[built]** | §8.4: predatarr's answers to the *arr per UTC hour, by origin (cache, indexer, stale, error), with answer times |
 | `GET /indexers/requests?indexer=&instance=&kind=&source=&origin=&before=&limit=` **[built]** | §8.5: the request log, newest first, with `next_before` |
-| `POST /search` · `GET /search/download/{indexer}/{token}` **[built]** | §8.7: manual search of every enabled indexer · its release file |
+| `POST /search` · `GET /search/{id}` · `GET /search/{id}/releases` · `POST /search/{id}/stop` · `DELETE /search/{id}` · `GET /search/download/{indexer}/{token}` | §8.7: manual search that pages through every enabled indexer, its status, the releases (sorted, filtered, paginated) · its release file |
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,

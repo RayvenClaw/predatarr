@@ -5,21 +5,26 @@
 //! from the indexer, so the indexer's key stays inside predatarr.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query as UrlQuery, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use super::torznab::{file_ext, grab, served};
 use super::valid_id;
 use crate::db::indexers::{self as db, IndexerRow, RequestAdd};
 use crate::http::auth::Principal;
+use crate::http::search_store::{self, CreateError, IndexerMeta, Job, Params, Search, page_size};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::params::Query;
-use crate::indexers::xml::{Caps, Release};
+use crate::indexers::relinfo::ParsedRelease;
+use crate::indexers::xml::Caps;
 use crate::indexers::{combine, stats};
 
 const MAX_Q: usize = 256;
@@ -27,6 +32,7 @@ const MAX_CATEGORIES: usize = 32;
 const MAX_INDEXERS: usize = 200;
 /// An indexer that has not answered by then is reported as timed out, so the whole search stays
 /// inside the API's 30 s request limit.
+#[allow(dead_code)]
 const INDEXER_DEADLINE: Duration = Duration::from_secs(25);
 /// Longest file name a download gets (the release title, cleaned).
 const FILE_NAME_MAX: usize = 150;
@@ -63,42 +69,95 @@ pub struct SearchIn {
     pub ep: Option<u32>,
 }
 
+/// Where a search stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchState {
+    Running,
+    Done,
+    Cancelled,
+}
+
+/// Where one indexer stands within a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexerState {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    /// It cannot search this way (`error: "not_supported"`).
+    Skipped,
+}
+
+/// `202` answer of `POST /search`.
 #[derive(Serialize, ToSchema)]
-pub struct SearchOut {
-    /// Every indexer's releases, newest first.
-    pub releases: Vec<SearchRelease>,
-    /// How each indexer asked fared, in indexer name order.
-    pub indexers: Vec<SearchIndexer>,
+pub struct SearchStarted {
+    /// 32 hex digits.
+    pub id: String,
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct SearchIndexer {
+pub struct SearchStatus {
+    pub id: String,
+    pub state: SearchState,
+    /// Unix seconds.
+    pub started: i64,
+    pub finished: Option<i64>,
+    /// Releases collected so far, over all indexers.
+    pub total: usize,
+    /// In indexer name order.
+    pub indexers: Vec<IndexerProgress>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerProgress {
     pub id: i64,
     pub name: String,
     /// `usenet` or `torrent`.
     pub protocol: String,
-    /// `hit`, `miss`, `coalesced` or `stale` when it answered; `null` when it failed.
+    pub state: IndexerState,
+    /// `hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did.
     pub origin: Option<String>,
-    /// Why it gave nothing: `not_supported` (it cannot search this way), `timeout`, or the request
-    /// log's error code (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
+    /// Why it stopped early or gave nothing: `not_supported`, `timeout`, or the request log's codes
+    /// (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
     pub error: Option<String>,
+    /// Pages fetched.
+    pub pages: u32,
     pub releases: usize,
+    /// What the indexer says it has for the query.
+    pub reported_total: Option<u64>,
+    /// The search stopped at its page or release cap while the indexer had more.
+    pub more: bool,
+    /// How long this indexer has been working, milliseconds.
     pub ms: i64,
 }
 
+/// One release of a search.
 #[derive(Serialize, ToSchema)]
 pub struct SearchRelease {
+    /// The row's number within the search.
+    pub id: u32,
     pub indexer_id: i64,
+    pub indexer: String,
+    /// `usenet` or `torrent`.
+    pub protocol: String,
     pub title: String,
     pub size: u64,
     /// Unix seconds; `null` when the indexer gave no usable date.
     pub published: Option<i64>,
     pub categories: Vec<u32>,
+    /// `movies`, `tv`, `audio`, `pc`, `console`, `xxx`, `books` or `other`, from the main category.
+    pub category: Option<String>,
     /// Torrents: seeders and peers (seeders included), when the indexer says.
     pub seeders: Option<i64>,
     pub peers: Option<i64>,
     /// How often the release was downloaded, when the indexer says.
     pub grabs: Option<i64>,
+    /// How many files the release has, when the indexer says.
+    pub files: Option<i64>,
+    /// The indexer flags the release as password protected.
+    pub passworded: Option<bool>,
     /// The indexer's page for the release (http or https).
     pub info_url: Option<String>,
     /// `magnet:?…` when the indexer gives one.
@@ -106,14 +165,169 @@ pub struct SearchRelease {
     /// Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;
     /// `null` when no link could be made.
     pub download: Option<String>,
+    /// What the title says.
+    pub parsed: ParsedRelease,
 }
 
-fn attr<'a>(r: &'a Release, name: &str) -> Option<&'a str> {
-    r.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+/// One choice of a facet and how many releases have it.
+#[derive(Serialize, ToSchema)]
+pub struct FacetValue {
+    /// What to send back as the filter (an indexer id, `1080`, `bluray`, …).
+    pub value: String,
+    /// What to show.
+    pub label: String,
+    pub count: usize,
 }
 
-fn count(r: &Release, name: &str) -> Option<i64> {
-    attr(r, name).and_then(|v| v.parse::<i64>().ok()).filter(|n| *n >= 0)
+/// The facets, each counted over the releases that pass every filter except its own.
+#[derive(Serialize, ToSchema, Default)]
+pub struct SearchFacets {
+    pub indexers: Vec<FacetValue>,
+    pub protocols: Vec<FacetValue>,
+    pub resolutions: Vec<FacetValue>,
+    pub sources: Vec<FacetValue>,
+    pub codecs: Vec<FacetValue>,
+    pub audios: Vec<FacetValue>,
+    pub hdrs: Vec<FacetValue>,
+    pub categories: Vec<FacetValue>,
+    pub languages: Vec<FacetValue>,
+    /// The 30 most common groups.
+    pub groups: Vec<FacetValue>,
+}
+
+/// One page of a search's releases.
+#[derive(Serialize, ToSchema)]
+pub struct SearchPage {
+    /// Every release of the search.
+    pub total: usize,
+    /// The ones that pass the filters.
+    pub matched: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub releases: Vec<SearchRelease>,
+    pub facets: SearchFacets,
+}
+
+/// Columns the releases can be sorted by (the `sort` parameter, in snake case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Published,
+    Title,
+    Indexer,
+    Protocol,
+    Size,
+    Grabs,
+    Seeders,
+    Peers,
+    Files,
+    Resolution,
+    Source,
+    Codec,
+    Audio,
+    Group,
+    Year,
+    Category,
+}
+
+/// The `dir` parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Asc,
+    Desc,
+}
+
+/// Whether password protected releases pass (the `password` parameter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PasswordFilter {
+    #[default]
+    Any,
+    No,
+    Yes,
+}
+
+impl SortKey {
+    /// The column named by a `sort` parameter.
+    pub fn parse(s: &str) -> Option<SortKey> {
+        Some(match s {
+            "published" => SortKey::Published,
+            "title" => SortKey::Title,
+            "indexer" => SortKey::Indexer,
+            "protocol" => SortKey::Protocol,
+            "size" => SortKey::Size,
+            "grabs" => SortKey::Grabs,
+            "seeders" => SortKey::Seeders,
+            "peers" => SortKey::Peers,
+            "files" => SortKey::Files,
+            "resolution" => SortKey::Resolution,
+            "source" => SortKey::Source,
+            "codec" => SortKey::Codec,
+            "audio" => SortKey::Audio,
+            "group" => SortKey::Group,
+            "year" => SortKey::Year,
+            "category" => SortKey::Category,
+            _ => return None,
+        })
+    }
+}
+
+impl Dir {
+    pub fn parse(s: &str) -> Option<Dir> {
+        match s {
+            "asc" => Some(Dir::Asc),
+            "desc" => Some(Dir::Desc),
+            _ => None,
+        }
+    }
+}
+
+impl PasswordFilter {
+    pub fn parse(s: &str) -> Option<PasswordFilter> {
+        match s {
+            "any" => Some(PasswordFilter::Any),
+            "no" => Some(PasswordFilter::No),
+            "yes" => Some(PasswordFilter::Yes),
+            _ => None,
+        }
+    }
+}
+
+/// The query of `GET /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
+/// separated.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ReleasesQuery {
+    /// Words that must all be in the title; `"phrases"` and `-word` work.
+    pub q: Option<String>,
+    /// `published` (default), `title`, `indexer`, `protocol`, `size`, `grabs`, `seeders`, `peers`,
+    /// `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year` or `category`.
+    pub sort: Option<String>,
+    /// `asc` or `desc`.
+    pub dir: Option<String>,
+    pub offset: Option<usize>,
+    /// 1–500, default 50.
+    pub limit: Option<usize>,
+    /// Indexer ids.
+    pub indexer: Option<String>,
+    pub protocol: Option<String>,
+    pub resolution: Option<String>,
+    pub source: Option<String>,
+    pub codec: Option<String>,
+    pub audio: Option<String>,
+    pub hdr: Option<String>,
+    pub group: Option<String>,
+    pub category: Option<String>,
+    pub language: Option<String>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    /// Days.
+    pub max_age: Option<u32>,
+    pub min_seeders: Option<i64>,
+    pub min_grabs: Option<i64>,
+    /// `any` (default), `no` or `yes`.
+    pub password: Option<String>,
+    /// `true`: only releases with a Play button (Usenet with a download link).
+    pub playable: Option<bool>,
 }
 
 /// The validated search as a Newznab query.
@@ -175,118 +389,137 @@ async fn chosen(st: &AppState, ids: &[i64]) -> Result<Vec<IndexerRow>, ApiError>
     Ok(found)
 }
 
-/// Search every chosen indexer at once. Each answer comes through the proxy's cache and the
-/// indexer's budgets; an indexer that fails or cannot search this way is reported, not fatal.
+/// A search id is 32 lowercase hex digits; anything else is not one.
+fn valid_search_id(id: &str) -> bool {
+    crate::secrets::is_lower_hex(id, 32)
+}
+
+/// Starts a search of every chosen indexer; they are paged through in the background until each has
+/// given everything it has for the query (docs/specs/indexer-proxy.md §8.7).
 #[utoipa::path(
     post, path = "/api/v1/search", tag = "indexers", request_body = SearchIn,
-    responses((status = 200, body = SearchOut), (status = 400, body = ErrorBody)),
+    responses((status = 202, body = SearchStarted), (status = 400, body = ErrorBody), (status = 429, body = ErrorBody)),
 )]
 pub async fn manual_search(
     State(st): State<AppState>,
     _: Principal,
     ApiJson(req): ApiJson<SearchIn>,
-) -> Result<Json<SearchOut>, ApiError> {
+) -> Result<(StatusCode, Json<SearchStarted>), ApiError> {
     let query = to_query(&req)?;
-    let indexers = chosen(&st, &req.indexers).await?;
-    let (st_ref, query_ref) = (&st, &query);
-    let asked = indexers.iter().map(|ix| async move {
-        let (st, query) = (st_ref, query_ref);
-        let started = Instant::now();
+    let mut indexers = chosen(&st, &req.indexers).await?;
+    indexers.sort_by_key(|ix| (ix.name.to_lowercase(), ix.id));
+
+    // What each indexer will be asked: the query fitted to its caps, or nothing when it cannot search
+    // this way.
+    let mut metas = Vec::with_capacity(indexers.len());
+    let mut skipped = Vec::with_capacity(indexers.len());
+    let mut jobs = Vec::new();
+    for (idx, ix) in indexers.into_iter().enumerate() {
+        metas.push(IndexerMeta::new(ix.id, &ix.name, &ix.protocol));
         let caps = ix
             .caps_json
             .as_deref()
             .and_then(|j| serde_json::from_str::<Caps>(j).ok())
             .map(|c| combine::effective(c, ix.ignores_ids));
-        let result = match combine::fit(query, caps.as_ref(), None) {
-            None => Err("not_supported"),
-            Some(fitted) => match tokio::time::timeout(INDEXER_DEADLINE, st.indexers.search(ix, &fitted)).await {
-                Ok(Ok(answer)) => Ok((fitted, answer)),
-                Ok(Err(e)) => Err(e.code()),
-                Err(_) => Err("timeout"),
-            },
-        };
-        (ix, started.elapsed(), result)
-    });
-    let answers = futures_util::future::join_all(asked).await;
-
-    let mut releases = Vec::new();
-    let mut out = Vec::with_capacity(answers.len());
-    for (ix, elapsed, result) in answers {
-        let ms = stats::millis(elapsed);
-        let mut log = RequestAdd {
-            at: crate::now(),
-            instance_id: None,
-            indexer_id: ix.id,
-            kind: query.kind().as_str(),
-            source: "manual",
-            query: Some(query.canonical()),
-            title: None,
-            origin: "error",
-            error: None,
-            ms,
-            releases: 0,
-            filtered: 0,
-            extras: 0,
-        };
-        let row = match result {
-            Ok((fitted, (page, origin))) => {
-                log.query = Some(fitted.canonical());
-                log.origin = origin.as_str();
-                log.releases = i64::try_from(page.releases.len()).unwrap_or(i64::MAX);
-                let n = page.releases.len();
-                releases.extend(page.releases.into_iter().map(|r| to_release(&st, ix.id, r)));
-                SearchIndexer {
-                    id: ix.id,
-                    name: ix.name.clone(),
-                    protocol: ix.protocol.clone(),
-                    origin: Some(origin.as_str().to_owned()),
-                    error: None,
-                    releases: n,
-                    ms,
-                }
+        match combine::fit(&query, caps.as_ref(), None) {
+            None => skipped.push(true),
+            Some(fitted) => {
+                skipped.push(false);
+                jobs.push(Job { page_size: page_size(caps.as_ref().map(|c| c.max)), query: fitted, idx, ix });
             }
-            Err(code) => {
-                log.error = Some(code);
-                SearchIndexer {
-                    id: ix.id,
-                    name: ix.name.clone(),
-                    protocol: ix.protocol.clone(),
-                    origin: None,
-                    error: Some(code.to_owned()),
-                    releases: 0,
-                    ms,
-                }
-            }
-        };
-        // "not supported" asked nothing: it stays out of the request log.
-        if log.error != Some("not_supported") {
-            st.indexers.log_request(log);
         }
-        out.push(row);
     }
-    releases.sort_by_key(|r| std::cmp::Reverse(r.published));
-    Ok(Json(SearchOut { releases, indexers: out }))
+    let search = st.searches.create(metas, &skipped).map_err(|CreateError::Busy| {
+        ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "searches_busy",
+            "Six searches are already running. Stop one or wait for it to finish.",
+        )
+    })?;
+    search_store::spawn(&search, &st.indexers, jobs, st.searches.limits());
+    Ok((StatusCode::ACCEPTED, Json(SearchStarted { id: search.id.clone() })))
 }
 
-fn to_release(st: &AppState, indexer_id: i64, r: Release) -> SearchRelease {
-    let published = Some(combine::published(&r)).filter(|t| *t > 0);
-    let download = st
-        .indexers
-        .mint_manual_link(indexer_id, &r.link, &r.title)
-        .map(|token| format!("/api/v1/search/download/{indexer_id}/{token}"));
-    SearchRelease {
-        indexer_id,
-        seeders: count(&r, "seeders"),
-        peers: count(&r, "peers"),
-        grabs: count(&r, "grabs"),
-        magnet_url: attr(&r, "magneturl").map(str::to_owned),
-        info_url: r.comments.clone(),
-        published,
-        categories: r.categories,
-        size: r.size,
-        title: r.title,
-        download,
+fn open_search(st: &AppState, id: &str) -> Result<Arc<Search>, ApiError> {
+    if !valid_search_id(id) {
+        return Err(ApiError::NOT_FOUND);
     }
+    st.searches.get(id).ok_or(ApiError::NOT_FOUND)
+}
+
+/// How a search is going: its state and, per indexer, the pages and releases so far.
+#[utoipa::path(
+    get, path = "/api/v1/search/{id}", tag = "indexers", params(("id" = String, Path)),
+    responses((status = 200, body = SearchStatus), (status = 404, body = ErrorBody)),
+)]
+pub async fn search_status(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<SearchStatus>, ApiError> {
+    Ok(Json(open_search(&st, &id)?.status()))
+}
+
+/// One page of a search's releases, sorted, filtered and text-searched on the server, with the facet
+/// counts.
+#[utoipa::path(
+    get, path = "/api/v1/search/{id}/releases", tag = "indexers", params(("id" = String, Path), ReleasesQuery),
+    responses((status = 200, body = SearchPage), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn search_releases(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<String>,
+    query: Result<UrlQuery<ReleasesQuery>, QueryRejection>,
+) -> Result<Json<SearchPage>, ApiError> {
+    let search = open_search(&st, &id)?;
+    let UrlQuery(q) = query.map_err(|_| ApiError::invalid("A parameter of the releases query is not valid."))?;
+    let params = Params::from_query(&q, crate::now()).map_err(ApiError::invalid)?;
+    let rows = search.rows();
+    let out = search_store::run(&rows, &search.metas, &params);
+    let releases = out
+        .page
+        .iter()
+        .filter_map(|&i| rows.get(i as usize).map(|r| search_store::to_release(i, r, &search.metas)))
+        .collect();
+    Ok(Json(SearchPage {
+        total: rows.len(),
+        matched: out.matched,
+        offset: params.offset,
+        limit: params.limit,
+        releases,
+        facets: out.facets,
+    }))
+}
+
+/// Stops a running search and keeps the releases it has collected (state `cancelled`); a search that
+/// is already finished is left as it is.
+#[utoipa::path(
+    post, path = "/api/v1/search/{id}/stop", tag = "indexers", params(("id" = String, Path)),
+    responses((status = 200, body = SearchStatus), (status = 404, body = ErrorBody)),
+)]
+pub async fn search_stop(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<SearchStatus>, ApiError> {
+    if !valid_search_id(&id) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    Ok(Json(st.searches.stop(&id).ok_or(ApiError::NOT_FOUND)?.status()))
+}
+
+/// Stops a running search and drops it.
+#[utoipa::path(
+    delete, path = "/api/v1/search/{id}", tag = "indexers", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn search_cancel(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if valid_search_id(&id) && st.searches.remove(&id) { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::NOT_FOUND) }
 }
 
 /// The release title as a file name: ASCII letters, digits, `.`, `-` and `_`, other runs as `_`.

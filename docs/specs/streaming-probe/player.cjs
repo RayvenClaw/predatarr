@@ -104,7 +104,9 @@ async function desktop(browser) {
   await page.screenshot({ path: "/shots/p3-after-switch.png" });
 
   // Paused stays paused across a switch.
-  await page.evaluate(() => document.querySelector("video").pause());
+  // The films are only a few seconds long: pause well before the end, which a slow run could reach.
+  await page.evaluate(() => { const v = document.querySelector("video"); v.currentTime = 2; v.pause(); });
+  await page.waitForFunction(() => { const v = document.querySelector("video"); return !v.seeking && v.currentTime >= 1.9; }, null, { timeout: 20000 });
   await wake(page);
   await page.getByRole("button", { name: "Audio track" }).click();
   const items2 = page.getByRole("menuitemradio");

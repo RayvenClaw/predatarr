@@ -1,0 +1,355 @@
+import { useMutation } from "@tanstack/react-query";
+import { Fragment } from "react";
+import { useNavigate } from "react-router";
+import { api, baseUrl, unwrap } from "../../api/client";
+import { Button, Chip, ErrorText, RelTime, cx, ui } from "../../components/ui";
+import { formatBytes, formatCount } from "../../lib/format";
+import { COLUMNS, type Column } from "./searchColumns";
+import type { Dir, FoundRelease, SortKey } from "./searchModel";
+import s from "./Search.module.css";
+
+const CATEGORY: Record<string, string> = {
+  movies: "Movies",
+  tv: "TV",
+  audio: "Audio",
+  pc: "PC",
+  console: "Console",
+  xxx: "XXX",
+  books: "Books",
+  other: "Other",
+};
+
+const CODEC: Record<string, string> = {
+  h264: "H.264",
+  h265: "H.265",
+  xvid: "XviD",
+  mpeg2: "MPEG-2",
+};
+
+/** The names the filter panel gives the sources (`source_label` on the server). */
+const SOURCE: Record<string, string> = {
+  remux: "Remux",
+  bluray: "BluRay",
+  "web-dl": "WEB-DL",
+  webrip: "WEBRip",
+  hdtv: "HDTV",
+  dvd: "DVD",
+  telesync: "Telesync",
+  cam: "CAM",
+  vhs: "VHS",
+};
+
+const noValue = "–";
+const dash = <span className={s.none}>{noValue}</span>;
+
+const upper = (v: string | null | undefined) => (v ? v.toUpperCase() : dash);
+
+function number(n: number | null | undefined) {
+  return n === null || n === undefined ? dash : formatCount(n);
+}
+
+/** Season and episode of a title as `S01E02` (or `S01` for a whole season). */
+export function episodeTag(r: FoundRelease): string | null {
+  const { season, episode } = r.parsed;
+  if (season === null || season === undefined) return null;
+  const sn = `S${String(season).padStart(2, "0")}`;
+  return episode === null || episode === undefined
+    ? sn
+    : `${sn}E${String(episode).padStart(2, "0")}`;
+}
+
+/** A release name that wraps after its dots, dashes and underscores, not inside a word. */
+function Name({ text }: { text: string }) {
+  return text.split(/(?<=[._-])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
+
+function Title({ r }: { r: FoundRelease }) {
+  const tag = episodeTag(r);
+  const flags = r.parsed.flags;
+  return (
+    <>
+      {r.info_url ? (
+        <a href={r.info_url} target="_blank" rel="noopener noreferrer nofollow">
+          <Name text={r.title} />
+        </a>
+      ) : (
+        <Name text={r.title} />
+      )}
+      {(r.passworded || tag || flags.length > 0) && (
+        <>
+          {" "}
+          <span className={s.badges}>
+            {r.passworded && (
+              <Chip tone="warn" title="The indexer says this release is password protected.">
+                Password
+              </Chip>
+            )}
+            {tag && <span className={s.flag}>{tag}</span>}
+            {flags.map((f) => (
+              <span key={f} className={s.flag}>
+                {f.toUpperCase()}
+              </span>
+            ))}
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
+const ACTION_ICON = {
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  magnet: "M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
+  details: "M14 5h5v5M19 5l-8 8M10 5H5v14h14v-5",
+};
+
+function ActionIcon({ name }: { name: keyof typeof ACTION_ICON }) {
+  return (
+    <svg
+      className={s.icon}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={ACTION_ICON[name]} />
+    </svg>
+  );
+}
+
+const actionLink = cx(ui.button, ui.ghost, ui.sm, ui.iconButton);
+
+function Actions({ r }: { r: FoundRelease }) {
+  const navigate = useNavigate();
+  // The release token is the last part of its download link.
+  const token = r.download?.split("/").pop();
+  const play = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/stream", { body: { indexer: r.indexer_id, token: token ?? "" } })),
+    onSuccess: (stream) => void navigate(`/watch/${encodeURIComponent(stream.id)}`),
+  });
+  return (
+    <>
+      <div className={s.actions}>
+        {r.protocol === "usenet" && token && (
+          <Button
+            size="sm"
+            icon
+            busy={play.isPending}
+            onClick={() => play.mutate()}
+            title="Play"
+            aria-label={`Play ${r.title}`}
+          >
+            {!play.isPending && (
+              <svg
+                className={cx(s.icon, s.playIcon)}
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" />
+              </svg>
+            )}
+          </Button>
+        )}
+        {r.download && (
+          <a
+            className={actionLink}
+            href={`${baseUrl()}${r.download}`}
+            download
+            title="Download"
+            aria-label={`Download ${r.title}`}
+          >
+            <ActionIcon name="download" />
+          </a>
+        )}
+        {r.magnet_url && (
+          <a
+            className={actionLink}
+            href={r.magnet_url}
+            title="Magnet link"
+            aria-label={`Magnet link for ${r.title}`}
+          >
+            <ActionIcon name="magnet" />
+          </a>
+        )}
+        {r.info_url && (
+          <a
+            className={actionLink}
+            href={r.info_url}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            title="Details"
+            aria-label={`Details of ${r.title}`}
+          >
+            <ActionIcon name="details" />
+          </a>
+        )}
+      </div>
+      {play.error && (
+        <div className={s.playError}>
+          <ErrorText error={play.error} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Cell({ column, r }: { column: Column; r: FoundRelease }) {
+  const p = r.parsed;
+  switch (column.key) {
+    case "title":
+      return (
+        <th scope="row" className={cx(s.title, s.stickyCol)}>
+          <Title r={r} />
+        </th>
+      );
+    case "indexer":
+      return (
+        <td className={s.clip} title={r.indexer}>
+          {r.indexer}
+        </td>
+      );
+    case "age":
+      return (
+        <td className={s.nowrap}>
+          <RelTime at={r.published} empty={noValue} />
+        </td>
+      );
+    case "size":
+      return <td className={cx(s.num, s.strong)}>{formatBytes(r.size)}</td>;
+    case "resolution":
+      return (
+        <td className={cx(s.nowrap, !!p.resolution && s.strong)}>
+          {p.resolution ? `${p.resolution}p` : dash}
+        </td>
+      );
+    case "source":
+      return (
+        <td className={s.nowrap}>{p.source ? (SOURCE[p.source] ?? upper(p.source)) : dash}</td>
+      );
+    case "codec":
+      return <td className={s.nowrap}>{p.codec ? (CODEC[p.codec] ?? upper(p.codec)) : dash}</td>;
+    case "audio":
+      return <td className={s.nowrap}>{upper(p.audio)}</td>;
+    case "group":
+      return (
+        <td className={s.clip} title={p.group ?? undefined}>
+          {p.group ?? dash}
+        </td>
+      );
+    case "category":
+      return (
+        <td className={s.nowrap}>{r.category ? (CATEGORY[r.category] ?? r.category) : dash}</td>
+      );
+    case "grabs":
+      return <td className={s.num}>{number(r.grabs)}</td>;
+    case "peers":
+      return (
+        <td className={s.num}>
+          {r.seeders === null || r.seeders === undefined
+            ? dash
+            : `${formatCount(r.seeders)}${r.peers === null || r.peers === undefined ? "" : ` / ${formatCount(r.peers)}`}`}
+        </td>
+      );
+    case "files":
+      return <td className={s.num}>{number(r.files)}</td>;
+    case "languages":
+      return <td>{p.languages.length ? p.languages.join(", ") : dash}</td>;
+    case "year":
+      return <td className={s.num}>{p.year ?? dash}</td>;
+    default:
+      return (
+        <td className={cx(s.get, s.stickyEnd)}>
+          <Actions r={r} />
+        </td>
+      );
+  }
+}
+
+function aria(
+  column: Column,
+  sort: SortKey,
+  dir: Dir,
+): "ascending" | "descending" | "none" | undefined {
+  if (!column.sort) return undefined;
+  if (column.sort !== sort) return "none";
+  return dir === "asc" ? "ascending" : "descending";
+}
+
+/** The page of releases as a table whose headers sort it. */
+export function ResultsTable({
+  releases,
+  columns,
+  sort,
+  dir,
+  onSort,
+  busy,
+}: {
+  releases: FoundRelease[];
+  /** The keys of the columns shown. */
+  columns: readonly string[];
+  sort: SortKey;
+  dir: Dir;
+  onSort: (column: Column) => void;
+  busy: boolean;
+}) {
+  const shown = COLUMNS.filter((c) => columns.includes(c.key));
+  return (
+    <div className={s.tableScroll} aria-busy={busy || undefined}>
+      <table className={cx(ui.table, s.table)}>
+        <thead>
+          <tr>
+            {shown.map((c) => (
+              <th
+                key={c.key}
+                scope="col"
+                aria-sort={aria(c, sort, dir)}
+                className={cx(
+                  c.key === "title" && s.stickyCol,
+                  c.key === "actions" && s.stickyEnd,
+                  c.numeric && s.numHead,
+                )}
+              >
+                {c.sort ? (
+                  <button
+                    type="button"
+                    className={s.sortButton}
+                    onClick={() => onSort(c)}
+                    title={`Sort by ${c.label.toLowerCase()}`}
+                  >
+                    {c.label}
+                    <span className={s.arrow} aria-hidden="true">
+                      {c.sort === sort ? (dir === "asc" ? "▲" : "▼") : ""}
+                    </span>
+                  </button>
+                ) : c.key === "actions" ? (
+                  <span className="visually-hidden">Actions</span>
+                ) : (
+                  c.label
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {releases.map((r) => (
+            <tr key={r.id}>
+              {shown.map((c) => (
+                <Cell key={c.key} column={c} r={r} />
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

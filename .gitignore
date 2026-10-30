@@ -17,6 +17,7 @@ web/coverage/
 
 # probe: throwaway CA fetched from the mock at run time
 docs/specs/indexer-proxy-probe/.probe-ca.pem
+.pnpm-store/
 
 # Local notes and assistant settings
 CLAUDE.md

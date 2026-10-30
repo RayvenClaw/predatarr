@@ -71,3 +71,14 @@ docker rm -f stream-demo
   picture-in-picture/full-screen pill and let the page's flex column stretch the player).
 - Not covered here: resume (it needs a position of 15 s or more and 30 s before the end, the demo
   films last 6 s; unit tests check that the start position reaches the engine), Cast/AirPlay.
+
+## The manual search page (`search.cjs`, 2026-10-30)
+
+Same demo server and `docker run` as `player.cjs` (`node /e2e/search.cjs`). The demo indexer now serves
+344 releases in pages of 100 (4 real playable ones and 340 synthetic ones with every resolution, source,
+codec and group), honouring `offset` and `limit` and reporting `total`, like a real indexer. The script
+checks in a real Chromium that all 344 are collected (4 pages), that the table pages (50 a page, 7
+pages, 100 a page and a last page of 44), sorts by size both ways, applies a text query with an
+exclusion and a facet filter on the server (88 releases at 1080p), clears the filters, and keeps its
+view over a visit to a stream and back; then, on a 390 px phone, that the page does not scroll sideways
+and the row actions are touch-sized. Also: no CSP violation or console error.

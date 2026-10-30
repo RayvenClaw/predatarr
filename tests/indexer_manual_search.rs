@@ -1,13 +1,19 @@
-//! `POST /api/v1/search`: the signed-in user searches every enabled indexer at once, linked to an
-//! instance or not, and fetches a release file through predatarr without the indexer's key.
+//! The manual search (docs/specs/indexer-proxy.md §8.7): `POST /api/v1/search` starts a search that
+//! pages through every enabled indexer in the background; its status and its releases (sorted,
+//! filtered, faceted, paginated) are read from `/api/v1/search/{id}`, and a release file is fetched
+//! through predatarr without the indexer's key.
 
 mod common;
 
-use axum::http::{StatusCode, header};
+use std::time::Duration;
+
+use axum::http::{Method, StatusCode, header};
 use common::indexer::*;
 use common::*;
+use predatarr::http::search_store::CollectLimits;
 use serde_json::{Value, json};
-use wiremock::MockServer;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 async fn add_indexer(s: &Setup, name: &str, upstream: &MockServer, enabled: bool) -> i64 {
     let created = s
@@ -26,8 +32,106 @@ async fn add_indexer(s: &Setup, name: &str, upstream: &MockServer, enabled: bool
 }
 
 async fn search(s: &Setup, body: Value) -> Resp {
-    s.app.send(post("/api/v1/search", body).cookie(&s.cookie)).await
+    run_search(&s.app, &s.cookie, body).await
 }
+
+async fn start(s: &Setup, body: Value) -> String {
+    let r = s.app.send(post("/api/v1/search", body).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+    r.body["id"].as_str().unwrap().to_owned()
+}
+
+async fn status(s: &Setup, id: &str) -> Resp {
+    s.app.send(get(&format!("/api/v1/search/{id}")).cookie(&s.cookie)).await
+}
+
+async fn releases(s: &Setup, id: &str, query: &str) -> Resp {
+    s.app.send(get(&format!("/api/v1/search/{id}/releases?{query}")).cookie(&s.cookie)).await
+}
+
+// ---- a mock indexer that has `total` releases and gives them page by page ------------------------
+
+#[derive(Clone)]
+struct Paged {
+    total: usize,
+    /// From this offset on the answer is this status.
+    fail_from: Option<(usize, u16)>,
+    delay: Duration,
+}
+
+impl Paged {
+    fn new(total: usize) -> Self {
+        Paged { total, fail_from: None, delay: Duration::ZERO }
+    }
+}
+
+impl Respond for Paged {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let get = |k: &str| req.url.query_pairs().find(|(n, _)| n == k).and_then(|(_, v)| v.parse::<usize>().ok());
+        let (offset, limit) = (get("offset").unwrap_or(0), get("limit").unwrap_or(100));
+        if let Some((from, status)) = self.fail_from
+            && offset >= from
+        {
+            return ResponseTemplate::new(status).set_delay(self.delay);
+        }
+        let host = format!("http://{}:{}", req.url.host_str().unwrap_or("localhost"), req.url.port().unwrap_or(80));
+        let n = limit.min(self.total.saturating_sub(offset));
+        let mut items = String::new();
+        for i in offset..offset + n {
+            items += &format!(
+                r#"<item><title>Some.Movie.2020.1080p.BluRay.x264-GRP{i:04}</title><guid>paged-{i}</guid>
+<link>{host}/files/{i}.torrent?apikey={UPSTREAM_KEY}</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate>
+<size>{size}</size><category>2040</category>
+<torznab:attr name="category" value="2040"/><torznab:attr name="seeders" value="{i}"/></item>"#,
+                size = 1_000_000 + i
+            );
+        }
+        let body = format!(
+            r#"<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>m</title>
+<torznab:response offset="{offset}" total="{total}"/>{items}</channel></rss>"#,
+            total = self.total
+        );
+        xml(body).set_delay(self.delay)
+    }
+}
+
+async fn paged_indexer(s: &Setup, name: &str, p: Paged) -> (i64, MockServer) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(xml(CAPS.to_owned()))
+        .mount(&server)
+        .await;
+    for t in ["search", "tvsearch", "movie"] {
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", t))
+            .respond_with(p.clone())
+            .mount(&server)
+            .await;
+    }
+    let id = add_indexer(s, name, &server, true).await;
+    (id, server)
+}
+
+/// The `offset` of each search request the server got, in order.
+async fn offsets(server: &MockServer) -> Vec<usize> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.query_pairs().any(|(k, v)| k == "t" && v != "caps"))
+        .filter_map(|r| r.url.query_pairs().find(|(k, _)| k == "offset").and_then(|(_, v)| v.parse().ok()))
+        .collect()
+}
+
+fn indexer_status(st: &Value, id: i64) -> &Value {
+    st["indexers"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()
+}
+
+// ---- collecting ----------------------------------------------------------------------------------
 
 #[tokio::test]
 async fn searches_every_enabled_indexer_whether_linked_or_not() {
@@ -40,40 +144,392 @@ async fn searches_every_enabled_indexer_whether_linked_or_not() {
     mount_ok(&off_upstream).await;
     add_indexer(&s, "off", &off_upstream, false).await;
 
-    let r = search(&s, json!({ "q": "Some Movie", "kind": "movie" })).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    let asked: Vec<(i64, &str)> = r.body["indexers"]
+    let id = start(&s, json!({ "q": "Some Movie", "kind": "movie" })).await;
+    let st = wait_search(&s.app, &s.cookie, &id).await;
+    assert_eq!(st["state"], "done", "{st}");
+    let asked: Vec<(i64, &str, &str)> = st["indexers"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|i| (i["id"].as_i64().unwrap(), i["origin"].as_str().unwrap_or("-")))
+        .map(|i| (i["id"].as_i64().unwrap(), i["state"].as_str().unwrap(), i["origin"].as_str().unwrap_or("-")))
         .collect();
-    assert_eq!(asked, [(s.indexer, "miss"), (unlinked, "miss")], "{}", r.raw);
-    let releases = r.body["releases"].as_array().unwrap();
-    assert_eq!(releases.len(), 4);
-    assert_eq!(releases[0]["seeders"], 12);
-    assert_eq!(releases[0]["published"], 1_792_404_000);
-    assert!(!r.raw.contains(UPSTREAM_KEY), "the indexer's key never leaves predatarr: {}", r.raw);
+    assert_eq!(asked, [(s.indexer, "done", "miss"), (unlinked, "done", "miss")], "{st}");
+    assert_eq!(st["total"], 4);
+    let page = releases(&s, &id, "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.raw);
+    let rel = page.body["releases"].as_array().unwrap();
+    assert_eq!((page.body["total"].as_u64(), page.body["matched"].as_u64(), rel.len()), (Some(4), Some(4), 4));
+    assert_eq!(rel[0]["seeders"], 12);
+    assert_eq!(rel[0]["published"], 1_792_404_000);
+    assert_eq!(rel[0]["protocol"], "torrent");
+    assert!(!page.raw.contains(UPSTREAM_KEY), "the indexer's key never leaves predatarr: {}", page.raw);
     assert_eq!(searches(&off_upstream).await, 0, "a disabled indexer is not asked");
     assert_eq!(searches(&s.upstream).await, 1);
 
     // The same search again comes from the cache.
-    let again = search(&s, json!({ "q": "Some Movie", "kind": "movie" })).await;
-    assert_eq!(again.body["indexers"][0]["origin"], "hit");
+    let again = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "Some Movie", "kind": "movie" })).await).await;
+    assert_eq!(again["indexers"][0]["origin"], "hit");
     assert_eq!(searches(&s.upstream).await, 1);
 
     // Only the indexers named.
-    let one = search(&s, json!({ "q": "Other", "indexers": [unlinked] })).await;
-    assert_eq!(one.status, StatusCode::OK, "{}", one.raw);
-    assert_eq!(one.body["indexers"].as_array().unwrap().len(), 1);
+    let one = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "Other", "indexers": [unlinked] })).await).await;
+    assert_eq!(one["indexers"].as_array().unwrap().len(), 1);
     assert_eq!(searches(&s.upstream).await, 1);
 
-    // Logged as manual searches, without an instance.
+    // Logged as manual searches, one row per page, without an instance.
     let log = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
     assert_eq!(log.status, StatusCode::OK, "{}", log.raw);
     let rows = log.body["requests"].as_array().unwrap();
     assert_eq!(rows.len(), 5, "{}", log.raw);
     assert!(rows.iter().all(|r| r["source"] == "manual" && r["instance_id"].is_null() && r["kind"] == "search"));
+}
+
+#[tokio::test]
+async fn every_release_of_an_indexer_is_read_not_just_the_first_page() {
+    let s = setup().await;
+    let (big, server) = paged_indexer(&s, "big", Paged::new(350)).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [big, s.indexer] })).await;
+    let st = wait_search(&s.app, &s.cookie, &id).await;
+    assert_eq!(st["state"], "done", "{st}");
+    assert!(st["finished"].as_i64().unwrap() >= st["started"].as_i64().unwrap());
+    let b = indexer_status(&st, big);
+    assert_eq!(
+        (b["state"].as_str(), b["pages"].as_u64(), b["releases"].as_u64()),
+        (Some("done"), Some(4), Some(350)),
+        "{st}"
+    );
+    assert_eq!(
+        (b["reported_total"].as_u64(), b["more"].as_bool(), b["error"].is_null()),
+        (Some(350), Some(false), true)
+    );
+    assert_eq!(offsets(&server).await, [0, 100, 200, 300]);
+    // The one that answered with a short first page and no real total is read once.
+    let small = indexer_status(&st, s.indexer);
+    assert_eq!((small["pages"].as_u64(), small["releases"].as_u64()), (Some(1), Some(2)));
+    assert_eq!(st["total"], 352);
+
+    // All of them can be read, 500 at a time, and nothing is missing or doubled.
+    let first = releases(&s, &id, "limit=500&sort=title&dir=asc").await;
+    assert_eq!((first.body["total"].as_u64(), first.body["matched"].as_u64()), (Some(352), Some(352)), "{}", first.raw);
+    assert_eq!(first.body["releases"].as_array().unwrap().len(), 352);
+    let mut ids: Vec<u64> =
+        first.body["releases"].as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 352);
+    assert_eq!(
+        first.body["releases"][0]["title"], "Some.Movie.2020.1080p.BluRay.x264-GRP0",
+        "the short one sorts before GRP0000"
+    );
+    assert_eq!(first.body["releases"][1]["title"], "Some.Movie.2020.1080p.BluRay.x264-GRP0000");
+
+    // One request-log row per page.
+    let log = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    assert_eq!(log.body["requests"].as_array().unwrap().len(), 5, "{}", log.raw);
+}
+
+#[tokio::test]
+async fn a_failing_page_keeps_what_came_before_it() {
+    let s = setup().await;
+    let (id_ix, _server) = paged_indexer(&s, "flaky", Paged { fail_from: Some((100, 500)), ..Paged::new(350) }).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [id_ix] })).await;
+    let st = wait_search(&s.app, &s.cookie, &id).await;
+    let i = indexer_status(&st, id_ix);
+    assert_eq!(
+        (i["state"].as_str(), i["pages"].as_u64(), i["releases"].as_u64()),
+        (Some("failed"), Some(1), Some(100)),
+        "{st}"
+    );
+    assert_eq!(i["error"], "indexer_error");
+    assert_eq!(st["state"], "done", "the search itself finished");
+    assert_eq!(releases(&s, &id, "").await.body["total"], 100);
+    // The failed page is in the request log with its error.
+    let log = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    let rows = log.body["requests"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r["error"] == "indexer_error"), "{}", log.raw);
+}
+
+#[tokio::test]
+async fn a_rate_limited_indexer_ends_with_its_error_code() {
+    let s = setup().await;
+    let (ix, _server) = paged_indexer(&s, "limited", Paged { fail_from: Some((200, 429)), ..Paged::new(500) }).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [ix] })).await;
+    let st = wait_search(&s.app, &s.cookie, &id).await;
+    let i = indexer_status(&st, ix);
+    assert_eq!(
+        (i["state"].as_str(), i["pages"].as_u64(), i["releases"].as_u64()),
+        (Some("failed"), Some(2), Some(200)),
+        "{st}"
+    );
+    assert_eq!(i["error"], "indexer_rate_limited");
+}
+
+#[tokio::test]
+async fn a_search_stops_at_its_page_cap_and_says_there_is_more() {
+    let s = setup().await;
+    s.app.state.searches.configure(
+        6,
+        Duration::from_secs(1800),
+        CollectLimits { pages: 2, ..CollectLimits::default() },
+    );
+    let (ix, server) = paged_indexer(&s, "big", Paged::new(1000)).await;
+    let st = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "Some Movie", "indexers": [ix] })).await).await;
+    let i = indexer_status(&st, ix);
+    assert_eq!(
+        (i["pages"].as_u64(), i["releases"].as_u64(), i["more"].as_bool()),
+        (Some(2), Some(200), Some(true)),
+        "{st}"
+    );
+    assert_eq!((i["state"].as_str(), i["reported_total"].as_u64()), (Some("done"), Some(1000)));
+    assert_eq!(offsets(&server).await, [0, 100]);
+
+    // The release cap per indexer and per search do the same.
+    s.app.state.searches.configure(
+        6,
+        Duration::from_secs(1800),
+        CollectLimits { per_indexer: 150, ..CollectLimits::default() },
+    );
+    let st = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "Other", "indexers": [ix] })).await).await;
+    assert_eq!(
+        (indexer_status(&st, ix)["releases"].as_u64(), indexer_status(&st, ix)["more"].as_bool()),
+        (Some(200), Some(true)),
+        "{st}"
+    );
+    s.app.state.searches.configure(
+        6,
+        Duration::from_secs(1800),
+        CollectLimits { max_rows: 120, ..CollectLimits::default() },
+    );
+    let st = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "Third", "indexers": [ix] })).await).await;
+    assert_eq!((st["total"].as_u64(), indexer_status(&st, ix)["more"].as_bool()), (Some(120), Some(true)), "{st}");
+}
+
+#[tokio::test]
+async fn an_indexer_that_cannot_search_this_way_is_skipped() {
+    let s = setup().await;
+    let no_search = MockServer::start().await;
+    let caps = r#"<?xml version="1.0"?><caps><server title="x"/><limits max="100" default="100"/><searching><search available="no"/></searching><categories/></caps>"#;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(xml(caps.to_owned()))
+        .mount(&no_search)
+        .await;
+    let id = add_indexer(&s, "mute", &no_search, true).await;
+    // The caps are what tell predatarr it cannot search here; store them as a refresh would.
+    let caps = predatarr::indexers::xml::Caps { max: 100, default: 100, ..Default::default() };
+    predatarr::db::indexers::put_caps(&s.app.state.db, id, &serde_json::to_string(&caps).unwrap(), 1).await.unwrap();
+    let st = wait_search(&s.app, &s.cookie, &start(&s, json!({ "q": "x", "indexers": [id] })).await).await;
+    let i = indexer_status(&st, id);
+    assert_eq!((i["state"].as_str(), i["error"].as_str()), (Some("skipped"), Some("not_supported")), "{st}");
+    assert_eq!(st["state"], "done");
+    let log = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    assert_eq!(log.body["requests"].as_array().unwrap().len(), 0, "not asked, not logged");
+}
+
+// ---- stopping, dropping, limits -------------------------------------------------------------------
+
+async fn slow(s: &Setup, total: usize) -> (i64, MockServer) {
+    paged_indexer(s, "slow", Paged { delay: Duration::from_millis(250), ..Paged::new(total) }).await
+}
+
+/// Waits until a search has fetched at least `pages` pages.
+async fn until_pages(s: &Setup, id: &str, ix: i64, pages: u64) {
+    for _ in 0..200 {
+        let st = status(s, id).await;
+        if indexer_status(&st.body, ix)["pages"].as_u64().unwrap() >= pages {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("no progress");
+}
+
+#[tokio::test]
+async fn stop_keeps_the_releases_collected_so_far() {
+    let s = setup().await;
+    let (ix, server) = slow(&s, 2000).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [ix] })).await;
+    until_pages(&s, &id, ix, 2).await;
+    let stopped = s.app.send(req(Method::POST, &format!("/api/v1/search/{id}/stop")).cookie(&s.cookie)).await;
+    assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.raw);
+    assert_eq!(stopped.body["state"], "cancelled");
+    let kept = stopped.body["total"].as_u64().unwrap();
+    assert!(kept >= 200, "{}", stopped.raw);
+    let i = indexer_status(&stopped.body, ix);
+    assert_eq!(
+        (i["state"].as_str(), i["error"].as_str(), i["more"].as_bool()),
+        (Some("done"), Some("cancelled"), Some(true))
+    );
+    // The releases stay readable; no more pages are fetched.
+    let page = releases(&s, &id, "limit=500").await;
+    assert_eq!((page.status, page.body["total"].as_u64()), (StatusCode::OK, Some(kept)), "{}", page.raw);
+    let before = offsets(&server).await.len();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(offsets(&server).await.len(), before, "the work stopped");
+    assert_eq!(status(&s, &id).await.body["total"].as_u64(), Some(kept));
+    // Stopping again changes nothing.
+    let again = s.app.send(req(Method::POST, &format!("/api/v1/search/{id}/stop")).cookie(&s.cookie)).await;
+    assert_eq!((again.status, again.body["state"].clone()), (StatusCode::OK, json!("cancelled")));
+}
+
+#[tokio::test]
+async fn stopping_a_finished_search_is_harmless_and_an_unknown_one_is_404() {
+    let s = setup().await;
+    let id = start(&s, json!({ "q": "Some Movie" })).await;
+    let done = wait_search(&s.app, &s.cookie, &id).await;
+    assert_eq!(done["state"], "done");
+    let r = s.app.send(req(Method::POST, &format!("/api/v1/search/{id}/stop")).cookie(&s.cookie)).await;
+    assert_eq!(
+        (r.status, r.body["state"].clone(), r.body["total"].clone()),
+        (StatusCode::OK, json!("done"), done["total"].clone()),
+        "{}",
+        r.raw
+    );
+    assert_eq!(releases(&s, &id, "").await.status, StatusCode::OK);
+    for bad in ["f".repeat(32), "0".repeat(32), "not-hex".to_owned(), "F".repeat(32), "a".repeat(31)] {
+        let r = s.app.send(req(Method::POST, &format!("/api/v1/search/{bad}/stop")).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{bad}: {}", r.raw);
+    }
+}
+
+#[tokio::test]
+async fn delete_stops_and_drops_a_search() {
+    let s = setup().await;
+    let (ix, server) = slow(&s, 2000).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [ix] })).await;
+    until_pages(&s, &id, ix, 1).await;
+    let gone = s.app.send(req(Method::DELETE, &format!("/api/v1/search/{id}")).cookie(&s.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
+    assert_eq!(status(&s, &id).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(releases(&s, &id, "").await.status, StatusCode::NOT_FOUND);
+    let again = s.app.send(req(Method::DELETE, &format!("/api/v1/search/{id}")).cookie(&s.cookie)).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let before = offsets(&server).await.len();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(offsets(&server).await.len(), before, "the work stopped");
+}
+
+#[tokio::test]
+async fn every_endpoint_needs_a_login_and_an_unknown_id_is_404() {
+    let s = setup().await;
+    let id = start(&s, json!({ "q": "x" })).await;
+    for (m, p) in [
+        (Method::GET, format!("/api/v1/search/{id}")),
+        (Method::GET, format!("/api/v1/search/{id}/releases")),
+        (Method::POST, format!("/api/v1/search/{id}/stop")),
+        (Method::DELETE, format!("/api/v1/search/{id}")),
+    ] {
+        let r = s.app.send(req(m.clone(), &p)).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{m} {p}");
+    }
+    let unknown = "0123456789abcdef0123456789abcdef";
+    for p in [
+        format!("/api/v1/search/{unknown}"),
+        format!("/api/v1/search/{unknown}/releases"),
+        "/api/v1/search/xyz".to_owned(),
+    ] {
+        let r = s.app.send(get(&p).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{p}: {}", r.raw);
+    }
+}
+
+#[tokio::test]
+async fn only_six_searches_run_at_once_and_a_finished_one_makes_room() {
+    let s = setup().await;
+    s.app.state.searches.configure(2, Duration::from_secs(1800), CollectLimits::default());
+    let (ix, _server) = slow(&s, 5000).await;
+    let a = start(&s, json!({ "q": "a", "indexers": [ix] })).await;
+    let _b = start(&s, json!({ "q": "b", "indexers": [ix] })).await;
+    let full = s.app.send(post("/api/v1/search", json!({ "q": "c", "indexers": [ix] })).cookie(&s.cookie)).await;
+    assert_eq!(full.status, StatusCode::TOO_MANY_REQUESTS, "{}", full.raw);
+    assert_eq!(full.code(), "searches_busy");
+    // Stopping one leaves it readable but no longer running: it can be replaced.
+    let stopped = s.app.send(req(Method::POST, &format!("/api/v1/search/{a}/stop")).cookie(&s.cookie)).await;
+    assert_eq!(stopped.status, StatusCode::OK);
+    let c = s.app.send(post("/api/v1/search", json!({ "q": "c", "indexers": [ix] })).cookie(&s.cookie)).await;
+    assert_eq!(c.status, StatusCode::ACCEPTED, "{}", c.raw);
+    assert_eq!(status(&s, &a).await.status, StatusCode::NOT_FOUND, "the stopped one made room");
+}
+
+#[tokio::test]
+async fn a_search_nobody_asks_for_expires() {
+    let s = setup().await;
+    s.app.state.searches.configure(6, Duration::from_millis(300), CollectLimits::default());
+    let id = start(&s, json!({ "q": "Some Movie" })).await;
+    wait_search(&s.app, &s.cookie, &id).await;
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(status(&s, &id).await.status, StatusCode::OK, "a call keeps it alive");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(status(&s, &id).await.status, StatusCode::NOT_FOUND);
+}
+
+// ---- reading the releases ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_releases_are_sorted_filtered_searched_and_paged_on_the_server() {
+    let s = setup().await;
+    let (big, _server) = paged_indexer(&s, "big", Paged::new(250)).await;
+    let id = start(&s, json!({ "q": "Some Movie", "indexers": [big] })).await;
+    wait_search(&s.app, &s.cookie, &id).await;
+
+    let titles = |r: &Resp| -> Vec<String> {
+        r.body["releases"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_owned()).collect()
+    };
+    // Paging: 250 rows, 100 at a time.
+    let p3 = releases(&s, &id, "sort=title&dir=asc&offset=200&limit=100").await;
+    assert_eq!(
+        (p3.body["total"].as_u64(), p3.body["matched"].as_u64(), p3.body["offset"].as_u64(), p3.body["limit"].as_u64()),
+        (Some(250), Some(250), Some(200), Some(100))
+    );
+    assert_eq!(titles(&p3).len(), 50);
+    assert_eq!(titles(&p3)[0], "Some.Movie.2020.1080p.BluRay.x264-GRP0200");
+    assert_eq!(releases(&s, &id, "offset=1000").await.body["releases"].as_array().unwrap().len(), 0);
+    assert_eq!(releases(&s, &id, "").await.body["releases"].as_array().unwrap().len(), 50, "50 by default");
+
+    // Sorting by a number, either way.
+    let top = releases(&s, &id, "sort=seeders&dir=desc&limit=2").await;
+    assert_eq!(top.body["releases"][0]["seeders"], 249);
+    let low = releases(&s, &id, "sort=seeders&dir=asc&limit=2").await;
+    assert_eq!(low.body["releases"][0]["seeders"], 0);
+    // Text search and filters.
+    let q = releases(&s, &id, "q=grp0007+-grp00070&sort=title&dir=asc").await;
+    assert_eq!(titles(&q), ["Some.Movie.2020.1080p.BluRay.x264-GRP0007"]);
+    assert_eq!(q.body["matched"], 1);
+    assert_eq!(releases(&s, &id, "min_seeders=240").await.body["matched"], 10);
+    assert_eq!(releases(&s, &id, "indexer=99999").await.body["matched"], 0);
+    assert_eq!(
+        releases(&s, &id, &format!("indexer={big}&protocol=torrent&min_size=1000200&max_size=1000209")).await.body["matched"],
+        10
+    );
+    // The facets are there: the indexer facet counts the filtered set minus its own filter.
+    let f = releases(&s, &id, "indexer=99999&q=grp001").await;
+    assert_eq!(f.body["facets"]["indexers"][0]["count"], 10, "{}", f.raw);
+    assert_eq!(f.body["facets"]["indexers"][0]["label"], "big");
+    assert_eq!(
+        f.body["facets"]["protocols"].as_array().unwrap().len(),
+        0,
+        "the indexer filter leaves nothing for the others"
+    );
+
+    // Bad parameters are refused with a message.
+    for bad in [
+        "sort=colour",
+        "dir=up",
+        "limit=0",
+        "limit=501",
+        "password=maybe",
+        "min_size=abc",
+        "offset=-1",
+        "bogus=1",
+        "max_age=x",
+    ] {
+        let r = releases(&s, &id, bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+        assert!(r.body["error"]["message"].is_string(), "{bad}: {}", r.raw);
+    }
 }
 
 #[tokio::test]
@@ -129,7 +585,7 @@ async fn bad_searches_are_refused() {
         json!({ "q": "x", "categories": [0] }),
         json!({ "q": "x", "apikey": "y" }),
     ] {
-        let r = search(&s, body.clone()).await;
+        let r = s.app.send(post("/api/v1/search", body.clone()).cookie(&s.cookie)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {}", r.raw);
     }
     assert_eq!(searches(&s.upstream).await, 0);

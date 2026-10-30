@@ -15,9 +15,9 @@ const NEEDS_DISK: &[(&str, &str)] = &[("post", "/api/v1/backup/snapshots")];
 /// Calls that end the credentials the sweep itself uses.
 const SELF_DESTRUCTIVE: &[(&str, &str)] =
     &[("post", "/api/v1/auth/logout"), ("delete", "/api/v1/sessions/{id}"), ("delete", "/api/v1/api-keys/{id}")];
-/// Paths whose `{id}` is an opaque string (a stream session), not an i64: a malformed one is a plain 404,
+/// Paths whose `{id}` is an opaque string (a stream session, a manual search), not an i64: a malformed one is a plain 404,
 /// never an error that says more (docs/specs/streaming.md §9.3).
-const STRING_IDS: &[&str] = &["/api/v1/stream/{id}"];
+const STRING_IDS: &[&str] = &["/api/v1/stream/{id}", "/api/v1/search/{id}"];
 
 fn operations() -> Vec<(String, String)> {
     let doc = serde_json::to_value(predatarr::http::openapi()).unwrap();

@@ -4,6 +4,7 @@
 pub mod combine;
 pub mod params;
 pub mod purge;
+pub mod relinfo;
 pub mod service;
 pub mod stats;
 pub mod sync;

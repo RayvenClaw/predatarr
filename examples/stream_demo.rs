@@ -46,6 +46,98 @@ const CAPS: &str = r#"<?xml version="1.0"?><caps><server title="demo"/><limits m
 <searching><search available="yes" supportedParams="q"/><movie-search available="yes" supportedParams="q"/></searching>
 <categories><category id="2000" name="Movies"><subcat id="2040" name="Movies/HD"/></category></categories></caps>"#;
 
+/// The synthetic releases the demo indexer adds to the real ones: enough to need several pages.
+const EXTRA_RELEASES: usize = 340;
+
+/// A page of the demo feed, honouring `offset` and `limit` and reporting the total, like a real indexer.
+struct Feed {
+    items: Vec<String>,
+}
+
+impl wiremock::Respond for Feed {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let num = |k: &str| req.url.query_pairs().find(|(a, _)| a == k).and_then(|(_, v)| v.parse::<usize>().ok());
+        let offset = num("offset").unwrap_or(0);
+        let limit = num("limit").unwrap_or(100).clamp(1, 500);
+        let page: String = self.items.iter().skip(offset).take(limit).cloned().collect();
+        let total = self.items.len();
+        ResponseTemplate::new(200).insert_header("content-type", "application/xml").set_body_string(format!(
+            r#"<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><title>demo</title><newznab:response offset="{offset}" total="{total}"/>{page}</channel></rss>"#
+        ))
+    }
+}
+
+/// The feed items: the playable releases first (their NZBs are served), then synthetic ones with
+/// every combination of resolution, source, codec and group the table can filter by.
+fn feed_items(host: &str, releases: &[(&str, String)]) -> Vec<String> {
+    let item = |i: usize, title: &str, size: u64, age_days: u64, cat: u32, grabs: u64| {
+        let published = 1_792_400_000u64.saturating_sub(age_days * 86_400);
+        format!(
+            r#"<item><title>{title}</title><guid>demo-{i}</guid><link>{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}</link>
+<pubDate>{date}</pubDate><size>{size}</size><category>{cat}</category>
+<enclosure url="{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}" length="{size}" type="application/x-nzb"/>
+<newznab:attr name="category" value="{cat}"/><newznab:attr name="size" value="{size}"/><newznab:attr name="grabs" value="{grabs}"/><newznab:attr name="files" value="{files}"/><newznab:attr name="password" value="{pw}"/></item>"#,
+            date = httpdate(published),
+            files = 3 + i % 40,
+            pw = u8::from(i.is_multiple_of(17)),
+        )
+    };
+    let mut items: Vec<String> = releases
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| item(i, title, 1_500_000_000 + i as u64, 2 + i as u64, 2040, 40 + i as u64))
+        .collect();
+    let (res, src, codec) = (
+        ["480p", "720p", "1080p", "2160p"],
+        ["WEB-DL", "BluRay", "HDTV", "WEBRip", "REMUX"],
+        ["x264", "x265", "AV1", "XviD"],
+    );
+    for k in 0..EXTRA_RELEASES {
+        let i = releases.len() + k;
+        let title = format!(
+            "Demo.Film.2020.{}.{}.{}-GRP{}",
+            res[k % res.len()],
+            src[(k / 2) % src.len()],
+            codec[(k / 3) % codec.len()],
+            k % 9
+        );
+        items.push(item(
+            i,
+            &title,
+            300_000_000 + (k as u64 * 37_000_000) % 9_000_000_000,
+            1 + (k as u64 * 3) % 400,
+            if k.is_multiple_of(5) { 5040 } else { 2040 },
+            (k as u64 * 7) % 900,
+        ));
+    }
+    items
+}
+
+/// RFC 2822 date of a Unix time (the feed's `pubDate`).
+fn httpdate(secs: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{}, {day:02} {} {year} {:02}:{:02}:{:02} +0000",
+        DAYS[(days % 7) as usize],
+        MONTHS[(month - 1) as usize],
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
 async fn newznab(releases: &[(&str, String)]) -> MockServer {
     let server = MockServer::start().await;
     let xml =
@@ -57,25 +149,11 @@ async fn newznab(releases: &[(&str, String)]) -> MockServer {
         .mount(&server)
         .await;
     let host = server.uri();
-    let items: String = releases
-        .iter()
-        .enumerate()
-        .map(|(i, (title, _))| {
-            format!(
-                r#"<item><title>{title}</title><guid>demo-{i}</guid><link>{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}</link>
-<pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>{size}</size><category>2040</category>
-<enclosure url="{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}" length="{size}" type="application/x-nzb"/></item>"#,
-                size = 1_500_000_000u64 + i as u64
-            )
-        })
-        .collect();
-    let feed =
-        format!(r#"<?xml version="1.0"?><rss version="2.0"><channel><title>demo</title>{items}</channel></rss>"#);
     for t in ["search", "movie"] {
         Mock::given(method("GET"))
             .and(path("/api"))
             .and(query_param("t", t))
-            .respond_with(xml(feed.clone()))
+            .respond_with(Feed { items: feed_items(&host, releases) })
             .mount(&server)
             .await;
     }

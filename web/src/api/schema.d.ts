@@ -1725,8 +1725,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search every chosen indexer at once. Each answer comes through the proxy's cache and the
-         *     indexer's budgets; an indexer that fails or cannot search this way is reported, not fatal.
+         * Starts a search of every chosen indexer; they are paged through in the background until each has
+         *     given everything it has for the query (docs/specs/indexer-proxy.md §8.7).
          */
         post: operations["manual_search"];
         delete?: never;
@@ -1749,6 +1749,64 @@ export interface paths {
         get: operations["manual_download"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a search is going: its state and, per indexer, the pages and releases so far. */
+        get: operations["search_status"];
+        put?: never;
+        post?: never;
+        /** Stops a running search and drops it. */
+        delete: operations["search_cancel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/{id}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of a search's releases, sorted, filtered and text-searched on the server, with the facet
+         *     counts.
+         */
+        get: operations["search_releases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stops a running search and keeps the releases it has collected (state `cancelled`); a search that
+         *     is already finished is left as it is.
+         */
+        post: operations["search_stop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3212,6 +3270,14 @@ export interface components {
             count: number;
             value: string;
         };
+        /** @description One choice of a facet and how many releases have it. */
+        FacetValue: {
+            count: number;
+            /** @description What to show. */
+            label: string;
+            /** @description What to send back as the filter (an indexer id, `1080`, `bluray`, …). */
+            value: string;
+        };
         Facets: {
             /** Format: int64 */
             blocked: number;
@@ -3943,6 +4009,44 @@ export interface components {
              */
             stalled: number;
         };
+        IndexerProgress: {
+            /**
+             * @description Why it stopped early or gave nothing: `not_supported`, `timeout`, or the request log's codes
+             *     (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
+             */
+            error?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** @description The search stopped at its page or release cap while the indexer had more. */
+            more: boolean;
+            /**
+             * Format: int64
+             * @description How long this indexer has been working, milliseconds.
+             */
+            ms: number;
+            name: string;
+            /** @description `hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did. */
+            origin?: string | null;
+            /**
+             * Format: int32
+             * @description Pages fetched.
+             */
+            pages: number;
+            /** @description `usenet` or `torrent`. */
+            protocol: string;
+            releases: number;
+            /**
+             * Format: int64
+             * @description What the indexer says it has for the query.
+             */
+            reported_total?: number | null;
+            state: components["schemas"]["IndexerState"];
+        };
+        /**
+         * @description Where one indexer stands within a search.
+         * @enum {string}
+         */
+        IndexerState: "waiting" | "running" | "done" | "failed" | "skipped";
         IndexerStatsOut: {
             /** Format: int64 */
             answers: number;
@@ -5088,6 +5192,36 @@ export interface components {
             targets: components["schemas"]["TargetOutcome"][];
             time_to_fix: components["schemas"]["TimeToFix"];
         };
+        /** @description What was read from one title; every field is `None`/empty when the title does not say. */
+        ParsedRelease: {
+            /** @description The best audio named: `atmos`, `truehd`, `dts-hd`, `dts`, `ddp`, `ac3`, `aac`, `flac`, `opus`, `mp3`. */
+            audio?: string | null;
+            /** @description `h264`, `h265`, `av1`, `xvid`, `mpeg2`, `vc1`. */
+            codec?: string | null;
+            /** Format: int32 */
+            episode?: number | null;
+            /** @description `proper`, `repack`, `internal`, `3d`, `sample`, `extended` … */
+            flags: string[];
+            /** @description The release group (after the last dash). */
+            group?: string | null;
+            /** @description `dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`. */
+            hdr?: string | null;
+            /** @description Lower-case language words found: `german`, `french`, `multi`, `vostfr` … */
+            languages: string[];
+            /**
+             * Format: int32
+             * @description Lines of vertical resolution: 480, 576, 720, 1080 or 2160.
+             */
+            resolution?: number | null;
+            /** Format: int32 */
+            season?: number | null;
+            /** @description A whole season (`S01` without an episode). */
+            season_pack: boolean;
+            /** @description `bluray`, `remux`, `web-dl`, `webrip`, `hdtv`, `dvd`, `cam`, `telesync`, `vhs` … */
+            source?: string | null;
+            /** Format: int32 */
+            year?: number | null;
+        };
         /** @description A date where month and day may be unknown ("2027", "Jan 2027"). */
         PartialDate: {
             /** Format: int32 */
@@ -5857,6 +5991,20 @@ export interface components {
         };
         /** @enum {string} */
         Sdh: "include" | "exclude";
+        /** @description The facets, each counted over the releases that pass every filter except its own. */
+        SearchFacets: {
+            audios: components["schemas"]["FacetValue"][];
+            categories: components["schemas"]["FacetValue"][];
+            codecs: components["schemas"]["FacetValue"][];
+            /** @description The 30 most common groups. */
+            groups: components["schemas"]["FacetValue"][];
+            hdrs: components["schemas"]["FacetValue"][];
+            indexers: components["schemas"]["FacetValue"][];
+            languages: components["schemas"]["FacetValue"][];
+            protocols: components["schemas"]["FacetValue"][];
+            resolutions: components["schemas"]["FacetValue"][];
+            sources: components["schemas"]["FacetValue"][];
+        };
         SearchIn: {
             /** @description Newznab category ids (at most 32); empty = every category. */
             categories?: number[];
@@ -5876,33 +6024,24 @@ export interface components {
              */
             season?: number | null;
         };
-        SearchIndexer: {
-            /**
-             * @description Why it gave nothing: `not_supported` (it cannot search this way), `timeout`, or the request
-             *     log's error code (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
-             */
-            error?: string | null;
-            /** Format: int64 */
-            id: number;
-            /** Format: int64 */
-            ms: number;
-            name: string;
-            /** @description `hit`, `miss`, `coalesced` or `stale` when it answered; `null` when it failed. */
-            origin?: string | null;
-            /** @description `usenet` or `torrent`. */
-            protocol: string;
-            releases: number;
-        };
         /** @enum {string} */
         SearchKind: "search" | "movie" | "tv";
-        SearchOut: {
-            /** @description How each indexer asked fared, in indexer name order. */
-            indexers: components["schemas"]["SearchIndexer"][];
-            /** @description Every indexer's releases, newest first. */
+        /** @description One page of a search's releases. */
+        SearchPage: {
+            facets: components["schemas"]["SearchFacets"];
+            limit: number;
+            /** @description The ones that pass the filters. */
+            matched: number;
+            offset: number;
             releases: components["schemas"]["SearchRelease"][];
+            /** @description Every release of the search. */
+            total: number;
         };
+        /** @description One release of a search. */
         SearchRelease: {
             categories: number[];
+            /** @description `movies`, `tv`, `audio`, `pc`, `console`, `xxx`, `books` or `other`, from the main category. */
+            category?: string | null;
             /**
              * @description Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;
              *     `null` when no link could be made.
@@ -5910,17 +6049,34 @@ export interface components {
             download?: string | null;
             /**
              * Format: int64
+             * @description How many files the release has, when the indexer says.
+             */
+            files?: number | null;
+            /**
+             * Format: int64
              * @description How often the release was downloaded, when the indexer says.
              */
             grabs?: number | null;
+            /**
+             * Format: int32
+             * @description The row's number within the search.
+             */
+            id: number;
+            indexer: string;
             /** Format: int64 */
             indexer_id: number;
             /** @description The indexer's page for the release (http or https). */
             info_url?: string | null;
             /** @description `magnet:?…` when the indexer gives one. */
             magnet_url?: string | null;
+            /** @description What the title says. */
+            parsed: components["schemas"]["ParsedRelease"];
+            /** @description The indexer flags the release as password protected. */
+            passworded?: boolean | null;
             /** Format: int64 */
             peers?: number | null;
+            /** @description `usenet` or `torrent`. */
+            protocol: string;
             /**
              * Format: int64
              * @description Unix seconds; `null` when the indexer gave no usable date.
@@ -5934,6 +6090,31 @@ export interface components {
             /** Format: int64 */
             size: number;
             title: string;
+        };
+        /** @description `202` answer of `POST /search`. */
+        SearchStarted: {
+            /** @description 32 hex digits. */
+            id: string;
+        };
+        /**
+         * @description Where a search stands.
+         * @enum {string}
+         */
+        SearchState: "running" | "done" | "cancelled";
+        SearchStatus: {
+            /** Format: int64 */
+            finished?: number | null;
+            id: string;
+            /** @description In indexer name order. */
+            indexers: components["schemas"]["IndexerProgress"][];
+            /**
+             * Format: int64
+             * @description Unix seconds.
+             */
+            started: number;
+            state: components["schemas"]["SearchState"];
+            /** @description Releases collected so far, over all indexers. */
+            total: number;
         };
         SeasonInfo: {
             /**
@@ -10947,15 +11128,23 @@ export interface operations {
             };
         };
         responses: {
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SearchOut"];
+                    "application/json": components["schemas"]["SearchStarted"];
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10984,6 +11173,162 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchStatus"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_releases: {
+        parameters: {
+            query?: {
+                /** @description Words that must all be in the title; `"phrases"` and `-word` work. */
+                q?: string;
+                /**
+                 * @description `published` (default), `title`, `indexer`, `protocol`, `size`, `grabs`, `seeders`, `peers`,
+                 *     `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year` or `category`.
+                 */
+                sort?: string;
+                /** @description `asc` or `desc`. */
+                dir?: string;
+                offset?: number;
+                /** @description 1–500, default 50. */
+                limit?: number;
+                /** @description Indexer ids. */
+                indexer?: string;
+                protocol?: string;
+                resolution?: string;
+                source?: string;
+                codec?: string;
+                audio?: string;
+                hdr?: string;
+                group?: string;
+                category?: string;
+                language?: string;
+                min_size?: number;
+                max_size?: number;
+                /** @description Days. */
+                max_age?: number;
+                min_seeders?: number;
+                min_grabs?: number;
+                /** @description `any` (default), `no` or `yes`. */
+                password?: string;
+                /** @description `true`: only releases with a Play button (Usenet with a download link). */
+                playable?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_stop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchStatus"];
                 };
             };
             404: {
