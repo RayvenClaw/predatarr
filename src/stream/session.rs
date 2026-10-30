@@ -90,6 +90,13 @@ impl From<&ReleaseError> for StreamFailure {
                 "incomplete",
                 "The release is incomplete on your Usenet providers. Try another result.",
             ),
+            ReleaseError::NeedsPassword => {
+                StreamFailure::new("needs_password", "The release is encrypted and the indexer offered no password.")
+            }
+            ReleaseError::WrongPassword => StreamFailure::new(
+                "wrong_password",
+                "The release is encrypted and the password the indexer offered does not open it.",
+            ),
         };
         failure.with_detail(e.to_string())
     }
@@ -795,7 +802,7 @@ mod tests {
     }
 
     fn film_nzb(s: &Arc<MockServer>, prefix: &str) -> Nzb {
-        Nzb { files: vec![post_file(s, prefix, "Film.2020.mkv", H264, 20_000)] }
+        Nzb::new(vec![post_file(s, prefix, "Film.2020.mkv", H264, 20_000)])
     }
 
     async fn wait_ready(s: &Session) -> StreamInfo {
@@ -879,7 +886,7 @@ mod tests {
         let i = wait_ready(&s).await;
         assert_eq!((i.phase, i.failure.unwrap().code), ("failed", "nzb_unreachable"));
 
-        let text = Nzb { files: vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)] };
+        let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
         let s = sessions.create("v", 1, "2", async move { Ok(text) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "no_media");
@@ -887,7 +894,7 @@ mod tests {
 
         let mut broken = H264.to_vec();
         broken[0] = 0; // not Matroska any more
-        let nzb = Nzb { files: vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)] };
+        let nzb = Nzb::new(vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)]);
         let s = sessions.create("w", 1, "3", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.failure.unwrap().code, "no_media");
     }
@@ -895,27 +902,23 @@ mod tests {
     #[tokio::test]
     async fn avi_streams_and_a_codec_a_browser_cannot_play_is_refused_by_name() {
         let (srv, sessions) = rig(Limits::default());
-        let good = Nzb {
-            files: vec![post_file(
-                &srv,
-                "a-",
-                "Film.avi",
-                include_bytes!("../../tests/fixtures/avi/h264_aac_ac3.avi"),
-                20_000,
-            )],
-        };
+        let good = Nzb::new(vec![post_file(
+            &srv,
+            "a-",
+            "Film.avi",
+            include_bytes!("../../tests/fixtures/avi/h264_aac_ac3.avi"),
+            20_000,
+        )]);
         let s = sessions.create("u", 1, "avi", async move { Ok(good) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert_eq!(r.audio.len(), 2);
-        let xvid = Nzb {
-            files: vec![post_file(
-                &srv,
-                "b-",
-                "Film.avi",
-                include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
-                20_000,
-            )],
-        };
+        let xvid = Nzb::new(vec![post_file(
+            &srv,
+            "b-",
+            "Film.avi",
+            include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
+            20_000,
+        )]);
         // With the setting off XviD is refused by name; on (the default) it plays, converted.
         sessions.set_convert_video(false);
         let s = sessions.create("v", 1, "xvid", async move { Ok(xvid) }).unwrap();
@@ -923,28 +926,24 @@ mod tests {
         assert_eq!(f.code, "unsupported");
         assert!(f.message.contains("MPEG-4 part 2"), "{}", f.message);
         sessions.set_convert_video(true);
-        let again = Nzb {
-            files: vec![post_file(
-                &srv,
-                "d-",
-                "Film.avi",
-                include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
-                20_000,
-            )],
-        };
+        let again = Nzb::new(vec![post_file(
+            &srv,
+            "d-",
+            "Film.avi",
+            include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
+            20_000,
+        )]);
         let s = sessions.create("x", 1, "xvid-on", async move { Ok(again) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert!(r.video_converted && r.video_codec.starts_with("avc1.42"), "{}", r.video_codec);
 
-        let flv = Nzb {
-            files: vec![post_file(
-                &srv,
-                "c-",
-                "Film.flv",
-                include_bytes!("../../tests/fixtures/flv/sorenson_mp3.flv"),
-                20_000,
-            )],
-        };
+        let flv = Nzb::new(vec![post_file(
+            &srv,
+            "c-",
+            "Film.flv",
+            include_bytes!("../../tests/fixtures/flv/sorenson_mp3.flv"),
+            20_000,
+        )]);
         let s = sessions.create("w", 1, "flv", async move { Ok(flv) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "unsupported");
@@ -1046,7 +1045,7 @@ mod tests {
         );
 
         // A failure keeps its internal detail for the AI API and never shows it in the normal one.
-        let text = Nzb { files: vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)] };
+        let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
         let f = sessions.create("bob", 2, "txt", async move { Ok(text) }).unwrap();
         wait_ready(&f).await;
         let d = f.diag(true);

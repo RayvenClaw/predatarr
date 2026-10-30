@@ -10,10 +10,12 @@ use super::article_file::{ArticleFile, Gaps};
 use super::detect::{self, Kind};
 use super::layout::FileLayout;
 use super::rar::{self, RarError, Volume};
+use super::rarcrypt::KeyRing;
 use super::read::{Composite, ReadAt};
 use super::sevenz::{self, SevenZipError};
+use super::sevenzcrypt::AesInfo;
 use crate::usenet::fetch::Fetcher;
-use crate::usenet::nzb::{Nzb, NzbFile};
+use crate::usenet::nzb::{Nzb, NzbFile, Password};
 use crate::usenet::pool::{Dialer, Priority};
 
 /// Files probed at once.
@@ -50,6 +52,12 @@ pub enum ReleaseError {
     Incomplete(String),
     #[error("corrupt release: {0}")]
     Corrupt(String),
+    /// The archive is encrypted and the indexer offered no password (docs/specs/streaming.md §18.3).
+    #[error("the archive is encrypted and no password was offered")]
+    NeedsPassword,
+    /// The archive is encrypted and none of the offered passwords opens it.
+    #[error("none of the offered passwords opens the encrypted archive")]
+    WrongPassword,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +197,7 @@ pub async fn assemble<D: Dialer>(
     // A RAR set holds the film; a plain media file next to it is a sample.
     let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
     if !rars.is_empty() {
-        match from_rar(&rars).await? {
+        match from_rar(&rars, &nzb.passwords).await? {
             Ok((name, kind, media, volumes)) => {
                 let media_files = volumes.iter().map(|p| media_file(p)).collect();
                 return Ok(done(name, kind, media, media_files));
@@ -225,7 +233,7 @@ pub async fn assemble<D: Dialer>(
         }
     }
     for (source, volumes) in &archives {
-        match from_sevenz(source).await? {
+        match from_sevenz(source, &nzb.passwords).await? {
             Ok((name, kind, media)) => {
                 let media_files = volumes.iter().map(|p| media_file(p)).collect();
                 return Ok(done(name, kind, media, media_files));
@@ -275,26 +283,45 @@ pub async fn assemble<D: Dialer>(
 /// none of it is playable.
 async fn from_sevenz(
     source: &Arc<dyn ReadAt>,
+    passwords: &[Password],
 ) -> Result<Result<(String, Kind, Arc<dyn ReadAt>), Vec<String>>, ReleaseError> {
-    let archive = sevenz::read_archive(source.as_ref()).await.map_err(|e| match e {
-        SevenZipError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
-        SevenZipError::Incomplete => ReleaseError::Incomplete("a 7z volume is missing".into()),
-        other => ReleaseError::Corrupt(other.to_string()),
-    })?;
+    let archive = sevenz::read_archive(source.as_ref(), passwords).await.map_err(seven_error)?;
     let mut names = Vec::new();
     let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
     let mut refusal: Option<ReleaseError> = None;
+    // The password that worked so far (the one that opened an encrypted header, else the first to
+    // open a file): tried first on the next encrypted file.
+    let mut winner: Option<usize> = archive.header_password();
+    // An encrypted file none of the passwords could be confirmed on.
+    let mut unconfirmed = false;
     // Each opened entry may cost a packed read: look at a bounded number only.
     for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).take(MAX_7Z_PROBED) {
         names.push(e.name.clone());
-        let opened = match archive.open(i, source) {
-            Ok(f) => f,
-            Err(SevenZipError::Unsupported(m)) => {
-                refusal.get_or_insert(ReleaseError::Unsupported(m.to_owned()));
-                continue;
+        let opened = if let Some(aes) = archive.aes_of(i) {
+            if passwords.is_empty() {
+                return Err(ReleaseError::NeedsPassword);
             }
-            Err(SevenZipError::Incomplete) => return Err(ReleaseError::Incomplete("a 7z volume is missing".into())),
-            Err(other) => return Err(ReleaseError::Corrupt(other.to_string())),
+            match open_encrypted(&archive, i, source, aes, passwords, &mut winner).await {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    unconfirmed = true;
+                    continue;
+                }
+                Err(SevenZipError::Unsupported(m)) => {
+                    refusal.get_or_insert(ReleaseError::Unsupported(m.to_owned()));
+                    continue;
+                }
+                Err(other) => return Err(seven_error(other)),
+            }
+        } else {
+            match archive.open(i, source, None) {
+                Ok(f) => f,
+                Err(SevenZipError::Unsupported(m)) => {
+                    refusal.get_or_insert(ReleaseError::Unsupported(m.to_owned()));
+                    continue;
+                }
+                Err(other) => return Err(seven_error(other)),
+            }
         };
         let mut head = [0u8; HEAD_LEN];
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
@@ -306,8 +333,47 @@ async fn from_sevenz(
     match (best, refusal) {
         (Some((_, name, kind, media)), _) => Ok(Ok((name, kind, media))),
         (None, Some(r)) => Err(r),
+        (None, None) if unconfirmed => Err(ReleaseError::WrongPassword),
         (None, None) => Ok(Err(names)),
     }
+}
+
+fn seven_error(e: SevenZipError) -> ReleaseError {
+    match e {
+        SevenZipError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
+        SevenZipError::Incomplete => ReleaseError::Incomplete("a 7z volume is missing".into()),
+        SevenZipError::NeedsPassword => ReleaseError::NeedsPassword,
+        SevenZipError::WrongPassword => ReleaseError::WrongPassword,
+        other => ReleaseError::Corrupt(other.to_string()),
+    }
+}
+
+/// Opens the encrypted file `index` with the first password under which its start is recognised as a
+/// known file type (7z stores no check value for the key: a wrong one decrypts to noise). `None` when
+/// none of the passwords is confirmed. `winner` is updated.
+async fn open_encrypted(
+    archive: &sevenz::Archive,
+    index: usize,
+    source: &Arc<dyn ReadAt>,
+    aes: &AesInfo,
+    passwords: &[Password],
+    winner: &mut Option<usize>,
+) -> Result<Option<Arc<dyn ReadAt>>, SevenZipError> {
+    let order: Vec<usize> =
+        winner.iter().copied().chain((0..passwords.len()).filter(|n| Some(*n) != *winner)).collect();
+    for n in order {
+        let Some(pw) = passwords.get(n) else { continue };
+        let key = archive.key(n, aes, pw).await?;
+        let Ok(file) = archive.open(index, source, Some(&key)) else { continue };
+        let mut head = [0u8; HEAD_LEN];
+        // A wrong key makes a compressed stream fail to decode: that is a wrong key, not a broken archive.
+        let Ok(got) = file.read_at(0, &mut head).await else { continue };
+        if detect::sniff(head.get(..got).unwrap_or_default()) != Kind::Other {
+            *winner = Some(n);
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
 }
 
 /// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
@@ -315,15 +381,33 @@ async fn from_sevenz(
 /// The volumes are returned too: they are the posted files the media comes from.
 type RarMedia<'a, D> = (String, Kind, Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
 
-async fn from_rar<'a, D: Dialer>(rars: &[&'a Probed<D>]) -> Result<Result<RarMedia<'a, D>, Vec<String>>, ReleaseError> {
+/// What a RAR failure means for the release: the password outcomes are the player's own messages.
+fn rar_error(e: RarError) -> ReleaseError {
+    match e {
+        RarError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
+        RarError::MissingVolume => ReleaseError::Incomplete("a RAR volume is missing".into()),
+        RarError::NeedsPassword => ReleaseError::NeedsPassword,
+        RarError::WrongPassword => ReleaseError::WrongPassword,
+        other => ReleaseError::Corrupt(other.to_string()),
+    }
+}
+
+async fn from_rar<'a, D: Dialer>(
+    rars: &[&'a Probed<D>],
+    passwords: &[Password],
+) -> Result<Result<RarMedia<'a, D>, Vec<String>>, ReleaseError> {
     let mut ordered: Vec<&Probed<D>> = rars.to_vec();
     ordered.sort_by_key(|p| (p.rank().unwrap_or(u64::MAX), p.nzb_index));
 
+    // The indexer's passwords, the one that fits is found once and used for every volume.
+    let ring = KeyRing::new(passwords);
     let mut volumes: Vec<(&Probed<D>, Volume)> = Vec::with_capacity(ordered.len());
     for p in ordered {
-        match rar::read_volume(p.file.as_ref()).await {
+        match rar::read_volume_with(p.file.as_ref(), &ring).await {
             Ok(v) => volumes.push((p, v)),
-            Err(RarError::Unsupported(m)) => return Err(ReleaseError::Unsupported(m.to_owned())),
+            Err(e @ (RarError::Unsupported(_) | RarError::NeedsPassword | RarError::WrongPassword)) => {
+                return Err(rar_error(e));
+            }
             Err(e) => return Err(ReleaseError::Incomplete(format!("RAR volume {} cannot be read ({e})", p.name()))),
         }
     }
@@ -332,18 +416,16 @@ async fn from_rar<'a, D: Dialer>(rars: &[&'a Probed<D>]) -> Result<Result<RarMed
         volumes.sort_by_key(|(p, v)| (v.number.unwrap_or(0), p.nzb_index));
     }
     let headers: Vec<Volume> = volumes.iter().map(|(_, v)| v.clone()).collect();
-    let inner = rar::assemble(&headers).map_err(|e| match e {
-        RarError::Unsupported(m) => ReleaseError::Unsupported(m.to_owned()),
-        RarError::MissingVolume => ReleaseError::Incomplete("a RAR volume is missing".into()),
-        other => ReleaseError::Corrupt(other.to_string()),
-    })?;
+    let inner = rar::assemble(&headers).map_err(rar_error)?;
 
     let sources: Vec<Arc<dyn ReadAt>> = volumes.iter().map(|(p, _)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
+    // Encrypted files: settle which password opens them before anything is read.
+    rar::choose_password(&inner, &sources, &ring).await.map_err(rar_error)?;
     let mut names = Vec::new();
     let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
     for file in inner {
         names.push(file.name.clone());
-        let opened = file.open(&sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let opened = file.open(&sources, &ring).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let mut head = [0u8; HEAD_LEN];
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let kind = detect::sniff(head.get(..got).unwrap_or_default());
@@ -404,7 +486,7 @@ mod tests {
     }
 
     fn nzb(files: Vec<NzbFile>) -> Nzb {
-        Nzb { files }
+        Nzb::new(files)
     }
 
     #[tokio::test]
@@ -498,14 +580,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn encrypted_archives_are_refused_with_a_reason() {
+    async fn an_encrypted_archive_without_an_offered_password_says_so() {
         let s = MockServer::new();
         let data = fake_mkv(2000);
         let mut p = piece("Film.mkv", 2000, &data, false, false);
         p.encrypted = true;
         let files = vec![post_file(&s, "c-", "Film.rar", &volume5(None, &[p], false), 700)];
         let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
-        assert_eq!(e, ReleaseError::Unsupported("encrypted files".into()));
+        assert_eq!(e, ReleaseError::NeedsPassword);
     }
 
     #[tokio::test]
@@ -666,9 +748,7 @@ mod tests {
 
     #[tokio::test]
     async fn unsupported_7z_archives_are_refused_by_name() {
-        for (archive, what) in
-            [("aes.7z", "encrypted"), ("ppmd.7z", "compression method"), ("solid.7z", "middle of a compressed block")]
-        {
+        for (archive, what) in [("ppmd.7z", "compression method"), ("solid.7z", "middle of a compressed block")] {
             let s = MockServer::new();
             let nzb = nzb(vec![post_file(&s, "a-", "x.7z", &fixture(archive), 5000)]);
             match assemble(&nzb, &fetcher(&s), 2).await {
@@ -676,5 +756,153 @@ mod tests {
                 other => panic!("{archive}: {:?}", other.map(|r| r.name)),
             }
         }
+    }
+
+    // ---- encrypted 7z archives (docs/specs/streaming.md §18) ---------------------------------------
+
+    fn enc_fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/7z-enc/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    fn the_film() -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/mkv/h264_aac_ac3_srt.mkv", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// An NZB of one archive (named `name`) that offers these passwords.
+    fn encrypted_release(s: &Arc<MockServer>, archive: &str, passwords: &[&str]) -> Nzb {
+        let mut n = nzb(vec![
+            post_file(s, "n-", "movie.nfo", b"just text", 700),
+            post_file(s, "a-", "film.7z", &enc_fixture(archive), 5000),
+        ]);
+        n.passwords = passwords.iter().map(|p| Password::new(p).unwrap()).collect();
+        n
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_film_plays_with_the_password_the_indexer_offered() {
+        // (archive, its password); the data is encrypted in all of them and the header in some.
+        for (archive, pw) in
+            [("film_copy_aes.7z", "s3cret-ü"), ("film_lzma2_aes.7z", "s3cret-ü"), ("film_hdr_aes.7z", "second")]
+        {
+            let s = MockServer::new();
+            let r = assemble(&encrypted_release(&s, archive, &[pw]), &fetcher(&s), 2).await.unwrap();
+            assert_eq!((r.name.as_str(), r.kind), ("Film.mkv", Kind::Ebml), "{archive}");
+            assert!(read_all(&r).await == the_film(), "{archive}");
+            // Several candidates, the right one last.
+            let s = MockServer::new();
+            let r = assemble(&encrypted_release(&s, archive, &["nope", "also no", pw]), &fetcher(&s), 2).await.unwrap();
+            assert!(read_all(&r).await == the_film(), "{archive}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_film_in_split_volumes_plays() {
+        let s = MockServer::new();
+        let mut n = nzb((1..=5)
+            .map(|k| {
+                post_file(
+                    &s,
+                    &format!("v{k}-"),
+                    &format!("film.7z.00{k}"),
+                    &enc_fixture(&format!("film_copy_split.7z.00{k}")),
+                    4000,
+                )
+            })
+            .collect());
+        n.passwords = vec![Password::new("s3cret-ü").unwrap()];
+        let r = assemble(&n, &fetcher(&s), 2).await.unwrap();
+        assert!(read_all(&r).await == the_film());
+        assert_eq!(r.media_files.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn without_a_password_an_encrypted_release_asks_for_one_and_a_wrong_one_is_refused() {
+        for archive in ["film_copy_aes.7z", "film_lzma2_aes.7z", "film_hdr_aes.7z"] {
+            let s = MockServer::new();
+            let e = assemble(&encrypted_release(&s, archive, &[]), &fetcher(&s), 2).await.err().unwrap();
+            assert_eq!(e, ReleaseError::NeedsPassword, "{archive}");
+            let s = MockServer::new();
+            let e =
+                assemble(&encrypted_release(&s, archive, &["wrong", "worse"]), &fetcher(&s), 2).await.err().unwrap();
+            assert_eq!(e, ReleaseError::WrongPassword, "{archive}");
+            // The secrets are in no message.
+            let text = format!("{e:?} {e}");
+            assert!(!text.contains("wrong") && !text.contains("worse"), "{text}");
+        }
+    }
+
+    // ---- encrypted archives (docs/specs/streaming.md §18) -----------------------------------------
+
+    const ENC_FILM: &[u8] = include_bytes!("../../tests/fixtures/rar-enc/film.mkv");
+
+    macro_rules! enc {
+        ($name:literal) => {
+            include_bytes!(concat!("../../tests/fixtures/rar-enc/", $name)) as &[u8]
+        };
+    }
+
+    /// An NZB of these (name, bytes) files that offers `passwords`.
+    fn enc_nzb(s: &Arc<MockServer>, volumes: &[(&str, &[u8])], passwords: &[&str]) -> Nzb {
+        let files = volumes
+            .iter()
+            .enumerate()
+            .map(|(i, (name, bytes))| post_file(s, &format!("e{i}-"), name, bytes, 20_000))
+            .collect();
+        Nzb { files, passwords: passwords.iter().map(|p| Password::new(p).unwrap()).collect() }
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_release_plays_with_the_password_the_indexer_offered() {
+        for (what, volumes, pw) in [
+            ("RAR5 stored", vec![("Film.rar", enc!("rar5_p_m0.rar"))], "correct-horse-1"),
+            ("RAR5 compressed, headers encrypted", vec![("Film.rar", enc!("rar5_hp_m3.rar"))], "Pässwört-ß1"),
+            ("RAR4 compressed", vec![("Film.rar", enc!("rar4_p_m3.rar"))], "Pässwört-ß1"),
+            ("RAR4 headers encrypted", vec![("Film.rar", enc!("rar4_hp_m0.rar"))], "correct-horse-1"),
+        ] {
+            let s = MockServer::new();
+            // The right one is the last of several the NZB offers.
+            let r = assemble(&enc_nzb(&s, &volumes, &["nope", "also-nope", pw]), &fetcher(&s), 2)
+                .await
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!((r.name.as_str(), r.kind), ("film.mkv", Kind::Ebml), "{what}");
+            assert!(read_all(&r).await == ENC_FILM, "{what}: the film's bytes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_split_encrypted_release_plays_whatever_order_the_nzb_lists_it_in() {
+        let s = MockServer::new();
+        let vols = [
+            ("Film.part3.rar", enc!("rar5_split_m0.part3.rar")),
+            ("Film.part1.rar", enc!("rar5_split_m0.part1.rar")),
+            ("Film.part2.rar", enc!("rar5_split_m0.part2.rar")),
+        ];
+        let r = assemble(&enc_nzb(&s, &vols, &["correct-horse-1"]), &fetcher(&s), 2).await.unwrap();
+        assert!(read_all(&r).await == ENC_FILM);
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_release_says_whether_a_password_is_missing_or_does_not_fit() {
+        for (what, volumes) in [
+            ("RAR5", vec![("Film.rar", enc!("rar5_p_m0.rar"))]),
+            ("RAR5 headers", vec![("Film.rar", enc!("rar5_hp_m0.rar"))]),
+            ("RAR4", vec![("Film.rar", enc!("rar4_p_m0.rar"))]),
+            ("RAR4 headers", vec![("Film.rar", enc!("rar4_hp_m0.rar"))]),
+        ] {
+            let s = MockServer::new();
+            let none = assemble(&enc_nzb(&s, &volumes, &[]), &fetcher(&s), 0).await.err().unwrap();
+            assert_eq!(none, ReleaseError::NeedsPassword, "{what}");
+            let wrong = assemble(&enc_nzb(&s, &volumes, &["wrong-1", "wrong-2"]), &fetcher(&s), 0).await.err().unwrap();
+            assert_eq!(wrong, ReleaseError::WrongPassword, "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_password_is_never_in_an_error_or_a_debug_print() {
+        let s = MockServer::new();
+        let nzb = enc_nzb(&s, &[("Film.rar", enc!("rar5_p_m0.rar"))], &["very-secret-1"]);
+        assert!(!format!("{nzb:?}").contains("very-secret-1"));
+        let e = assemble(&nzb, &fetcher(&s), 0).await.err().unwrap();
+        assert!(!format!("{e:?} {e}").contains("very-secret-1"));
     }
 }

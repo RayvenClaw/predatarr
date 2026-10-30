@@ -69,7 +69,7 @@ pub(crate) fn file5(p: &Piece5) -> Vec<u8> {
     f.extend_from_slice(p.name.as_bytes());
     let mut extra = Vec::new();
     if p.encrypted {
-        let rec = [vint(1), vec![0u8; 8]].concat();
+        let rec = [vint(1), vint(0), vint(0), vec![15u8], vec![0u8; 32]].concat();
         extra = [vint(rec.len() as u64), rec].concat();
     }
     let flags = (if p.before { 8 } else { 0 }) | (if p.after { 0x10 } else { 0 });
@@ -123,7 +123,11 @@ pub(crate) fn file4(
     f.extend((name.len() as u16).to_le_bytes());
     f.extend(0u32.to_le_bytes()); // attributes
     f.extend_from_slice(name.as_bytes());
-    let flags = 0x8000 | (u16::from(before)) | (u16::from(after) << 1) | flags_extra;
+    let salted = flags_extra & 0x04 != 0;
+    if salted {
+        f.extend([0u8; 8]); // the salt of an encrypted file
+    }
+    let flags = 0x8000 | (u16::from(before)) | (u16::from(after) << 1) | flags_extra | if salted { 0x400 } else { 0 };
     let mut out = block4(0x74, flags, &f);
     out.extend_from_slice(data);
     out

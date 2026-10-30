@@ -40,6 +40,11 @@ const CAPS: &str = r#"<?xml version="1.0"?><caps><server title="mock"/><limits m
 
 /// A Newznab indexer with two releases whose NZBs it serves.
 async fn newznab(nzbs: [String; 2]) -> MockServer {
+    newznab_titled(nzbs, "Some.Movie.2020.1080p.WEB.x264-GRP0").await
+}
+
+/// The same, the first release under this title (an indexer may end it with `{{key}}`).
+async fn newznab_titled(nzbs: [String; 2], title0: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api"))
@@ -50,8 +55,9 @@ async fn newznab(nzbs: [String; 2]) -> MockServer {
     let host = server.uri();
     let items: String = (0..2)
         .map(|i| {
+            let title = if i == 0 { title0.to_owned() } else { format!("Some.Movie.2020.1080p.WEB.x264-GRP{i}") };
             format!(
-                r#"<item><title>Some.Movie.2020.1080p.WEB.x264-GRP{i}</title><guid>nzb-{i}</guid>
+                r#"<item><title>{title}</title><guid>nzb-{i}</guid>
 <link>{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>{size}</size><category>2040</category>
 <enclosure url="{host}/nzb/{i}.nzb?apikey={UPSTREAM_KEY}" length="{size}" type="application/x-nzb"/></item>"#,
                 size = 1_500_000_000u64 + i
@@ -526,8 +532,13 @@ async fn rig_for(files: [(&str, &[u8]); 2]) -> Rig {
     let news = News::new();
     let a = post_film(&news, "a-", files[0].0, files[0].1);
     let b = post_film(&news, "b-", files[1].0, files[1].1);
+    rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await
+}
+
+/// A rig over ready-made NZBs (so a test can give one a password) and a title for the first release.
+async fn rig_nzbs(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str) -> Rig {
     let (port, ca) = serve_tls(&news).await;
-    let indexer_server = newznab([a, b]).await;
+    let indexer_server = newznab_titled(nzbs, title0).await;
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
     let created = app
@@ -727,4 +738,84 @@ async fn an_flv_release_plays_and_one_with_sorenson_video_is_refused_by_name() {
     let key = made.body["key"].as_str().unwrap().to_owned();
     let one = ai(&r, &key, &format!("/streams/{id}")).await;
     assert_eq!(one.body["session"]["release"]["kind"], "flv");
+}
+
+// ---- encrypted archives play when the indexer offers the key (docs/specs/streaming.md §18) ----
+
+const ENC_7Z_LZMA2: &[u8] = include_bytes!("fixtures/7z-enc/film_lzma2_aes.7z");
+const ENC_RAR5: &[u8] = include_bytes!("fixtures/rar-enc/rar5_hp_m3.rar");
+const SEVENZ_PASSWORD: &str = "s3cret-ü";
+const RAR_PASSWORD: &str = "Pässwört-ß1";
+
+/// `post_film`'s NZB with the head the indexer's tool writes.
+fn with_password(nzb: String, password: &str) -> String {
+    nzb.replacen(
+        "<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">",
+        &format!(
+            "<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\"><head><meta type=\"password\">{password}</meta></head>"
+        ),
+        1,
+    )
+}
+
+async fn encrypted_rig(archive: &str, data: &[u8], head_password: Option<&str>, title: &str) -> Rig {
+    let news = News::new();
+    let a = post_film(&news, "a-", archive, data);
+    let a = head_password.map_or(a.clone(), |p| with_password(a, p));
+    let b = post_film(&news, "b-", "Other.mkv", FILM);
+    rig_nzbs(news, [a, b], title).await
+}
+
+#[tokio::test]
+async fn encrypted_releases_play_with_the_key_from_the_nzb_or_the_title_and_say_why_when_they_cannot() {
+    // The key is in the NZB head: a 7z archive with AES, LZMA2 compressed.
+    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, Some(SEVENZ_PASSWORD), "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let base = format!("/api/v1/stream/{id}");
+    let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    let seg = r.get(&format!("{base}/seg/0.m4s?audio=0")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+
+    // The key never shows in what the AI API tells a debugging agent.
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    for path in [format!("/streams/{id}"), "/streams".to_owned(), "/usenet/runtime".to_owned()] {
+        let answer = ai(&r, &key, &path).await;
+        assert!(!answer.raw.contains(SEVENZ_PASSWORD) && !answer.raw.contains("s3cret"), "{path} leaks the key");
+    }
+
+    // The key is only at the end of the release title: RAR 5, compressed, headers encrypted too.
+    let title = format!("Some.Movie.2020.1080p.WEB.x264-GRP0{{{{{RAR_PASSWORD}}}}}");
+    let t = encrypted_rig("Film.rar", ENC_RAR5, None, &title).await;
+    let tid = t.start(&t.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = t.until_done(&tid).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    assert_eq!(t.get(&format!("/api/v1/stream/{tid}/seg/0.m4s?audio=0")).await.status, StatusCode::OK);
+    // ... and the grab in the request log does not hold it.
+    t.app.state.indexers.flush().await;
+    let logged: Vec<(Option<String>,)> = sqlx::query_as("SELECT title FROM indexer_request WHERE kind = 'grab'")
+        .fetch_all(&t.app.state.db)
+        .await
+        .unwrap();
+    assert!(!logged.is_empty(), "the grab was logged, so the check below is not empty");
+    assert!(logged.iter().all(|(t,)| t.as_deref().is_none_or(|t| !t.contains(RAR_PASSWORD))), "{logged:?}");
+
+    // A key that does not fit, and no key at all, say so and fail without playing.
+    let wrong =
+        encrypted_rig("Film.7z", ENC_7Z_LZMA2, Some("not-the-key"), "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let wid = wrong.start(&wrong.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let failed = wrong.until_done(&wid).await;
+    assert_eq!(failed["phase"], "failed", "{failed}");
+    assert_eq!(failed["failure"]["code"], "wrong_password");
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("does not open it"), "{failed}");
+    assert!(!failed.to_string().contains("not-the-key"), "{failed}");
+
+    let none = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let nid = none.start(&none.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let failed = none.until_done(&nid).await;
+    assert_eq!(failed["failure"]["code"], "needs_password");
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("offered no password"), "{failed}");
 }

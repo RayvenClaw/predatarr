@@ -77,6 +77,10 @@ async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> 
 /// download and logged the same way.
 async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<String>) -> Result<Nzb, StreamFailure> {
     let started = Instant::now();
+    // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
+    // the archive and kept out of the request log.
+    let title_password = title.as_deref().and_then(nzb::password_in_title);
+    let title = title.map(|t| nzb::title_without_password(&t).to_owned());
     let fetched = grab(&st, &ix, &url).await;
     st.indexers.log_request(RequestAdd {
         at: crate::now(),
@@ -100,10 +104,17 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
         _ => StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file.")
             .with_detail(format!("grab failed: {code}")),
     })?;
-    nzb::parse(&file.body).map_err(|e| {
+    let mut parsed = nzb::parse(&file.body).map_err(|e| {
         tracing::info!(error = %e, "an indexer's release file is not a usable NZB");
         StreamFailure::new("bad_nzb", "The indexer's release file is not a usable NZB.").with_detail(e.to_string())
-    })
+    })?;
+    if let Some(p) = title_password
+        && parsed.passwords.len() < nzb::MAX_PASSWORDS
+        && !parsed.passwords.contains(&p)
+    {
+        parsed.passwords.push(p);
+    }
+    Ok(parsed)
 }
 
 /// Starts preparing a release for playback, or returns the stream already running for it.

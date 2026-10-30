@@ -1,0 +1,39 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 22560 bytes (23 KiB)
+
+Listing archive: hdr_lzma2_aes.7z
+
+--
+Path = hdr_lzma2_aes.7z
+Type = 7z
+Physical Size = 22560
+Headers Size = 240
+Method = LZMA2:16 7zAES
+Solid = +
+Blocks = 1
+
+----------
+Path = a.txt
+Size = 62990
+Packed Size = 22320
+Modified = 2026-10-30 13:44:44.4880000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = +
+Method = LZMA2:16 7zAES:19
+Block = 0
+
+Path = c.bin
+Size = 60004
+Packed Size = 
+Modified = 2026-10-30 13:44:44.4880000
+Attributes = A -rw-r--r--
+CRC = 5DA7A25D
+Encrypted = +
+Method = LZMA2:16 7zAES:19
+Block = 0
+

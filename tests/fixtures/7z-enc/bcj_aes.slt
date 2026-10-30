@@ -1,0 +1,29 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 27538 bytes (27 KiB)
+
+Listing archive: bcj_aes.7z
+
+--
+Path = bcj_aes.7z
+Type = 7z
+Physical Size = 27538
+Headers Size = 146
+Method = LZMA2:16 BCJ 7zAES
+Solid = -
+Blocks = 1
+
+----------
+Path = c.bin
+Size = 60004
+Packed Size = 27392
+Modified = 2026-10-30 13:44:44.4880000
+Attributes = A -rw-r--r--
+CRC = 5DA7A25D
+Encrypted = +
+Method = BCJ LZMA2:16 7zAES:19
+Block = 0
+

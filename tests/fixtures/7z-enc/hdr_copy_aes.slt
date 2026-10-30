@@ -1,0 +1,39 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 71248 bytes (70 KiB)
+
+Listing archive: hdr_copy_aes.7z
+
+--
+Path = hdr_copy_aes.7z
+Type = 7z
+Physical Size = 71248
+Headers Size = 256
+Method = Copy 7zAES
+Solid = -
+Blocks = 2
+
+----------
+Path = a.txt
+Size = 62990
+Packed Size = 62992
+Modified = 2026-10-30 13:44:44.4880000
+Attributes = A -rw-r--r--
+CRC = 398C9C04
+Encrypted = +
+Method = Copy 7zAES:19
+Block = 0
+
+Path = b.bin
+Size = 8000
+Packed Size = 8000
+Modified = 2026-10-30 13:44:44.4880000
+Attributes = A -rw-r--r--
+CRC = EF50793F
+Encrypted = +
+Method = Copy 7zAES:19
+Block = 1
+

@@ -1130,3 +1130,145 @@ is the film: `docs/specs/streaming-probe/player.cjs`). Not verified: a real XviD
 (every test file came from ffmpeg's own MPEG-4 encoder), a long film (the fixtures last 6 s),
 HD sizes and the CPU load of several streams, the speed of the whole path at 720x576 (only the
 decoder's and the encoder's own figures above).
+
+## 18. Encrypted archives (written before the code)
+
+Releases whose RAR or 7z archive is encrypted play when the indexer
+offered the key, instead of failing with "encrypted archive". All in Rust (AES, the key derivations and
+the archive formats); no unrar, no 7z, no FFI.
+
+### 18.1 Where the key comes from
+
+The key is only used when the indexer gives it. Three places, in this order, tried one after the other
+until one works (at most 8 candidates):
+
+1. the NZB's head: `<head><meta type="password">key</meta></head>` (what uploaders' tools write);
+2. `{{key}}` at the end of the release title (the convention of Usenet downloaders), taken from the
+   search result's title when the stream starts;
+3. nothing else: no guessing, no common-password list, no key typed by hand in this version.
+
+`nzb::Password` carries it: `Debug` prints nothing, the bytes are wiped on drop, at most 256 bytes
+without control characters. It lives in memory for the life of the stream session and is never stored,
+logged, shown on the page or returned by the AI API. The title is stripped of `{{key}}` before the
+grab is written to the request log.
+
+### 18.2 What is supported
+
+| Format | Cipher and key derivation | Check that the key is right |
+|---|---|---|
+| RAR 5 | AES-256-CBC, PBKDF2-HMAC-SHA256 with 2^n iterations (n from the header), file data and encrypted headers (`-hp`) | the 8-byte password check value of the encryption record |
+| RAR 3/4 | AES-128-CBC, the RAR key schedule (SHA-1, 0x40000 rounds over password in UTF-16LE and the 8-byte salt), file data and encrypted headers | none in the format: the first decrypted bytes must be recognised as a known file type (`detect::sniff`) |
+| 7z | AES-256-CBC (coder 06F10701), SHA-256 key derivation with 2^n rounds, file data and encrypted headers (`-mhe`) | none in the format: the decoded start must be recognised (`detect::sniff`; for compressed data the coder's own checks and the CRC of the first block) |
+
+Cost limit: the key derivation of one file runs once per archive and is cached by (password, salt,
+iteration count). An iteration count above 2^22 (RAR 5, 7z) is refused by name: a hostile archive must
+not be able to hold a CPU for minutes. RAR 3/4's count is fixed (0x40000).
+
+Random access: the AES-CBC layer (`vfs::crypt::CbcRead`) decrypts any range from the ciphertext block
+before it, so seeking inside an encrypted stored file costs one extra block. A compressed and
+encrypted file is decrypted into the existing sequential decoders (the RAR LZ and PPMd decoders, the
+LZMA decoder), which read through the same layer.
+
+### 18.3 Outcomes the player shows
+
+- a candidate worked: the film plays (nothing in the stream info says it was encrypted or which key opened it);
+- no candidate offered: "The release is encrypted and the indexer offered no password.";
+- candidates offered but none fits: "The release is encrypted and the password the indexer offered does
+  not open it.";
+- a format variant not supported (other encryption versions, an iteration count above the limit): refused
+  by name as before.
+
+### 18.4 Tests
+
+- AES-CBC against the NIST SP 800-38A vectors, any-offset reads against whole reads (`vfs::crypt`).
+- Each format against independent software in a throwaway container: archives made by the vendors' own
+  tools where available (RAR from RARLAB's `rar`, 7z from `7zz`) or, for RAR, 7-Zip as the oracle that
+  extracts them with the password; every extracted byte equals the original, for a stored and a
+  compressed file, a split set, a wrong password, and encrypted headers.
+- Never-panic tests on cut and bit-flipped encrypted archives; the iteration limit.
+- End to end: an NZB with `<meta type="password">` and one with `{{key}}` in the title play through the
+  HLS routes; a wrong key and a missing key give the messages above; the key does not appear in any API
+  answer, log line or `Debug` output.
+
+### 18.5 Not done
+
+Keys typed in the player, a list of common passwords, RAR 5 archives with a different encryption
+version, unrar's AES-256 "filename encryption only" variants beyond what the fixtures cover,
+multi-volume 7z, and any other cipher.
+
+### 18.6 As built (7z, 2026-10-30)
+
+`vfs::sevenzcrypt` (the 7zAES properties, the key derivation, a cache of derived keys) and the AES coder in
+`vfs::sevenz`: `read_archive(src, passwords)` decodes an encrypted header with the first offered password whose
+output matches the folder's CRC; `Archive::open(index, src, key)` reads an encrypted file through
+`vfs::crypt::CbcRead` (stored: random access, a seek costs one extra block; compressed: the LZMA/LZMA2/BCJ/Delta
+decoders read the decrypted stream) and `release::from_sevenz` picks the key per file and returns
+`NeedsPassword` or `WrongPassword`.
+
+- **Supported:** AES-256-CBC with 7-Zip's SHA-256 key derivation, 2^n rounds with n up to 22 (7-Zip writes 19), the
+  plain form (exponent 0x3F) as a unit-tested path, salt and IV of any size 7z allows, UTF-16LE passwords including
+  non-ASCII ones; encrypted headers (`-mhe=on`); stored, LZMA, LZMA2, BCJ and Delta behind the AES coder; split
+  volumes. A header with a larger exponent is refused by name ("encrypted archive with a key derivation above 2^22
+  rounds"); so are encryption behind a compressor and an encrypted header without a CRC.
+- **Picking the key:** 7z stores no check value. An encrypted header is accepted when its decoded bytes match the
+  folder's CRC; a data key when the decrypted start of the file is a known file type (`detect::sniff`), so a
+  recognised signature is what tells a right key from noise (an LZMA stream over noise fails to decode, which also
+  counts as a wrong key). An encrypted file that is not a known type (a `.txt`) cannot confirm a key; if no media
+  file is found and some encrypted file stayed unconfirmed, the release answers `WrongPassword`.
+- **Verified against 7-Zip 24.09** (the tool that wrote the fixtures, in a throwaway container): sixteen
+  fixtures in `tests/fixtures/7z-enc` (stored, LZMA2, solid, BCJ and Delta chains, encrypted headers with stored and
+  compressed data, the Matroska fixture stored, compressed, with an encrypted header and in five volumes, a
+  non-ASCII password). Every extracted file equals the original byte for byte, every listing equals
+  `7zz l -slt`; a wrong or missing password gives `WrongPassword` / `NeedsPassword`, the right one last of several
+  works, cut and bit-flipped archives never panic; a crafted exponent above 22 is refused (the checksums are fixed up
+  in the test); no password appears in an error, `Debug` or log text.
+- **Key derivation time at 2^19 rounds:** 42 ms in a release build on the test machine (SHA-256 with hardware
+  support). The dev-profile tests build `sha2` and `aes` with optimisation.
+- **Not done / not verified:** 7-Zip never writes the plain key form (exponent 0x3F) or a salt, so those are checked
+  against the format description in unit tests, not against an archive; a file in the middle of a solid compressed
+  block stays unsupported as before; a compressed file's data CRC is not checked while streaming; multi-candidate
+  attempts re-derive nothing (keys are cached) but each wrong candidate costs one head read of the archive; BCJ2 and
+  PPMd (also in encrypted form) are refused as before; archives made by tools other than 7-Zip (py7zr, p7zip 16) were
+  not tried.
+
+### 18.7 As built (RAR, 2026-10-30)
+
+Written 2026-10-30 after the RAR part was built (7z is separate).
+
+**Supported.** RAR 5 (AES-256-CBC, PBKDF2-HMAC-SHA256, encryption version 0) and RAR 3/4 (AES-128-CBC with
+the SHA-1 key schedule): file data encrypted (`-p`), headers encrypted as well (`-hp`), stored and
+compressed members, split sets, a password with non-ASCII letters (UTF-8 for RAR 5, UTF-16LE for RAR 3/4).
+`rar::read_volume_with` reads encrypted headers with the offered passwords, `rar::choose_password` settles
+the password of a set with plain headers, `vfs::rarcrypt` derives and caches the keys, and
+`release::from_rar` returns `NeedsPassword` / `WrongPassword`.
+
+**How a password is told from a wrong one.** RAR 5: the 8-byte password check value of the encryption record
+(derived by the same PBKDF2 chain, 32 iterations further, XOR-folded) and its 4-byte SHA-256 checksum; if an
+archive has none, the CRC32 of the next decrypted header. RAR 3/4 has no check value: with encrypted headers
+the CRC16 of the first decrypted header decides; with plain headers the start of an encrypted file is read
+through the real reader (the LZ/PPMd decoder included) and must be a known file type, or a stored file of at
+most 4 MiB must match its CRC32.
+
+**A finding the spec did not have.** A split encrypted file is one CBC stream cut at arbitrary bytes
+(pieces are not multiples of 16), every piece's header carrying the same salt and IV: the pieces are joined
+and decrypted as one stream, not piece by piece. The padding of the last block is cut off a stored file;
+data that is not whole AES blocks is corrupt.
+
+**Verified.** Twelve archive sets made by RARLAB's own `rar` (7.23 for RAR 5, 6.24 for RAR 4, hashes in
+`tests/fixtures/rar-enc/README.md`): every one decrypts to the bytes of the original files, which Debian's
+`unrar` 6.21 reproduces independently; a wrong password and no password give the two outcomes; the right
+password is found among several; stored data reads correctly at any offset; cut and bit-flipped archives
+never panic or hang; an iteration count above 2^22 and an unknown encryption version are refused by name; the
+NZB path (password in the NZB head, several candidates) plays the film for RAR 5 and RAR 4 and says which
+outcome applies when it cannot. 7-Zip could not be the oracle (Alpine's build has no RAR codec). Key
+derivation measured in a release build: RAR 5 at 2^15 iterations (WinRAR's default) 14 ms; RAR 3/4 (fixed
+0x40000 rounds) 9 ms; the cap 2^22 is 128 times the first, about 1.8 s by extrapolation (not measured).
+Keys derive lazily on the blocking pool when a volume is first read, once per (password, salt, iterations).
+
+**Not verified or not done.** The RAR 5 keyed ("tweaked") CRC32 and BLAKE2 checks of encrypted files are not
+computed (the stored value is not the CRC of the data); a damaged byte inside encrypted data therefore shows
+as garbage, not as a checksum error. Every archive came from `rar` on the test files; no real posted release
+was available. A RAR 5 archive without a password check value and with plain headers is judged by the
+file-type test only (no fixture: `rar` always writes the value); the same path is exercised for RAR 4.
+Solid encrypted archives stay refused ("solid archive"). RAR 3/4 derivations cost up to some hundred
+milliseconds in an unoptimised build; a split RAR 4 set derives once per salt (the fixtures share one).

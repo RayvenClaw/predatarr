@@ -78,15 +78,80 @@ impl NzbFile {
     }
 }
 
+/// Most passwords an NZB may offer; each is tried in turn (docs/specs/streaming.md §18).
+pub const MAX_PASSWORDS: usize = 8;
+/// A password longer than this, or with control characters, is ignored.
+pub const MAX_PASSWORD_BYTES: usize = 256;
+
+/// The key to an encrypted archive that the indexer offered (the NZB's `<meta type="password">`, or
+/// `{{password}}` at the end of the release title). A secret: `Debug` shows nothing and the bytes are
+/// wiped when it is dropped; it is never logged, stored or put in an answer.
+#[derive(Clone)]
+pub struct Password(zeroize::Zeroizing<String>);
+
+impl Password {
+    /// `None` when empty, too long or holding control characters.
+    pub fn new(s: &str) -> Option<Password> {
+        let s = s.trim();
+        (!s.is_empty() && s.len() <= MAX_PASSWORD_BYTES && !s.chars().any(char::is_control))
+            .then(|| Password(zeroize::Zeroizing::new(s.to_owned())))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
+
+impl PartialEq for Password {
+    fn eq(&self, other: &Self) -> bool {
+        use subtle::ConstantTimeEq;
+        self.0.as_bytes().ct_eq(other.0.as_bytes()).into()
+    }
+}
+
+impl Eq for Password {}
+
+/// The password after `{{` ... `}}` at the end of a release title (the convention of Usenet
+/// downloaders: `Some.Release.2020{{secret}}`), if there is one.
+pub fn password_in_title(title: &str) -> Option<Password> {
+    let t = title.trim_end();
+    let inner = t.strip_suffix("}}")?;
+    let start = inner.rfind("{{")?;
+    Password::new(inner.get(start.checked_add(2)?..)?)
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nzb {
     pub files: Vec<NzbFile>,
+    /// Keys the indexer offered for encrypted archives, at most `MAX_PASSWORDS`.
+    pub passwords: Vec<Password>,
+}
+
+impl Nzb {
+    /// An NZB of these files that offers no password.
+    pub fn new(files: Vec<NzbFile>) -> Nzb {
+        Nzb { files, passwords: Vec::new() }
+    }
 }
 
 /// A message id is printable ASCII without space, `<` and `>`: nothing in it can end or split an
 /// NNTP command.
 pub fn valid_message_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_LEN && id.bytes().all(|b| (0x21..=0x7E).contains(&b) && b != b'<' && b != b'>')
+}
+
+/// The title without a trailing `{{password}}`, for places that must not hold the key (logs, answers).
+pub fn title_without_password(title: &str) -> &str {
+    let t = title.trim_end();
+    match t.strip_suffix("}}").and_then(|inner| inner.rfind("{{").map(|i| (inner, i))) {
+        Some((inner, i)) => inner.get(..i).unwrap_or(t).trim_end(),
+        None => title,
+    }
 }
 
 fn local(name: &str) -> &str {
@@ -110,6 +175,7 @@ struct Open {
 enum Capture {
     Group,
     Segment { number: u32, bytes: u64 },
+    Password,
 }
 
 pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
@@ -120,6 +186,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
     let mut buf = Vec::new();
     let mut depth = 0usize;
     let mut files: Vec<NzbFile> = Vec::new();
+    let mut passwords: Vec<Password> = Vec::new();
     let mut total_segments = 0usize;
     let mut open: Option<Open> = None;
     let mut capture: Option<Capture> = None;
@@ -155,6 +222,15 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
                         poster.truncate(floor_boundary(&poster, MAX_SUBJECT));
                         open =
                             Some(Open { file: NzbFile { subject, poster, groups: Vec::new(), segments: Vec::new() } });
+                    }
+                    "meta"
+                        if open.is_none()
+                            && is_start
+                            && attr(e, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) =>
+                    {
+                        capture = Some(Capture::Password);
+                        text.clear();
+                        text_overflow = false;
                     }
                     "group" if open.is_some() && is_start => {
                         capture = Some(Capture::Group);
@@ -212,6 +288,16 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
                             o.file.groups.push(g.to_owned());
                         }
                     }
+                    "meta" if capture == Some(Capture::Password) => {
+                        capture = None;
+                        if !text_overflow
+                            && passwords.len() < MAX_PASSWORDS
+                            && let Some(p) = Password::new(&text)
+                            && !passwords.contains(&p)
+                        {
+                            passwords.push(p);
+                        }
+                    }
                     "segment" => {
                         if let Some(Capture::Segment { number, bytes }) = capture.take() {
                             let id = text.trim();
@@ -254,7 +340,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
     if files.is_empty() {
         return Err(NzbError::NoFiles);
     }
-    Ok(Nzb { files })
+    Ok(Nzb { files, passwords })
 }
 
 fn push_text(text: &mut String, overflow: &mut bool, s: &str) {
@@ -390,5 +476,57 @@ mod tests {
             let junk: Vec<u8> = (0..n).map(|i| (i.wrapping_mul(31).wrapping_add(n) % 251) as u8).collect();
             let _ = parse(&junk);
         }
+    }
+
+    fn one_file(head: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?><nzb>{head}<file poster="p" subject="&quot;a.rar&quot; yEnc (1/1)"><segments><segment bytes="5" number="1">a@b</segment></segments></file></nzb>"#
+        )
+    }
+
+    #[test]
+    fn the_password_the_indexer_offers_is_read_from_the_head() {
+        let nzb = parse(
+            one_file(r#"<head><meta type="title">Film</meta><meta type="password"> s3cret </meta></head>"#).as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(nzb.passwords, vec![Password::new("s3cret").unwrap()]);
+        // No head, no password.
+        assert!(parse(one_file("").as_bytes()).unwrap().passwords.is_empty());
+    }
+
+    #[test]
+    fn passwords_are_bounded_deduplicated_and_cleaned() {
+        let many: String = (0..20).map(|i| format!(r#"<meta type="password">p{i}</meta>"#)).collect();
+        let nzb = parse(one_file(&format!("<head>{many}<meta type=\"password\">p3</meta></head>")).as_bytes()).unwrap();
+        assert_eq!(nzb.passwords.len(), MAX_PASSWORDS);
+        let long = "x".repeat(MAX_PASSWORD_BYTES + 1);
+        let head = format!(
+            r#"<head><meta type="password">{long}</meta><meta type="password">a&#10;b</meta><meta type="password">  </meta><meta type="Password">ok</meta><meta type="other">no</meta></head>"#
+        );
+        let nzb = parse(one_file(&head).as_bytes()).unwrap();
+        assert_eq!(
+            nzb.passwords,
+            vec![Password::new("ok").unwrap()],
+            "too long, a control character, blank and other meta types are dropped"
+        );
+    }
+
+    #[test]
+    fn a_password_never_shows_in_debug_output() {
+        let nzb = parse(one_file(r#"<head><meta type="password">hunter2-secret</meta></head>"#).as_bytes()).unwrap();
+        assert!(!format!("{nzb:?}").contains("hunter2"), "{nzb:?}");
+    }
+
+    #[test]
+    fn a_password_can_end_the_release_title() {
+        assert_eq!(password_in_title("Some.Film.2020.1080p{{pa55}}"), Password::new("pa55"));
+        assert_eq!(password_in_title("Some.Film {{a}} {{b c}}  "), Password::new("b c"));
+        assert_eq!(password_in_title("Some.Film.2020"), None);
+        assert_eq!(password_in_title("Film{{}}"), None);
+        assert_eq!(password_in_title("Film}}x{{"), None);
+        assert_eq!(title_without_password("Some.Film.2020{{pa55}}"), "Some.Film.2020");
+        assert_eq!(title_without_password("Some.Film.2020"), "Some.Film.2020");
+        assert_eq!(title_without_password("Film {{a}} {{b}} "), "Film {{a}}");
     }
 }

@@ -1,0 +1,29 @@
+
+7-Zip (z) 24.09 (x64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-29
+ 64-bit locale=C.UTF-8 Threads:6 OPEN_MAX:1024
+
+Scanning the drive for archives:
+1 file, 187985 bytes (184 KiB)
+
+Listing archive: film_hdr_aes.7z
+
+--
+Path = film_hdr_aes.7z
+Type = 7z
+Physical Size = 187985
+Headers Size = 209
+Method = LZMA2:18 7zAES
+Solid = -
+Blocks = 1
+
+----------
+Path = Film.mkv
+Size = 197255
+Packed Size = 187776
+Modified = 2026-10-30 13:46:26.6840000
+Attributes = A -rw-r--r--
+CRC = 9D5F52D8
+Encrypted = +
+Method = LZMA2:18 7zAES:19
+Block = 0
+
