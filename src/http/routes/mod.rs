@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod ai_streams;
 pub mod auth;
 pub mod backup;
 pub mod bazarr;

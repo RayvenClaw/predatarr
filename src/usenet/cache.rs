@@ -81,6 +81,11 @@ impl<V> ByteLru<V> {
         g.bytes = g.bytes.saturating_add(weight);
     }
 
+    /// The most weight the cache keeps.
+    pub fn capacity(&self) -> usize {
+        self.cap
+    }
+
     pub fn bytes(&self) -> usize {
         self.lock().bytes
     }

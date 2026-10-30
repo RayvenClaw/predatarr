@@ -7,9 +7,12 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
+use serde::Serialize;
+
+use super::diag::{History, SessionDiag};
 use super::session::{Limits, Sessions};
 use crate::usenet::dialer::{ProviderConfig, TlsDialer, build_fetcher};
-use crate::usenet::fetch::FetchConfig;
+use crate::usenet::fetch::{FetchConfig, FetchSnapshot};
 
 /// Parts prefetched beyond a read (about 8 articles, roughly 6 MB).
 const READAHEAD: u32 = 8;
@@ -25,12 +28,38 @@ pub enum HubError {
 struct Built {
     fingerprint: [u8; 32],
     sessions: Arc<Sessions<TlsDialer>>,
+    /// The providers it was built from, in the order they are asked.
+    names: Vec<String>,
+    built_at: i64,
 }
 
 pub struct Hub {
     limits: Limits,
     fetch: FetchConfig,
     built: Mutex<Option<Built>>,
+    /// Ended sessions; it outlives a rebuild of the registry.
+    history: Arc<History>,
+}
+
+/// The hub as the AI API shows it.
+#[derive(Debug, Serialize)]
+pub struct HubDiag {
+    /// Whether a registry exists (it is built on the first start, from the enabled providers).
+    pub built: bool,
+    pub built_at: Option<i64>,
+    pub providers: Vec<String>,
+    pub limits: LimitsDiag,
+    pub fetch: Option<FetchSnapshot>,
+    pub sessions: Vec<SessionDiag>,
+    pub history_len: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LimitsDiag {
+    pub per_user: usize,
+    pub total: usize,
+    pub idle_s: u64,
+    pub segment_cache_bytes: usize,
 }
 
 /// A digest of everything about the providers that matters to a connection. The password is part
@@ -54,7 +83,7 @@ fn fingerprint(providers: &[ProviderConfig]) -> [u8; 32] {
 
 impl Hub {
     pub fn new(limits: Limits, fetch: FetchConfig) -> Arc<Self> {
-        Arc::new(Hub { limits, fetch, built: Mutex::new(None) })
+        Arc::new(Hub { limits, fetch, built: Mutex::new(None), history: Arc::new(History::default()) })
     }
 
     /// The session registry for `providers`, built or rebuilt as needed.
@@ -71,7 +100,7 @@ impl Hub {
             return Ok(Arc::clone(&b.sessions));
         }
         if let Some(old) = built.take() {
-            old.sessions.stop_all();
+            old.sessions.stop_all("settings_changed");
         }
         let (fetcher, errors) = build_fetcher(providers, self.fetch);
         for (name, e) in &errors {
@@ -80,9 +109,14 @@ impl Hub {
         if errors.len() == providers.len() {
             return Err(HubError::Unusable);
         }
-        let sessions = Sessions::new(fetcher, self.limits, READAHEAD);
+        let sessions = Sessions::new(fetcher, self.limits, READAHEAD, Arc::clone(&self.history));
         sessions.spawn_reaper();
-        *built = Some(Built { fingerprint: print, sessions: Arc::clone(&sessions) });
+        *built = Some(Built {
+            fingerprint: print,
+            sessions: Arc::clone(&sessions),
+            names: providers.iter().map(|p| p.name.clone()).collect(),
+            built_at: crate::now(),
+        });
         Ok(sessions)
     }
 
@@ -91,10 +125,52 @@ impl Hub {
         self.built.lock().await.as_ref().map(|b| Arc::clone(&b.sessions))
     }
 
+    /// The registry, its providers, the fetcher's counters and the running sessions.
+    pub async fn diagnostics(&self) -> HubDiag {
+        let l = self.limits;
+        let limits = LimitsDiag {
+            per_user: l.per_user,
+            total: l.total,
+            idle_s: l.idle.as_secs(),
+            segment_cache_bytes: l.segment_cache,
+        };
+        let history_len = self.history.len();
+        match self.built.lock().await.as_ref() {
+            Some(b) => HubDiag {
+                built: true,
+                built_at: Some(b.built_at),
+                providers: b.names.clone(),
+                limits,
+                fetch: Some(b.sessions.fetch_snapshot()),
+                sessions: b.sessions.diagnostics(),
+                history_len,
+            },
+            None => HubDiag {
+                built: false,
+                built_at: None,
+                providers: Vec::new(),
+                limits,
+                fetch: None,
+                sessions: Vec::new(),
+                history_len,
+            },
+        }
+    }
+
+    /// One running session in full.
+    pub async fn diagnose(&self, id: &str) -> Option<SessionDiag> {
+        self.built.lock().await.as_ref()?.sessions.diagnose(id)
+    }
+
+    /// The sessions that ended, newest first.
+    pub fn history(&self) -> Vec<serde_json::Value> {
+        self.history.to_json()
+    }
+
     /// Ends every stream (settings changed, shutdown).
     pub async fn drop_all(&self) {
         if let Some(old) = self.built.lock().await.take() {
-            old.sessions.stop_all();
+            old.sessions.stop_all("settings_changed");
         }
     }
 }

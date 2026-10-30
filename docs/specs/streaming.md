@@ -41,7 +41,7 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
 
 ### 2.1 `src/usenet`
 
-- `nzb`: quick-xml, no DTD or entities. Limits: NZB ≤ 32 MiB, ≤ 10 000 files, ≤ 500 000 segments,
+- `nzb`: quick-xml, no entities. The standard NZB header `<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">` is accepted and the DTD is never fetched (every real indexer sends it); a DOCTYPE with an internal subset (`[ … ]`, the only form that can declare entities) is refused. Limits: NZB ≤ 32 MiB, ≤ 10 000 files, ≤ 500 000 segments,
   message ids ≤ 250 bytes and printable ASCII without `<`, `>` or space (nothing can end an NNTP
   command). Duplicate or zero segment numbers are refused; a gap is allowed (an article that was
   never posted) and reported, and the health check decides whether it matters.
@@ -541,3 +541,41 @@ browser test: the video element failed with error 4 and a CSP violation in the c
 gains exactly `media-src 'self' blob:`; scripts, images, frames, forms and connections are
 unchanged, and `unsafe-inline`/nonces stay out. `blob:` here can only name objects the page itself
 created.
+
+## 13. Diagnostics for a debugging agent (written before the code)
+
+A stream that failed used to leave one line in the log ("NZB has a DOCTYPE") and
+nothing else to look at. The read-only AI API (docs/specs/ai-api.md §5) now shows the whole flow.
+
+- **Failure detail.** `StreamFailure` keeps the user text and the fixed code, and gains an
+  internal `detail` (the error's text) that is *not* part of the normal API (`serde(skip)`); only
+  `/ai/streams*` returns it. The detail never holds a secret (error types carry no URLs or
+  credentials) and the AI layer scrubs what it returns anyway.
+- **Timeline.** Every phase change is stamped, so a slow step is visible (`probing` 40 s means the
+  provider answered slowly).
+- **Summaries.** The NZB (files, subjects, parts, encoded bytes; at most 200 files), the release
+  as assembled (every file with its recognised kind, the posted files behind the media) and the
+  health result (verdict, reasons, sampled, missing, MB/s) stay on the session, also when it fails,
+  so "no media" shows what the NZB did contain.
+- **History.** A ring of the last 100 ended sessions survives a provider-settings rebuild of the
+  registry and is dropped on restart.
+- **Runtime counters.** Each pool counts dials (ok, failed), reuse, broken and cancelled returns,
+  keeps its last dial error with the time, and reports connections in use against the cap and the
+  breaker state; the fetcher reports its counters and the article cache.
+- **A failed session no longer blocks a retry.** A failed session for the same release used to be
+  returned again by "start", and counted toward the per-user limit, until it was stopped or reaped;
+  after fixing a provider or an indexer the same release now starts a fresh session, and a failed
+  session does not count toward the limits.
+
+### 12.1 Back to the search (written before the code)
+
+Stopping a stream used to land on an empty manual search, so the search had to be done again. The
+search page now remembers itself for the browser tab (`sessionStorage`, key
+`predatarr.manual-search.v1`): the form (text, kind, season, episode, chosen indexers and
+categories), the narrowing filter, the sort, how many rows are shown and the last request. On
+return it restores them and **runs the last request again** instead of storing the results: the
+server answers it from its search cache, and the answer carries fresh release tokens (the stored
+ones expire after the link lifetime, so replaying them would make Play fail). Stored data is
+validated field by field and dropped when anything is off; a full or blocked storage just means the
+page forgets, as before. "Stop and go back" and the browser's back button both land on the page as
+it was.

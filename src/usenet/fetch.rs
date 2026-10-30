@@ -21,7 +21,9 @@ use tokio::task::AbortHandle;
 
 use super::cache::ByteLru;
 use super::client::{ArticleError, ClientError};
-use super::pool::{Dialer, Pool, PoolError, Priority};
+use serde::Serialize;
+
+use super::pool::{Dialer, Pool, PoolError, PoolSnapshot, Priority};
 use super::yenc;
 
 /// A decoded article.
@@ -47,6 +49,32 @@ pub enum FetchError {
     /// At least one provider could not be asked (down, refused, unreachable) and none had it.
     #[error("providers unavailable")]
     Unavailable,
+}
+
+/// One provider's live state, with its name.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ProviderSnapshot {
+    pub name: String,
+    #[serde(flatten)]
+    pub pool: PoolSnapshot,
+}
+
+/// The fetcher's state for the diagnostics endpoint.
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchSnapshot {
+    /// In the order they are asked: primaries first.
+    pub providers: Vec<ProviderSnapshot>,
+    pub cache_hits: u64,
+    pub fetched: u64,
+    pub joined: u64,
+    pub missing: u64,
+    pub unavailable: u64,
+    pub retries: u64,
+    pub cache_entries: usize,
+    pub cache_bytes: usize,
+    pub cache_capacity_bytes: usize,
+    /// Articles being fetched right now.
+    pub in_flight: usize,
 }
 
 pub struct ProviderSlot<D: Dialer> {
@@ -137,6 +165,28 @@ impl<D: Dialer> Fetcher<D> {
             cfg,
             stats: FetchStats::default(),
         })
+    }
+
+    /// The providers' pools and the fetcher's own counters.
+    pub fn snapshot(&self) -> FetchSnapshot {
+        let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        FetchSnapshot {
+            providers: self
+                .providers
+                .iter()
+                .map(|p| ProviderSnapshot { name: p.name.clone(), pool: p.pool.snapshot() })
+                .collect(),
+            cache_hits: n(&self.stats.cache_hits),
+            fetched: n(&self.stats.fetched),
+            joined: n(&self.stats.joined),
+            missing: n(&self.stats.missing),
+            unavailable: n(&self.stats.unavailable),
+            retries: n(&self.stats.retries),
+            cache_entries: self.cache.len(),
+            cache_bytes: self.cache.bytes(),
+            cache_capacity_bytes: self.cache.capacity(),
+            in_flight: lock(&self.inflight).len(),
+        }
     }
 
     /// The cached article, if there is one, without fetching.

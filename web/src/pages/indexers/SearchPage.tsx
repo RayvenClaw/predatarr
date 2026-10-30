@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import { CheckMenu } from "../../components/CheckMenu";
@@ -21,6 +21,7 @@ import { SearchBox } from "../../components/SearchBox";
 import { formatBytes, formatCount, formatMs, plural } from "../../lib/format";
 import { errorText } from "./RequestsPage";
 import { useIndexers } from "./queries";
+import { loadSaved, saveSaved } from "./savedSearch";
 import s from "./Search.module.css";
 
 export type SearchIn = Schemas["SearchIn"];
@@ -174,23 +175,63 @@ function ReleaseRow({ r, indexer, usenet }: { r: FoundRelease; indexer: string; 
  */
 export function SearchPage() {
   const indexers = useIndexers();
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState<SearchIn["kind"]>("search");
-  const [season, setSeason] = useState("");
-  const [ep, setEp] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
-  const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState<Sort>("new");
-  const [shown, setShown] = useState(ROWS);
+  // The page as it was left (a stream opened, another page visited): see savedSearch.ts.
+  const [saved] = useState(loadSaved);
+  const [q, setQ] = useState(saved?.q ?? "");
+  const [kind, setKind] = useState<SearchIn["kind"]>(saved?.kind ?? "search");
+  const [season, setSeason] = useState(saved?.season ?? "");
+  const [ep, setEp] = useState(saved?.ep ?? "");
+  const [chosen, setChosen] = useState<string[]>(saved?.chosen ?? []);
+  const [categories, setCategories] = useState<string[]>(saved?.categories ?? []);
+  const [filter, setFilter] = useState(saved?.filter ?? "");
+  const [sort, setSort] = useState<Sort>(
+    SORTS.find((o) => o.value === saved?.sort)?.value ?? "new",
+  );
+  const [shown, setShown] = useState(saved?.shown ?? ROWS);
+  const [lastRequest, setLastRequest] = useState<SearchIn | null>(saved?.request ?? null);
+  // True while the remembered search is being run again: its answer keeps the filter and the rows.
+  const restoring = useRef(false);
+  const restarted = useRef(false);
 
   const search = useMutation({
     mutationFn: (body: SearchIn) => unwrap(api.POST("/api/v1/search", { body })),
     onSuccess: () => {
+      if (restoring.current) {
+        restoring.current = false;
+        return;
+      }
       setFilter("");
       setShown(ROWS);
     },
+    onError: () => {
+      restoring.current = false;
+    },
   });
+  const { mutate: runSearch } = search;
+
+  // Back on the page: run the last search again. The server answers it from its cache, and the
+  // answer carries fresh release links (the old ones expire).
+  useEffect(() => {
+    if (!saved?.request || restarted.current) return;
+    restarted.current = true;
+    restoring.current = true;
+    runSearch(saved.request);
+  }, [saved, runSearch]);
+
+  useEffect(() => {
+    saveSaved({
+      q,
+      kind,
+      season,
+      ep,
+      chosen,
+      categories,
+      filter,
+      sort,
+      shown,
+      request: lastRequest,
+    });
+  }, [q, kind, season, ep, chosen, categories, filter, sort, shown, lastRequest]);
 
   const enabled = (indexers.data ?? []).filter((ix) => ix.enabled);
   const names = Object.fromEntries((indexers.data ?? []).map((ix) => [String(ix.id), ix.name]));
@@ -200,14 +241,16 @@ export function SearchPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text || search.isPending) return;
-    search.mutate({
+    const body: SearchIn = {
       q: text.slice(0, Q_MAX),
       kind,
       categories: categories.map(Number),
       indexers: chosen.map(Number),
       ...(tv && season !== "" && { season: Number(season) }),
       ...(tv && season !== "" && ep !== "" && { ep: Number(ep) }),
-    });
+    };
+    setLastRequest(body);
+    search.mutate(body);
   };
 
   const result = search.data;

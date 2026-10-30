@@ -2,5 +2,6 @@
 //! (docs/specs/streaming.md §9).
 #![forbid(unsafe_code)]
 
+pub mod diag;
 pub mod hub;
 pub mod session;

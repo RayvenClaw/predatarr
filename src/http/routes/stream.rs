@@ -94,12 +94,15 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
         extras: 0,
     });
     let file = fetched.map_err(|code| match code {
-        "grab_limit_reached" => StreamFailure::new("grab_limit", "The indexer's download limit for today is spent."),
-        _ => StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file."),
+        "grab_limit_reached" => {
+            StreamFailure::new("grab_limit", "The indexer's download limit for today is spent.").with_detail(code)
+        }
+        _ => StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file.")
+            .with_detail(format!("grab failed: {code}")),
     })?;
     nzb::parse(&file.body).map_err(|e| {
         tracing::info!(error = %e, "an indexer's release file is not a usable NZB");
-        StreamFailure::new("bad_nzb", "The indexer's release file is not a usable NZB.")
+        StreamFailure::new("bad_nzb", "The indexer's release file is not a usable NZB.").with_detail(e.to_string())
     })
 }
 
@@ -138,18 +141,19 @@ pub async fn start_stream(
         let digest = crate::secrets::sha256(url.as_bytes());
         format!("{indexer_id}:{}", crate::hex::encode(digest))
     };
-    let session = sessions.create(&p.actor(), &key, fetch_nzb(st.clone(), ix, url, title)).map_err(|e| match e {
-        CreateError::UserLimit => ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "stream_limit",
-            "You already have a stream running. Stop it first.",
-        ),
-        CreateError::TotalLimit => ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "stream_server_limit",
-            "The server is already streaming as many releases as it is set to.",
-        ),
-    })?;
+    let session =
+        sessions.create(&p.actor(), indexer_id, &key, fetch_nzb(st.clone(), ix, url, title)).map_err(|e| match e {
+            CreateError::UserLimit => ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "stream_limit",
+                "You already have a stream running. Stop it first.",
+            ),
+            CreateError::TotalLimit => ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "stream_server_limit",
+                "The server is already streaming as many releases as it is set to.",
+            ),
+        })?;
     Ok(Json(session.info()))
 }
 

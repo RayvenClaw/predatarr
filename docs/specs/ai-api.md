@@ -64,6 +64,12 @@ New for this API:
 | `/openapi.json` | The OpenAPI document (the same as `/api/v1/openapi.json`, which an AI key cannot open). |
 | `/logs` | The in-memory log ring (10 000 entries since the last start), filtered by `level`, `q`, `after`, `limit`. |
 
+| `/streams` | Native NZB streaming, live: the registry (built or not, the providers it was built from, the limits) and every session: owner, indexer, phase, the failure code, message and **internal detail**, a timeline of when each phase began, the NZB and release summaries, health, counters. |
+| `/streams/{id}` | One live session in full: every file of the NZB (subject, parts, size), what each was recognised as, the posted files behind the media, the health reasons, the gap counters, the segment plan, tracks and codec strings. |
+| `/streams/history` | The last 100 streams that ended (failed, stopped, idle, settings changed), same detail, newest first; in memory, so only since the last start. |
+| `/usenet/providers` | The Usenet provider settings (password and CA text never returned) and `/usenet/guide` the connection guide: the GUI's own read handlers. |
+| `/usenet/runtime` | Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker (closed, open with the time to retry, half-open), dials ok and failed, the last error, reuse, broken and cancelled returns; the fetcher's counters (cache hits, fetched, joined, missing, unavailable, retries) and the article cache size. |
+
 `problems` are derived: a paused or never-synced instance, a failed last sync, hunt cycles
 failing in a row (with the error code), a closed schedule window, a hunt past the import timeout,
 an indexer that is degraded or disabled (with its last error) or out of daily budget, indexer
@@ -110,5 +116,5 @@ Prowlarr import inventory (it needs a Prowlarr key in the request).
 curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:8080/api/v1/ai/overview
 ```
 
-Not goals: writing anything, acting on a finding, streaming, or exposing the host's own logs
+Not goals: writing anything, acting on a finding, playing a stream (the `/streams` endpoints only describe them), or exposing the host's own logs
 (the ring holds what predatarr logged since it started; successful requests are not in it).

@@ -28,7 +28,9 @@ fn post_film(news: &std::sync::Arc<News>, prefix: &str, name: &str, data: &[u8])
         segs += &format!(r#"<segment bytes="{}" number="{n}">{id}</segment>"#, end - start);
     }
     format!(
-        r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file></nzb>"#
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file></nzb>"#
     )
 }
 
@@ -305,4 +307,143 @@ async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
     // The media routes of a stream that is not ready say so.
     let id = started.body["id"].as_str().unwrap();
     assert_eq!(r.get(&format!("/api/v1/stream/{id}/index.m3u8")).await.status, StatusCode::CONFLICT);
+}
+
+// ---- the read-only AI API's view of the streaming flow (docs/specs/streaming.md §13) ----
+
+async fn ai(r: &Rig, key: &str, path: &str) -> Resp {
+    r.app.send(get(&format!("/api/v1/ai{path}")).header("authorization", &format!("Bearer {key}"))).await
+}
+
+#[tokio::test]
+async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
+    let r = rig(true).await;
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+
+    // Before anything was started there is no registry, and the settings are visible.
+    let idle = ai(&r, &key, "/streams").await;
+    assert_eq!(idle.status, StatusCode::OK, "{}", idle.raw);
+    assert_eq!((idle.body["built"].as_bool(), idle.body["sessions"].as_array().map(Vec::len)), (Some(false), Some(0)));
+    let rt = ai(&r, &key, "/usenet/runtime").await;
+    assert_eq!(rt.body["registry_built"], false);
+    assert_eq!(rt.body["configured"][0]["name"], "local");
+    assert_eq!(rt.body["configured"][0]["has_ca"], true);
+    assert_eq!(ai(&r, &key, "/streams/nope").await.status, StatusCode::NOT_FOUND);
+
+    // A stream that works.
+    let ok = r.start(&r.tokens[0]).await;
+    let ok_id = ok.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&ok_id).await["phase"], "ready");
+    r.get(&format!("/api/v1/stream/{ok_id}/seg/0.m4s?audio=0")).await;
+    let live = ai(&r, &key, "/streams").await;
+    assert_eq!((live.body["built"].as_bool(), live.body["providers"][0].as_str()), (Some(true), Some("local")));
+    let s = &live.body["sessions"][0];
+    assert_eq!(
+        (s["id"].as_str(), s["owner"].as_str(), s["phase"].as_str()),
+        (Some(ok_id.as_str()), Some("user:admin"), Some("ready"))
+    );
+    assert_eq!(s["indexer_id"], r.indexer);
+    let phases: Vec<&str> = s["timeline"].as_array().unwrap().iter().map(|p| p["phase"].as_str().unwrap()).collect();
+    assert_eq!(phases, ["fetching_nzb", "probing", "checking", "opening", "ready"]);
+    assert_eq!(s["nzb"]["files"], 1);
+    assert!(s["nzb"]["listed"].as_array().unwrap().is_empty(), "the list view is short");
+    assert_eq!(s["counters"]["segments_served"], 1);
+    let pool = &live.body["fetch"]["providers"][0];
+    assert_eq!(pool["name"], "local");
+    assert!(pool["dials_ok"].as_u64().unwrap() >= 1 && pool["breaker"] == "closed", "{pool}");
+    assert!(live.body["fetch"]["fetched"].as_u64().unwrap() > 0);
+
+    let one = ai(&r, &key, &format!("/streams/{ok_id}")).await;
+    assert_eq!(one.body["running"], true);
+    let d = &one.body["session"];
+    assert!(d["nzb"]["listed"][0]["subject"].as_str().unwrap().contains("Film.A.mkv"));
+    assert_eq!(d["release"]["name"], "Film.A.mkv");
+    assert_eq!(d["release"]["media_files"][0]["name"], "Film.A.mkv");
+    assert_eq!(d["health"]["verdict"], "ok");
+    assert_eq!(d["plan_ms"].as_array().unwrap().len(), 2);
+    assert_eq!(d["ready"]["video_codec"], "avc1.64000c");
+
+    // Stopping it moves it to the history; the failing one is then explained, not just refused.
+    assert_eq!(
+        r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{ok_id}")).cookie(&r.cookie)).await.status,
+        StatusCode::NO_CONTENT
+    );
+    for n in 1..=FILM.len().div_ceil(PART) {
+        r.news.fault(&format!("b-{n}@t"), predatarr::usenet::mock::Fault::Missing);
+    }
+    let bad = r.start(&r.tokens[1]).await;
+    let bad_id = bad.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&bad_id).await["failure"]["code"], "incomplete");
+    let failed = ai(&r, &key, &format!("/streams/{bad_id}")).await;
+    let f = &failed.body["session"];
+    assert_eq!(f["failure"]["code"], "incomplete");
+    assert!(f["failure"]["message"].as_str().unwrap().contains("Try another result"));
+    let detail = f["failure"]["detail"].as_str().unwrap_or("");
+    assert!(!detail.is_empty(), "the internal detail is there: {f}");
+    assert_eq!(f["nzb"]["files"], 1);
+    // The normal API never shows that detail.
+    assert!(!r.get(&format!("/api/v1/stream/{bad_id}")).await.raw.contains(detail));
+
+    let hist = ai(&r, &key, "/streams/history").await;
+    assert_eq!(hist.body["count"], 1, "{}", hist.raw);
+    assert_eq!(
+        (hist.body["history"][0]["id"].as_str(), hist.body["history"][0]["ended_by"].as_str()),
+        (Some(ok_id.as_str()), Some("stopped"))
+    );
+    let ended = ai(&r, &key, &format!("/streams/{ok_id}")).await;
+    assert_eq!(
+        (ended.body["running"].as_bool(), ended.body["session"]["ended_by"].as_str()),
+        (Some(false), Some("stopped"))
+    );
+
+    // Retrying the failed release after it was repaired starts afresh instead of returning the failure.
+    for n in 1..=FILM.len().div_ceil(PART) {
+        r.news.clear_fault(&format!("b-{n}@t"));
+    }
+    let again = r.start(&r.tokens[1]).await;
+    assert_ne!(again.body["id"], bad.body["id"]);
+    assert_eq!(r.until_done(again.body["id"].as_str().unwrap()).await["phase"], "ready");
+    let hist = ai(&r, &key, "/streams/history").await;
+    assert_eq!(hist.body["history"][0]["ended_by"], "retried");
+
+    // The runtime view, the settings and the guide; none holds a secret.
+    let rt = ai(&r, &key, "/usenet/runtime").await;
+    assert_eq!(
+        (rt.body["registry_built"].as_bool(), rt.body["registry_matches_settings"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert_eq!(ai(&r, &key, "/usenet/providers").await.body[0]["has_password"], true);
+    assert_eq!(ai(&r, &key, "/usenet/guide").await.status, StatusCode::OK);
+    for path in ["/streams", "/streams/history", "/usenet/runtime", "/usenet/providers", "/usenet/guide"] {
+        let resp = ai(&r, &key, path).await;
+        for secret in [UPSTREAM_KEY, key.as_str(), r.tokens[0].as_str(), r.tokens[1].as_str(), "BEGIN CERTIFICATE"] {
+            assert!(!resp.raw.contains(secret), "{path} leaks {secret}");
+        }
+    }
+
+    // Read-only like the rest of the AI API, and closed to everything but an AI key.
+    for p in ["/streams", "/streams/history", "/usenet/runtime"] {
+        assert_eq!(
+            r.app
+                .send(req(Method::POST, &format!("/api/v1/ai{p}")).header("authorization", &format!("Bearer {key}")))
+                .await
+                .status,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(r.app.send(get(&format!("/api/v1/ai{p}")).cookie(&r.cookie)).await.status, StatusCode::UNAUTHORIZED);
+    }
+    let index = ai(&r, &key, "").await;
+    let paths: Vec<&str> =
+        index.body["endpoints"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
+    for p in [
+        "/api/v1/ai/streams",
+        "/api/v1/ai/streams/{id}",
+        "/api/v1/ai/streams/history",
+        "/api/v1/ai/usenet/runtime",
+        "/api/v1/ai/usenet/providers",
+        "/api/v1/ai/usenet/guide",
+    ] {
+        assert!(paths.contains(&p), "{p} is listed in the index");
+    }
 }

@@ -1,9 +1,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { indexer } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { arrange, indexerError, SearchPage, type FoundRelease } from "./SearchPage";
+import { loadSaved } from "./savedSearch";
 
 function release(over: Partial<FoundRelease> = {}): FoundRelease {
   return {
@@ -24,6 +25,9 @@ function release(over: Partial<FoundRelease> = {}): FoundRelease {
 
 const renderSearch = () =>
   renderPage(<SearchPage />, { path: "/indexers/search", route: "/indexers/search" });
+
+// The page remembers itself for the tab (savedSearch.ts); every test starts as a fresh tab.
+beforeEach(() => sessionStorage.clear());
 
 describe("manual search helpers", () => {
   it("filters by every word and sorts", () => {
@@ -255,5 +259,80 @@ describe("playing a Usenet release", () => {
     fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
     expect(await screen.findByText("Set up a Usenet provider in the settings first.")).toBeTruthy();
     expect(currentLocation()).toBe("/indexers/search");
+  });
+});
+
+describe("coming back to the search", () => {
+  const found = {
+    releases: [
+      release({ title: "Alpha.2020.1080p" }),
+      release({ title: "Beta.2020.2160p", download: "/api/v1/search/download/1/beef" }),
+    ],
+    indexers: [
+      { id: 1, name: "NZBs", protocol: "usenet", origin: "miss", error: null, releases: 2, ms: 5 },
+    ],
+  };
+  const routes = {
+    "GET /indexers": { status: 200, body: [indexer({ id: 1, name: "NZBs" })] },
+    "POST /search": { status: 200, body: found },
+  } as const;
+
+  const queryBox = () =>
+    within(screen.getByRole("search", { name: "Manual search" })).getByRole(
+      "searchbox",
+    ) as HTMLInputElement;
+
+  it("restores the form, the filter and the results, running the last search again", async () => {
+    const api = mockApi(routes);
+    const first = renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(queryBox(), { target: { value: "some movie" } });
+    fireEvent.click(
+      within(screen.getByRole("search", { name: "Manual search" })).getByRole("button", {
+        name: "Search",
+      }),
+    );
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByPlaceholderText("Title contains…"), { target: { value: "beta" } });
+    await waitFor(() =>
+      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2),
+    );
+
+    // Leave (open a stream, visit another page) and come back.
+    first.unmount();
+    renderSearch();
+    expect(queryBox().value).toBe("some movie");
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect((screen.getByPlaceholderText("Title contains…") as HTMLInputElement).value).toBe("beta");
+    const asked = api.find("POST", "/search");
+    expect(asked).toHaveLength(2);
+    expect(asked[1]?.body).toEqual(asked[0]?.body);
+  });
+
+  it("starts empty on a tab that never searched, and ignores damaged storage", async () => {
+    const api = mockApi(routes);
+    sessionStorage.setItem("predatarr.manual-search.v1", "{not json");
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    expect(queryBox().value).toBe("");
+    expect(api.find("POST", "/search")).toHaveLength(0);
+    for (const bad of [
+      { q: 5 },
+      {
+        q: "x",
+        kind: "music",
+        season: "",
+        ep: "",
+        chosen: [],
+        categories: [],
+        filter: "",
+        sort: "new",
+        shown: 200,
+      },
+    ]) {
+      sessionStorage.setItem("predatarr.manual-search.v1", JSON.stringify(bad));
+      expect(loadSaved()).toBeNull();
+    }
   });
 });

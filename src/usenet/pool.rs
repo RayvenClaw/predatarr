@@ -9,9 +9,11 @@
 //!   probe through.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -129,6 +131,48 @@ pub struct Pool<D: Dialer> {
     ahead: Arc<Semaphore>,
     idle: Mutex<Vec<(Instant, Connection<D::Stream>)>>,
     breaker: Mutex<Breaker>,
+    stats: PoolStats,
+}
+
+/// What a pool has done since it was built, for the diagnostics endpoint.
+#[derive(Default)]
+struct PoolStats {
+    dials_ok: AtomicU64,
+    dials_failed: AtomicU64,
+    reused: AtomicU64,
+    /// Connections that came back broken (an I/O error, a timeout, a cut body).
+    broken_returns: AtomicU64,
+    /// Connections dropped mid-request because the work was cancelled.
+    cancelled_returns: AtomicU64,
+    /// (unix seconds, error text) of the latest failed dial.
+    last_error: Mutex<Option<(i64, String)>>,
+}
+
+/// A pool's state, as the AI API shows it. Error texts carry no credentials.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PoolSnapshot {
+    pub max_connections: usize,
+    /// Connections only blocking reads may use.
+    pub reserve: usize,
+    pub in_use: usize,
+    pub idle: usize,
+    /// `closed`, `open` or `half_open`.
+    pub breaker: &'static str,
+    /// While open: milliseconds until one probe is allowed.
+    pub breaker_retry_in_ms: Option<u64>,
+    pub consecutive_failures: u32,
+    pub dials_ok: u64,
+    pub dials_failed: u64,
+    pub reused: u64,
+    pub broken_returns: u64,
+    pub cancelled_returns: u64,
+    pub last_error: Option<PoolLastError>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PoolLastError {
+    pub at: i64,
+    pub error: String,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -145,6 +189,7 @@ impl<D: Dialer> Pool<D> {
             ahead: Arc::new(Semaphore::new(max.saturating_sub(cfg.reserve).max(1))),
             idle: Mutex::new(Vec::new()),
             breaker: Mutex::new(Breaker::new(&cfg)),
+            stats: PoolStats::default(),
             cfg,
         })
     }
@@ -164,11 +209,19 @@ impl<D: Dialer> Pool<D> {
 
         let reused = self.take_idle();
         let conn = match reused {
-            Some(c) => c,
+            Some(c) => {
+                self.stats.reused.fetch_add(1, Ordering::Relaxed);
+                c
+            }
             None => match self.dialer.dial().await {
-                Ok(c) => c,
+                Ok(c) => {
+                    self.stats.dials_ok.fetch_add(1, Ordering::Relaxed);
+                    c
+                }
                 Err(e) => {
                     probe.armed = false;
+                    self.stats.dials_failed.fetch_add(1, Ordering::Relaxed);
+                    *lock(&self.stats.last_error) = Some((crate::now(), e.to_string()));
                     lock(&self.breaker).failure(Instant::now(), &self.cfg, matches!(e, ClientError::Auth));
                     return Err(PoolError::Dial(e));
                 }
@@ -186,6 +239,39 @@ impl<D: Dialer> Pool<D> {
             }
         }
         None
+    }
+
+    /// The pool's state and counters.
+    pub fn snapshot(&self) -> PoolSnapshot {
+        let now = Instant::now();
+        let (breaker, retry, failures) = {
+            let b = lock(&self.breaker);
+            match b.state {
+                State::Closed => ("closed", None, b.failures),
+                State::Open { until } => (
+                    "open",
+                    Some(u64::try_from(until.saturating_duration_since(now).as_millis()).unwrap_or(u64::MAX)),
+                    b.failures,
+                ),
+                State::HalfOpen => ("half_open", None, b.failures),
+            }
+        };
+        let s = &self.stats;
+        PoolSnapshot {
+            max_connections: self.cfg.max_connections,
+            reserve: self.cfg.reserve,
+            in_use: self.cfg.max_connections.saturating_sub(self.all.available_permits()),
+            idle: self.idle_count(),
+            breaker,
+            breaker_retry_in_ms: retry,
+            consecutive_failures: failures,
+            dials_ok: s.dials_ok.load(Ordering::Relaxed),
+            dials_failed: s.dials_failed.load(Ordering::Relaxed),
+            reused: s.reused.load(Ordering::Relaxed),
+            broken_returns: s.broken_returns.load(Ordering::Relaxed),
+            cancelled_returns: s.cancelled_returns.load(Ordering::Relaxed),
+            last_error: lock(&s.last_error).clone().map(|(at, error)| PoolLastError { at, error }),
+        }
     }
 
     /// Idle connections kept right now.
@@ -256,9 +342,11 @@ impl<D: Dialer> Drop for Lease<D> {
         if conn.is_busy() {
             // The work was cancelled with a request on the wire: the connection cannot be reused,
             // but that says nothing about the provider.
+            self.pool.stats.cancelled_returns.fetch_add(1, Ordering::Relaxed);
             return;
         }
         if conn.is_broken() {
+            self.pool.stats.broken_returns.fetch_add(1, Ordering::Relaxed);
             lock(&self.pool.breaker).failure(now, &self.pool.cfg, false);
             return;
         }
@@ -418,5 +506,53 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(60)).await;
         p.reap();
         assert_eq!(p.idle_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_counts_dials_reuse_breakage_and_the_breaker() {
+        let s = MockServer::new();
+        s.add_part("a@t", "f", 100, (1, 1), 0, &[1u8; 100]);
+        let p = pool(&s, PoolConfig { breaker_threshold: 2, ..quick(3) });
+        let fresh = p.snapshot();
+        assert_eq!((fresh.max_connections, fresh.in_use, fresh.idle, fresh.breaker), (3, 0, 0, "closed"));
+        assert_eq!((fresh.dials_ok, fresh.dials_failed, fresh.reused), (0, 0, 0));
+        assert!(fresh.last_error.is_none());
+
+        let mut l = p.acquire(Priority::Blocking).await.unwrap();
+        assert_eq!((p.snapshot().in_use, p.snapshot().dials_ok), (1, 1));
+        assert!(l.bodies(&["a@t"], 1).await[0].is_ok());
+        drop(l);
+        let after = p.snapshot();
+        assert_eq!((after.in_use, after.idle), (0, 1));
+        drop(p.acquire(Priority::Blocking).await.unwrap());
+        assert_eq!(p.snapshot().reused, 1);
+
+        // A cut connection comes back broken.
+        s.fault("a@t", Fault::CutAfter(20));
+        let mut l = p.acquire(Priority::Blocking).await.unwrap();
+        let _ = l.bodies(&["a@t"], 1).await;
+        drop(l);
+        assert_eq!(p.snapshot().broken_returns, 1);
+        s.clear_fault("a@t");
+
+        // A request cancelled on the wire is counted apart.
+        s.fault("a@t", Fault::Stall);
+        let mut l = p.acquire(Priority::Blocking).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_millis(20), l.bodies(&["a@t"], 1)).await;
+        drop(l);
+        assert_eq!(p.snapshot().cancelled_returns, 1);
+
+        // Failed dials: the count, the last error with its time, and the open breaker.
+        let q = pool(&s, PoolConfig { breaker_threshold: 2, ..quick(3) });
+        q.dialer.fail.store(true, Ordering::SeqCst);
+        for _ in 0..2 {
+            assert!(q.acquire(Priority::Blocking).await.is_err());
+        }
+        let open = q.snapshot();
+        assert_eq!(open.breaker, "open");
+        assert!(open.breaker_retry_in_ms.is_some_and(|ms| ms > 0 && ms <= 60));
+        assert!(open.dials_failed >= 2 && open.consecutive_failures >= 2);
+        let err = open.last_error.unwrap();
+        assert!(err.error.contains("i/o error") && err.at > 0, "{err:?}");
     }
 }

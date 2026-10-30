@@ -6,17 +6,18 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
+use super::diag::{Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag};
 use crate::remux::mkv::{MkvError, Track};
 use crate::remux::segmenter::{Stream, StreamError};
 use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
-use crate::usenet::fetch::Fetcher;
+use crate::usenet::fetch::{FetchSnapshot, Fetcher};
 use crate::usenet::nzb::Nzb;
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
@@ -51,17 +52,26 @@ pub enum CreateError {
 pub struct StreamFailure {
     pub code: &'static str,
     pub message: String,
+    /// What actually went wrong. Only the AI API shows it; the normal API never serialises it.
+    #[serde(skip)]
+    pub detail: Option<String>,
 }
 
 impl StreamFailure {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        StreamFailure { code, message: message.into() }
+        StreamFailure { code, message: message.into(), detail: None }
+    }
+
+    /// Adds the internal error text.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 }
 
 impl From<&ReleaseError> for StreamFailure {
     fn from(e: &ReleaseError) -> Self {
-        match e {
+        let failure = match e {
             ReleaseError::NoMedia(_) => {
                 StreamFailure::new("no_media", "The release has no video this player can open.")
             }
@@ -72,13 +82,14 @@ impl From<&ReleaseError> for StreamFailure {
                 "incomplete",
                 "The release is incomplete on your Usenet providers. Try another result.",
             ),
-        }
+        };
+        failure.with_detail(e.to_string())
     }
 }
 
 impl From<&StreamError> for StreamFailure {
     fn from(e: &StreamError) -> Self {
-        match e {
+        let failure = match e {
             StreamError::NoVideo => StreamFailure::new("no_video", "The file has no video track this player can use."),
             StreamError::Mkv(MkvError::NoCues) => {
                 StreamFailure::new("not_seekable", "The video has no seek index, so it cannot be streamed.")
@@ -95,7 +106,8 @@ impl From<&StreamError> for StreamFailure {
                 "incomplete",
                 "The video could not be read from your Usenet providers. Try another result.",
             ),
-        }
+        };
+        failure.with_detail(e.to_string())
     }
 }
 
@@ -146,6 +158,12 @@ pub struct Session {
     worker: Mutex<Option<AbortHandle>>,
     pub served: AtomicU64,
     pub build_failures: AtomicU64,
+    indexer_id: i64,
+    started: Instant,
+    timeline: Mutex<Vec<PhaseStamp>>,
+    nzb_summary: Mutex<Option<NzbSummary>>,
+    release_summary: Mutex<Option<ReleaseSummary>>,
+    health_summary: Mutex<Option<HealthSummary>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -213,7 +231,56 @@ pub struct StreamInfo {
 
 impl Session {
     fn set(&self, p: Phase) {
+        let at_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        lock(&self.timeline).push(PhaseStamp { phase: p.name(), at_ms });
         *lock(&self.phase) = p;
+    }
+
+    /// Whether preparation ended in failure.
+    pub fn is_failed(&self) -> bool {
+        matches!(&*lock(&self.phase), Phase::Failed(_))
+    }
+
+    /// Everything the AI API shows about this session; `full` adds the per-file lists and the plan.
+    pub fn diag(&self, full: bool) -> SessionDiag {
+        let now = crate::now();
+        let last_access = self.last_access.load(Ordering::Relaxed);
+        let (failure, phase, plan_ms) = match &*lock(&self.phase) {
+            Phase::Failed(f) => (
+                Some(FailureDiag { code: f.code, message: f.message.clone(), detail: f.detail.clone() }),
+                "failed",
+                None,
+            ),
+            Phase::Ready(r) => {
+                (None, "ready", Some((0..r.stream.segment_count()).filter_map(|n| r.stream.segment_ms(n)).collect()))
+            }
+            other => (None, other.name(), None),
+        };
+        let d = SessionDiag {
+            id: self.id.clone(),
+            owner: self.owner.clone(),
+            indexer_id: self.indexer_id,
+            release_key: self.key.clone(),
+            created_at: self.created,
+            last_access_at: last_access,
+            age_s: now.saturating_sub(self.created),
+            idle_s: now.saturating_sub(last_access),
+            phase,
+            failure,
+            timeline: lock(&self.timeline).clone(),
+            nzb: lock(&self.nzb_summary).clone(),
+            release: lock(&self.release_summary).clone(),
+            health: lock(&self.health_summary).clone(),
+            ready: self.info().ready,
+            plan_ms,
+            counters: Counters {
+                segments_served: self.served.load(Ordering::Relaxed),
+                build_failures: self.build_failures.load(Ordering::Relaxed),
+                segment_cache_bytes: self.cache.bytes(),
+                segment_cache_entries: self.cache.len(),
+            },
+        };
+        if full { d } else { d.trimmed() }
     }
 
     pub fn touch(&self) {
@@ -377,28 +444,67 @@ pub struct Sessions<D: Dialer> {
     limits: Limits,
     readahead: u32,
     map: Mutex<HashMap<String, Arc<Session>>>,
+    history: Arc<History>,
 }
 
 impl<D: Dialer> Sessions<D> {
-    pub fn new(fetcher: Arc<Fetcher<D>>, limits: Limits, readahead: u32) -> Arc<Self> {
-        Arc::new(Sessions { fetcher, limits, readahead, map: Mutex::new(HashMap::new()) })
+    /// `history` receives every session that ends; it can outlive this registry.
+    pub fn new(fetcher: Arc<Fetcher<D>>, limits: Limits, readahead: u32, history: Arc<History>) -> Arc<Self> {
+        Arc::new(Sessions { fetcher, limits, readahead, map: Mutex::new(HashMap::new()), history })
+    }
+
+    /// The providers' pools and the fetcher's counters.
+    pub fn fetch_snapshot(&self) -> FetchSnapshot {
+        self.fetcher.snapshot()
+    }
+
+    /// The running sessions, newest first, as the AI API lists them.
+    pub fn diagnostics(&self) -> Vec<SessionDiag> {
+        let mut all: Vec<Arc<Session>> = lock(&self.map).values().cloned().collect();
+        all.sort_by_key(|s| std::cmp::Reverse(s.created));
+        all.iter().map(|s| s.diag(false)).collect()
+    }
+
+    /// One running session in full.
+    pub fn diagnose(&self, id: &str) -> Option<SessionDiag> {
+        lock(&self.map).get(id).cloned().map(|s| s.diag(true))
+    }
+
+    /// Records an ended session and stops its work.
+    fn retire(&self, s: &Arc<Session>, by: &'static str) {
+        self.history.push(s.diag(true), by);
+        stop(s);
     }
 
     /// Starts preparing the release `key` for `owner`, or returns the one already running.
     /// `nzb` fetches the NZB; it runs inside the session so the caller does not wait for it.
-    pub fn create<F>(self: &Arc<Self>, owner: &str, key: &str, nzb: F) -> Result<Arc<Session>, CreateError>
+    pub fn create<F>(
+        self: &Arc<Self>,
+        owner: &str,
+        indexer_id: i64,
+        key: &str,
+        nzb: F,
+    ) -> Result<Arc<Session>, CreateError>
     where
         F: Future<Output = Result<Nzb, StreamFailure>> + Send + 'static,
     {
         let mut map = lock(&self.map);
-        if let Some(existing) = map.values().find(|s| s.owner == owner && s.key == key) {
-            existing.touch();
-            return Ok(Arc::clone(existing));
+        if let Some(existing) = map.values().find(|s| s.owner == owner && s.key == key).cloned() {
+            if !existing.is_failed() {
+                existing.touch();
+                return Ok(existing);
+            }
+            // A failed one is not handed out again: after fixing a provider or an indexer the same
+            // release must start afresh.
+            map.remove(&existing.id);
+            self.retire(&existing, "retried");
         }
-        if map.values().filter(|s| s.owner == owner).count() >= self.limits.per_user {
+        // A failed session holds nothing, so it does not count toward the limits.
+        let live = |s: &&Arc<Session>| !s.is_failed();
+        if map.values().filter(live).filter(|s| s.owner == owner).count() >= self.limits.per_user {
             return Err(CreateError::UserLimit);
         }
-        if map.len() >= self.limits.total {
+        if map.values().filter(live).count() >= self.limits.total {
             return Err(CreateError::TotalLimit);
         }
         let now = crate::now();
@@ -414,6 +520,12 @@ impl<D: Dialer> Sessions<D> {
             worker: Mutex::new(None),
             served: AtomicU64::new(0),
             build_failures: AtomicU64::new(0),
+            indexer_id,
+            started: Instant::now(),
+            timeline: Mutex::new(vec![PhaseStamp { phase: "fetching_nzb", at_ms: 0 }]),
+            nzb_summary: Mutex::new(None),
+            release_summary: Mutex::new(None),
+            health_summary: Mutex::new(None),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -430,8 +542,10 @@ impl<D: Dialer> Sessions<D> {
                 && e.is_panic()
             {
                 tracing::error!(session = %watched.id, "stream preparation panicked");
-                watched
-                    .set(Phase::Failed(StreamFailure::new("internal", "Something went wrong preparing the stream.")));
+                watched.set(Phase::Failed(
+                    StreamFailure::new("internal", "Something went wrong preparing the stream.")
+                        .with_detail("the preparation task panicked"),
+                ));
             }
         });
         Ok(session)
@@ -452,7 +566,7 @@ impl<D: Dialer> Sessions<D> {
         };
         match removed {
             Some(s) => {
-                stop(&s);
+                self.retire(&s, "stopped");
                 true
             }
             None => false,
@@ -473,16 +587,16 @@ impl<D: Dialer> Sessions<D> {
             ids.iter().filter_map(|id| map.remove(id)).collect()
         };
         for s in &dead {
-            stop(s);
+            self.retire(s, "idle");
         }
         dead.len()
     }
 
-    /// Stops and forgets every session.
-    pub fn stop_all(&self) {
+    /// Stops and forgets every session; `by` is why, for the history.
+    pub fn stop_all(&self, by: &'static str) {
         let all: Vec<Arc<Session>> = lock(&self.map).drain().map(|(_, s)| s).collect();
         for s in &all {
-            stop(s);
+            self.retire(s, by);
         }
     }
 
@@ -523,6 +637,7 @@ where
         Ok(n) => n,
         Err(f) => return s.set(Phase::Failed(f)),
     };
+    *lock(&s.nzb_summary) = Some(NzbSummary::of(&nzb));
     s.set(Phase::Probing);
     let release = match release::assemble(&nzb, fetcher, readahead).await {
         Ok(r) => r,
@@ -531,10 +646,12 @@ where
             return s.set(Phase::Failed((&e).into()));
         }
     };
+    *lock(&s.release_summary) = Some(ReleaseSummary::of(&release));
     s.set(Phase::Checking);
     let targets: Vec<Target<'_>> =
         release.media_files.iter().map(|m| Target { name: &m.name, layout: &m.layout }).collect();
     let health = health::check(fetcher, &targets).await;
+    *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
         return s.set(Phase::Failed(StreamFailure::new(
@@ -543,7 +660,8 @@ where
                 "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
                 health.missing, health.sampled
             ),
-        )));
+        )
+        .with_detail(health.reasons.join("; "))));
     }
     s.set(Phase::Opening);
     let file_bytes = release.media.len();
@@ -596,7 +714,7 @@ mod tests {
             vec![slot],
             FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 },
         );
-        (s, Sessions::new(f, limits, 2))
+        (s, Sessions::new(f, limits, 2, Arc::new(History::default())))
     }
 
     fn film_nzb(s: &Arc<MockServer>, prefix: &str) -> Nzb {
@@ -618,7 +736,7 @@ mod tests {
     async fn a_session_prepares_a_release_and_serves_playlists_and_segments() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", "rel-1", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
         let info = wait_ready(&s).await;
         assert_eq!(info.phase, "ready", "{:?}", info.failure);
         let r = info.ready.unwrap();
@@ -642,7 +760,7 @@ mod tests {
     async fn concurrent_requests_for_one_segment_build_it_once() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", 1, "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let mut tasks = Vec::new();
         for _ in 0..8 {
@@ -661,31 +779,31 @@ mod tests {
             let nzb = film_nzb(&srv, p);
             async move { Ok::<_, StreamFailure>(nzb) }
         };
-        let a = sessions.create("alice", "rel", mk("a-")).unwrap();
-        let again = sessions.create("alice", "rel", mk("a2-")).unwrap();
+        let a = sessions.create("alice", 1, "rel", mk("a-")).unwrap();
+        let again = sessions.create("alice", 1, "rel", mk("a2-")).unwrap();
         assert_eq!(a.id, again.id, "same user and release: the running session");
-        assert_eq!(sessions.create("alice", "other", mk("a3-")).err(), Some(CreateError::UserLimit));
-        let b = sessions.create("bob", "rel", mk("b-")).unwrap();
+        assert_eq!(sessions.create("alice", 1, "other", mk("a3-")).err(), Some(CreateError::UserLimit));
+        let b = sessions.create("bob", 1, "rel", mk("b-")).unwrap();
         assert_ne!(a.id, b.id);
-        assert_eq!(sessions.create("carol", "rel", mk("c-")).err(), Some(CreateError::TotalLimit));
+        assert_eq!(sessions.create("carol", 1, "rel", mk("c-")).err(), Some(CreateError::TotalLimit));
         // Ownership: another user cannot see or stop a session.
         assert!(sessions.get(&a.id, "bob").is_none() && sessions.get(&a.id, "alice").is_some());
         assert!(!sessions.remove(&a.id, "bob"));
         assert!(sessions.remove(&a.id, "alice"));
-        assert!(sessions.create("alice", "other", mk("a4-")).is_ok(), "the slot is free again");
+        assert!(sessions.create("alice", 1, "other", mk("a4-")).is_ok(), "the slot is free again");
     }
 
     #[tokio::test]
     async fn failures_have_fixed_codes_and_no_internal_detail() {
         let (srv, sessions) = rig(Limits::default());
         let s = sessions
-            .create("u", "1", async { Err(StreamFailure::new("nzb_unreachable", "The indexer did not answer.")) })
+            .create("u", 1, "1", async { Err(StreamFailure::new("nzb_unreachable", "The indexer did not answer.")) })
             .unwrap();
         let i = wait_ready(&s).await;
         assert_eq!((i.phase, i.failure.unwrap().code), ("failed", "nzb_unreachable"));
 
         let text = Nzb { files: vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)] };
-        let s = sessions.create("v", "2", async move { Ok(text) }).unwrap();
+        let s = sessions.create("v", 1, "2", async move { Ok(text) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "no_media");
         assert!(!f.message.contains("readme"), "no file names or internals in the message");
@@ -693,16 +811,16 @@ mod tests {
         let mut broken = H264.to_vec();
         broken[0] = 0; // not Matroska any more
         let nzb = Nzb { files: vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)] };
-        let s = sessions.create("w", "3", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("w", 1, "3", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.failure.unwrap().code, "no_media");
     }
 
     #[tokio::test]
     async fn a_panic_in_preparation_fails_only_that_session() {
         let (srv, sessions) = rig(Limits { per_user: 2, total: 5, ..Limits::default() });
-        let bad = sessions.create("u", "boom", async { panic!("test panic") }).unwrap();
+        let bad = sessions.create("u", 1, "boom", async { panic!("test panic") }).unwrap();
         let nzb = film_nzb(&srv, "f-");
-        let good = sessions.create("u", "fine", async move { Ok(nzb) }).unwrap();
+        let good = sessions.create("u", 1, "fine", async move { Ok(nzb) }).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(bad.info().failure.unwrap().code, "internal");
         assert_eq!(wait_ready(&good).await.phase, "ready");
@@ -712,7 +830,7 @@ mod tests {
     async fn idle_sessions_are_reaped() {
         let (srv, sessions) = rig(Limits { idle: Duration::from_secs(0), ..Limits::default() });
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 1);
         assert!(sessions.is_empty() && sessions.get(&s.id, "u").is_none());
@@ -722,7 +840,7 @@ mod tests {
     async fn health_and_subtitles_are_part_of_a_ready_session() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert_eq!(r.health.verdict, "ok");
         assert!(r.health.sampled >= 8 && r.health.missing == 0, "{:?}", r.health);
@@ -756,12 +874,102 @@ mod tests {
         for n in middle.iter().take(3) {
             srv.fault(&format!("f-{n}@t"), crate::usenet::mock::Fault::Missing);
         }
-        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
         let i = wait_ready(&s).await;
         assert_eq!(i.phase, "failed");
         let f = i.failure.unwrap();
         assert_eq!(f.code, "incomplete");
         assert!(f.message.contains("checked articles are missing"), "{}", f.message);
         assert!(s.master_playlist(None).is_none() && s.segment(0, None).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_session_records_its_timeline_summaries_and_the_failure_detail() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("alice", 7, "rel", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        let d = s.diag(true);
+        assert_eq!((d.owner.as_str(), d.indexer_id, d.phase), ("alice", 7, "ready"));
+        let phases: Vec<&str> = d.timeline.iter().map(|p| p.phase).collect();
+        assert_eq!(phases, ["fetching_nzb", "probing", "checking", "opening", "ready"]);
+        assert!(d.timeline.windows(2).all(|w| w[0].at_ms <= w[1].at_ms), "stamps never go backwards");
+        let nzb = d.nzb.as_ref().unwrap();
+        assert_eq!((nzb.files, nzb.listed.len()), (1, 1));
+        assert!(nzb.listed[0].subject.contains("Film.2020.mkv") && nzb.listed[0].parts > 1);
+        let r = d.release.as_ref().unwrap();
+        assert_eq!((r.name.as_str(), r.kind.as_str()), ("Film.2020.mkv", "ebml"));
+        assert_eq!(r.media_files.len(), 1);
+        assert_eq!(d.health.as_ref().unwrap().verdict, "ok");
+        assert_eq!(d.plan_ms.as_ref().unwrap().len(), 2);
+        assert!(d.failure.is_none() && d.ready.is_some());
+        // The list view leaves out the per-file lists and the plan.
+        let short = s.diag(false);
+        assert!(
+            short.nzb.unwrap().listed.is_empty() && short.release.unwrap().files.is_empty() && short.plan_ms.is_none()
+        );
+
+        // A failure keeps its internal detail for the AI API and never shows it in the normal one.
+        let text = Nzb { files: vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)] };
+        let f = sessions.create("bob", 2, "txt", async move { Ok(text) }).unwrap();
+        wait_ready(&f).await;
+        let d = f.diag(true);
+        let failure = d.failure.unwrap();
+        assert_eq!(failure.code, "no_media");
+        assert!(failure.detail.as_deref().unwrap().contains("readme.txt"), "{failure:?}");
+        assert!(d.nzb.is_some() && d.release.is_none(), "the NZB is shown even though no media was found");
+        let public = serde_json::to_string(&f.info()).unwrap();
+        assert!(!public.contains("readme.txt") && !public.contains("detail"), "{public}");
+    }
+
+    #[tokio::test]
+    async fn ended_sessions_go_to_the_history_and_a_failed_one_does_not_block_a_retry() {
+        let history = Arc::new(History::default());
+        let srv = MockServer::new();
+        let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(&srv), PoolConfig::new(6)) };
+        let f = Fetcher::new(
+            vec![slot],
+            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 },
+        );
+        let sessions = Sessions::new(f, Limits { per_user: 1, total: 1, ..Limits::default() }, 2, Arc::clone(&history));
+
+        let bad = sessions
+            .create("u", 1, "rel", async {
+                Err(StreamFailure::new("nzb_unreachable", "no").with_detail("grab failed: indexer_failed"))
+            })
+            .unwrap();
+        wait_ready(&bad).await;
+        // The same release again: a fresh session, not the failed one; the failed one is in the history.
+        let nzb = film_nzb(&srv, "f-");
+        let again = sessions.create("u", 1, "rel", async move { Ok(nzb) }).unwrap();
+        assert_ne!(bad.id, again.id);
+        assert_eq!(history.len(), 1);
+        let first = &history.to_json()[0];
+        assert_eq!(
+            (first["ended_by"].as_str(), first["failure"]["detail"].as_str()),
+            (Some("retried"), Some("grab failed: indexer_failed"))
+        );
+        wait_ready(&again).await;
+
+        // The running session fills the only slot; a failed one holds none.
+        let blocked = sessions.create("other", 1, "x", async { Err(StreamFailure::new("bad_nzb", "no")) });
+        assert_eq!(blocked.err(), Some(CreateError::TotalLimit));
+        assert!(sessions.remove(&again.id, "u"));
+        let failing = sessions.create("a", 1, "k1", async { Err(StreamFailure::new("bad_nzb", "no")) }).unwrap();
+        wait_ready(&failing).await;
+        assert!(
+            sessions.create("b", 1, "k2", async { Err(StreamFailure::new("bad_nzb", "no")) }).is_ok(),
+            "a failed session holds no slot"
+        );
+
+        // Stopping and a settings change both land in the history, newest first.
+        sessions.stop_all("settings_changed");
+        let by: Vec<String> = history.to_json().iter().map(|e| e["ended_by"].as_str().unwrap().to_owned()).collect();
+        assert!(by.contains(&"stopped".to_owned()) && by.contains(&"settings_changed".to_owned()), "{by:?}");
+        assert_eq!(by.last().map(String::as_str), Some("retried"), "oldest last");
+        for _ in 0..(crate::stream::diag::HISTORY_CAP + 5) {
+            history.push(failing.diag(false), "idle");
+        }
+        assert_eq!(history.len(), crate::stream::diag::HISTORY_CAP);
     }
 }

@@ -130,7 +130,11 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
         buf.clear();
         let ev = reader.read_event_into(&mut buf).map_err(|_| NzbError::Invalid)?;
         match ev {
-            Event::DocType(_) => return Err(NzbError::Doctype),
+            // Every real NZB starts with the standard newzBin DOCTYPE, which names an external DTD that
+            // is never fetched. Only an internal subset (`[ ... ]`) can declare entities, so that is
+            // what is refused.
+            Event::DocType(d) if d.contains('[') => return Err(NzbError::Doctype),
+            Event::DocType(_) => {}
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let is_start = matches!(ev, Event::Start(_));
                 if is_start {
@@ -188,7 +192,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
                 } else if let Some(s) = resolve_predefined_entity(&r) {
                     push_text(&mut text, &mut text_overflow, s);
                 } else {
-                    // A custom entity cannot be declared (no DOCTYPE), so this is malformed.
+                    // A custom entity cannot be declared (an internal subset is refused), so this is malformed.
                     return Err(NzbError::Invalid);
                 }
             }
@@ -332,6 +336,24 @@ mod tests {
         assert_eq!(bad(dup), NzbError::BadSegment("duplicate number"));
         assert_eq!(bad(&"<a>".repeat(20)), NzbError::Invalid);
         assert_eq!(parse(&vec![b' '; MAX_NZB_BYTES + 1]).unwrap_err(), NzbError::TooLarge);
+    }
+
+    #[test]
+    fn the_standard_nzb_header_is_accepted_but_an_internal_subset_is_not() {
+        let real = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE nzb PUBLIC \"-//newzBin//DTD NZB 1.1//EN\" \"http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd\">\n<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\"><file poster=\"p\" date=\"1\" subject=\"s\"><groups><group>alt.binaries.x</group></groups><segments><segment bytes=\"5\" number=\"1\">a@b</segment></segments></file></nzb>";
+        let nzb = parse(real.as_bytes()).unwrap();
+        assert_eq!(nzb.files[0].segments[0].id, "a@b");
+        let system = real.replace(
+            "PUBLIC \"-//newzBin//DTD NZB 1.1//EN\" \"http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd\"",
+            "SYSTEM \"nzb.dtd\"",
+        );
+        assert!(parse(system.as_bytes()).is_ok());
+        // An entity declared in an internal subset is refused, whatever else the header says.
+        let evil = real.replace("nzb-1.1.dtd\">", "nzb-1.1.dtd\" [<!ENTITY x \"y\">]>");
+        assert_eq!(parse(evil.as_bytes()).unwrap_err(), NzbError::Doctype);
+        // A custom entity used without a declaration is malformed, not expanded.
+        let undeclared = real.replace("a@b", "a&x;@b");
+        assert_eq!(parse(undeclared.as_bytes()).unwrap_err(), NzbError::Invalid);
     }
 
     #[test]

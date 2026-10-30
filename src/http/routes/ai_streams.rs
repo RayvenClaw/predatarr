@@ -1,0 +1,82 @@
+//! The streaming part of the read-only AI API (docs/specs/streaming.md §13, docs/specs/ai-api.md
+//! §5): live sessions, the history of ended ones and the Usenet connection state. These are not the
+//! GUI's handlers: they show what the GUI never needs, the internal failure detail, the phase
+//! timeline, what the NZB and the release contained, and the pools' counters. Nothing here changes
+//! anything, and the AI layer scrubs the answers like every other.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use serde_json::{Value, json};
+
+use crate::db::usenet as db;
+use crate::http::{ApiError, AppState};
+use crate::stream::diag::HISTORY_CAP;
+
+/// Every running session, newest first, and the registry they run in.
+pub async fn streams(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let hub = st.streams.diagnostics().await;
+    Ok(Json(serde_json::to_value(hub).map_err(|_| ApiError::INTERNAL)?))
+}
+
+/// One session in full: running, or (when it has ended) from the history.
+pub async fn stream_one(State(st): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    if let Some(live) = st.streams.diagnose(&id).await {
+        return Ok(Json(json!({ "running": true, "session": live })));
+    }
+    match st.streams.history().into_iter().find(|e| e["id"] == id.as_str()) {
+        Some(ended) => Ok(Json(json!({ "running": false, "session": ended }))),
+        None => Err(ApiError::NOT_FOUND),
+    }
+}
+
+/// The last sessions that ended, newest first.
+pub async fn streams_history(State(st): State<AppState>) -> Json<Value> {
+    let history = st.streams.history();
+    Json(json!({
+        "note": "In memory: only sessions since the last start. ended_by is stopped, idle, settings_changed or retried.",
+        "cap": HISTORY_CAP,
+        "count": history.len(),
+        "history": history,
+    }))
+}
+
+/// Provider pools, breakers and counters, next to what is configured, so a registry that was never
+/// built or is stale shows.
+pub async fn usenet_runtime(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let hub = st.streams.diagnostics().await;
+    let configured: Vec<Value> = db::list(&st.db)
+        .await?
+        .into_iter()
+        .map(|p| {
+            json!({
+                "id": p.id, "name": p.name, "host": p.host, "port": p.port, "enabled": p.enabled,
+                "priority": p.priority, "max_connections": p.max_connections, "pipeline_depth": p.pipeline_depth,
+                "has_ca": p.ca_pem.is_some(),
+            })
+        })
+        .collect();
+    let enabled: Vec<&str> =
+        configured.iter().filter(|p| p["enabled"] == true).filter_map(|p| p["name"].as_str()).collect();
+    // The registry is built on the first start from the enabled providers; a difference means the
+    // settings changed since, and the next start rebuilds it.
+    let up_to_date = hub.built && {
+        let mut built: Vec<&str> = hub.providers.iter().map(String::as_str).collect();
+        let mut want = enabled.clone();
+        built.sort_unstable();
+        want.sort_unstable();
+        built == want
+    };
+    Ok(Json(json!({
+        "registry_built": hub.built,
+        "registry_built_at": hub.built_at,
+        "registry_matches_settings": up_to_date,
+        "configured": configured,
+        "built_from": hub.providers,
+        "fetch": hub.fetch,
+        "running_sessions": hub.sessions.len(),
+        "limits": hub.limits,
+    })))
+}
