@@ -1,0 +1,193 @@
+/**
+ * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the audio menu,
+ * "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
+ * back after an audio switch. Everything here reads and drives the player through its store.
+ */
+import {
+  selectControls,
+  selectPlayback,
+  selectPlaybackRate,
+  selectSource,
+  selectTextTrack,
+  selectTime,
+  usePlayer,
+} from "@videojs/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { audioName, type Audio, type Ready } from "./codec";
+import { savePosition } from "./resume";
+import s from "./Watch.module.css";
+
+const SAVE_EVERY = 5;
+
+/** What an audio switch must carry over to the new source. */
+export type Resume = { time: number; paused: boolean };
+
+type Caption = { language: string; label: string };
+
+function audioLabel(a: Audio): string {
+  const lang = a.language && a.language !== "und" ? a.language.toUpperCase() : "Unknown language";
+  const ch = a.channels === 1 ? "mono" : a.channels === 2 ? "stereo" : `${a.channels} channels`;
+  return `${a.name || lang} · ${audioName(a.codec)} · ${ch}`;
+}
+
+/** The track of the new source that is the one the viewer had (same language and name). */
+export function sameCaption<T extends Caption & { id: string }>(
+  tracks: readonly T[],
+  want: Caption | null,
+): T | undefined {
+  if (!want) return undefined;
+  return tracks.find((t) => t.language === want.language && t.label === want.label);
+}
+
+function AudioMenu({
+  ready,
+  audio,
+  visible,
+  onPick,
+  onOpenChange,
+}: {
+  ready: Ready;
+  audio: number | null;
+  visible: boolean;
+  onPick: (index: number) => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    onOpenChange(next);
+  };
+  return (
+    <div className={s.audioWrap} data-visible={visible}>
+      <button
+        type="button"
+        className={s.audioBtn}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label="Audio track"
+        onClick={() => toggle(!open)}
+      >
+        Audio
+      </button>
+      {open && (
+        <div id={id} role="menu" aria-label="Audio track" className={s.menu}>
+          {ready.audio.map((a) => (
+            <button
+              key={a.index}
+              type="button"
+              role="menuitemradio"
+              aria-checked={a.index === audio}
+              className={s.menuItem}
+              onClick={() => {
+                toggle(false);
+                if (a.index !== audio) onPick(a.index);
+              }}
+            >
+              {audioLabel(a)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PlayerExtras({
+  ready,
+  audio,
+  onSwitchAudio,
+}: {
+  ready: Ready;
+  audio: number | null;
+  onSwitchAudio: (audio: number, resume: Resume) => void;
+}) {
+  const time = usePlayer(selectTime);
+  const playback = usePlayer(selectPlayback);
+  const controls = usePlayer(selectControls);
+  const rate = usePlayer(selectPlaybackRate);
+  const tracks = usePlayer(selectTextTrack);
+  const source = usePlayer(selectSource);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // The state to put back once the source of an audio switch can play.
+  const pending = useRef<{ rate: number; caption: Caption | null; from: string } | null>(null);
+  const saved = useRef(0);
+  const duration = time?.duration ?? 0;
+  const at = time?.currentTime ?? 0;
+
+  // The position, every few seconds and when playback stops.
+  const paused = playback?.paused ?? true;
+  useEffect(() => {
+    if (!(at > 0) || (!paused && Math.abs(at - saved.current) < SAVE_EVERY)) return;
+    saved.current = at;
+    savePosition(ready.release_name, at, duration, Date.now());
+  }, [at, paused, duration, ready.release_name]);
+
+  // The lock screen and the media notification show the release name.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title: ready.release_name });
+    return () => {
+      navigator.mediaSession.metadata = null;
+    };
+  }, [ready.release_name]);
+
+  // Keep the controls up while the audio menu is open.
+  const lock = controls?.requestControlsLock;
+  useEffect(() => {
+    if (!menuOpen || !lock) return;
+    return lock();
+  }, [menuOpen, lock]);
+
+  // After an audio switch: the speed and the caption track come back with the new source.
+  const canPlay = source?.canPlay ?? false;
+  const current = source?.currentSrc ?? "";
+  const setRate = rate?.setPlaybackRate;
+  const select = tracks?.selectSubtitlesTrack;
+  const trackList = tracks?.textTrackList;
+  useEffect(() => {
+    const p = pending.current;
+    // Only the new source counts: until it replaces the old one, canPlay still describes the old.
+    if (!p || !canPlay || current === p.from) return;
+    pending.current = null;
+    setRate?.(p.rate);
+    const t = sameCaption(trackList ?? [], p.caption);
+    if (t) select?.(t.id);
+  }, [canPlay, current, setRate, select, trackList]);
+
+  const pick = (index: number) => {
+    const showing = tracks?.textTrackList.find(
+      (t) => t.mode === "showing" && t.kind !== "metadata",
+    );
+    pending.current = {
+      rate: rate?.playbackRate ?? 1,
+      caption: showing ? { language: showing.language, label: showing.label } : null,
+      from: current,
+    };
+    onSwitchAudio(index, { time: at, paused });
+  };
+
+  // Only worth showing when there is something to choose. It stays mounted and fades with the
+  // skin's controls, so a touch that wakes the controls can reach it.
+  const visible = controls?.controlsVisible === true || menuOpen;
+  return (
+    <>
+      {ready.audio.length > 1 && (
+        <AudioMenu
+          ready={ready}
+          audio={audio}
+          visible={visible}
+          onPick={pick}
+          onOpenChange={setMenuOpen}
+        />
+      )}
+      {playback?.waiting && !paused && (
+        <p role="status" className={s.waiting}>
+          Waiting for Usenet…
+        </p>
+      )}
+    </>
+  );
+}

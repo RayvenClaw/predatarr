@@ -1,0 +1,319 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Ready } from "./codec";
+import { Player } from "./Player";
+import { sameCaption } from "./PlayerExtras";
+
+/**
+ * Video.js is replaced by a store the tests drive and by an engine element that records what it
+ * was asked to play. What is tested is what predatarr adds around the skin (docs/specs/streaming.md
+ * §12.3); the skin itself and hls.js are checked in a real browser (docs/specs/streaming-probe).
+ */
+const player = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  let state: Record<string, unknown> = {};
+  return {
+    video: vi.fn(),
+    get: () => state,
+    set(patch: Record<string, unknown>) {
+      state = { ...state, ...patch };
+      listeners.forEach((l) => l());
+    },
+    reset(next: Record<string, unknown>) {
+      state = next;
+    },
+    subscribe(l: () => void) {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+  };
+});
+
+vi.mock("@videojs/react", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    selectTime: "time",
+    selectPlayback: "playback",
+    selectControls: "controls",
+    selectPlaybackRate: "rate",
+    selectTextTrack: "tracks",
+    selectSource: "source",
+    usePlayer: (sel: string) => useSyncExternalStore(player.subscribe, () => player.get()[sel]),
+  };
+});
+vi.mock("@videojs/react/video", () => ({
+  VideoPlayer: ({ children, title }: { children: React.ReactNode; title: string }) => (
+    <div data-testid="player" data-title={title}>
+      {children}
+    </div>
+  ),
+  VideoSkin: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("@videojs/react/media/hlsjs-video", () => ({
+  HlsJsVideo: (props: Record<string, unknown>) => {
+    player.video(props);
+    return <video data-testid="video" />;
+  },
+}));
+vi.mock("@videojs/react/video/skin.css", () => ({}));
+
+const release = "Film.2020.1080p.WEB";
+
+function ready(over: Partial<Ready> = {}): Ready {
+  return {
+    release_name: release,
+    duration_ms: 7_200_000,
+    segments: 1500,
+    video_codec: "avc1.640028",
+    width: 1920,
+    height: 1080,
+    video_range: "SDR",
+    audio: [
+      { index: 0, codec: "mp4a.40.2", language: "eng", name: "", channels: 6, default: true },
+      { index: 1, codec: "ac-3", language: "deu", name: "Deutsch", channels: 2, default: false },
+    ],
+    subtitles: [],
+    health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
+    missing_articles: 0,
+    unavailable_articles: 0,
+    gap_bytes: 0,
+    ...over,
+  };
+}
+
+const eng = { id: "t1", kind: "subtitles", label: "English", language: "eng", mode: "showing" };
+const old = "http://x/api/v1/stream/s1/master.m3u8?audio=0";
+
+function freshState(over: Record<string, unknown> = {}) {
+  return {
+    time: { currentTime: 0, duration: 7200 },
+    playback: { paused: true, waiting: false },
+    controls: { controlsVisible: true, requestControlsLock: vi.fn(() => vi.fn()) },
+    rate: { playbackRate: 1, setPlaybackRate: vi.fn() },
+    tracks: { textTrackList: [], selectSubtitlesTrack: vi.fn() },
+    source: { canPlay: true, currentSrc: old },
+    ...over,
+  };
+}
+
+function setup(r: Ready = ready(), audio: number | null = 0, startAt = 0) {
+  return render(<Player id="s1" ready={r} initialAudio={audio} startAt={startAt} />);
+}
+
+/** What the engine element was last given. */
+function given() {
+  const p = player.video.mock.lastCall?.[0] as {
+    source: { src: string; engine: { hlsJs: Record<string, unknown> } };
+    autoPlay: boolean;
+  };
+  return { src: p.source.src, hls: p.source.engine.hlsJs, autoPlay: p.autoPlay };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  player.video.mockClear();
+  player.reset(freshState());
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the media", () => {
+  it("plays the master playlist of the chosen audio track from the start position", () => {
+    setup(ready(), 1, 2472);
+    const g = given();
+    expect(g.src).toMatch(/\/api\/v1\/stream\/s1\/master\.m3u8\?audio=1$/);
+    expect(g.hls.startPosition).toBe(2472);
+    expect(g.autoPlay).toBe(true);
+  });
+
+  it("lets hls.js choose the start when there is no saved position, and plays without sound", () => {
+    setup(ready(), null, 0);
+    const g = given();
+    expect(g.src).toMatch(/master\.m3u8$/);
+    expect(g.hls.startPosition).toBe(-1);
+  });
+
+  it("keeps hls.js off workers (the policy has no worker-src) and titles the player", () => {
+    setup();
+    expect(given().hls.enableWorker).toBe(false);
+    expect(screen.getByTestId("player").getAttribute("data-title")).toBe(release);
+  });
+});
+
+describe("the audio menu", () => {
+  it("lists the tracks with language, codec and channels and marks the playing one", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole("button", { name: "Audio track" }));
+    const items = within(screen.getByRole("menu", { name: "Audio track" })).getAllByRole(
+      "menuitemradio",
+    );
+    expect(items.map((i) => i.textContent)).toEqual([
+      "ENG · AAC · 6 channels",
+      "Deutsch · Dolby Digital (AC-3) · stereo",
+    ]);
+    expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+  });
+
+  it("is not offered when there is nothing to choose", () => {
+    setup(ready({ audio: ready().audio.slice(0, 1) }));
+    expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
+  });
+
+  it("fades with the controls but stays in the page, so a touch can wake and reach it", () => {
+    player.set({ controls: { controlsVisible: false, requestControlsLock: vi.fn() } });
+    setup();
+    const wrap = screen.getByRole("button", { name: "Audio track", hidden: true }).parentElement;
+    expect(wrap?.getAttribute("data-visible")).toBe("false");
+    act(() => player.set({ controls: { controlsVisible: true, requestControlsLock: vi.fn() } }));
+    expect(wrap?.getAttribute("data-visible")).toBe("true");
+  });
+
+  it("keeps the controls up while the menu is open", async () => {
+    const release = vi.fn();
+    const lock = vi.fn(() => release);
+    player.set({ controls: { controlsVisible: true, requestControlsLock: lock } });
+    const user = userEvent.setup();
+    setup();
+    expect(lock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Audio track" }));
+    expect(lock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("menuitemradio", { name: /ENG/ }));
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("switching the audio track", () => {
+  async function pickGerman() {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Audio track" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /Deutsch/ }));
+  }
+
+  it("loads the other playlist at the current time and keeps playing", async () => {
+    player.set({ time: { currentTime: 1234.5, duration: 7200 }, playback: { paused: false } });
+    setup();
+    await pickGerman();
+    const g = given();
+    expect(g.src).toMatch(/master\.m3u8\?audio=1$/);
+    expect(g.hls.startPosition).toBe(1234.5);
+    expect(g.autoPlay).toBe(true);
+  });
+
+  it("does not start a video that was paused", async () => {
+    player.set({ time: { currentTime: 99, duration: 7200 }, playback: { paused: true } });
+    setup();
+    await pickGerman();
+    expect(given().autoPlay).toBe(false);
+    expect(given().hls.startPosition).toBe(99);
+  });
+
+  it("does nothing when the playing track is picked again", async () => {
+    const user = userEvent.setup();
+    setup();
+    const before = player.video.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Audio track" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /ENG/ }));
+    expect(player.video.mock.calls.length).toBe(before);
+    expect(given().src).toMatch(/audio=0$/);
+  });
+
+  it("puts the speed and the caption track back once the new source can play", async () => {
+    const rate = { playbackRate: 1.5, setPlaybackRate: vi.fn() };
+    const tracks = { textTrackList: [eng], selectSubtitlesTrack: vi.fn() };
+    player.set({ rate, tracks, playback: { paused: false } });
+    setup();
+    await pickGerman();
+    // Still the old source: nothing is applied to it.
+    expect(rate.setPlaybackRate).not.toHaveBeenCalled();
+    act(() => player.set({ source: { canPlay: false, currentSrc: "" } }));
+    // The new source brings its own track objects.
+    const again = { ...eng, id: "t9", mode: "disabled" };
+    act(() => player.set({ tracks: { ...tracks, textTrackList: [again] } }));
+    expect(tracks.selectSubtitlesTrack).not.toHaveBeenCalled();
+    act(() => player.set({ source: { canPlay: true, currentSrc: old.replace("=0", "=1") } }));
+    expect(rate.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(tracks.selectSubtitlesTrack).toHaveBeenCalledWith("t9");
+  });
+
+  it("restores only once", async () => {
+    const rate = { playbackRate: 2, setPlaybackRate: vi.fn() };
+    player.set({ rate });
+    setup();
+    await pickGerman();
+    act(() => player.set({ source: { canPlay: true, currentSrc: old.replace("=0", "=1") } }));
+    act(() => player.set({ time: { currentTime: 5, duration: 7200 } }));
+    expect(rate.setPlaybackRate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sameCaption", () => {
+  const tracks = [
+    { id: "a", language: "eng", label: "English" },
+    { id: "b", language: "deu", label: "Deutsch" },
+  ];
+  it("finds the track by language and name", () => {
+    expect(sameCaption(tracks, { language: "deu", label: "Deutsch" })?.id).toBe("b");
+  });
+  it("finds nothing for another name, or when none was showing", () => {
+    expect(sameCaption(tracks, { language: "deu", label: "Forced" })).toBeUndefined();
+    expect(sameCaption(tracks, null)).toBeUndefined();
+  });
+});
+
+describe("status, position and lock screen", () => {
+  it("says it is waiting for Usenet while the picture stalls", () => {
+    player.set({ playback: { paused: false, waiting: true } });
+    setup();
+    expect(screen.getByRole("status").textContent).toBe("Waiting for Usenet…");
+  });
+
+  it("says nothing while paused, even if buffering", () => {
+    player.set({ playback: { paused: true, waiting: true } });
+    setup();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  const saved = () =>
+    (
+      JSON.parse(localStorage.getItem("predatarr.watch.resume") ?? "{}") as Record<
+        string,
+        { t: number }
+      >
+    )[release]?.t;
+
+  it("saves the position every five seconds while playing, and when paused", () => {
+    player.set({ playback: { paused: false } });
+    setup();
+    act(() => player.set({ time: { currentTime: 900, duration: 7200 } }));
+    expect(saved()).toBe(900);
+    act(() => player.set({ time: { currentTime: 902, duration: 7200 } }));
+    expect(saved()).toBe(900);
+    act(() => player.set({ time: { currentTime: 906, duration: 7200 } }));
+    expect(saved()).toBe(906);
+    act(() => player.set({ time: { currentTime: 907, duration: 7200 } }));
+    act(() => player.set({ playback: { paused: true } }));
+    expect(saved()).toBe(907);
+  });
+
+  it("shows the release name on the lock screen and clears it again", () => {
+    const session = { metadata: null as { title: string } | null };
+    vi.stubGlobal(
+      "MediaMetadata",
+      class {
+        constructor(public init: { title: string }) {
+          this.title = init.title;
+        }
+        title: string;
+      },
+    );
+    Object.defineProperty(navigator, "mediaSession", { value: session, configurable: true });
+    const { unmount } = setup();
+    expect(session.metadata?.title).toBe(release);
+    unmount();
+    expect(session.metadata).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});

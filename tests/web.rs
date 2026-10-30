@@ -41,6 +41,13 @@ async fn the_page_and_everything_else_get_the_same_strict_policy() {
         csp.contains("media-src 'self' blob:") && !csp.contains("script-src") && !csp.contains("connect-src"),
         "only media may use blob: {csp}"
     );
+    // The one inline stylesheet the player injects (the spinner keyframes) is allowed by its hash alone.
+    assert!(
+        csp.contains("style-src-elem 'self' 'sha256-20mtW7QL/m+GnGSlicaFajrhxQFmju52t2iGt9eIJ9A=';")
+            && !csp.contains("style-src ")
+            && csp.matches("sha256-").count() == 1,
+        "{csp}"
+    );
     for path in ["/", "/findings", "/assets/app.js", "/api/v1/health"] {
         let r = app.send(get(path)).await;
         assert_eq!(r.headers["content-security-policy"], csp, "{path}");

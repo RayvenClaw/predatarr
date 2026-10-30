@@ -4,8 +4,8 @@ Runnable checks of the streaming feature against independent software, kept so t
 Everything runs in throwaway containers (`--rm`, capabilities dropped); nothing is installed on the host.
 
 All of them talk to the demo server (`examples/stream_demo.rs`): the real router with an in-memory
-database, a mock Newznab indexer offering an AV1+FLAC film and an H.264+AAC/AC-3 film (with a subtitle
-track), and a mock news server behind TLS holding both.
+database, a mock Newznab indexer offering an AV1+FLAC film, the same with two audio tracks (FLAC, Opus) and a
+subtitle (`player.cjs`), and an H.264+AAC/AC-3 film (with a subtitle track), and a mock news server behind TLS holding both.
 
 ```sh
 # 1. The GUI (once per change to web/): build into a directory with the pinned Playwright image.
@@ -29,6 +29,10 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
   mcr.microsoft.com/playwright:v1.64.1-noble@sha256:7852dc5a7d72f5fe458a597d690f6c42fbc8e9e26ddfa95f8e6ef552558d9bbf \
   node /e2e/play.cjs
 
+# 3c. The Video.js player (spec 12.3): audio menu and switch (position, paused, speed and caption
+#     track kept), the Content Security Policy, a phone-sized touch session. Exit code 1 on a failed check.
+#     Same docker run as 3a with `node /e2e/player.cjs`; /tmp/nm needs the web node_modules (npm ci).
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh
@@ -50,3 +54,20 @@ docker rm -f stream-demo
 - **Seeking with ffmpeg is not a valid probe:** `ffmpeg -ss 4.5 -i <fMP4 HLS>` returns no frames and
   "partial file", and it does exactly the same for the HLS fMP4 that ffmpeg itself writes from the same
   file (`ffmpeg_seek_reference.sh`). Seeking is therefore verified in the browser (`play.cjs`).
+
+## What `player.cjs` showed (2026-10-30, Video.js 10.2.0 with hls.js 1.6.19)
+
+- Real Chromium plays the AV1 release through the packaged skin; seeking, leaving the page (the
+  stream stops) and the H.264 refusal page behave as with the old player (`play.cjs` is unchanged).
+- Audio switch while playing: the other playlist loads and playback continues within a second of the
+  same place, speed 1.5x and the English caption track are kept; while paused it stays paused at the
+  same position.
+- Content Security Policy: the player injects one inline stylesheet (the spinner keyframes). It is
+  allowed by its hash only (`style-src-elem`, spec 9.4); the script fails on any violation, so a
+  Video.js update that changes that text shows up here.
+- Phone (390x844, touch): the player is 16:9 and fits, no sideways scrolling, the audio button is a
+  44 px target below the skin's own top-right buttons, and the audio menu opens as a sheet whose
+  items nothing covers (found by this script: the first layout put the button under the skin's
+  picture-in-picture/full-screen pill and let the page's flex column stretch the player).
+- Not covered here: resume (it needs a position of 15 s or more and 30 s before the end, the demo
+  films last 6 s; unit tests check that the start position reaches the engine), Cast/AirPlay.

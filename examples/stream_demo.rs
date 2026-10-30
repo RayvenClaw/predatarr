@@ -1,7 +1,7 @@
 //! A running predatarr with everything streaming needs mocked, for the browser test
 //! (docs/specs/streaming.md §4): the real router on a TCP port, an in-memory database, a mock
-//! Newznab indexer with two releases (an AV1/FLAC film that Playwright's Chromium can decode and
-//! the H.264/AAC/AC-3 film), and a mock news server behind TLS holding both. It seeds an admin user,
+//! Newznab indexer with three releases (an AV1/FLAC film that Playwright's Chromium can decode, the
+//! same with two audio tracks and a subtitle, and the H.264/AAC/AC-3 film), and a mock news server behind TLS holding both. It seeds an admin user,
 //! the indexer and the provider, prints one `READY {json}` line and serves until killed.
 //!
 //!   DEMO_PORT=0 WEB_DIST=/path/to/web/dist cargo run --example stream_demo
@@ -22,6 +22,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const AV1: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_flac.mkv");
 const H264: &[u8] = include_bytes!("../tests/fixtures/mkv/h264_aac_ac3_srt.mkv");
+const AV1_DUAL: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_two_audio_srt.mkv");
 const PASSWORD: &str = "demo-password-123";
 const UPSTREAM_KEY: &str = "UPSTREAMKEY123";
 const PART: usize = 20_000;
@@ -121,9 +122,14 @@ async fn main() {
     let news = News::new();
     let av1 = post_film(&news, "av1-", "Demo.Film.AV1.FLAC.mkv", AV1);
     let h264 = post_film(&news, "h264-", "Demo.Film.H264.AAC.mkv", H264);
+    let dual = post_film(&news, "dual-", "Demo.Film.AV1.Dual.mkv", AV1_DUAL);
     let (news_port, ca) = serve_tls(&news).await;
-    let indexer =
-        newznab(&[("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1), ("Demo.Film.2020.1080p.WEB.H264-AAC", h264)]).await;
+    let indexer = newznab(&[
+        ("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1),
+        ("Demo.Film.2020.1080p.WEB.H264-AAC", h264),
+        ("Demo.Film.2020.1080p.WEB.AV1-DUAL", dual),
+    ])
+    .await;
 
     let port: u16 = std::env::var("DEMO_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind");

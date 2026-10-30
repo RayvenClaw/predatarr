@@ -505,14 +505,54 @@ exists; an `supported: false` there also counts as a no). Video is never transco
 
 ### 12.3 Player
 
-A `<video>` fed by hls.js (`master.m3u8?audio=N`); the browser's own HLS only where hls.js is not
-supported (Safari on iOS). Own controls: play/pause, a seek slider with three layers (played, the
-part buffered in the browser, the unplayed rest), elapsed/total time, volume and mute,
-full screen, picture in picture, an audio menu (language, codec, channels) and a subtitle menu
-(off and the tracks, WebVTT through hls.js). Changing audio loads the other playlist at the current
-time; the video does not restart from zero. Keys: space or k play/pause, j and l ±10 s, left and
-right ±5 s, up and down volume, m mute, f full screen.
+Video.js 10 (`@videojs/react`, exact version pinned in the lockfile) with its packaged video skin
+and the hls.js engine (`HlsJsVideo` from `@videojs/react/media/hlsjs-video`; hls.js comes with
+that adapter at the version it pins, and predatarr no longer imports it itself). The source is `master.m3u8?audio=N`. Where hls.js cannot run (iPhone Safari before
+`ManagedMediaSource`) the engine falls back to the browser's own HLS by itself
+(`preferPlayback` is left at its default).
 
+The skin supplies: play/pause, a seek slider with the buffered range, time, volume (a popover on
+touch devices), full screen with orientation lock, picture in picture, AirPlay and Cast buttons
+where the browser offers them, a settings menu (playback speed, captions), captions through the
+HLS subtitle renditions (WebVTT), tap/double-tap gestures on touch (double tap seeks ±10 s) and the
+usual keys (space or k, j/l, arrows, m, f, 0-9), buffering spinner and an error dialog.
+We keep none of our own controls, gestures or key handlers.
+
+What predatarr adds, as children of the skin so that it also shows in full screen:
+
+- **Audio menu.** Audio tracks are separate playlists (`?audio=N`), not HLS alternate renditions, so
+  the skin's own audio-track menu cannot list them. A button in the top-right corner of the player
+  (visible with the controls) opens a menu of the tracks (language, codec, channels). Choosing one
+  loads the other playlist **at the current time**; the player keeps the paused/playing state, the
+  playback speed and the chosen caption track (matched by language and name) across the switch.
+- **"Waiting for Usenet…"** over the picture while the video is stalled waiting for data.
+- **Position.** The position is saved every 5 s under the release name (§12.5) and the chosen
+  resume position is applied as the engine's start position.
+- **Errors.** A fatal media error shows the skin's error dialog; a segment that cannot be built is
+  a 502 (not a 404) and hls.js retries it with back-off before the dialog appears.
+- **Lock-screen metadata.** `navigator.mediaSession.metadata` carries the release name; play,
+  pause and seeking come from the media element.
+
+Hls.js workers are off (`enableWorker: false`): the CSP (§9.4) has no `worker-src blob:` and the
+parsing load of one stream is small. The skin's stylesheet is bundled by Vite from the package;
+no CDN, no remote registry, no copied vendor source.
+
+Mobile, in particular: the controls are sized for touch, the volume slider is replaced by a
+popover, full screen locks the orientation to landscape where the browser allows, and a double tap
+on the left or right third seeks ∓/± 10 s.
+
+### 12.7 Why Video.js 10 and not Vidstack or our own controls
+
+Vidstack was the first choice (good touch gestures, hls.js underneath). On 2026-10-30 its package
+was marked deprecated on npm: security fixes only until January 2028, with Video.js 10 named as the
+successor and a migration guide. Building on it would mean a forced migration within about fourteen
+months. Video.js 10.2 is released (React package, hls.js engine, packaged skin, gestures, hotkeys,
+captions, AirPlay/Cast), so it was chosen. Rejected: the
+shadcn "own the skin" path (it pulls source from a remote registry at install time and rewrites
+global CSS; we want everything from the pinned npm package) and keeping the hand-written player
+(touch gestures, orientation lock, Cast and AirPlay would all be ours to build and keep working).
+Known cost: the skin's DOM and class names are private, so the audio button is styled only through
+our own CSS module and the public `--media-*` custom properties.
 ### 12.4 Status
 
 - `health.verdict = degraded`: "Some articles are missing from your providers; expect short
@@ -543,6 +583,13 @@ browser test: the video element failed with error 4 and a CSP violation in the c
 gains exactly `media-src 'self' blob:`; scripts, images, frames, forms and connections are
 unchanged, and `unsafe-inline`/nonces stay out. `blob:` here can only name objects the page itself
 created.
+
+The Video.js player (§12.3) injects one inline `<style>` element, the keyframes of its buffering
+spinner. Without an exception the browser reports a violation and the spinner does not turn. The
+policy gains `style-src-elem 'self' 'sha256-20mtW7QL/m+GnGSlicaFajrhxQFmju52t2iGt9eIJ9A='`: that
+exact text and nothing else. Rejected: `'unsafe-inline'` (any injected style would run) and hiding the
+spinner. The hash belongs to the pinned `@videojs/react` version; `docs/specs/streaming-probe/player.cjs`
+fails when the browser reports any violation, so a package update that changes the text is caught.
 
 ## 13. Diagnostics for a debugging agent (written before the code)
 
