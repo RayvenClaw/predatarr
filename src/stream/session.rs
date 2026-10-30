@@ -280,6 +280,16 @@ pub struct StreamReady {
     pub gap_bytes: u64,
 }
 
+impl StreamReady {
+    /// For the diagnostics: a track's name is free text from the file and often holds the title.
+    fn without_names(mut self) -> Self {
+        self.release_name.clear();
+        self.audio.iter_mut().for_each(|a| a.name.clear());
+        self.subtitles.iter_mut().for_each(|s| s.name.clear());
+        self
+    }
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StreamInfo {
     pub id: String,
@@ -319,7 +329,6 @@ impl Session {
             id: self.id.clone(),
             owner: self.owner.clone(),
             indexer_id: self.indexer_id,
-            release_key: self.key.clone(),
             created_at: self.created,
             last_access_at: last_access,
             age_s: now.saturating_sub(self.created),
@@ -330,7 +339,7 @@ impl Session {
             nzb: lock(&self.nzb_summary).clone(),
             release: lock(&self.release_summary).clone(),
             health: lock(&self.health_summary).clone(),
-            ready: self.info().ready,
+            ready: self.info().ready.map(StreamReady::without_names),
             plan_ms,
             counters: Counters {
                 segments_served: self.served.load(Ordering::Relaxed),
@@ -732,8 +741,7 @@ where
     };
     *lock(&s.release_summary) = Some(ReleaseSummary::of(&release));
     s.set(Phase::Checking);
-    let targets: Vec<Target<'_>> =
-        release.media_files.iter().map(|m| Target { name: &m.name, layout: &m.layout }).collect();
+    let targets: Vec<Target<'_>> = release.media_files.iter().map(|m| Target { layout: &m.layout }).collect();
     let health = health::check(fetcher, &targets).await;
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
@@ -1031,10 +1039,13 @@ mod tests {
         assert!(d.timeline.windows(2).all(|w| w[0].at_ms <= w[1].at_ms), "stamps never go backwards");
         let nzb = d.nzb.as_ref().unwrap();
         assert_eq!((nzb.files, nzb.listed.len()), (1, 1));
-        assert!(nzb.listed[0].subject.contains("Film.2020.mkv") && nzb.listed[0].parts > 1);
+        assert!(nzb.listed[0].parts > 1);
         let r = d.release.as_ref().unwrap();
-        assert_eq!((r.name.as_str(), r.kind.as_str()), ("Film.2020.mkv", "ebml"));
+        assert_eq!(r.kind, "ebml");
         assert_eq!(r.media_files.len(), 1);
+        let shown = serde_json::to_string(&d).unwrap();
+        assert!(!shown.contains("Film"), "a stream's diagnostics name no release: {shown}");
+        assert_eq!(s.info().ready.unwrap().release_name, "Film.2020.mkv", "its owner still sees the name");
         assert_eq!(d.health.as_ref().unwrap().verdict, "ok");
         assert_eq!(d.plan_ms.as_ref().unwrap().len(), 2);
         assert!(d.failure.is_none() && d.ready.is_some());
@@ -1051,7 +1062,7 @@ mod tests {
         let d = f.diag(true);
         let failure = d.failure.unwrap();
         assert_eq!(failure.code, "no_media");
-        assert!(failure.detail.as_deref().unwrap().contains("readme.txt"), "{failure:?}");
+        assert!(!failure.detail.as_deref().unwrap().contains("readme.txt"), "{failure:?}");
         assert!(d.nzb.is_some() && d.release.is_none(), "the NZB is shown even though no media was found");
         let public = serde_json::to_string(&f.info()).unwrap();
         assert!(!public.contains("readme.txt") && !public.contains("detail"), "{public}");

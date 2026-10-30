@@ -60,7 +60,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/streams/{id}",
         "",
-        "One stream in full (running, or from the history): every NZB file with subject, parts and size, what each was recognised as, the posted files behind the media, health reasons, gap counters, the segment plan, tracks. 404 when unknown.",
+        "One stream in full (running, or from the history): every NZB file with parts and size, what each was recognised as, the size and parts of the posted files behind the media, health reasons, gap counters, the segment plan, tracks. Anonymous: nothing names the release. 404 when unknown.",
     ),
     (
         "/streams/history",

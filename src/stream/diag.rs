@@ -1,8 +1,9 @@
 //! What a streaming session records about itself, for the read-only AI API
 //! (docs/specs/streaming.md §13): how the NZB looked, what the release turned out to be, how the
 //! health check went, when each phase began and why it failed, plus a ring of the sessions that
-//! ended. Nothing here holds a secret: names, counts and error texts only (the AI layer scrubs
-//! its answers as well).
+//! ended. Nothing here holds a secret or says what was watched: every stream comes from a manual
+//! search, so counts, sizes, kinds and name-free error texts only (the AI layer scrubs its answers
+//! as well).
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
@@ -18,7 +19,7 @@ use crate::vfs::release::Release;
 pub const HISTORY_CAP: usize = 100;
 /// Files listed one by one in a summary; the counts always cover all of them.
 pub const LISTED_FILES_CAP: usize = 200;
-/// Longest subject or name shown.
+/// Longest health reason shown.
 const TEXT_CAP: usize = 200;
 
 fn cap(s: &str) -> String {
@@ -27,7 +28,6 @@ fn cap(s: &str) -> String {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NzbFileSummary {
-    pub subject: String,
     pub parts: usize,
     /// Segment numbers missing between 1 and the highest listed.
     pub missing_parts: usize,
@@ -53,7 +53,6 @@ impl NzbSummary {
                 .iter()
                 .take(LISTED_FILES_CAP)
                 .map(|f| NzbFileSummary {
-                    subject: cap(&f.subject),
                     parts: f.segments.len(),
                     missing_parts: f.missing(),
                     encoded_bytes: f.encoded_bytes(),
@@ -65,7 +64,6 @@ impl NzbSummary {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReleaseFileSummary {
-    pub name: String,
     pub size: u64,
     /// What the first bytes said it is: `rar`, `ebml`, `mp4`, `par2`, `other`, …
     pub kind: String,
@@ -73,15 +71,13 @@ pub struct ReleaseFileSummary {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaFileSummary {
-    pub name: String,
     pub size: u64,
     pub parts: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReleaseSummary {
-    /// The media file chosen.
-    pub name: String,
+    /// What the media file chosen is.
     pub kind: String,
     /// Every NZB file that could be probed.
     pub files: Vec<ReleaseFileSummary>,
@@ -92,23 +88,18 @@ pub struct ReleaseSummary {
 impl ReleaseSummary {
     pub fn of(r: &Release) -> Self {
         ReleaseSummary {
-            name: cap(&r.name),
             kind: format!("{:?}", r.kind).to_lowercase(),
             files: r
                 .files
                 .iter()
                 .take(LISTED_FILES_CAP)
-                .map(|f| ReleaseFileSummary {
-                    name: cap(&f.name),
-                    size: f.size,
-                    kind: format!("{:?}", f.kind).to_lowercase(),
-                })
+                .map(|f| ReleaseFileSummary { size: f.size, kind: format!("{:?}", f.kind).to_lowercase() })
                 .collect(),
             media_files: r
                 .media_files
                 .iter()
                 .take(LISTED_FILES_CAP)
-                .map(|m| MediaFileSummary { name: cap(&m.name), size: m.layout.size(), parts: m.layout.parts() })
+                .map(|m| MediaFileSummary { size: m.layout.size(), parts: m.layout.parts() })
                 .collect(),
         }
     }
@@ -170,8 +161,6 @@ pub struct SessionDiag {
     /// Who started it (`user:<name>` or `api_key:<id>`).
     pub owner: String,
     pub indexer_id: i64,
-    /// The indexer id and a digest of the release link: the key a second "start" joins by.
-    pub release_key: String,
     pub created_at: i64,
     pub last_access_at: i64,
     pub age_s: i64,
@@ -182,6 +171,7 @@ pub struct SessionDiag {
     pub nzb: Option<NzbSummary>,
     pub release: Option<ReleaseSummary>,
     pub health: Option<HealthSummary>,
+    /// What the player got, with the release and track names left empty.
     pub ready: Option<StreamReady>,
     /// Duration of every segment in milliseconds (detail view only).
     pub plan_ms: Option<Vec<u64>>,

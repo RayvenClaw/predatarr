@@ -540,7 +540,10 @@ the 10-minute file copy is `hit`), on error a stable code (`indexer_unreachable`
 `indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, `grab_limit_reached`, …),
 predatarr's answer time, and the releases sent, filtered out and extra title searches made. Each
 RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance, and so is each indexer a
-manual search (§8.7) asked and each file it downloaded, with `source = manual`.
+manual search (§8.7) asked and each file it downloaded, with `source = manual`. Those rows are
+anonymous: `query` and `title` are always NULL, so the log shows that a search or download happened,
+how it went and how many releases came back, never what was searched for or which release was taken.
+`insert_request` enforces it for every caller, and migration `0052` emptied the older rows.
 
 - The release title of a grab travels in the download token (encrypted with it, at most 300
   characters), so nothing per release is stored; tokens minted before the log open as before and

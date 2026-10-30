@@ -199,7 +199,9 @@ function RequestRow({ r }: { r: LoggedRequest }) {
           <RelTime at={r.at} />
         </span>
       </div>
-      <div className={s.what}>{r.title ?? describeQuery(r.query)}</div>
+      <div className={s.what}>
+        {r.source === "manual" ? "Not logged" : (r.title ?? describeQuery(r.query))}
+      </div>
       <dl className={s.facts}>
         <div>
           <dt>Answered in</dt>

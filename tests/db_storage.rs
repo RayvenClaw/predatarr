@@ -125,3 +125,49 @@ async fn reclaim_gives_free_pages_back() {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM junk").fetch_one(&pool).await.unwrap();
     assert_eq!(n, 500);
 }
+
+async fn request_rows(pool: &SqlitePool) -> Vec<(String, Option<String>, Option<String>)> {
+    sqlx::query_as("SELECT source, query, title FROM indexer_request ORDER BY id").fetch_all(pool).await.unwrap()
+}
+
+/// Manual searches are anonymous however a caller logs them, and the migration empties older rows,
+/// without touching what the *arr asked.
+#[tokio::test]
+async fn manual_requests_keep_no_query_or_title() {
+    let pool = db::open_memory().await.unwrap();
+    sqlx::query(
+        "INSERT INTO indexer (id, name, protocol, base_url, api_key_enc, created_at, updated_at)
+         VALUES (1, 'x', 'usenet', 'https://x.test', x'00', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let row = |source, query: &str, title: &str| db::indexers::RequestAdd {
+        at: 1,
+        instance_id: None,
+        indexer_id: 1,
+        kind: "grab",
+        source,
+        query: Some(query.to_owned()),
+        title: Some(title.to_owned()),
+        origin: "miss",
+        error: None,
+        ms: 1,
+        releases: 0,
+        filtered: 0,
+        extras: 0,
+    };
+    db::indexers::requests_add_many(
+        &pool,
+        &[row("manual", "t=search&q=secret", "Secret.2020"), row("prefetch", "q", "t")],
+    )
+    .await
+    .unwrap();
+    let expected =
+        vec![("manual".to_owned(), None, None), ("prefetch".to_owned(), Some("q".to_owned()), Some("t".to_owned()))];
+    assert_eq!(request_rows(&pool).await, expected);
+
+    sqlx::query("UPDATE indexer_request SET query = 'q', title = 't'").execute(&pool).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0052_manual_requests_anonymous.sql")).execute(&pool).await.unwrap();
+    assert_eq!(request_rows(&pool).await, expected);
+}

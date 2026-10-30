@@ -36,9 +36,9 @@ pub struct Health {
     pub reasons: Vec<String>,
 }
 
-/// A media-bearing file to check.
+/// A media-bearing file to check. Reasons call it by its position, never by name: they reach the
+/// log, and a stream's release stays anonymous there (docs/specs/streaming.md §13).
 pub struct Target<'a> {
-    pub name: &'a str,
     pub layout: &'a FileLayout,
 }
 
@@ -79,12 +79,12 @@ async fn ask<D: Dialer>(fetcher: &Arc<Fetcher<D>>, id: Option<&str>) -> (bool, O
 pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>]) -> Health {
     let mut reasons = Vec::new();
     let mut critical = false;
-    // (name, part, id or None for a part the NZB lacks, is_end)
-    let mut questions: Vec<(&str, u32, Option<&str>, bool)> = Vec::new();
-    for t in targets {
+    // (file number, part, id or None for a part the NZB lacks, is_end)
+    let mut questions: Vec<(usize, u32, Option<&str>, bool)> = Vec::new();
+    for (k, t) in targets.iter().enumerate() {
         let parts = t.layout.parts();
         for n in sample_parts(parts) {
-            questions.push((t.name, n, t.layout.id(n), n == 1 || n == parts));
+            questions.push((k.saturating_add(1), n, t.layout.id(n), n == 1 || n == parts));
         }
     }
     let sampled = questions.len();
@@ -99,7 +99,7 @@ pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>])
 
     let mut missing = 0usize;
     let mut unavailable = 0usize;
-    for ((name, part, id, is_end), (has, err)) in questions.iter().zip(&answers) {
+    for ((file, part, id, is_end), (has, err)) in questions.iter().zip(&answers) {
         if *has {
             continue;
         }
@@ -117,7 +117,7 @@ pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>])
                 "is missing"
             };
             reasons.push(format!(
-                "{} of {name} (part {part}) {what}",
+                "{} of media file {file} (part {part}) {what}",
                 if *part == 1 { "the first article" } else { "the last article" }
             ));
         }
@@ -221,7 +221,7 @@ mod tests {
         let s = MockServer::new();
         let (_file, layout) = posted(&s, "a-", 60);
         let (f, _) = fetcher(&s);
-        let h = check(&f, &[Target { name: "movie.mkv", layout: &layout }]).await;
+        let h = check(&f, &[Target { layout: &layout }]).await;
         assert_eq!(h.verdict, Verdict::Ok, "{:?}", h.reasons);
         assert_eq!((h.missing, h.sampled), (0, sample_parts(60).len()));
         assert!(h.mbps > 0.0 && h.reasons.is_empty());
@@ -235,7 +235,7 @@ mod tests {
         let sampled_middle = sample_parts(600)[3];
         s.fault(&format!("a-{sampled_middle}@t"), Fault::Missing);
         let (f, _) = fetcher(&s);
-        let h = check(&f, &[Target { name: "movie.mkv", layout: &layout }]).await;
+        let h = check(&f, &[Target { layout: &layout }]).await;
         assert_eq!(h.verdict, Verdict::Degraded, "{:?}", h.reasons);
         assert_eq!(h.missing, 1);
         assert!(h.reasons.iter().any(|r| r.contains("missing")));
@@ -248,9 +248,9 @@ mod tests {
             let (_file, layout) = posted(&s, "a-", 60);
             s.fault(&format!("a-{n}@t"), Fault::Missing);
             let (f, _) = fetcher(&s);
-            let h = check(&f, &[Target { name: "movie.mkv", layout: &layout }]).await;
+            let h = check(&f, &[Target { layout: &layout }]).await;
             assert_eq!(h.verdict, Verdict::Failed);
-            assert!(h.reasons.iter().any(|r| r.contains(word)), "{:?}", h.reasons);
+            assert!(h.reasons.iter().any(|r| r.contains(word) && r.contains("media file 1")), "{:?}", h.reasons);
         }
     }
 
@@ -265,7 +265,7 @@ mod tests {
             }
         }
         let (f, _) = fetcher(&s);
-        let h = check(&f, &[Target { name: "movie.mkv", layout: &layout }]).await;
+        let h = check(&f, &[Target { layout: &layout }]).await;
         assert_eq!(h.verdict, Verdict::Failed);
         assert!(h.missing * 10 > h.sampled);
 
@@ -275,7 +275,7 @@ mod tests {
         let segs: Vec<_> = file2.segments.iter().filter(|g| g.number != 31).cloned().collect();
         let layout2 = FileLayout::new(60 * PART as u64, PART as u64, &segs).unwrap();
         let (f2, _) = fetcher(&s2);
-        let h2 = check(&f2, &[Target { name: "movie.mkv", layout: &layout2 }]).await;
+        let h2 = check(&f2, &[Target { layout: &layout2 }]).await;
         assert!(h2.sampled > 0);
         assert!(matches!(h2.verdict, Verdict::Ok | Verdict::Degraded));
     }
@@ -286,7 +286,7 @@ mod tests {
         let (_file, layout) = posted(&s, "a-", 20);
         let (f, pool) = fetcher(&s);
         pool.dialer_for_test().fail.store(true, std::sync::atomic::Ordering::SeqCst);
-        let h = check(&f, &[Target { name: "movie.mkv", layout: &layout }]).await;
+        let h = check(&f, &[Target { layout: &layout }]).await;
         assert_eq!(h.verdict, Verdict::Failed);
         assert!(h.reasons.iter().any(|r| r.contains("unreachable")), "{:?}", h.reasons);
         assert_eq!(h.mbps, 0.0);
@@ -297,7 +297,7 @@ mod tests {
         let s = MockServer::new();
         let (_a, la) = posted(&s, "a-", 30);
         let (fast_f, _) = fetcher(&s);
-        let fast = check(&fast_f, &[Target { name: "movie.mkv", layout: &la }]).await;
+        let fast = check(&fast_f, &[Target { layout: &la }]).await;
 
         let s2 = MockServer::new();
         let (_b, lb) = posted(&s2, "b-", 30);
@@ -307,7 +307,7 @@ mod tests {
             FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 8 << 20 },
         );
         *pool.dialer_for_test().delay.lock().unwrap() = Duration::from_millis(150);
-        let slow = check(&slow_f, &[Target { name: "movie.mkv", layout: &lb }]).await;
+        let slow = check(&slow_f, &[Target { layout: &lb }]).await;
         assert!(slow.mbps > 0.0 && slow.mbps < fast.mbps, "slow {} fast {}", slow.mbps, fast.mbps);
         assert!(slow.mbps < 0.2, "2000 bytes in at least 150 ms: {}", slow.mbps);
     }
@@ -318,7 +318,7 @@ mod tests {
         let (_a, la) = posted(&s, "a-", 40);
         let (_b, lb) = posted(&s, "b-", 12);
         let (f, _) = fetcher(&s);
-        let h = check(&f, &[Target { name: "v1", layout: &la }, Target { name: "v2", layout: &lb }]).await;
+        let h = check(&f, &[Target { layout: &la }, Target { layout: &lb }]).await;
         assert_eq!(h.verdict, Verdict::Ok);
         assert_eq!(h.sampled, sample_parts(40).len() + sample_parts(12).len());
         let empty = check(&f, &[]).await;

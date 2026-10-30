@@ -41,9 +41,10 @@ const PROBE_TRIES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReleaseError {
-    /// Nothing playable; lists what the release holds.
-    #[error("no playable video found (found: {})", .0.join(", "))]
-    NoMedia(Vec<String>),
+    /// Nothing playable; how many other files the release holds. A count, not their names: this
+    /// text reaches the log, and a stream's release stays anonymous there.
+    #[error("no playable video found ({0} other files)")]
+    NoMedia(usize),
     /// A container or option this streamer does not handle.
     #[error("not supported: {0}")]
     Unsupported(String),
@@ -174,7 +175,7 @@ pub async fn assemble<D: Dialer>(
         probed.extend(results.into_iter().flatten());
     }
     if probed.is_empty() && !skipped_names.is_empty() && wanted.is_empty() {
-        return Err(ReleaseError::NoMedia(skipped_names));
+        return Err(ReleaseError::NoMedia(skipped_names.len()));
     }
     if probed.is_empty() {
         return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
@@ -276,7 +277,7 @@ pub async fn assemble<D: Dialer>(
     }
     found.extend(probed.iter().filter(|p| !matches!(p.kind, Kind::Par2 | Kind::Rar)).map(|p| p.name().to_owned()));
     found.extend(skipped_names);
-    Err(ReleaseError::NoMedia(found))
+    Err(ReleaseError::NoMedia(found.len()))
 }
 
 /// The media file inside a 7z archive. The inner `Err` carries the names of what it holds when
@@ -408,7 +409,7 @@ async fn from_rar<'a, D: Dialer>(
             Err(e @ (RarError::Unsupported(_) | RarError::NeedsPassword | RarError::WrongPassword)) => {
                 return Err(rar_error(e));
             }
-            Err(e) => return Err(ReleaseError::Incomplete(format!("RAR volume {} cannot be read ({e})", p.name()))),
+            Err(e) => return Err(ReleaseError::Incomplete(format!("a RAR volume cannot be read ({e})"))),
         }
     }
     // RAR5 records volume numbers (the first volume has none): they beat any naming.
@@ -610,9 +611,10 @@ mod tests {
         ))
         .unwrap();
         let files = vec![post_file(&s, "c-", "Docs.rar", &rar, 700)];
-        // Its only member is not a video: the answer lists it, which needed the unpacked bytes.
+        // Its only member is not a video: the answer counts it, which needed the unpacked bytes.
         let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
-        assert!(matches!(&e, ReleaseError::NoMedia(n) if n.iter().any(|x| x == "test.bin")), "{e}");
+        assert_eq!(e, ReleaseError::NoMedia(1));
+        assert!(!e.to_string().contains("test.bin"), "{e}");
     }
 
     #[tokio::test]
@@ -640,7 +642,8 @@ mod tests {
         assert_eq!(e, ReleaseError::Unsupported("the release is a zip archive".into()));
         let files = vec![post_file(&s, "t2-", "readme.txt", b"hello hello hello hello", 700)];
         let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
-        assert_eq!(e, ReleaseError::NoMedia(vec!["readme.txt".into()]));
+        assert_eq!(e, ReleaseError::NoMedia(1));
+        assert!(!e.to_string().contains("readme"), "{e}");
     }
 
     #[tokio::test]

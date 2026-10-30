@@ -17086,7 +17086,7 @@
               "string",
               "null"
             ],
-            "description": "The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with\na key; `null` for a grab."
+            "description": "The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with\na key; `null` for a grab and for a manual search, which stays anonymous."
           },
           "releases": {
             "type": "integer",
@@ -17101,7 +17101,7 @@
               "string",
               "null"
             ],
-            "description": "A grab's release title, as the *arr saw it."
+            "description": "A grab's release title, as the *arr saw it; `null` for a manual search or download."
           }
         }
       },

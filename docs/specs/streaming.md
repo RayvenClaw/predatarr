@@ -611,16 +611,21 @@ fails when the browser reports any violation, so a package update that changes t
 A stream that failed used to leave one line in the log ("NZB has a DOCTYPE") and
 nothing else to look at. The read-only AI API (docs/specs/ai-api.md §5) now shows the whole flow.
 
+Every stream comes from a manual search, so nothing about one may name what was watched: no release
+title, NZB subject, file name, track name or release link, in the logs or in this API. The player
+gets the name from the normal API, for its owner alone. Errors and health reasons are written
+without names where they are made, so a log line cannot carry one either.
+
 - **Failure detail.** `StreamFailure` keeps the user text and the fixed code, and gains an
   internal `detail` (the error's text) that is *not* part of the normal API (`serde(skip)`); only
   `/ai/streams*` returns it. The detail never holds a secret (error types carry no URLs or
-  credentials) and the AI layer scrubs what it returns anyway.
+  credentials) or a name, and the AI layer scrubs what it returns anyway.
 - **Timeline.** Every phase change is stamped, so a slow step is visible (`probing` 40 s means the
   provider answered slowly).
-- **Summaries.** The NZB (files, subjects, parts, encoded bytes; at most 200 files), the release
-  as assembled (every file with its recognised kind, the posted files behind the media) and the
-  health result (verdict, reasons, sampled, missing, MB/s) stay on the session, also when it fails,
-  so "no media" shows what the NZB did contain.
+- **Summaries.** The NZB (files, parts, encoded bytes; at most 200 files), the release as assembled
+  (every file with its size and recognised kind, the size and parts of the posted files behind the
+  media) and the health result (verdict, reasons, sampled, missing, MB/s) stay on the session, also
+  when it fails, so "no media" shows how many files of which kind the NZB did contain.
 - **History.** A ring of the last 100 ended sessions survives a provider-settings rebuild of the
   registry and is dropped on restart.
 - **Runtime counters.** Each pool counts dials (ok, failed), reuse, broken and cancelled returns,

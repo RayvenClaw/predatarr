@@ -5742,14 +5742,14 @@ export interface components {
             origin: string;
             /**
              * @description The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
-             *     a key; `null` for a grab.
+             *     a key; `null` for a grab and for a manual search, which stays anonymous.
              */
             query?: string | null;
             /** Format: int64 */
             releases: number;
             /** @description `arr`, `prefetch` or `manual`. */
             source: string;
-            /** @description A grab's release title, as the *arr saw it. */
+            /** @description A grab's release title, as the *arr saw it; `null` for a manual search or download. */
             title?: string | null;
         };
         RequestsOut: {

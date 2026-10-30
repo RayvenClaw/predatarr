@@ -568,7 +568,10 @@ async fn release_files_come_through_predatarr_for_the_signed_in_user_only() {
     let log = s.app.send(get("/api/v1/indexers/requests?source=manual&kind=grab").cookie(&s.cookie)).await;
     let rows = log.body["requests"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{}", log.raw);
-    assert_eq!(rows[0]["title"], "Some.Movie.2020.1080p.BluRay.x264-GRP0");
+    assert!(rows[0]["title"].is_null(), "a manual grab is anonymous: {}", log.raw);
+    let all = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    assert!(all.body["requests"].as_array().unwrap().len() > 1, "{}", all.raw);
+    assert!(!all.raw.contains("Some"), "a manual search leaves neither query nor release: {}", all.raw);
 }
 
 #[tokio::test]

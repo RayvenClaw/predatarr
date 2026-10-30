@@ -363,9 +363,14 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     let one = ai(&r, &key, &format!("/streams/{ok_id}")).await;
     assert_eq!(one.body["running"], true);
     let d = &one.body["session"];
-    assert!(d["nzb"]["listed"][0]["subject"].as_str().unwrap().contains("Film.A.mkv"));
-    assert_eq!(d["release"]["name"], "Film.A.mkv");
-    assert_eq!(d["release"]["media_files"][0]["name"], "Film.A.mkv");
+    assert!(d["nzb"]["listed"][0]["parts"].as_u64().unwrap() > 0);
+    assert_eq!(d["release"]["kind"], "ebml");
+    assert!(d["release"]["media_files"][0]["size"].as_u64().unwrap() > 0);
+    // A stream comes from a manual search: nothing the AI API shows names what was watched.
+    for shown in [&one.raw, &live.raw] {
+        assert!(!shown.contains("Film.A"), "{shown}");
+        assert!(!shown.contains("release_key"), "{shown}");
+    }
     assert_eq!(d["health"]["verdict"], "ok");
     assert_eq!(d["plan_ms"].as_array().unwrap().len(), 2);
     assert_eq!(d["ready"]["video_codec"], "avc1.64000c");
@@ -393,6 +398,17 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
 
     let hist = ai(&r, &key, "/streams/history").await;
     assert_eq!(hist.body["count"], 1, "{}", hist.raw);
+    for shown in [&failed.raw, &hist.raw] {
+        assert!(!shown.contains("Film."), "{shown}");
+    }
+    // Neither does the log, which the release's failed health check reached, nor the request log.
+    let logs = ai(&r, &key, "/logs?level=debug&limit=1000").await;
+    assert!(!logs.raw.contains("Film."), "{}", logs.raw);
+    r.app.state.indexers.flush().await;
+    let grabs = r.app.send(get("/api/v1/indexers/requests?source=manual&kind=grab").cookie(&r.cookie)).await;
+    let rows = grabs.body["requests"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{}", grabs.raw);
+    assert!(rows.iter().all(|row| row["title"].is_null() && row["query"].is_null()), "{}", grabs.raw);
     assert_eq!(
         (hist.body["history"][0]["id"].as_str(), hist.body["history"][0]["ended_by"].as_str()),
         (Some(ok_id.as_str()), Some("stopped"))
@@ -522,7 +538,7 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
     let key = made.body["key"].as_str().unwrap().to_owned();
     let one = ai(&r, &key, &format!("/streams/{id}")).await;
     let d = &one.body["session"];
-    assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.A.mp4"), Some("mp4")));
+    assert_eq!(d["release"]["kind"], "mp4");
     assert_eq!(d["health"]["verdict"], "ok");
 }
 
@@ -592,7 +608,7 @@ async fn a_film_in_a_7z_archive_plays_stored_and_lzma2_compressed() {
         let key = made.body["key"].as_str().unwrap().to_owned();
         let one = ai(&r, &key, &format!("/streams/{id}")).await;
         let d = &one.body["session"];
-        assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.mkv"), Some("ebml")));
+        assert_eq!(d["release"]["kind"], "ebml");
         assert_eq!(d["health"]["verdict"], "ok", "{label}");
     }
 }
@@ -656,7 +672,7 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
     let key = made.body["key"].as_str().unwrap().to_owned();
     let one = ai(&r, &key, &format!("/streams/{id}")).await;
     let d = &one.body["session"];
-    assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.A.ts"), Some("ts")));
+    assert_eq!(d["release"]["kind"], "ts");
     assert_eq!(d["health"]["verdict"], "ok");
 }
 

@@ -1668,9 +1668,9 @@ pub struct RequestOut {
     /// `arr`, `prefetch` or `manual`.
     pub source: String,
     /// The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
-    /// a key; `null` for a grab.
+    /// a key; `null` for a grab and for a manual search, which stays anonymous.
     pub query: Option<String>,
-    /// A grab's release title, as the *arr saw it.
+    /// A grab's release title, as the *arr saw it; `null` for a manual search or download.
     pub title: Option<String>,
     /// `hit` (the cache, or for a grab the copy of the last few minutes), `miss` (the indexer),
     /// `coalesced`, `stale` or `error`.

@@ -65,7 +65,7 @@ New for this API:
 | `/logs` | The in-memory log ring (10 000 entries since the last start), filtered by `level`, `q`, `after`, `limit`. |
 
 | `/streams` | Native NZB streaming, live: the registry (built or not, the providers it was built from, the limits) and every session: owner, indexer, phase, the failure code, message and **internal detail**, a timeline of when each phase began, the NZB and release summaries, health, counters. |
-| `/streams/{id}` | One live session in full: every file of the NZB (subject, parts, size), what each was recognised as, the posted files behind the media, the health reasons, the gap counters, the segment plan, tracks and codec strings. |
+| `/streams/{id}` | One live session in full: every file of the NZB (parts, size), what each was recognised as, the size and parts of the posted files behind the media, the health reasons, the gap counters, the segment plan, tracks and codec strings. Streams come from manual searches, so nothing names the release: no title, subject, file name, track name or link (docs/specs/streaming.md §13). |
 | `/streams/history` | The last 100 streams that ended (failed, stopped, idle, settings changed), same detail, newest first; in memory, so only since the last start. |
 | `/usenet/providers` | The Usenet provider settings (password and CA text never returned) and `/usenet/guide` the connection guide: the GUI's own read handlers. |
 | `/usenet/runtime` | Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker (closed, open with the time to retry, half-open), dials ok and failed, the last error, reuse, broken and cancelled returns; the fetcher's counters (cache hits, fetched, joined, missing, unavailable, retries) and the article cache size. |

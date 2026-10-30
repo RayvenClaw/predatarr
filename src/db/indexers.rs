@@ -1259,6 +1259,8 @@ async fn insert_request(
     r: &RequestAdd,
     arr_request: Option<i64>,
 ) -> Result<(), sqlx::Error> {
+    // A manual search stays anonymous whoever logs it: what was asked and taken is never stored.
+    let manual = r.source == "manual";
     sqlx::query(
         "INSERT INTO indexer_request (at, instance_id, indexer_id, kind, source, query, title, origin, error, ms,
            releases, filtered, extras, arr_request_id)
@@ -1271,8 +1273,8 @@ async fn insert_request(
     .bind(r.indexer_id)
     .bind(r.kind)
     .bind(r.source)
-    .bind(&r.query)
-    .bind(&r.title)
+    .bind(r.query.as_ref().filter(|_| !manual))
+    .bind(r.title.as_ref().filter(|_| !manual))
     .bind(r.origin)
     .bind(r.error)
     .bind(r.ms)

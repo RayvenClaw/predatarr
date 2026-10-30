@@ -152,6 +152,23 @@ describe("request log page", () => {
     expect(within(failed).queryByRole("link", { name: /release by release/ })).toBeNull();
   });
 
+  it("says a manual search is not logged in detail", async () => {
+    mockApi({
+      "GET /indexers/requests": page([
+        request(1, {
+          source: "manual",
+          instance_id: null,
+          instance_name: null,
+          query: null,
+        }),
+      ]),
+    });
+    renderRequests();
+    const list = await screen.findByRole("list", { name: "Requests" });
+    expect(within(list).getByText(/Manual search/)).toBeTruthy();
+    expect(within(list).getByText("Not logged")).toBeTruthy();
+  });
+
   it("finds the answers that brought a release by its title", async () => {
     const api = mockApi({
       "GET /indexers": { status: 200, body: [] },
