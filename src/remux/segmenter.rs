@@ -41,6 +41,8 @@ pub enum StreamError {
     Mp4(#[from] Mp4Error),
     #[error(transparent)]
     Mp4Read(#[from] Mp4ReadError),
+    #[error("MPEG-TS: {0}")]
+    Ts(&'static str),
 }
 
 /// One audio track the player can choose.
@@ -505,6 +507,11 @@ impl Stream {
         // Other formats are added below, one block each (docs/specs/streaming.md §15.1).
 
         // [ts]
+        let mut probe = vec![0u8; 1100];
+        let n = src.read_at(0, &mut probe).await.map_err(|e| StreamError::Mkv(MkvError::Read(e)))?;
+        if n >= 600 && super::ts::detect(probe.get(..n).unwrap_or_default()).is_some() {
+            return Ok(Stream::new(super::tsstream::TsStream::open(src).await?));
+        }
 
         // [avi]
 

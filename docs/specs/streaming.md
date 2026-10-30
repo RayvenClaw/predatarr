@@ -704,6 +704,28 @@ by name (`CodecError::Unsupported`), never played as a black picture.
   megabytes. Test oracle: ffprobe packet lists (pts, dts, size, keyframe) of ffmpeg-made TS and
   M2TS files; an independent ffmpeg decode of the output.
 
+- **As built.**
+  - The timeline's zero is the DTS of the first keyframe (anything before it is dropped); the
+    nominal step is `max(6 s, longest keyframe interval seen in the first 8 MiB, rounded up to whole
+    seconds)`, so each step holds a keyframe. The segment count is the number of steps that start at
+    or before the last keyframe in the tail (read at open, growing to 32 MiB when needed).
+  - The search bisects on the smallest PTS of the video PES units starting in a 256 KiB window
+    (no bitrate interpolation: it needed no more than eight probes on a 50 MB file) down to two
+    windows, then scans forward from a window before the lower bound until a keyframe with
+    `PTS >= target`. Nothing from earlier requests is used for the answer; answers are only
+    memoised. A scan stops after 96 MiB.
+  - One PES carries one access unit (what muxers do for video); a keyframe is an IDR (H.264) or
+    IDR/CRA/BLA (HEVC) NAL in the PES. Delimiter NAL units are dropped, parameter sets stay in band.
+  - The audio window is the segment's bytes plus a margin of about 1.5 s of the file's average rate
+    (1 to 16 MiB). A frame belongs to the segment whose boundary keyframes' PTS bracket its PTS; the
+    first segment starts at the timeline's zero, the last runs to the end.
+  - Private-data streams (`0x06`) without an AC-3/E-AC-3 descriptor are identified by their first
+    frame (ffmpeg writes M2TS AAC that way). Audio the codec layer cannot describe is left out.
+  - A later keyframe interval longer than the nominal step can make a segment empty; it is served as
+    a valid segment with no samples and the player steps over it.
+  - HEVC access units differ from ffprobe's packet sizes by the zero byte of a four-byte start code
+    (ffmpeg's parser hands it to the previous packet); the NAL units are identical.
+  - Files over 12 h are refused (the 33-bit clock could not be unwrapped unambiguously).
 ### 15.3 AVI and FLV (`remux::avi`, `remux::flv`)
 
 - **AVI.** RIFF `hdrl` (avih, strl: strh, strf, indx), `idx1` and OpenDML `indx`/`ix##` super

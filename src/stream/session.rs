@@ -108,6 +108,10 @@ impl From<&StreamError> for StreamFailure {
                 "unsupported",
                 format!("This release cannot be streamed: {what} is not supported yet."),
             ),
+            StreamError::Ts(what) => StreamFailure::new(
+                "unsupported",
+                format!("This release cannot be streamed: its MPEG transport stream is not supported ({what})."),
+            ),
             StreamError::Codec(CodecError::Unsupported(codec)) => StreamFailure::new(
                 "unsupported",
                 format!("This release cannot be streamed: its video codec ({codec}) cannot be played by a browser."),

@@ -13,6 +13,9 @@ pub mod mp4;
 pub mod mp4stream;
 pub mod playlist;
 pub mod segmenter;
+pub mod ts;
+pub mod tscodec;
+pub mod tsstream;
 pub mod vtt;
 
 /// The real Matroska files the tests run against (tests/fixtures/mkv/README).

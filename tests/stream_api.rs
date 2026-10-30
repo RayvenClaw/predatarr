@@ -576,3 +576,66 @@ async fn a_film_in_a_7z_archive_plays_stored_and_lzma2_compressed() {
         assert_eq!(d["health"]["verdict"], "ok", "{label}");
     }
 }
+
+// ---- an MPEG-TS release plays through the same chain (docs/specs/streaming.md §15.2) ----
+
+const TS_FILM: &[u8] = include_bytes!("fixtures/ts/h264_aac_eac3.ts");
+
+#[tokio::test]
+async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
+    let news = News::new();
+    let a = post_film(&news, "a-", "Film.A.ts", TS_FILM);
+    let b = post_film(&news, "b-", "Film.B.ts", TS_FILM);
+    let (port, ca) = serve_tls(&news).await;
+    let indexer_server = newznab([a, b]).await;
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let created = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "nzb", "protocol": "usenet", "base_url": indexer_server.uri(), "allow_http": true, "api_key": UPSTREAM_KEY }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    let indexer = created.body["id"].as_i64().unwrap();
+    let p = app
+        .send(
+            post(
+                "/api/v1/usenet/providers",
+                json!({ "name": "local", "host": "localhost", "port": port, "username": "u", "password": "pw", "ca_pem": ca }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
+    let found = app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&cookie)).await;
+    let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news };
+
+    let id = r.start(&token).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let ready = &info["ready"];
+    assert_eq!(
+        (ready["video_codec"].as_str(), ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)),
+        (Some("avc1.64000c"), Some(3), Some(2))
+    );
+    assert_eq!(ready["audio"][1]["language"], "deu");
+    assert_eq!(ready["subtitles"].as_array().unwrap().len(), 0);
+
+    let base = format!("/api/v1/stream/{id}");
+    assert!(r.get(&format!("{base}/master.m3u8?audio=1")).await.raw.contains("CODECS=\"avc1.64000c,ec-3\""));
+    let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    let seg = r.get(&format!("{base}/seg/1.m4s?audio=1")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    let one = ai(&r, &key, &format!("/streams/{id}")).await;
+    let d = &one.body["session"];
+    assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.A.ts"), Some("ts")));
+    assert_eq!(d["health"]["verdict"], "ok");
+}

@@ -19,7 +19,7 @@ use crate::usenet::pool::{Dialer, Priority};
 /// Files probed at once.
 const PROBE_PARALLEL: usize = 16;
 /// Bytes of a file kept to recognise it.
-const HEAD_LEN: usize = 16;
+const HEAD_LEN: usize = 1024;
 /// Segments tried to learn a file's size and part size.
 const PROBE_TRIES: usize = 4;
 

@@ -7,6 +7,8 @@ pub enum Kind {
     /// Matroska / WebM.
     Ebml,
     Mp4,
+    /// MPEG transport stream (188-byte packets, 192-byte M2TS or 204-byte DVB).
+    Ts,
     Par2,
     SevenZip,
     Zip,
@@ -17,7 +19,7 @@ pub enum Kind {
 impl Kind {
     /// Something the player can open directly.
     pub fn is_media(self) -> bool {
-        matches!(self, Kind::Ebml | Kind::Mp4)
+        matches!(self, Kind::Ebml | Kind::Mp4 | Kind::Ts)
     }
 
     /// A container this streamer does not handle, for the refusal message.
@@ -30,6 +32,14 @@ impl Kind {
     }
 }
 
+/// Five sync bytes (0x47) in a row at the spacing of a transport stream layout. 760 bytes tell the
+/// layouts apart.
+fn is_transport_stream(head: &[u8]) -> bool {
+    [(188usize, 0usize), (192, 4), (204, 0)]
+        .iter()
+        .any(|(size, skip)| (0..5usize).all(|k| head.get(skip.saturating_add(k.saturating_mul(*size))) == Some(&0x47)))
+}
+
 /// Classifies a file from its first bytes (at least 12 are useful).
 pub fn sniff(head: &[u8]) -> Kind {
     if head.starts_with(b"Rar!\x1a\x07") {
@@ -39,6 +49,8 @@ pub fn sniff(head: &[u8]) -> Kind {
     } else if matches!(head.get(4..8), Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip")) {
         // ISO files start with ftyp; QuickTime ones may start with the movie or media box.
         Kind::Mp4
+    } else if is_transport_stream(head) {
+        Kind::Ts
     } else if head.starts_with(b"PAR2\0PKT") {
         Kind::Par2
     } else if head.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
@@ -104,9 +116,23 @@ mod tests {
         assert_eq!(sniff(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4]), Kind::SevenZip);
         assert_eq!(sniff(b"PK\x03\x04\x14\0"), Kind::Zip);
         assert_eq!(sniff(b"RIFF\x10\0\0\0AVI LIST"), Kind::Avi);
+        let packets = |skip: usize, size: usize| {
+            let mut v = vec![0u8; 1024];
+            for k in 0..5 {
+                if let Some(b) = v.get_mut(skip + k * size) {
+                    *b = 0x47;
+                }
+            }
+            v
+        };
+        assert_eq!(sniff(&packets(0, 188)), Kind::Ts);
+        assert_eq!(sniff(&packets(4, 192)), Kind::Ts, "M2TS");
+        assert_eq!(sniff(&packets(0, 204)), Kind::Ts, "with parity");
+        assert_eq!(sniff(packets(0, 188).get(..700).unwrap_or_default()), Kind::Other, "too short to be sure");
+        assert_eq!(sniff(b"GIF89a ... a text that starts with a G"), Kind::Other);
         assert_eq!(sniff(b"hello world, plain text"), Kind::Other);
         assert_eq!(sniff(b""), Kind::Other);
-        assert!(Kind::Ebml.is_media() && Kind::Mp4.is_media() && !Kind::Rar.is_media());
+        assert!(Kind::Ebml.is_media() && Kind::Mp4.is_media() && Kind::Ts.is_media() && !Kind::Rar.is_media());
         assert_eq!(Kind::Zip.unsupported_name(), Some("zip archive"));
     }
 

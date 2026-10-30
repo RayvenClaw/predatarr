@@ -1,0 +1,18 @@
+Small MPEG-TS / M2TS files made with ffmpeg 6.1.2 (Alpine 3.22, `sh gen.sh` in a throwaway
+container) from ffmpeg's own synthetic sources: no third-party content. 14 s, a keyframe every second.
+
+  h264_aac.ts           188-byte TS, H.264 with B-frames + AAC (ADTS)
+  h264_aac.m2ts         192-byte M2TS (4-byte timestamp before each packet), same streams
+  hevc_ac3.ts           HEVC + AC-3
+  h264_mp3.ts           H.264 + MP3
+  h264_aac_eac3.ts      H.264 + AAC (eng) + E-AC-3 (deu)
+  h264_aac_offset.ts    timestamps start at about 5000 s (-output_ts_offset 5000)
+  h264_aac_wrap.ts      timestamps cross the 33-bit wrap (2^33 / 90000 = 95443.7 s) after about 3 s
+
+*.streams.json        ffprobe -show_format -show_streams
+*.video-packets.csv   ffprobe packets of the first video stream in file order:
+                      pts,dts,duration,size,pos,flags (90 kHz ticks; pos = file offset of the first
+                      transport packet of the access unit's PES; flags K = keyframe)
+*.audio0-packets.csv  same for the first audio stream (pos is N/A where ffmpeg splits a PES)
+ffprobe unwraps the 33-bit counter against the stream start, so the wrap file's pts go from negative
+to positive across the wrap; tests compare differences, not absolute values.
