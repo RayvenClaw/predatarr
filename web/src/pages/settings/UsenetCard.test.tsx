@@ -69,7 +69,13 @@ const GUIDE = {
 /** A server with a provider list that creating, editing and deleting really change. */
 function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
   let rows = [...initial];
+  let convert = true;
   return mockApi({
+    "GET /usenet/settings": () => ({ status: 200, body: { convert_video: convert } }),
+    "PATCH /usenet/settings": (c: Call) => {
+      convert = (c.body as { convert_video: boolean }).convert_video;
+      return { status: 200, body: { convert_video: convert } };
+    },
     "GET /usenet/providers": () => ({ status: 200, body: rows }),
     "GET /usenet/guide": () => ({ status: 200, body: GUIDE }),
     "POST /usenet/providers": (c: Call) => {
@@ -109,6 +115,18 @@ const sent = (api: ReturnType<typeof mockApi>, method: string, path: string) =>
   api.find(method, path).at(-1)?.body as Record<string, unknown> | undefined;
 
 describe("Usenet providers card", () => {
+  it("switches the conversion of XviD and DivX video on and off", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const box = await screen.findByRole("checkbox", {
+      name: /Convert XviD and DivX video to H\.264/,
+    });
+    expect((box as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect((box as HTMLInputElement).checked).toBe(false));
+    expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ convert_video: false });
+  });
+
   it("lists the providers with their role and state, and the connection guide", async () => {
     server();
     renderPage(<UsenetCard />);

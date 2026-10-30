@@ -10,6 +10,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     width: 1920,
     height: 1080,
     video_range: "SDR",
+    video_converted: false,
     audio: [
       { index: 0, codec: "ac-3", language: "eng", name: "", channels: 6, default: true },
       { index: 1, codec: "mp4a.40.2", language: "deu", name: "", channels: 2, default: false },

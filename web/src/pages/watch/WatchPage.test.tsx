@@ -39,6 +39,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     ],
     subtitles: [{ index: 0, language: "eng", name: "English", default: false, forced: false }],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
+    video_converted: false,
     missing_articles: 0,
     unavailable_articles: 0,
     gap_bytes: 0,
@@ -168,6 +169,17 @@ describe("the codec check", () => {
 });
 
 describe("banners and live counters", () => {
+  it("says when the film is converted on the server", async () => {
+    setup(info("ready", ready({ video_converted: true })));
+    expect(await screen.findByText(/converted for your browser on the server/)).toBeTruthy();
+  });
+
+  it("says nothing about conversion for a film that is only repackaged", async () => {
+    setup();
+    await player();
+    expect(screen.queryByText(/converted for your browser/)).toBeNull();
+  });
+
   it("warns about missing articles and a slow provider", async () => {
     setup(
       info(

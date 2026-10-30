@@ -14,7 +14,8 @@ use super::avi::{self, AviError, AviFile, AviTrack, Chunk, Kind};
 use super::codec::{self, CodecError, Entry};
 use super::fmp4::{self, Fragment, Handler, InitTrack, NON_SYNC, SYNC, Sample};
 use super::mkv::{AudioInfo, Colour, Track, TrackKind, VideoInfo};
-use super::segmenter::{AudioChoice, MIN_SEGMENT_MS, StreamError};
+use super::segmenter::{AudioChoice, MIN_SEGMENT_MS, OpenOptions, StreamError};
+use super::transcode::{self, Prepared};
 use crate::vfs::read::ReadAt;
 
 /// Samples closer than this in the file are read in one piece (interleaved audio and video).
@@ -26,6 +27,16 @@ const PROBE_BYTES: u32 = 8 << 10;
 /// The video timescale is a multiple of the frame rate of at least this many ticks per second.
 const MIN_TIMESCALE: u32 = 90_000;
 const MAX_RATE: u32 = 1_000_000;
+/// What an XviD or DivX stream is called in a refusal (§17).
+const MPEG4_ASP: &str = "MPEG-4 part 2 (XviD/DivX)";
+
+/// A failed conversion, as the error the player is told about.
+fn convert_error(e: transcode::ConvertError) -> StreamError {
+    match e {
+        transcode::ConvertError::Unsupported(what) => StreamError::Codec(CodecError::Unsupported(what.to_owned())),
+        other => StreamError::Convert(other.to_string()),
+    }
+}
 
 fn bad(m: &'static str) -> StreamError {
     StreamError::Avi(AviError::Corrupt(m))
@@ -86,8 +97,52 @@ fn printable(c: [u8; 4]) -> String {
     s.trim().to_owned()
 }
 
+/// The video's clock: frame period = scale/rate. The timescale is a multiple of the rate so every
+/// frame time is a whole number of ticks. Returns it with the decode time of each sample and one past
+/// the end.
+fn video_timeline(vt: &AviTrack, samples: &VideoSamples) -> (u32, Vec<u64>) {
+    let k = MIN_TIMESCALE.div_ceil(vt.rate).max(1);
+    let timescale = vt.rate.saturating_mul(k);
+    let tick = u64::from(vt.scale).saturating_mul(u64::from(k));
+    let mut dts = Vec::with_capacity(samples.chunks.len().saturating_add(1));
+    let mut at = 0u64;
+    for p in &samples.periods {
+        dts.push(at);
+        at = at.saturating_add(tick.saturating_mul(u64::from(*p)));
+    }
+    dts.push(at);
+    (timescale, dts)
+}
+
+/// The audio streams the player can use; the first frame is read for AC-3's configuration.
+async fn collect_audio(
+    file: &AviFile,
+    video_index: usize,
+    src: &Arc<dyn ReadAt>,
+) -> Result<(Vec<AudioChoice>, Vec<AudioTrack>), StreamError> {
+    let mut audio = Vec::new();
+    let mut atracks = Vec::new();
+    for (i, t) in file.tracks.iter().enumerate() {
+        if i == video_index || t.kind != Kind::Audio || t.chunks.is_empty() {
+            continue;
+        }
+        let first_chunk = t.chunks.iter().find(|c| c.size > 0);
+        let first_frame = match first_chunk {
+            Some(c) => Some(read_head(src, c, 4096).await?),
+            None => None,
+        };
+        let Some((choice, chunks, dts, sample_rate)) = audio_choice(t, first_frame.as_deref(), audio.is_empty()) else {
+            continue;
+        };
+        audio.push(choice);
+        atracks.push(AudioTrack { chunks, dts, sample_rate });
+    }
+    Ok((audio, atracks))
+}
 enum VideoCodec {
     H264,
+    /// MPEG-4 part 2: not playable as it is, converted to H.264 when allowed (§17).
+    Mpeg4Asp,
     Refused(String),
 }
 
@@ -97,7 +152,7 @@ fn video_codec(compression: [u8; 4]) -> VideoCodec {
     let name = match &upper {
         b"H264" | b"X264" | b"AVC1" | b"DAVC" | b"VSSH" | b"Z264" => return VideoCodec::H264,
         b"XVID" | b"DIVX" | b"DX50" | b"MP4V" | b"FMP4" | b"3IV2" | b"MP4S" | b"M4S2" | b"RMP4" | b"SEDG" | b"BLZ0"
-        | b"DXGM" | b"FVFW" => "MPEG-4 part 2 (XviD/DivX)".to_owned(),
+        | b"DXGM" | b"FVFW" => return VideoCodec::Mpeg4Asp,
         b"MP41" | b"MP42" | b"MP43" | b"MPG4" | b"DIV1" | b"DIV2" | b"DIV3" | b"DIV4" | b"DIV5" | b"DIV6" | b"COL1" => {
             "Microsoft MPEG-4".to_owned()
         }
@@ -183,6 +238,13 @@ pub struct AviStream {
     plan: Vec<(usize, usize)>,
     /// The display delay in video ticks: every presentation time is this much after its decode time.
     shift: u64,
+    /// Set when the video is MPEG-4 part 2 and plays through the converter.
+    converted: Option<Converted>,
+}
+
+/// A stream whose MPEG-4 part 2 video is converted to H.264 segment by segment (§17).
+struct Converted {
+    prepared: Prepared,
 }
 
 struct VideoSamples {
@@ -274,6 +336,10 @@ fn audio_choice(
 
 impl AviStream {
     pub async fn open(src: Arc<dyn ReadAt>) -> Result<Self, StreamError> {
+        Self::open_with(src, &OpenOptions::default()).await
+    }
+
+    pub async fn open_with(src: Arc<dyn ReadAt>, opts: &OpenOptions) -> Result<Self, StreamError> {
         let file: AviFile = avi::open(src.as_ref()).await?;
         let (vi, vt) = file
             .tracks
@@ -282,8 +348,13 @@ impl AviStream {
             .find(|(_, t)| t.kind == Kind::Video && !t.chunks.is_empty())
             .ok_or(StreamError::NoVideo)?;
         let vf = vt.video_format().ok_or_else(|| bad("video format"))?;
-        if let VideoCodec::Refused(name) = video_codec(vf.compression) {
-            return Err(StreamError::Codec(CodecError::Unsupported(name)));
+        match video_codec(vf.compression) {
+            VideoCodec::Refused(name) => return Err(StreamError::Codec(CodecError::Unsupported(name))),
+            VideoCodec::Mpeg4Asp if !opts.convert_video => {
+                return Err(StreamError::Codec(CodecError::Unsupported(MPEG4_ASP.to_owned())));
+            }
+            VideoCodec::Mpeg4Asp => return Self::open_converted(src, &file, vi).await,
+            VideoCodec::H264 => {}
         }
         if vf.width == 0 || vf.height == 0 || vf.width > 16_384 || vf.height > 16_384 {
             return Err(bad("video size"));
@@ -382,18 +453,7 @@ impl AviStream {
             h264.log2_max_poc_lsb = s.log2_max_poc_lsb;
         }
 
-        // Time: frame period = scale/rate. The timescale is a multiple of the rate so every frame
-        // time is a whole number of ticks.
-        let k = MIN_TIMESCALE.div_ceil(vt.rate).max(1);
-        let timescale = vt.rate.saturating_mul(k);
-        let tick = u64::from(vt.scale).saturating_mul(u64::from(k));
-        let mut dts = Vec::with_capacity(samples.chunks.len().saturating_add(1));
-        let mut at = 0u64;
-        for p in &samples.periods {
-            dts.push(at);
-            at = at.saturating_add(tick.saturating_mul(u64::from(*p)));
-        }
-        dts.push(at);
+        let (timescale, dts) = video_timeline(vt, &samples);
 
         let track = Track {
             number: 1,
@@ -441,25 +501,7 @@ impl AviStream {
             return Err(StreamError::NotAtKeyframe);
         }
 
-        // Audio the player can use; the first frame is read for AC-3's configuration.
-        let mut audio = Vec::new();
-        let mut atracks = Vec::new();
-        for (i, t) in file.tracks.iter().enumerate() {
-            if i == vi || t.kind != Kind::Audio || t.chunks.is_empty() {
-                continue;
-            }
-            let first_chunk = t.chunks.iter().find(|c| c.size > 0);
-            let first_frame = match first_chunk {
-                Some(c) => Some(read_head(&src, c, 4096).await?),
-                None => None,
-            };
-            let Some((choice, chunks, dts, sample_rate)) = audio_choice(t, first_frame.as_deref(), audio.is_empty())
-            else {
-                continue;
-            };
-            audio.push(choice);
-            atracks.push(AudioTrack { chunks, dts, sample_rate });
-        }
+        let (audio, atracks) = collect_audio(&file, vi, &src).await?;
 
         let mut s = AviStream {
             src,
@@ -473,9 +515,113 @@ impl AviStream {
             timescale: u64::from(timescale),
             plan,
             shift: 0,
+            converted: None,
         };
         s.shift = s.measure_shift().await?;
         Ok(s)
+    }
+
+    /// An MPEG-4 part 2 stream: the playlist is cut every `SEGMENT_MS` by time (the converter starts
+    /// every segment with an IDR picture), and the init segment describes the H.264 the converter writes.
+    async fn open_converted(src: Arc<dyn ReadAt>, file: &AviFile, vi: usize) -> Result<Self, StreamError> {
+        let vt = file.tracks.get(vi).ok_or(StreamError::NoVideo)?;
+        let vf = vt.video_format().ok_or_else(|| bad("video format"))?;
+        if vt.scale == 0 || vt.rate == 0 || vt.rate > MAX_RATE || vt.scale > MAX_RATE {
+            return Err(bad("video frame rate"));
+        }
+        let samples = video_samples(vt);
+        let first_key = samples.chunks.iter().position(|c| c.key).ok_or(StreamError::NotAtKeyframe)?;
+        let key_chunk = samples.chunks.get(first_key).ok_or(StreamError::NotAtKeyframe)?;
+        let key_data = read_head(&src, key_chunk, 4 << 20).await?;
+        let prepared = Prepared::new(vf.extra, &key_data, vt.rate, vt.scale).map_err(convert_error)?;
+        let (timescale, dts) = video_timeline(vt, &samples);
+
+        let track = Track {
+            number: 1,
+            uid: 0,
+            kind: TrackKind::Video,
+            codec_id: "V_MPEG4/ISO/AVC".to_owned(),
+            codec_private: prepared.avcc.clone(),
+            language: "und".to_owned(),
+            name: String::new(),
+            default: true,
+            forced: false,
+            default_duration_ns: None,
+            video: Some(VideoInfo { width: prepared.width, height: prepared.height, colour: Colour::default() }),
+            audio: None,
+            header_strip: None,
+            unsupported: None,
+        };
+        let mut video_entry = codec::video_entry(&track)?;
+        video_entry.timescale = timescale;
+
+        // Segments of about SEGMENT_MS: a sample starts one when its time passes the next multiple.
+        let step = u64::from(timescale).saturating_mul(transcode::SEGMENT_MS).checked_div(1000).unwrap_or(1).max(1);
+        let count = samples.chunks.len();
+        let mut starts: Vec<usize> = vec![0];
+        let mut next = step;
+        for (i, t) in dts.iter().enumerate().take(count) {
+            if *t >= next {
+                starts.push(i);
+                next = t.saturating_sub(t.checked_rem(step).unwrap_or(0)).saturating_add(step);
+            }
+        }
+        let plan: Vec<(usize, usize)> = starts
+            .iter()
+            .enumerate()
+            .map(|(k, &a)| (a, starts.get(k.saturating_add(1)).copied().unwrap_or(count)))
+            .collect();
+
+        let (audio, atracks) = collect_audio(file, vi, &src).await?;
+        let h264 =
+            H264 { annexb: false, len_size: 4, spses: HashMap::new(), ppses: HashMap::new(), log2_max_poc_lsb: 8 };
+        Ok(AviStream {
+            src,
+            video: track,
+            video_entry,
+            audio,
+            atracks,
+            h264,
+            chunks: samples.chunks,
+            dts,
+            timescale: u64::from(timescale),
+            plan,
+            shift: 0,
+            converted: Some(Converted { prepared }),
+        })
+    }
+
+    /// The pictures `a..b` as H.264 samples: the packets are read from the keyframe at or before `a`,
+    /// decoded, and the pictures of the segment encoded again.
+    async fn converted_samples(&self, c: &Converted, a: usize, b: usize) -> Result<Vec<Sample>, StreamError> {
+        let key = (0..=a).rev().find(|&i| self.chunks.get(i).is_some_and(|c| c.key)).unwrap_or(0);
+        let end = b.saturating_add(transcode::lag()).min(self.chunks.len());
+        let wanted: Vec<(u64, u32)> =
+            (key..end).filter_map(|i| self.chunks.get(i)).map(|c| (c.offset, c.size)).collect();
+        let total: u64 = wanted.iter().map(|(_, s)| u64::from(*s)).sum();
+        if total > MAX_SEGMENT_BYTES {
+            return Err(StreamError::TooLarge);
+        }
+        let packets = read_runs(&self.src, &wanted).await?;
+        let skip = a.saturating_sub(key);
+        let units = transcode::convert(&c.prepared, packets, skip, b.saturating_sub(a), end >= self.chunks.len())
+            .await
+            .map_err(convert_error)?;
+        Ok(units
+            .into_iter()
+            .enumerate()
+            .map(|(k, data)| {
+                let i = a.saturating_add(k);
+                Sample {
+                    duration: u32::try_from(self.vdts(i.saturating_add(1)).saturating_sub(self.vdts(i)))
+                        .unwrap_or(u32::MAX)
+                        .max(1),
+                    flags: if k == 0 { SYNC } else { NON_SYNC },
+                    cto: 0,
+                    data: Bytes::from(data),
+                }
+            })
+            .collect())
     }
 
     /// The display delay: how many ticks a frame is decoded after the instant it is shown, at most, over
@@ -523,6 +669,10 @@ impl AviStream {
 
     pub fn segment_count(&self) -> usize {
         self.plan.len()
+    }
+
+    pub fn converted(&self) -> bool {
+        self.converted.is_some()
     }
 
     /// The display delay in 90 kHz ticks.
@@ -591,8 +741,12 @@ impl AviStream {
             (first, end.max(first))
         });
 
-        let mut wanted: Vec<(u64, u32)> =
-            (a..b).filter_map(|i| self.chunks.get(i)).map(|c| (c.offset, c.size)).collect();
+        // A converted stream reads its video packets itself (from the keyframe before the segment).
+        let mut wanted: Vec<(u64, u32)> = if self.converted.is_some() {
+            Vec::new()
+        } else {
+            (a..b).filter_map(|i| self.chunks.get(i)).map(|c| (c.offset, c.size)).collect()
+        };
         let video_count = wanted.len();
         if let (Some(t), Some((first, end))) = (at, audio_range) {
             wanted.extend((first..end).filter_map(|i| t.chunks.get(i)).map(|c| (c.offset, c.size)));
@@ -607,24 +761,29 @@ impl AviStream {
         // the frame that is shown at its position, plus the constant delay.
         let frames: Vec<&[u8]> = data.iter().take(video_count).map(Bytes::as_ref).collect();
         let ranks = avc::display_ranks(&self.h264.slice_infos(&frames), self.h264.log2_max_poc_lsb);
-        let video_samples: Vec<Sample> = frames
-            .iter()
-            .enumerate()
-            .map(|(k, frame)| {
-                let i = a.saturating_add(k);
-                let shown = self.vdts(a.saturating_add(ranks.get(k).copied().unwrap_or(k)));
-                let cto =
-                    i128::from(shown).saturating_sub(i128::from(self.vdts(i))).saturating_add(i128::from(self.shift));
-                Sample {
-                    duration: u32::try_from(self.vdts(i.saturating_add(1)).saturating_sub(self.vdts(i)))
-                        .unwrap_or(u32::MAX)
-                        .max(1),
-                    flags: if self.chunks.get(i).is_some_and(|c| c.key) { SYNC } else { NON_SYNC },
-                    cto: i32::try_from(cto).unwrap_or(0),
-                    data: Bytes::from(self.h264.convert(frame)),
-                }
-            })
-            .collect();
+        let video_samples: Vec<Sample> = if let Some(c) = &self.converted {
+            self.converted_samples(c, a, b).await?
+        } else {
+            frames
+                .iter()
+                .enumerate()
+                .map(|(k, frame)| {
+                    let i = a.saturating_add(k);
+                    let shown = self.vdts(a.saturating_add(ranks.get(k).copied().unwrap_or(k)));
+                    let cto = i128::from(shown)
+                        .saturating_sub(i128::from(self.vdts(i)))
+                        .saturating_add(i128::from(self.shift));
+                    Sample {
+                        duration: u32::try_from(self.vdts(i.saturating_add(1)).saturating_sub(self.vdts(i)))
+                            .unwrap_or(u32::MAX)
+                            .max(1),
+                        flags: if self.chunks.get(i).is_some_and(|c| c.key) { SYNC } else { NON_SYNC },
+                        cto: i32::try_from(cto).unwrap_or(0),
+                        data: Bytes::from(self.h264.convert(frame)),
+                    }
+                })
+                .collect()
+        };
         let mut fragments = vec![Fragment { track_id: 1, base_time: self.vdts(a), samples: video_samples }];
         if let (Some(t), Some((first, end))) = (at, audio_range)
             && end > first
@@ -960,7 +1119,9 @@ mod tests {
 
     #[tokio::test]
     async fn codecs_a_browser_cannot_play_are_refused_by_name() {
-        match Stream::open(Arc::new(MemFile(AVI_XVID_MP3.to_vec()))).await {
+        // XviD is converted when the setting allows it and refused by name when it does not.
+        let off = OpenOptions { convert_video: false };
+        match Stream::open_with(Arc::new(MemFile(AVI_XVID_MP3.to_vec())), &off).await {
             Err(StreamError::Codec(CodecError::Unsupported(c))) => assert_eq!(c, "MPEG-4 part 2 (XviD/DivX)"),
             other => panic!("{:?}", other.err()),
         }
@@ -1179,7 +1340,7 @@ mod tests {
     fn fourcc_names() {
         assert!(matches!(video_codec(*b"h264"), VideoCodec::H264));
         assert!(matches!(video_codec(*b"AVC1"), VideoCodec::H264));
-        assert!(matches!(video_codec(*b"xvid"), VideoCodec::Refused(n) if n == "MPEG-4 part 2 (XviD/DivX)"));
+        assert!(matches!(video_codec(*b"xvid"), VideoCodec::Mpeg4Asp));
         assert_eq!(printable([0x01, b'a', b'b', b'c']), "?abc");
     }
 
@@ -1199,5 +1360,51 @@ mod tests {
                 std::fs::write(dir.join(format!("{}.a{a}.mp4", f.name)), out).unwrap();
             }
         }
+    }
+
+    /// The converted XviD fixture as one fMP4 for the ffmpeg cross-check (decoded picture by picture
+    /// against ffmpeg's own decode of the AVI): `STREAM_DUMP_DIR=/dump cargo test --lib dump_xvid_for_ffmpeg -- --ignored`.
+    #[tokio::test]
+    #[ignore = "writes files for the ffmpeg cross-check"]
+    async fn dump_xvid_for_ffmpeg() {
+        let dir = std::path::PathBuf::from(std::env::var("STREAM_DUMP_DIR").unwrap());
+        let s = stream(AVI_XVID_MP3).await;
+        let mut out = s.init_segment(Some(0)).unwrap();
+        for n in 0..s.segment_count() {
+            out.extend(s.segment(n, Some(0)).await.unwrap());
+        }
+        std::fs::write(dir.join("xvid_converted.mp4"), out).unwrap();
+        std::fs::write(dir.join("xvid_source.avi"), AVI_XVID_MP3).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_xvid_film_is_converted_in_segments_that_tile_it_and_start_with_idr_pictures() {
+        let s = stream(AVI_XVID_MP3).await;
+        let video = s.video();
+        assert_eq!(video.codec_id, "V_MPEG4/ISO/AVC", "the init segment describes the H.264 that is written");
+        assert!(s.video_entry().codec_string.starts_with("avc1.42"), "{}", s.video_entry().codec_string);
+        let frames = oracle(include_str!("../../tests/fixtures/avi/xvid_mp3.avi.video-packets.csv")).len();
+        let mut total = 0usize;
+        let mut expected_base = 0u64;
+        for n in 0..s.segment_count() {
+            let seg = s.segment(n, Some(0)).await.unwrap();
+            let trafs = parse_segment(&seg);
+            let v = trafs.iter().find(|t| t.id == 1).unwrap();
+            assert_eq!(v.base, expected_base, "segment {n} starts where the one before ended");
+            assert!(!v.samples.is_empty(), "segment {n}");
+            // Length-prefixed access units: an IDR slice first, then non-IDR pictures.
+            assert_eq!(v.samples[0].data[4] & 0x1F, 5, "segment {n} starts with an IDR picture");
+            assert_eq!(v.samples[0].flags, SYNC);
+            assert!(v.samples[1..].iter().all(|x| x.data[4] & 0x1F == 1 && x.flags == NON_SYNC && x.cto == 0));
+            expected_base += v.samples.iter().map(|x| u64::from(x.duration)).sum::<u64>();
+            total += v.samples.len();
+            assert!(trafs.iter().any(|t| t.id == 2 && !t.samples.is_empty()), "audio comes along");
+        }
+        assert_eq!(total, frames, "every source picture comes out exactly once");
+        // Any order gives the same bytes: a segment is a function of (file, index, audio).
+        let a = s.segment(s.segment_count() - 1, Some(0)).await.unwrap();
+        let _ = s.segment(0, Some(0)).await.unwrap();
+        assert_eq!(a, s.segment(s.segment_count() - 1, Some(0)).await.unwrap());
+        assert!(s.init_segment(Some(0)).is_ok());
     }
 }

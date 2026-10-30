@@ -505,3 +505,46 @@ pub async fn guide(
             .to_owned(),
     }))
 }
+
+/// How streaming behaves (docs/specs/streaming.md §17.4).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StreamSettings {
+    /// Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about
+    /// one core per converted stream. Off: those files are refused by name.
+    pub convert_video: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StreamSettingsPatch {
+    pub convert_video: Option<bool>,
+}
+
+#[utoipa::path(get, path = "/api/v1/usenet/settings", tag = "usenet", responses((status = 200, body = StreamSettings)))]
+pub async fn get_settings(State(st): State<AppState>, _: Principal) -> Result<Json<StreamSettings>, ApiError> {
+    Ok(Json(StreamSettings { convert_video: db::convert_video(&st.db).await? }))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/usenet/settings", tag = "usenet", request_body = StreamSettingsPatch,
+    responses((status = 200, body = StreamSettings), (status = 400, body = ErrorBody)),
+)]
+pub async fn patch_settings(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<StreamSettingsPatch>,
+) -> Result<Json<StreamSettings>, ApiError> {
+    if let Some(on) = req.convert_video {
+        db::set_convert_video(&st.db, on).await?;
+        audit(
+            &st.db,
+            crate::now(),
+            &principal.actor(),
+            "stream_settings_updated",
+            Some("stream_settings"),
+            json!({ "convert_video": on }),
+        )
+        .await?;
+    }
+    Ok(Json(StreamSettings { convert_video: db::convert_video(&st.db).await? }))
+}

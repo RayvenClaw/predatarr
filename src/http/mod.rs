@@ -299,6 +299,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::usenet::update_provider, routes::usenet::delete_provider))
         .routes(routes!(routes::usenet::test_provider))
         .routes(routes!(routes::usenet::guide))
+        .routes(routes!(routes::usenet::get_settings, routes::usenet::patch_settings))
         .routes(routes!(routes::stream::start_stream))
         .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
         .routes(routes!(routes::stream::master_playlist))

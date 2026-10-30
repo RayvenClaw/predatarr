@@ -24,6 +24,34 @@ const hooks = (page, problems) => {
   page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective + " " + e.blockedURI)); });
 };
 
+/** A film whose video is XviD: converted to H.264 on the server, so the browser plays it. */
+async function xvid(browser) {
+  const problems = [];
+  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  hooks(page, problems);
+  await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
+  await page.goto("/indexers/search");
+  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByRole("button", { name: "Search" }).first().click();
+  await page.getByRole("button", { name: /Play Demo.Film.2020.DVDRip.XviD-MP3/ }).click();
+  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 1.2 && !e.paused; }, null, { timeout: 60000 });
+  const v = await page.evaluate(() => { const e = document.querySelector("video"); const c = document.createElement("canvas"); c.width = 64; c.height = 36; const g = c.getContext("2d"); g.drawImage(e, 0, 0, 64, 36); const d = g.getImageData(0, 0, 64, 36).data; let s = 0, s2 = 0; for (let i = 0; i < d.length; i += 4) { const y = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; s += y; s2 += y * y; } const n = d.length / 4; return { w: e.videoWidth, h: e.videoHeight, t: e.currentTime, mean: s / n, sd: Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)), dur: e.duration }; });
+  check(v.w === 320 && v.h === 180, "the converted XviD film plays at its own size", v);
+  check(v.sd > 25, "the picture is the film, not a flat colour (standard deviation of the luma)", v.sd);
+  check(/converted for your browser on the server/.test(await page.locator("main").innerText()), "the page says it is converted");
+  await page.screenshot({ path: "/shots/x1-xvid.png" });
+  await page.evaluate(() => { document.querySelector("video").currentTime = 4.6; });
+  await page.waitForFunction(() => { const e = document.querySelector("video"); return e.currentTime > 4.9 && !e.seeking; }, null, { timeout: 40000 });
+  check(true, "it seeks into the second segment and keeps playing");
+  check((await page.evaluate(() => window.__viol)).length === 0, "xvid: no Content Security Policy violation");
+  check(problems.length === 0, "xvid: no console errors", problems.slice(0, 4));
+  await page.goto("/indexers/search");
+  await page.waitForTimeout(2500);
+  await ctx.close();
+}
+
 async function desktop(browser) {
   const problems = [];
   const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 } });
@@ -129,6 +157,8 @@ async function phone(browser) {
 (async () => {
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try { await desktop(browser); } catch (e) { check(false, "desktop flow finished: " + e.message.split("\n")[0]); }
+  await new Promise((r) => setTimeout(r, 1500));
+  try { await xvid(browser); } catch (e) { check(false, "xvid flow finished: " + e.message.split("\n")[0]); }
   // One stream per user: let the server drop the first before the phone starts.
   await new Promise((r) => setTimeout(r, 1500));
   try { await phone(browser); } catch (e) { check(false, "phone flow finished: " + e.message.split("\n")[0]); }

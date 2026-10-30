@@ -657,7 +657,7 @@ const FLV_FILM: &[u8] = include_bytes!("fixtures/flv/h264_aac.flv");
 const FLV_SORENSON: &[u8] = include_bytes!("fixtures/flv/sorenson_mp3.flv");
 
 #[tokio::test]
-async fn an_avi_release_plays_and_one_with_xvid_is_refused_by_name() {
+async fn an_avi_release_plays_and_one_with_xvid_is_converted_unless_the_setting_is_off() {
     let r = rig_for([("Film.A.avi", AVI_FILM), ("Film.B.avi", AVI_FILM)]).await;
     let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     let info = r.until_done(&id).await;
@@ -672,12 +672,33 @@ async fn an_avi_release_plays_and_one_with_xvid_is_refused_by_name() {
     let seg = r.get(&format!("{base}/seg/1.m4s?audio=1")).await;
     assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
 
+    // XviD is converted to H.264 on the server (docs/specs/streaming.md §17) ...
     let x = rig_for([("Film.A.avi", AVI_XVID), ("Film.B.avi", AVI_XVID)]).await;
     let xid = x.start(&x.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
-    let failed = x.until_done(&xid).await;
+    let conv = x.until_done(&xid).await;
+    assert_eq!(conv["phase"], "ready", "{conv}");
+    assert!(conv["ready"]["video_codec"].as_str().unwrap().starts_with("avc1.42"), "{conv}");
+    assert_eq!(conv["ready"]["video_converted"], true);
+    let xbase = format!("/api/v1/stream/{xid}");
+    let xinit = x.get(&format!("{xbase}/init.mp4?audio=0")).await;
+    assert!(xinit.bytes.windows(4).any(|w| w == b"avcC"), "the init segment describes H.264");
+    let xseg = x.get(&format!("{xbase}/seg/0.m4s?audio=0")).await;
+    assert_eq!((xseg.status, &xseg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+    // ... and the plain H.264 film is not flagged as converted.
+    assert_eq!(info["ready"]["video_converted"], false);
+
+    // The setting turns the conversion off: the file is refused by name again.
+    let off = x.app.send(patch("/api/v1/usenet/settings", json!({ "convert_video": false })).cookie(&x.cookie)).await;
+    assert_eq!((off.status, off.body["convert_video"].clone()), (StatusCode::OK, json!(false)), "{}", off.raw);
+    let stop = x.app.send(req(Method::DELETE, &xbase).cookie(&x.cookie)).await;
+    assert_eq!(stop.status, StatusCode::NO_CONTENT);
+    let again = x.start(&x.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let failed = x.until_done(&again).await;
     assert_eq!(failed["phase"], "failed", "{failed}");
     assert_eq!(failed["failure"]["code"], "unsupported");
     assert!(failed["failure"]["message"].as_str().unwrap().contains("MPEG-4 part 2"), "{failed}");
+    let got = x.app.send(get("/api/v1/usenet/settings").cookie(&x.cookie)).await;
+    assert_eq!(got.body["convert_video"], false);
 }
 
 #[tokio::test]

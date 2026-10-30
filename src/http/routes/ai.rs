@@ -76,7 +76,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/usenet/runtime",
         "",
-        "Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker, dials ok and failed, the last error, reuse, broken and cancelled returns; the fetcher's counters and article cache; configured providers next to the ones the registry was built from.",
+        "Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker, dials ok and failed, the last error, reuse, broken and cancelled returns; the fetcher's counters and article cache; configured providers next to the ones the registry was built from; whether XviD/DivX video is converted.",
     ),
     ("/system/status", "", "Version, uptime, database size."),
     ("/instances", "", "Radarr/Sonarr connections: settings, sync and hunt state, schedule, Bazarr link."),

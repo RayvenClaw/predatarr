@@ -7609,6 +7609,61 @@
           }
         }
       }
+    },
+    "/api/v1/usenet/settings": {
+      "get": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "usenet"
+        ],
+        "operationId": "patch_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18014,6 +18069,7 @@
         "type": "object",
         "required": [
           "health",
+          "video_converted",
           "subtitles",
           "release_name",
           "duration_ms",
@@ -18078,6 +18134,10 @@
           "video_codec": {
             "type": "string"
           },
+          "video_converted": {
+            "type": "boolean",
+            "description": "The video is converted to H.264 on the server (docs/specs/streaming.md §17): it costs CPU and\nthe first picture may take longer."
+          },
           "video_range": {
             "type": "string"
           },
@@ -18087,6 +18147,31 @@
             "minimum": 0
           }
         }
+      },
+      "StreamSettings": {
+        "type": "object",
+        "description": "How streaming behaves (docs/specs/streaming.md §17.4).",
+        "required": [
+          "convert_video"
+        ],
+        "properties": {
+          "convert_video": {
+            "type": "boolean",
+            "description": "Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about\none core per converted stream. Off: those files are refused by name."
+          }
+        }
+      },
+      "StreamSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "convert_video": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "StreamSubtitle": {
         "type": "object",

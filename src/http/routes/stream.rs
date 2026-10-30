@@ -141,6 +141,8 @@ pub async fn start_stream(
         let digest = crate::secrets::sha256(url.as_bytes());
         format!("{indexer_id}:{}", crate::hex::encode(digest))
     };
+    // The setting is read per stream: changing it needs no restart.
+    sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
     let session =
         sessions.create(&p.actor(), indexer_id, &key, fetch_nzb(st.clone(), ix, url, title)).map_err(|e| match e {
             CreateError::UserLimit => ApiError::new(

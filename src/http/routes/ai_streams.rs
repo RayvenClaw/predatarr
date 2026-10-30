@@ -86,6 +86,7 @@ pub async fn usenet_runtime(State(st): State<AppState>) -> Result<Json<Value>, A
         "fetch": hub.fetch,
         "running_sessions": hub.sessions.len(),
         "limits": hub.limits,
+        "convert_video": db::convert_video(&st.db).await?,
     })))
 }
 

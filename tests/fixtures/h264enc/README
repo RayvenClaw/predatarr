@@ -1,0 +1,19 @@
+Oracles for the H.264 encoder (src/codec/h264enc, docs/specs/streaming.md §17.2).
+
+Each case is a deterministic synthetic clip (src/codec/h264enc/tests.rs: testsrc-like bars and a
+moving box, noise, a moving gradient, a Mandelbrot zoom) encoded with a fixed quantiser:
+
+  <name>.h264    the Annex B stream (SPS, PPS, slices) the encoder writes
+  <name>.sha256  sha256 of the encoder's own reconstruction: Y, U, V of every picture, cropped, as
+                 `ffmpeg -pix_fmt yuv420p -f rawvideo` writes a decoded stream
+
+gen.sh explains how they are made and how ffmpeg (only ever inside a throwaway container) decodes the
+streams and compares every decoded picture with the reconstruction byte for byte. `cargo test`
+(`the_committed_fixtures_are_reproduced_exactly`) then needs no docker: it re-encodes the clips and
+checks the bitstream bytes and the reconstruction hash against these files, so any change of the
+bitstream shows up, and a change of the reconstruction is a change of what decoders output.
+
+Result when they were made (2026-10-30, ffmpeg 6.1 H.264 decoder in alpine:3.22): the five committed
+cases and a matrix of 560 more (10 sizes from 16x16 to 320x240 including sizes that are not a
+multiple of 16, 4 contents, 14 quantisers from 0 to 51, IDR patterns) all decode bit-exactly with no
+warning; see the report in docs/specs/streaming.md §17.7.

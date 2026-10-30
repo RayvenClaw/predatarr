@@ -23,6 +23,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const AV1: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_flac.mkv");
 const H264: &[u8] = include_bytes!("../tests/fixtures/mkv/h264_aac_ac3_srt.mkv");
 const AV1_DUAL: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_two_audio_srt.mkv");
+const XVID: &[u8] = include_bytes!("../tests/fixtures/avi/xvid_mp3.avi");
 const PASSWORD: &str = "demo-password-123";
 const UPSTREAM_KEY: &str = "UPSTREAMKEY123";
 const PART: usize = 20_000;
@@ -123,11 +124,13 @@ async fn main() {
     let av1 = post_film(&news, "av1-", "Demo.Film.AV1.FLAC.mkv", AV1);
     let h264 = post_film(&news, "h264-", "Demo.Film.H264.AAC.mkv", H264);
     let dual = post_film(&news, "dual-", "Demo.Film.AV1.Dual.mkv", AV1_DUAL);
+    let xvid = post_film(&news, "xvid-", "Demo.Film.XviD.avi", XVID);
     let (news_port, ca) = serve_tls(&news).await;
     let indexer = newznab(&[
         ("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1),
         ("Demo.Film.2020.1080p.WEB.H264-AAC", h264),
         ("Demo.Film.2020.1080p.WEB.AV1-DUAL", dual),
+        ("Demo.Film.2020.DVDRip.XviD-MP3", xvid),
     ])
     .await;
 

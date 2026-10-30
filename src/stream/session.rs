@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use crate::remux::codec::CodecError;
 use crate::remux::flv::FlvError;
 use crate::remux::mkv::{MkvError, Track};
 use crate::remux::mp4::Mp4Error as Mp4ReadError;
-use crate::remux::segmenter::{Stream, StreamError};
+use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
 use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
@@ -103,6 +103,11 @@ impl From<&StreamError> for StreamFailure {
         }
         let failure = match e {
             StreamError::NoVideo => StreamFailure::new("no_video", "The file has no video track this player can use."),
+            StreamError::Convert(what) => StreamFailure::new(
+                "convert",
+                "The video is converted for the browser on the server, and that failed. Try another result.",
+            )
+            .with_detail(what.clone()),
             StreamError::Mkv(MkvError::NoCues) => {
                 StreamFailure::new("not_seekable", "The video has no seek index, so it cannot be streamed.")
             }
@@ -251,6 +256,9 @@ pub struct StreamHealth {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StreamReady {
     pub health: StreamHealth,
+    /// The video is converted to H.264 on the server (docs/specs/streaming.md §17): it costs CPU and
+    /// the first picture may take longer.
+    pub video_converted: bool,
     pub subtitles: Vec<StreamSubtitle>,
     pub release_name: String,
     pub duration_ms: u64,
@@ -354,6 +362,7 @@ impl Session {
                     duration_ms: r.stream.duration_ms(),
                     segments: r.stream.segment_count(),
                     video_codec: r.stream.video_entry().codec_string.clone(),
+                    video_converted: r.stream.converted(),
                     width: v.map_or(0, |v| v.width),
                     height: v.map_or(0, |v| v.height),
                     video_range: playlist::video_range(v.and_then(|v| v.colour.transfer)),
@@ -495,6 +504,7 @@ pub enum SegmentError {
 
 pub struct Sessions<D: Dialer> {
     fetcher: Arc<Fetcher<D>>,
+    convert_video: AtomicBool,
     limits: Limits,
     readahead: u32,
     map: Mutex<HashMap<String, Arc<Session>>>,
@@ -504,7 +514,19 @@ pub struct Sessions<D: Dialer> {
 impl<D: Dialer> Sessions<D> {
     /// `history` receives every session that ends; it can outlive this registry.
     pub fn new(fetcher: Arc<Fetcher<D>>, limits: Limits, readahead: u32, history: Arc<History>) -> Arc<Self> {
-        Arc::new(Sessions { fetcher, limits, readahead, map: Mutex::new(HashMap::new()), history })
+        Arc::new(Sessions {
+            fetcher,
+            limits,
+            readahead,
+            convert_video: AtomicBool::new(true),
+            map: Mutex::new(HashMap::new()),
+            history,
+        })
+    }
+
+    /// Whether streams started from now on convert MPEG-4 part 2 video (docs/specs/streaming.md §17.4).
+    pub fn set_convert_video(&self, on: bool) {
+        self.convert_video.store(on, Ordering::Relaxed);
     }
 
     /// The providers' pools and the fetcher's counters.
@@ -587,7 +609,8 @@ impl<D: Dialer> Sessions<D> {
         let fetcher = Arc::clone(&self.fetcher);
         let readahead = self.readahead;
         let worker = Arc::clone(&session);
-        let job = tokio::spawn(async move { prepare(&worker, &fetcher, readahead, nzb).await });
+        let opts = OpenOptions { convert_video: self.convert_video.load(Ordering::Relaxed) };
+        let job = tokio::spawn(async move { prepare(&worker, &fetcher, readahead, nzb, opts).await });
         *lock(&session.worker) = Some(job.abort_handle());
         // A panic in the job fails this session only.
         let watched = Arc::clone(&session);
@@ -683,7 +706,7 @@ fn stop(s: &Session) {
     s.cache.clear();
 }
 
-async fn prepare<D: Dialer, F>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, readahead: u32, nzb: F)
+async fn prepare<D: Dialer, F>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, readahead: u32, nzb: F, opts: OpenOptions)
 where
     F: Future<Output = Result<Nzb, StreamFailure>>,
 {
@@ -719,7 +742,7 @@ where
     }
     s.set(Phase::Opening);
     let file_bytes = release.media.len();
-    match Stream::open(Arc::clone(&release.media)).await {
+    match Stream::open_with(Arc::clone(&release.media), &opts).await {
         Ok(stream) => {
             let subs = stream.subtitle_tracks();
             let vtt = subs.iter().map(|_| OnceCell::new()).collect();
@@ -893,10 +916,25 @@ mod tests {
                 20_000,
             )],
         };
+        // With the setting off XviD is refused by name; on (the default) it plays, converted.
+        sessions.set_convert_video(false);
         let s = sessions.create("v", 1, "xvid", async move { Ok(xvid) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "unsupported");
         assert!(f.message.contains("MPEG-4 part 2"), "{}", f.message);
+        sessions.set_convert_video(true);
+        let again = Nzb {
+            files: vec![post_file(
+                &srv,
+                "d-",
+                "Film.avi",
+                include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
+                20_000,
+            )],
+        };
+        let s = sessions.create("x", 1, "xvid-on", async move { Ok(again) }).unwrap();
+        let r = wait_ready(&s).await.ready.unwrap();
+        assert!(r.video_converted && r.video_codec.starts_with("avc1.42"), "{}", r.video_codec);
 
         let flv = Nzb {
             files: vec![post_file(

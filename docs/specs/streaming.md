@@ -896,3 +896,237 @@ Status: done and checked against libarchive on its own test archives.
   text and the 241 MB PPMd/LZ switching one (`cargo test --release -- --ignored`). 7-Zip (`7zz`)
   cannot open these RAR files and `unrar` is not packaged for Alpine, so libarchive is the oracle.
   Damaged, cut and random inputs end in an error or in the right bytes, never a panic or a hang.
+
+## 17. Transcoding MPEG-4 part 2 (XviD, DivX) to H.264 (written before the code)
+
+Decision (2026-10-30): files whose video is MPEG-4 part 2 (MPEG-4 ASP: XviD, DivX 4/5/6,
+FMP4, MP4V, in AVI or Matroska) play, by converting the video on the server. This reverses "video is
+never transcoded" (§0, §14) for this one codec; every other codec the browser cannot decode (MPEG-2,
+VC-1, Sorenson, WMV, MJPEG, HEVC/AV1 where unsupported) stays refused by name. All of it is Rust: no
+ffmpeg, no libx264, no FFI.
+
+### 17.1 Why a transcode and nothing cheaper
+
+No browser decodes MPEG-4 part 2, and there is no lossless repackaging into a codec browsers do
+decode. The pictures have to be decoded to raw frames and encoded again as H.264, which every
+browser decodes. Rejected: a WASM decoder drawing to a canvas in the browser (a second player
+without Video.js, Cast, AirPlay, picture-in-picture), and keeping the refusal.
+
+### 17.2 Parts
+
+```
+packets (AVI/MKV, copied from the file)
+   -> codec::mpeg4::Mpeg4Decoder      Frame (I420, display order)
+   -> codec::h264enc::H264Encoder     H.264 access units (length-prefixed, Constrained Baseline)
+   -> the existing fMP4 writer, with the file's own audio copied as before
+```
+
+New top-level module `src/codec` (`#![forbid(unsafe_code)]` and the same panic-free lints as
+`remux`: no unwrap, expect, indexing or unchecked arithmetic; input is untrusted).
+
+```rust
+// src/codec/mod.rs
+pub struct Frame { pub width: u32, pub height: u32, pub y: Vec<u8>, pub u: Vec<u8>, pub v: Vec<u8> }
+// 8-bit I420, no padding: y is width*height, u and v are (width/2)*(height/2); width and height even.
+pub const MAX_PIXELS: u32 = 1920 * 1088;     // larger streams are refused
+```
+
+**Decoder** (`src/codec/mpeg4.rs`, may be a directory):
+
+```rust
+pub struct Mpeg4Decoder { .. }
+impl Mpeg4Decoder {
+    pub fn new() -> Self;
+    /// Optional codec config (the VOL header: AVI stream-format extra data, Matroska CodecPrivate).
+    pub fn with_config(config: &[u8]) -> Result<Self, Mpeg4Error>;
+    /// One container packet in; the frames that became ready, in DISPLAY order (0, 1 or more:
+    /// B-frame reordering delays output, a DivX "packed bitstream" packet holds two VOPs, an N-VOP
+    /// repeats the previous picture).
+    pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<Frame>, Mpeg4Error>;
+    /// The frames still held back at the end of the stream.
+    pub fn flush(&mut self) -> Vec<Frame>;
+    /// Picture size once a VOL header was seen.
+    pub fn size(&self) -> Option<(u32, u32)>;
+}
+```
+
+Scope: Simple and Advanced Simple profile: I, P and B VOPs, N-VOPs, 4MV, half- and quarter-pel
+motion (`quarter_sample`), direct mode, both quantisation types (H.263 and MPEG, default and
+custom matrices), AC/DC prediction, resync markers, packed bitstream, `low_delay`, VOP time
+increments. Refused by name (`Mpeg4Error::Unsupported("...")`): interlaced coding, binary and gray
+shape, the studio profile, sprites and global motion compensation (GMC, S-VOPs), data partitioning
+(all of it, not only with RVLC), scalability, NEWPRED, reduced-resolution VOPs, more than 8 bits per
+sample, and a VOL header that changes the picture size inside the stream. A damaged VOP never panics
+and never stalls: what could not be decoded is copied from the previous picture (concealment) and the
+error is returned for the packet only when no frame can be produced. The IDCT is Xvid's (the one
+`ffmpeg -idct xvid` uses), so output is bit-exact against ffmpeg for the same stream.
+
+Output: the pictures are `Frame`s cropped to the display size rounded up to even numbers (`size()`
+says which), in display order. A dropped frame (N-VOP) repeats the last picture shown, except in a
+stream that is packed (a packet that held two VOPs was seen, or the user data says so), where the lone
+N-VOP is the stub that stands in for a B-picture that travelled inside the previous packet and yields
+nothing, so the number of pictures equals the number of displayed slots either way.
+
+**Encoder** (`src/codec/h264enc.rs`):
+
+```rust
+pub struct EncoderConfig { pub width: u32, pub height: u32, pub fps_num: u32, pub fps_den: u32, pub qp: u8 }
+pub struct H264Encoder { .. }
+impl H264Encoder {
+    pub fn new(cfg: &EncoderConfig) -> Result<Self, EncodeError>;
+    /// The parameter sets, without start codes (for the avcC box).
+    pub fn sps(&self) -> &[u8];
+    pub fn pps(&self) -> &[u8];
+    /// One picture. `idr` forces an IDR picture (the first picture of every segment).
+    pub fn encode(&mut self, frame: &Frame, idr: bool) -> Result<Encoded, EncodeError>;
+}
+pub struct Encoded { pub avcc: Vec<u8> /* 4-byte length-prefixed NAL units */, pub idr: bool }
+```
+
+Constrained Baseline (profile_idc 66, constraint_set1), CAVLC, no B-frames (so decode order is
+display order and there are no composition offsets), one reference frame, I16x16 + I4x4 intra and
+P_L0_16x16 / P_Skip inter with integer-pel motion search and half/quarter-pel refinement as speed
+allows. The encoder keeps its own reconstruction exactly as a decoder would produce it. The
+deblocking filter is implemented (or switched off in the slice header with
+`disable_deblocking_filter_idc = 1` if the implementer decides so and says so). Fixed quantiser
+(`qp`, default 26 and chosen so that the result looks like the source at 2 to 4 Mb/s for SD);
+no rate control in the first version. Width and height not a multiple of 16 use frame cropping in the
+SPS.
+
+### 17.3 Segments
+
+The playlist is cut every 4 s by time (not at the source's keyframes), the first picture of each
+segment is an IDR picture. Segment `n` is still a pure function of (file, n, audio track): the
+backend finds the source keyframe at or before `n * 4 s` (the packet index of the AVI or Matroska
+file, as for copying), decodes forward from it, drops the pictures before the segment start, and
+encodes the pictures in `[start, start + 4 s)`. Frame times come from the container (Matroska block
+times; AVI: the chunk number times the frame duration; the decoder's output order is display order,
+so the n-th output frame takes the n-th smallest time). The init segment carries an `avc1` entry
+built from the encoder's SPS and PPS (`avcC`), the same for every segment.
+
+### 17.4 Cost and limits
+
+- A conversion runs on the blocking pool; at most half the CPU cores (at least 1, at most 8) run at
+  once, others wait. That number is derived from the machine, not a setting. The segment build
+  semaphore (§16) stays in force.
+- Streams with more pixels than `MAX_PIXELS`, or a frame rate above 60, are refused by name.
+- The setting "Convert XviD and DivX video to H.264" (table `stream_settings`, default on, read when a
+  stream starts) can turn it off, which restores the old refusal. `GET/PATCH /api/v1/usenet/settings`,
+  a checkbox in the Usenet card, and the AI API's `/ai/usenet/runtime` shows it. The player page
+  says "This film is converted for your browser on the server" (`video_converted` in the stream info).
+- Scope of the first version: AVI files (the usual home of XviD and DivX). MPEG-4 part 2 in Matroska
+  (`V_MPEG4/ISO/ASP`) and MP4 (`mp4v`) keeps being refused by name.
+- Expected speed: the decoder does about 300 to 420 pictures/s and the encoder 125 to 150 pictures/s
+  at 640x480 on one core (§17.7), so a 4 s segment of 25 fps video is built in about a second, plus
+  the decoding from the keyframe before it.
+
+### 17.5 Tests (all in containers; ffmpeg only inside throwaway containers, never in the product)
+
+- Decoder vs ffmpeg: fixtures made with `ffmpeg -c:v mpeg4 -vtag XVID` (and `FMP4`, `DIVX`) in AVI and
+  Matroska with different options (`-bf 0/2`, `-flags +qpel`, `+mv4`, `-mpeg_quant 1` with custom
+  matrices, `-g`, resync markers `-error_rate`/`-flags +aic`), small (about 64x48 to 320x240, 1 to 3 s).
+  Every output frame equals `ffmpeg -idct xvid -i f -f rawvideo -pix_fmt yuv420p` byte for byte.
+- Encoder vs ffmpeg's H.264 decoder: ffmpeg decodes the encoder's output and every frame equals the
+  encoder's own reconstruction byte for byte (this proves the bitstream), and the PSNR against the
+  source frames is reported (target above 35 dB at the default qp).
+- Never-panic property tests (truncated, bit-flipped, random input) for both.
+- End to end: an XviD AVI and an XviD-in-Matroska release play through the HLS routes of the API
+  test; the segments decode with ffmpeg without a warning, and the pinned Playwright Chromium (it
+  decodes H.264) plays and seeks the converted film through the real page (`player.cjs` style).
+- A real-world sample (an actual XviD release) has not been available; the report says so.
+
+### 17.6 Not done in the first version
+
+Interlaced sources, GMC if skipped, B-frames and CABAC in the output, rate control, hardware
+encoders, more than one transcode quality, converting other codecs.
+
+### 17.7 Measured (filled in when built)
+
+**Encoder (`src/codec/h264enc`, 2026-10-30).** Constrained Baseline, CAVLC, one slice per picture,
+Intra16x16 + Intra4x4, P_Skip and P_L0_16x16 with quarter-sample motion (integer diamond search,
+then half and quarter refinement from precomputed half-sample planes), the deblocking filter (always
+on, offsets 0), fixed quantiser, no rate control, no B-frames, no CABAC. Sizes that are not a
+multiple of 16 are padded by edge replication and cropped in the SPS.
+
+- *Bit-exactness:* every stream decodes in ffmpeg 6.1 (inside `alpine:3.22`, never in the product)
+  to exactly the encoder's own reconstruction, with no warning at all: 565 of 565 (10 sizes from
+  16x16 to 320x240 including 34x18, 66x34, 98x50, 130x66; 4 contents; qp 0 to 51; IDR patterns).
+  The matrix reached every Intra16x16 mode (14k, 4k, 10k, 25k macroblocks for V, H, DC, plane), all
+  nine Intra4x4 modes (70k to 207k blocks each), all four chroma modes, all 16 fractional motion
+  positions, motion vectors that point outside the picture (2.4k), P_Skip (40k), P_L0_16x16 (58k),
+  intra macroblocks inside P pictures (61k), 1.2k IDR pictures, and every entry of the coeff_token
+  (all four nC tables and the chroma DC table), total_zeros, run_before and level-escape tables. The
+  tests of the tables alone (prefix-free, complete, the standard's worked example) found three typos
+  in tables written from memory; ffmpeg found one swapped mode map. `tests/fixtures/h264enc` holds
+  five oracles that `cargo test` reproduces without docker; `gen.sh` regenerates and verifies them.
+- *Quality and size* (640x480, 25 fps, an IDR every 30 pictures, luma PSNR / bit rate): testsrc-like
+  bars and a moving box: qp 22 47.5 dB 1.6 Mb/s, qp 26 43.4 dB 0.66 Mb/s, qp 30 39.2 dB 0.25 Mb/s;
+  Mandelbrot zoom (much detail, global motion): 51.6 dB 1.7 Mb/s, 48.7 dB 1.2 Mb/s, 45.7 dB 0.80 Mb/s;
+  moving gradient: 52.1 dB 1.0 Mb/s, 48.2 dB 0.86 Mb/s, 44.4 dB 0.85 Mb/s; full-range random noise
+  (worst case, incompressible): 39.6 dB 75 Mb/s, 35.6 dB 64 Mb/s, 31.6 dB 55 Mb/s. These clips are
+  synthetic and cleaner than film: real XviD material will cost more bits at the same qp.
+- *Speed* (release build, one core, 640x480, including the PSNR pass of the measuring test): 125 to
+  150 pictures per second on the three structured clips, 19 to 20 on noise. Target (60) met on
+  structured content; the noise figure is the worst case of a residual-bound encoder.
+- *Not done / not verified:* no rate control (a fixed qp gives a variable bit rate), no B-frames,
+  no CABAC, no multiple slices, no mode decision by real rate-distortion cost (SAD plus a bit-cost
+  estimate decides), so a decent chunk of compression efficiency is left on the table; the output
+  was checked against ffmpeg's decoder, not against a hardware decoder or a browser (the end-to-end
+  integration test will play it in Chromium).
+
+#### MPEG-4 part 2 decoder (`src/codec/mpeg4`, built 2026-10-30)
+
+**Verified against ffmpeg.** Eleven AVI streams, one Matroska stream and one synthetic elementary
+stream (`tests/fixtures/mpeg4`, 712 KB) decode to pictures whose SHA-256 equals ffmpeg's
+(`-flags +bitexact -idct xvid`) for every picture: P pictures with half-pel vectors, B pictures
+(direct with and without delta, forward, backward, interpolated, copy of a skipped macroblock),
+quarter-pel in all 16 positions for 16x16 and 8x8 blocks, four vectors per macroblock, MPEG
+quantisation with default and custom matrices and mismatch control, H.263 quantisation, AC/DC
+prediction including prediction across a quantiser change, intra DC coded with the coefficient code,
+macroblock quantiser changes, all three escape codes, `no_rounding` P pictures, a size off the 16x16
+grid, video packets with resync markers, and Matroska with the VOL header in CodecPrivate. A coverage
+test lists the paths the streams reach and fails when one stops being reached. Three deliberate
+breakages of the decoder (half-pel rounding, the sign of a direct-mode vector, the quantiser rescale
+of AC prediction) each fail the fixtures they should.
+
+**Other tests.** Packed bitstream (B pictures moved into the preceding packet with a stub N-VOP after
+each) decodes to the same pictures as the unpacked stream; a dropped frame repeats the last picture;
+sizes of 8191x8191 and 1920x1089 are refused before anything is allocated; every refused feature is
+refused by name; truncated, bit-flipped and random packets never panic and never change the picture
+size (3000 randomly corrupted streams, 50,899 pictures and 2,550 refused packets, in a debug build with
+overflow checks and in a release build); a picture cut off halfway is finished from the previous one.
+
+**Speed** (release build, one core, includes the copy into `Frame`s): 640x480 at 300 to 420 pictures
+per second (testsrc2 at 2.3 MB for 8 s, 420 pictures/s; mandelbrot with four vectors and quarter-pel
+at 5.4 MB for 8 s, 300 pictures/s), about twelve to seventeen times real time at 25 pictures per second.
+
+**Not covered, and why.**
+- No real XviD or DivX release was available. Every stream was made by ffmpeg's `mpeg4` encoder (or
+  by the test writer), so encoder quirks of real files are untested: the compatibility workarounds
+  ffmpeg applies for old DivX 4/5 and XviD builds (edge handling of builds up to XviD 1.1.0 / DivX 5.0.1,
+  DivX's chroma rounding for quarter-pel, direct-mode block size of DivX) are not implemented.
+- Not decoded (refused by name): GMC/sprites (XviD's `-gmc`), interlaced coding, data partitioning,
+  scalability. XviD files made with GMC or interlaced coding will be refused.
+- Dequantised coefficients are clamped to 12 bits as the standard (and Xvid) require; ffmpeg does not
+  clamp intra coefficients. The two agree on every stream an encoder produces. On a first, absurd
+  synthetic stream (coefficients far outside real data) ffmpeg's x86 inverse DCT differed from the C
+  algorithm this decoder follows in 3 pixels of one picture, so the comparison streams stay well inside
+  the range.
+- The macroblock-level concealment copies the previous picture; it does not guess vectors.
+- The data-less VOP ("not coded") handling in packed streams relies on a packet that held two VOPs
+  (or DivX user data) having been seen before a stub arrives.
+
+#### Integration (AVI, built 2026-10-30)
+
+`remux::transcode` (`Prepared::new` looks at the first keyframe, `convert` decodes from the keyframe
+before a segment and encodes the pictures of the segment) and `AviStream::open_converted` (the plan is
+cut by time every 4 s; the init segment carries the encoder's `avcC`; audio is copied as before).
+`StreamError::Convert` (failure code `convert`) is a conversion that failed. Verified: the
+XviD AVI fixture converts to 144 pictures like ffmpeg's own decode of it; ffmpeg decodes the converted
+stream without a warning (Constrained Baseline, 320x180, 24 fps) at 41.6 dB PSNR against its
+decode of the original; the API test plays it through the HLS routes and refuses it again when the
+setting is off; the pinned Playwright Chromium plays and seeks it through the real page (the picture
+is the film: `docs/specs/streaming-probe/player.cjs`). Not verified: a real XviD/DivX release
+(every test file came from ffmpeg's own MPEG-4 encoder), a long film (the fixtures last 6 s),
+HD sizes and the CPU load of several streams, the speed of the whole path at 720x576 (only the
+decoder's and the encoder's own figures above).

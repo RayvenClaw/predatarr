@@ -135,6 +135,21 @@ pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM usenet_provider WHERE id = ?").bind(id).execute(db).await?.rows_affected() > 0)
 }
 
+/// Whether MPEG-4 part 2 video is converted to H.264 for playback (docs/specs/streaming.md §17.4).
+pub async fn convert_video(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let v: Option<i64> =
+        sqlx::query_scalar("SELECT convert_video FROM stream_settings WHERE id = 1").fetch_optional(db).await?;
+    Ok(v.is_none_or(|v| v != 0))
+}
+
+pub async fn set_convert_video(db: &SqlitePool, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO stream_settings (id, convert_video) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET convert_video = excluded.convert_video")
+        .bind(i64::from(on))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

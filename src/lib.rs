@@ -4,6 +4,7 @@ pub mod arr;
 pub mod arrcfg;
 pub mod backup;
 pub mod bazarr;
+pub mod codec;
 pub mod config;
 pub mod db;
 pub mod discover;

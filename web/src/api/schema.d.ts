@@ -2245,6 +2245,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usenet/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_settings"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6231,9 +6247,25 @@ export interface components {
             /** Format: int64 */
             unavailable_articles: number;
             video_codec: string;
+            /**
+             * @description The video is converted to H.264 on the server (docs/specs/streaming.md §17): it costs CPU and
+             *     the first picture may take longer.
+             */
+            video_converted: boolean;
             video_range: string;
             /** Format: int32 */
             width: number;
+        };
+        /** @description How streaming behaves (docs/specs/streaming.md §17.4). */
+        StreamSettings: {
+            /**
+             * @description Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about
+             *     one core per converted stream. Off: those files are refused by name.
+             */
+            convert_video: boolean;
+        };
+        StreamSettingsPatch: {
+            convert_video?: boolean | null;
         };
         StreamSubtitle: {
             default: boolean;
@@ -12093,6 +12125,56 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamSettings"];
+                };
+            };
+        };
+    };
+    patch_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamSettingsPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamSettings"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -18,6 +18,7 @@ pub mod mp4;
 pub mod mp4stream;
 pub mod playlist;
 pub mod segmenter;
+pub mod transcode;
 pub mod ts;
 pub mod tscodec;
 pub mod tsstream;

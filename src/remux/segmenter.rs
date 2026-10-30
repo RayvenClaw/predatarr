@@ -35,6 +35,8 @@ pub enum StreamError {
     NotAtKeyframe,
     #[error("segment is too large")]
     TooLarge,
+    #[error("the video could not be converted: {0}")]
+    Convert(String),
     #[error(transparent)]
     Mkv(#[from] MkvError),
     #[error(transparent)]
@@ -421,6 +423,10 @@ pub trait StreamBackend: Send + Sync {
     fn shift_ticks(&self) -> u64 {
         0
     }
+    /// Whether the video is converted to H.264 on the server (docs/specs/streaming.md §17).
+    fn converted(&self) -> bool {
+        false
+    }
 }
 
 impl StreamBackend for MkvStream {
@@ -523,6 +529,9 @@ impl StreamBackend for AviStream {
     fn shift_ticks(&self) -> u64 {
         AviStream::shift_ticks(self)
     }
+    fn converted(&self) -> bool {
+        AviStream::converted(self)
+    }
 }
 
 impl StreamBackend for Mp4Stream {
@@ -557,6 +566,19 @@ impl StreamBackend for Mp4Stream {
 
 /// A playable file of any supported format: the format is recognised from the first bytes and
 /// everything else (sessions, playlists, the player) goes through this type.
+/// How a file is opened.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenOptions {
+    /// Play MPEG-4 part 2 (XviD, DivX) video by converting it to H.264 (docs/specs/streaming.md §17).
+    pub convert_video: bool,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        OpenOptions { convert_video: true }
+    }
+}
+
 pub struct Stream {
     inner: Box<dyn StreamBackend>,
 }
@@ -568,6 +590,10 @@ impl Stream {
 
     /// Sniffs the first bytes and opens the backend for the format.
     pub async fn open(src: Arc<dyn ReadAt>) -> Result<Self, StreamError> {
+        Self::open_with(src, &OpenOptions::default()).await
+    }
+
+    pub async fn open_with(src: Arc<dyn ReadAt>, opts: &OpenOptions) -> Result<Self, StreamError> {
         let mut head = [0u8; 16];
         let n = src.read_at(0, &mut head).await.map_err(|e| StreamError::Mkv(MkvError::Read(e)))?;
         let head = head.get(..n).unwrap_or_default();
@@ -585,7 +611,7 @@ impl Stream {
 
         // [avi]
         if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
-            return Ok(Stream::new(AviStream::open(src).await?));
+            return Ok(Stream::new(AviStream::open_with(src, opts).await?));
         }
 
         // [flv]
@@ -644,6 +670,11 @@ impl Stream {
 
     pub fn shift_ticks(&self) -> u64 {
         self.inner.shift_ticks()
+    }
+
+    /// Whether the video is converted to H.264 on the server (docs/specs/streaming.md §17).
+    pub fn converted(&self) -> bool {
+        self.inner.converted()
     }
 }
 

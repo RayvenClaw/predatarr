@@ -520,6 +520,37 @@ function Guide() {
   );
 }
 
+export const STREAM_SETTINGS = ["usenet", "settings"] as const;
+
+/** Whether XviD/DivX video is converted to H.264 on the server (docs/specs/streaming.md §17.4). */
+function ConvertSetting() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: STREAM_SETTINGS,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/usenet/settings", { signal })),
+  });
+  const save = useMutation({
+    mutationFn: (convert_video: boolean) =>
+      unwrap(api.PATCH("/api/v1/usenet/settings", { body: { convert_video } })),
+    onSuccess: (data) => {
+      qc.setQueryData(STREAM_SETTINGS, data);
+      void qc.invalidateQueries({ queryKey: AUDIT });
+    },
+  });
+  if (q.isError) return <ErrorText error={q.error} />;
+  if (!q.data) return null;
+  return (
+    <div>
+      <Checkbox
+        label="Convert XviD and DivX video to H.264"
+        hint="Browsers cannot play these old files, so the server converts them while you watch. It uses about one CPU core per stream. Off: such releases are refused."
+        checked={q.data.convert_video}
+        onChange={(v) => save.mutate(v)}
+      />
+      <ErrorText error={save.error} />
+    </div>
+  );
+}
 /** Settings card: the Usenet servers predatarr streams from. */
 export function UsenetCard() {
   const [dialog, setDialog] = useState<{ editing: Provider | undefined } | null>(null);
@@ -579,6 +610,7 @@ export function UsenetCard() {
           </table>
         </div>
       )}
+      <ConvertSetting />
       <Guide />
       {dialog && (
         <ProviderModal

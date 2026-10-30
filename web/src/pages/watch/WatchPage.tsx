@@ -139,6 +139,12 @@ function Playable({
   return (
     <>
       <Banners info={info} ready={ready} />
+      {ready.video_converted && (
+        <p role="status" className={s.banner}>
+          This film is converted for your browser on the server. It uses CPU, so starting and
+          seeking can take a moment.
+        </p>
+      )}
       {play.fellBackFrom && (
         <p role="status" className={s.banner}>
           This browser cannot play the {play.fellBackFrom} sound; another audio track was chosen.
