@@ -1,0 +1,10 @@
+Small FLV files made with ffmpeg 6.1.2 (Alpine 3.22, `sh gen.sh` in a throwaway container) from
+ffmpeg's own synthetic sources: no third-party content.
+
+  h264_aac.flv          H.264 (B-frames) + AAC, onMetaData with a keyframe index
+  h264_mp3.flv          H.264 + MP3
+  h264_aac_nometa.flv   H.264 + AAC without onMetaData (the index must come from scanning tags)
+  sorenson_mp3.flv      Sorenson H.263 (flv1) + MP3: must be refused by name
+
+*.streams.json, *.video-packets.csv, *.audio0-packets.csv, *.video-frames.csv as in tests/fixtures/avi.
+Times are milliseconds; ffprobe's pts includes the AVC composition time.

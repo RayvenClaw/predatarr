@@ -1,0 +1,16 @@
+Small AVI files made with ffmpeg 6.1.2 (Alpine 3.22, `sh gen.sh` in a throwaway container) from
+ffmpeg's own synthetic sources: no third-party content.
+
+  h264_mp3.avi        H.264 (B-frames, idx1 index) + MP3
+  h264_aac_ac3.avi    H.264 + AAC (tag 0xFF, raw frames) + AC-3 (tag 0x2000), two languages
+  xvid_mp3.avi        MPEG-4 part 2 ("XVID") + MP3: must be refused by name
+
+*.streams.json       ffprobe -show_format -show_streams
+*.video-packets.csv  packets of the video stream in file order: pts,dts,duration,size,pos,flags
+*.audio0-packets.csv same for the first audio stream
+*.video-frames.csv   DECODED frames in display order: pts,pkt_dts,pkt_pos,pict_type (the display rank
+                     of each chunk is the oracle for B-frame reordering: AVI stores no pts)
+
+`pos` is the file offset of a chunk's data. ffmpeg writes the OpenDML header list (`odml`) but no
+super index for files this small; the `indx`/`ix##` parsing is covered by a synthetic builder in
+src/remux/avi.rs.

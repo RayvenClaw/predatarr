@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 
+use super::avistream::AviStream;
 use super::blocks::{Frame, TrackRule, parse_cluster};
 use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
+use super::flvstream::FlvStream;
 use super::fmp4::{self, Fragment, Handler, InitTrack, Mp4Error, NON_SYNC, SYNC, Sample};
 use super::mkv::{self, MkvError, MkvIndex, Track, TrackKind};
 use super::mp4::Mp4Error as Mp4ReadError;
@@ -43,6 +45,10 @@ pub enum StreamError {
     Mp4Read(#[from] Mp4ReadError),
     #[error("MPEG-TS: {0}")]
     Ts(&'static str),
+    #[error(transparent)]
+    Avi(#[from] super::avi::AviError),
+    #[error(transparent)]
+    Flv(#[from] super::flv::FlvError),
 }
 
 /// One audio track the player can choose.
@@ -455,6 +461,69 @@ impl StreamBackend for MkvStream {
     }
 }
 
+impl StreamBackend for FlvStream {
+    fn video(&self) -> &Track {
+        FlvStream::video(self)
+    }
+    fn video_entry(&self) -> &Entry {
+        FlvStream::video_entry(self)
+    }
+    fn audio(&self) -> &[AudioChoice] {
+        FlvStream::audio(self)
+    }
+    fn segment_count(&self) -> usize {
+        FlvStream::segment_count(self)
+    }
+    fn segment_ms(&self, n: usize) -> Option<u64> {
+        FlvStream::segment_ms(self, n)
+    }
+    fn duration_ms(&self) -> u64 {
+        FlvStream::duration_ms(self)
+    }
+    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        FlvStream::init_segment(self, audio)
+    }
+    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
+        Box::pin(FlvStream::segment(self, n, audio))
+    }
+    fn source(&self) -> &Arc<dyn ReadAt> {
+        FlvStream::source(self)
+    }
+}
+
+impl StreamBackend for AviStream {
+    fn video(&self) -> &Track {
+        AviStream::video(self)
+    }
+    fn video_entry(&self) -> &Entry {
+        AviStream::video_entry(self)
+    }
+    fn audio(&self) -> &[AudioChoice] {
+        AviStream::audio(self)
+    }
+    fn segment_count(&self) -> usize {
+        AviStream::segment_count(self)
+    }
+    fn segment_ms(&self, n: usize) -> Option<u64> {
+        AviStream::segment_ms(self, n)
+    }
+    fn duration_ms(&self) -> u64 {
+        AviStream::duration_ms(self)
+    }
+    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        AviStream::init_segment(self, audio)
+    }
+    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
+        Box::pin(AviStream::segment(self, n, audio))
+    }
+    fn source(&self) -> &Arc<dyn ReadAt> {
+        AviStream::source(self)
+    }
+    fn shift_ticks(&self) -> u64 {
+        AviStream::shift_ticks(self)
+    }
+}
+
 impl StreamBackend for Mp4Stream {
     fn video(&self) -> &Track {
         Mp4Stream::video(self)
@@ -514,8 +583,14 @@ impl Stream {
         }
 
         // [avi]
+        if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
+            return Ok(Stream::new(AviStream::open(src).await?));
+        }
 
         // [flv]
+        if head.starts_with(b"FLV\x01") {
+            return Ok(Stream::new(FlvStream::open(src).await?));
+        }
 
         // Anything else is tried as MP4/MOV, which refuses what it is not.
         Ok(Stream::new(Mp4Stream::open(src).await?))

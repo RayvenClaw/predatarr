@@ -13,20 +13,21 @@ pub enum Kind {
     SevenZip,
     Zip,
     Avi,
+    /// Flash video.
+    Flv,
     Other,
 }
 
 impl Kind {
     /// Something the player can open directly.
     pub fn is_media(self) -> bool {
-        matches!(self, Kind::Ebml | Kind::Mp4 | Kind::Ts)
+        matches!(self, Kind::Ebml | Kind::Mp4 | Kind::Ts | Kind::Avi | Kind::Flv)
     }
 
     /// A container this streamer does not handle, for the refusal message.
     pub fn unsupported_name(self) -> Option<&'static str> {
         match self {
             Kind::Zip => Some("zip archive"),
-            Kind::Avi => Some("AVI video"),
             _ => None,
         }
     }
@@ -59,6 +60,8 @@ pub fn sniff(head: &[u8]) -> Kind {
         Kind::Zip
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
         Kind::Avi
+    } else if head.starts_with(b"FLV\x01") {
+        Kind::Flv
     } else {
         Kind::Other
     }
@@ -133,6 +136,9 @@ mod tests {
         assert_eq!(sniff(b"hello world, plain text"), Kind::Other);
         assert_eq!(sniff(b""), Kind::Other);
         assert!(Kind::Ebml.is_media() && Kind::Mp4.is_media() && Kind::Ts.is_media() && !Kind::Rar.is_media());
+        assert!(Kind::Avi.is_media() && Kind::Flv.is_media());
+        assert_eq!(Kind::Avi.unsupported_name(), None);
+        assert_eq!(sniff(b"FLV\x01\x05\0\0\0\x09"), Kind::Flv);
         assert_eq!(Kind::Zip.unsupported_name(), Some("zip archive"));
     }
 

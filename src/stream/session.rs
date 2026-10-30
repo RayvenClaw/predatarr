@@ -13,7 +13,9 @@ use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
 use super::diag::{Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag};
+use crate::remux::avi::AviError;
 use crate::remux::codec::CodecError;
+use crate::remux::flv::FlvError;
 use crate::remux::mkv::{MkvError, Track};
 use crate::remux::mp4::Mp4Error as Mp4ReadError;
 use crate::remux::segmenter::{Stream, StreamError};
@@ -91,6 +93,10 @@ impl From<&ReleaseError> for StreamFailure {
 
 impl From<&StreamError> for StreamFailure {
     fn from(e: &StreamError) -> Self {
+        // A codec the container reader met is the codec layer's refusal like any other.
+        if let StreamError::Avi(AviError::Codec(c)) | StreamError::Flv(FlvError::Codec(c)) = e {
+            return StreamFailure::from(&StreamError::Codec(c.clone()));
+        }
         let failure = match e {
             StreamError::NoVideo => StreamFailure::new("no_video", "The file has no video track this player can use."),
             StreamError::Mkv(MkvError::NoCues) => {
@@ -98,11 +104,11 @@ impl From<&StreamError> for StreamFailure {
             }
             StreamError::Mkv(MkvError::NotMatroska) => StreamFailure::new(
                 "unsupported",
-                "This release cannot be streamed: only Matroska and MP4/MOV video is supported so far.",
+                "This release cannot be streamed: only Matroska, MP4/MOV, AVI and FLV video is supported so far.",
             ),
             StreamError::Mp4Read(Mp4ReadError::NotMp4) => StreamFailure::new(
                 "unsupported",
-                "This release cannot be streamed: only Matroska and MP4/MOV video is supported so far.",
+                "This release cannot be streamed: only Matroska, MP4/MOV, AVI and FLV video is supported so far.",
             ),
             StreamError::Mp4Read(Mp4ReadError::Unsupported(what)) => StreamFailure::new(
                 "unsupported",
@@ -111,6 +117,22 @@ impl From<&StreamError> for StreamFailure {
             StreamError::Ts(what) => StreamFailure::new(
                 "unsupported",
                 format!("This release cannot be streamed: its MPEG transport stream is not supported ({what})."),
+            ),
+            StreamError::Avi(AviError::NotAvi | AviError::Corrupt(_)) => StreamFailure::new(
+                "unsupported",
+                "This release cannot be streamed: the AVI file is damaged or built in an unusual way.",
+            ),
+            StreamError::Avi(AviError::Unsupported(what)) => StreamFailure::new(
+                "unsupported",
+                format!("This release cannot be streamed: {what} is not supported yet."),
+            ),
+            StreamError::Flv(FlvError::NotFlv | FlvError::Corrupt(_)) => StreamFailure::new(
+                "unsupported",
+                "This release cannot be streamed: the FLV file is damaged or built in an unusual way.",
+            ),
+            StreamError::Flv(FlvError::Unsupported(what)) => StreamFailure::new(
+                "unsupported",
+                format!("This release cannot be streamed: {what} is not supported yet."),
             ),
             StreamError::Codec(CodecError::Unsupported(codec)) => StreamFailure::new(
                 "unsupported",
@@ -831,6 +853,50 @@ mod tests {
         let nzb = Nzb { files: vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)] };
         let s = sessions.create("w", 1, "3", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.failure.unwrap().code, "no_media");
+    }
+
+    #[tokio::test]
+    async fn avi_streams_and_a_codec_a_browser_cannot_play_is_refused_by_name() {
+        let (srv, sessions) = rig(Limits::default());
+        let good = Nzb {
+            files: vec![post_file(
+                &srv,
+                "a-",
+                "Film.avi",
+                include_bytes!("../../tests/fixtures/avi/h264_aac_ac3.avi"),
+                20_000,
+            )],
+        };
+        let s = sessions.create("u", 1, "avi", async move { Ok(good) }).unwrap();
+        let r = wait_ready(&s).await.ready.unwrap();
+        assert_eq!(r.audio.len(), 2);
+        let xvid = Nzb {
+            files: vec![post_file(
+                &srv,
+                "b-",
+                "Film.avi",
+                include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
+                20_000,
+            )],
+        };
+        let s = sessions.create("v", 1, "xvid", async move { Ok(xvid) }).unwrap();
+        let f = wait_ready(&s).await.failure.unwrap();
+        assert_eq!(f.code, "unsupported");
+        assert!(f.message.contains("MPEG-4 part 2"), "{}", f.message);
+
+        let flv = Nzb {
+            files: vec![post_file(
+                &srv,
+                "c-",
+                "Film.flv",
+                include_bytes!("../../tests/fixtures/flv/sorenson_mp3.flv"),
+                20_000,
+            )],
+        };
+        let s = sessions.create("w", 1, "flv", async move { Ok(flv) }).unwrap();
+        let f = wait_ready(&s).await.failure.unwrap();
+        assert_eq!(f.code, "unsupported");
+        assert!(f.message.contains("Sorenson H.263"), "{}", f.message);
     }
 
     #[tokio::test]

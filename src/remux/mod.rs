@@ -4,9 +4,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+pub mod avc;
+pub mod avi;
+pub mod avistream;
 pub mod blocks;
 pub mod codec;
 pub mod ebml;
+pub mod flv;
+pub mod flvstream;
 pub mod fmp4;
 pub mod mkv;
 pub mod mp4;
@@ -29,4 +34,11 @@ pub(crate) mod fixtures {
     pub const MP4_HEVC: &[u8] = include_bytes!("../../tests/fixtures/mp4/hevc_eac3.mp4");
     pub const MP4_AV1: &[u8] = include_bytes!("../../tests/fixtures/mp4/av1_opus.mp4");
     pub const MOV_H264: &[u8] = include_bytes!("../../tests/fixtures/mp4/h264_aac.mov");
+    pub const AVI_H264_MP3: &[u8] = include_bytes!("../../tests/fixtures/avi/h264_mp3.avi");
+    pub const AVI_H264_AAC_AC3: &[u8] = include_bytes!("../../tests/fixtures/avi/h264_aac_ac3.avi");
+    pub const AVI_XVID_MP3: &[u8] = include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi");
+    pub const FLV_H264_AAC: &[u8] = include_bytes!("../../tests/fixtures/flv/h264_aac.flv");
+    pub const FLV_H264_MP3: &[u8] = include_bytes!("../../tests/fixtures/flv/h264_mp3.flv");
+    pub const FLV_H264_AAC_NOMETA: &[u8] = include_bytes!("../../tests/fixtures/flv/h264_aac_nometa.flv");
+    pub const FLV_SORENSON_MP3: &[u8] = include_bytes!("../../tests/fixtures/flv/sorenson_mp3.flv");
 }

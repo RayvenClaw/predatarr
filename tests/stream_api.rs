@@ -639,3 +639,62 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
     assert_eq!((d["release"]["name"].as_str(), d["release"]["kind"].as_str()), (Some("Film.A.ts"), Some("ts")));
     assert_eq!(d["health"]["verdict"], "ok");
 }
+
+// ---- AVI and FLV releases play through the same chain (docs/specs/streaming.md §15.3) ----
+
+const AVI_FILM: &[u8] = include_bytes!("fixtures/avi/h264_aac_ac3.avi");
+const AVI_XVID: &[u8] = include_bytes!("fixtures/avi/xvid_mp3.avi");
+const FLV_FILM: &[u8] = include_bytes!("fixtures/flv/h264_aac.flv");
+const FLV_SORENSON: &[u8] = include_bytes!("fixtures/flv/sorenson_mp3.flv");
+
+#[tokio::test]
+async fn an_avi_release_plays_and_one_with_xvid_is_refused_by_name() {
+    let r = rig_for([("Film.A.avi", AVI_FILM), ("Film.B.avi", AVI_FILM)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let ready = &info["ready"];
+    assert_eq!((ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)), (Some(2), Some(2)));
+    assert!(ready["video_codec"].as_str().unwrap().starts_with("avc1.64"));
+    let base = format!("/api/v1/stream/{id}");
+    assert!(r.get(&format!("{base}/master.m3u8?audio=1")).await.raw.contains("ac-3"));
+    let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    let seg = r.get(&format!("{base}/seg/1.m4s?audio=1")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+
+    let x = rig_for([("Film.A.avi", AVI_XVID), ("Film.B.avi", AVI_XVID)]).await;
+    let xid = x.start(&x.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let failed = x.until_done(&xid).await;
+    assert_eq!(failed["phase"], "failed", "{failed}");
+    assert_eq!(failed["failure"]["code"], "unsupported");
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("MPEG-4 part 2"), "{failed}");
+}
+
+#[tokio::test]
+async fn an_flv_release_plays_and_one_with_sorenson_video_is_refused_by_name() {
+    let r = rig_for([("Film.A.flv", FLV_FILM), ("Film.B.flv", FLV_FILM)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let ready = &info["ready"];
+    assert_eq!(ready["video_codec"], "avc1.64000c");
+    assert_eq!((ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)), (Some(2), Some(1)));
+    let base = format!("/api/v1/stream/{id}");
+    let init = r.get(&format!("{base}/init.mp4?audio=0")).await;
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    let seg = r.get(&format!("{base}/seg/0.m4s?audio=0")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+
+    let x = rig_for([("Film.A.flv", FLV_SORENSON), ("Film.B.flv", FLV_SORENSON)]).await;
+    let xid = x.start(&x.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let failed = x.until_done(&xid).await;
+    assert_eq!(failed["phase"], "failed", "{failed}");
+    assert_eq!(failed["failure"]["code"], "unsupported");
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("Sorenson H.263"), "{failed}");
+
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    let one = ai(&r, &key, &format!("/streams/{id}")).await;
+    assert_eq!(one.body["session"]["release"]["kind"], "flv");
+}

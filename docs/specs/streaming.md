@@ -728,17 +728,36 @@ by name (`CodecError::Unsupported`), never played as a black picture.
   - HEVC access units differ from ffprobe's packet sizes by the zero byte of a four-byte start code
     (ffmpeg's parser hands it to the previous packet); the NAL units are identical.
   - Files over 12 h are refused (the 33-bit clock could not be unwrapped unambiguously).
-### 15.3 AVI and FLV (`remux::avi`, `remux::flv`)
+
+### 15.3 AVI and FLV (`remux::avi`, `remux::avistream`, `remux::avc`, `remux::flv`, `remux::flvstream`)
 
 - **AVI.** RIFF `hdrl` (avih, strl: strh, strf, indx), `idx1` and OpenDML `indx`/`ix##` super
-  indexes give every chunk's offset and keyframe flag; chunks are frames. Playable only when the
-  codec is: H.264 (`H264`/`avc1`, Annex B or length-prefixed, `avcC` built when absent), HEVC, and
-  audio MP3 (0x55), AAC (0xFF/0x00FF), AC-3 (0x2000), E-AC-3. XviD, DivX, MPEG-4 ASP, MJPEG,
-  WMV, MS-MPEG4 and PCM are refused by name.
+  indexes give every chunk's offset and keyframe flag; chunks are frames. `idx1` offsets are
+  counted from the `movi` list type or from the file start: the first stream chunks decide which
+  (all of the first eight must be found where the base says). A file with no index is refused
+  (finding the chunks would read the whole file).
+  Playable only when the codec is: H.264 (`H264`/`avc1`/`X264`, Annex B or length-prefixed) and
+  audio MP3 (0x55), AAC (0xFF with its AudioSpecificConfig), AC-3 and E-AC-3 (0x2000, told apart
+  by the bitstream id). XviD, DivX, MPEG-4 ASP, MS-MPEG4, MJPEG, WMV, MPEG-1/2, uncompressed
+  video and HEVC (rare in AVI; no `hvcC` is built) are refused by name; audio the player cannot
+  use (PCM, WMA, DTS, Vorbis) is left out of the audio list and the video still plays.
+- **Time.** AVI stores no pts. Frame time is the stream's `dwScale/dwRate` per frame (an empty
+  chunk is a dropped frame: the previous one lasts one period longer). Audio time is one period
+  per chunk (`dwSampleSize` 0) or per `dwSampleSize` bytes; empty audio chunks are padding.
+- **H.264 without configuration.** `avcC` is built from the SPS/PPS in the strf extra data and
+  the first keyframe; Annex B access units become 4-byte length-prefixed samples with parameter
+  sets, delimiters and end markers dropped (the configuration carries them).
+- **B-frame order.** The picture order count (type 0) of each frame's first slice is decoded from
+  the slice header (SPS/PPS parsed minimally), the frames of each IDR group are ranked by it, and
+  a frame's presentation time is the decode time of the frame shown at its rank, plus one
+  constant delay (the largest `decode - display` measured on the first 48 frames, reading 8 KiB
+  of each). The audio starts at the same delay. Streams with another order count type are played
+  in decode order.
 - **FLV.** Tag walk with `onMetaData` (duration, keyframes `times`/`filepositions` when present),
   AVC/HEVC (enhanced FLV) and AAC/MP3 tags; without keyframe metadata the index is built by
   scanning the video tag headers (tags are contiguous, so this reads the whole file; a size cap
-  refuses what it cannot scan cheaply).
+  refuses what it cannot scan cheaply). The tag table is turned into the MP4 sample tables
+  (`remux::mp4::Mp4File`) and played by the MP4 backend, so both formats share the segmenter.
 - **Refused** like AVI: Sorenson H.263, VP6, Screen Video, Speex, Nellymoser.
 
 ### 15.4 7z (`vfs::sevenz`) and compressed RAR (`vfs::rarlz`)
