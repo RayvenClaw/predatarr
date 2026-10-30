@@ -183,6 +183,7 @@ export const INDEXER_ERROR: Record<string, string> = {
   indexer_error: "The indexer answered with an error.",
   indexer_response_too_large: "The indexer's answer was too large.",
   indexer_invalid_response: "The answer was not a Newznab/Torznab document.",
+  indexer_link_refused: "predatarr refused the indexer's download link; the log says why.",
 };
 
 /** The release filter's rules (docs/specs/release-filter.md §5). */
@@ -207,6 +208,7 @@ export const FAILURE_TEXT: Record<string, string> = {
   indexer_error: "Error answer",
   indexer_response_too_large: "Answer too large",
   indexer_invalid_response: "Not a Newznab/Torznab answer",
+  indexer_link_refused: "Download link refused",
 };
 
 /** The kinds of upstream call, in the order the statistics page lists them. */

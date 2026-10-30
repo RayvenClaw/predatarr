@@ -525,6 +525,7 @@ fn fetch_message(e: &FetchError) -> &'static str {
         FetchError::Status(_) | FetchError::Api(_) => "The indexer answered with an error.",
         FetchError::TooLarge => "The indexer's answer is too large.",
         FetchError::Invalid => "The answer is not a Newznab/Torznab capabilities document.",
+        FetchError::LinkRefused(_) => "The indexer's download link was refused.",
     }
 }
 

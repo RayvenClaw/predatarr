@@ -19,9 +19,23 @@ export interface VideoFamily {
   who: string;
 }
 
+/** H.264 profiles outside Baseline, Main and High, by the byte after `avc1.`. */
+const RARE_H264: Record<string, string> = {
+  "6e": "10-bit H.264 (High 10 profile)",
+  "7a": "H.264 in the High 4:2:2 profile",
+  f4: "H.264 in the High 4:4:4 profile",
+};
+
 export function videoFamily(codec: string): VideoFamily {
   const c = codec.toLowerCase();
   if (c.startsWith("avc1") || c.startsWith("avc3")) {
+    const rare = RARE_H264[c.slice(5, 7)];
+    if (rare) {
+      return {
+        name: rare,
+        who: "Chrome or Edge on a computer; Firefox refuses it, and an ordinary 8-bit release of the same film plays in every current browser",
+      };
+    }
     return { name: "H.264", who: "every current browser" };
   }
   if (c.startsWith("hvc1") || c.startsWith("hev1")) {
@@ -52,7 +66,13 @@ export function audioName(codec: string): string {
 }
 
 export type Playability =
-  | { kind: "video"; family: VideoFamily; codec: string }
+  | {
+      kind: "video";
+      family: VideoFamily;
+      codec: string;
+      /** The same film named so that this browser accepts it (`asHigh`), when it does. */
+      tryAs: string | null;
+    }
   | {
       kind: "ok";
       /** The audio track to start with; null for a film without sound or none this browser plays. */
@@ -66,10 +86,44 @@ export type Playability =
 const type = (video: string, audio?: string) =>
   `video/mp4; codecs="${audio ? `${video},${audio}` : video}"`;
 
+const HIGH_10 = /\b(avc[13]\.)6e/gi;
+
+/** A High 10 codec string named as High, or null for anything else. */
+export function asHigh(codec: string): string | null {
+  const high = codec.replace(HIGH_10, "$164");
+  return high === codec ? null : high;
+}
+
+/**
+ * Firefox refuses High 10 by its name and then decodes it correctly when it is called High (spec
+ * §12.2). The name comes from the init segment too, so hls.js cannot be told another one: until the
+ * returned function runs, the name is changed where it reaches the browser.
+ */
+export function acceptHigh10(): () => void {
+  if (typeof MediaSource === "undefined") return () => undefined;
+  const { isTypeSupported } = MediaSource;
+  const { addSourceBuffer } = MediaSource.prototype;
+  const renamed = (t: string) => asHigh(t) ?? t;
+  MediaSource.isTypeSupported = (t) => isTypeSupported.call(MediaSource, renamed(t));
+  MediaSource.prototype.addSourceBuffer = function (t) {
+    return addSourceBuffer.call(this, renamed(t));
+  };
+  return () => {
+    MediaSource.isTypeSupported = isTypeSupported;
+    MediaSource.prototype.addSourceBuffer = addSourceBuffer;
+  };
+}
+
 export async function checkPlayability(ready: Ready, supported: Supported): Promise<Playability> {
   const dims = { width: ready.width, height: ready.height, mbps: ready.health.bitrate_mbps * 8 };
   if (!(await supported(type(ready.video_codec), dims))) {
-    return { kind: "video", family: videoFamily(ready.video_codec), codec: ready.video_codec };
+    const high = asHigh(ready.video_codec);
+    return {
+      kind: "video",
+      family: videoFamily(ready.video_codec),
+      codec: ready.video_codec,
+      tryAs: high !== null && (await supported(type(high), dims)) ? high : null,
+    };
   }
   // The default track first, then the others in file order.
   const order = [...ready.audio].sort(

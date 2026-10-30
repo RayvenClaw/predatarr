@@ -499,6 +499,21 @@ exists; an `supported: false` there also counts as a no). Video is never transco
 - Video not decodable: say so, name the family from the codec string (`avc1` H.264, `hvc1`/`hev1`
   HEVC, `av01` AV1) and who can usually play it (H.264 everywhere; HEVC in Safari and in Chrome or
   Edge with hardware decoding; AV1 in current Chrome, Edge and Firefox). No player is shown.
+  H.264 is only "everywhere" for Baseline, Main and High: the profile byte after `avc1.` tells
+  `6e` High 10, `7a` High 4:2:2 and `f4` High 4:4:4 apart, and those get their own wording. Measured
+  in Playwright's Firefox 157 with libavcodec present: `isTypeSupported` and `decodingInfo` refuse
+  them, `addSourceBuffer` throws `NotSupportedError`. Chromium 156 played a real High 10 file (62
+  frames, none dropped); for 4:2:2 and 4:4:4 only its `isTypeSupported` was checked.
+- That refusal is about the name. Firefox decoded the same High 10 file through Media Source once it
+  was called `avc1.640032`, and three frames compared with Chromium's differ by 0.43/255 on average.
+  So when High 10 is refused and the same string with `64` is accepted, the card offers **Try anyway**:
+  `acceptHigh10` renames `avc1.6e` to `avc1.64` in `MediaSource.isTypeSupported` and
+  `addSourceBuffer` for as long as the page is open, and hls.js runs with `useMediaCapabilities` off,
+  because it would ask about the real name for anything above 1080p and drop the level. It is a choice
+  and not the default because this is only measured on Linux with libavcodec; a Firefox whose decoder
+  really lacks High 10 would give a black picture where the card gives an explanation. Rejected:
+  rewriting the profile byte of `avcC` and `CODECS` on the server (a second init segment per session for
+  one browser's naming rule) and a hls.js loader hook (more code doing the same rename).
 - Video fine, the default audio not (AC-3 and E-AC-3 outside Edge and Safari, FLAC in old
   browsers): the first audio track the browser can decode is chosen, and the menu says why. If none
   can be decoded the video plays without sound and the page says which codecs are missing.

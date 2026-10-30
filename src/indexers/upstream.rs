@@ -38,6 +38,10 @@ pub enum FetchError {
     Invalid,
     #[error("the indexer answered with error {0}")]
     Api(u16),
+    /// A release link predatarr will not fetch, with the reason. Never sent to the indexer, so
+    /// this says nothing about its answer; the link itself stays out, it holds the API key.
+    #[error("the indexer's download link was refused: {0}")]
+    LinkRefused(&'static str),
 }
 
 impl FetchError {
@@ -50,6 +54,7 @@ impl FetchError {
             Self::Status(_) | Self::Api(_) => "indexer_error",
             Self::TooLarge => "indexer_response_too_large",
             Self::Invalid => "indexer_invalid_response",
+            Self::LinkRefused(_) => "indexer_link_refused",
         }
     }
 
@@ -197,12 +202,27 @@ fn refused_literal(url: &Url, public_only: bool) -> bool {
     }
 }
 
+/// Move a plain http link on the indexer's own https address to https. Newznab sites build links
+/// from the URL they are configured with, which often still says http behind a TLS proxy, and the
+/// link holds the API key: it must not cross the network in clear, even with `allow_http` on. Only
+/// the scheme is in doubt, so another port is left alone (and then refused unless `allow_http`).
+fn upgrade_to_https(url: &mut Url, base: &Url) {
+    let same_port = url.port().is_none() || url.port() == base.port_or_known_default();
+    if url.scheme() == "http" && base.scheme() == "https" && url.host() == base.host() && same_port {
+        // Neither fails for an http URL with a host.
+        let _ = url.set_scheme("https");
+        let _ = url.set_port(base.port());
+    }
+}
+
 /// Fetch a release file. Follows up to three redirects, to the same host only, each re-checked.
-/// `public_only`: the link came from a public indexer and leads elsewhere, so it must not reach
-/// the local network (`Indexers::download_client`).
+/// `base` is the indexer's stored address (`upgrade_to_https`). `public_only`: the link came from a
+/// public indexer and leads elsewhere, so it must not reach the local network
+/// (`Indexers::download_client`).
 pub async fn download(
     http: &HttpClient,
     url: &str,
+    base: &Url,
     allow_http: bool,
     public_only: bool,
     timeout: Duration,
@@ -211,13 +231,18 @@ pub async fn download(
     let mut url = Url::parse(url).map_err(|_| FetchError::Invalid)?;
     let origin_host = url.host_str().map(str::to_owned).ok_or(FetchError::Invalid)?;
     for _ in 0..=MAX_REDIRECTS {
-        let scheme_ok = url.scheme() == "https" || (url.scheme() == "http" && allow_http);
-        if !scheme_ok
-            || !url.username().is_empty()
-            || url.host_str() != Some(origin_host.as_str())
-            || refused_literal(&url, public_only)
-        {
-            return Err(FetchError::Invalid);
+        upgrade_to_https(&mut url, base);
+        if !(url.scheme() == "https" || (url.scheme() == "http" && allow_http)) {
+            return Err(FetchError::LinkRefused("it is not https"));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(FetchError::LinkRefused("it carries credentials"));
+        }
+        if url.host_str() != Some(origin_host.as_str()) {
+            return Err(FetchError::LinkRefused("it leads to another host"));
+        }
+        if refused_literal(&url, public_only) {
+            return Err(FetchError::LinkRefused("it leads to a refused address"));
         }
         let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
         if resp.status().is_redirection() {
@@ -253,6 +278,9 @@ pub async fn download(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -276,10 +304,132 @@ mod tests {
         let http = HttpClient::new(None).unwrap();
         let fetch = |u: &'static str, public_only| {
             let http = http.clone();
-            async move { download(&http, u, true, public_only, Duration::from_secs(1), &TORRENT_RULES).await.map(|_| ()) }
+            let base = Url::parse("https://idx.example/").unwrap();
+            async move {
+                download(&http, u, &base, true, public_only, Duration::from_secs(1), &TORRENT_RULES).await.map(|_| ())
+            }
         };
-        assert_eq!(fetch("http://169.254.169.254/x", false).await, Err(FetchError::Invalid));
-        assert_eq!(fetch("http://127.0.0.1:9/x", true).await, Err(FetchError::Invalid));
+        let address = Err(FetchError::LinkRefused("it leads to a refused address"));
+        assert_eq!(fetch("http://169.254.169.254/x", false).await, address);
+        assert_eq!(fetch("http://127.0.0.1:9/x", true).await, address);
+        let credentials = Err(FetchError::LinkRefused("it carries credentials"));
+        assert_eq!(fetch("https://user@idx.example/x", false).await, credentials);
+        assert_eq!(fetch("https://:secret@idx.example/x", false).await, credentials);
+        assert_eq!(fetch("ftp://idx.example/x", false).await, Err(FetchError::LinkRefused("it is not https")));
+    }
+
+    #[test]
+    fn only_the_indexers_own_https_address_upgrades_a_link() {
+        let upgraded = |link: &str, base: &str| {
+            let mut url = Url::parse(link).unwrap();
+            upgrade_to_https(&mut url, &Url::parse(base).unwrap());
+            url.to_string()
+        };
+        let base = "https://api.idx.example/";
+        assert_eq!(upgraded("http://api.idx.example/api?t=get&id=1", base), "https://api.idx.example/api?t=get&id=1");
+        assert_eq!(upgraded("http://API.idx.example:80/x", base), "https://api.idx.example/x");
+        assert_eq!(upgraded("http://idx.example:8443/x", "https://idx.example:8443/"), "https://idx.example:8443/x");
+        assert_eq!(upgraded("http://idx.example/x", "https://idx.example:8443/"), "https://idx.example:8443/x");
+        // Another service, another name, or an indexer that is plain http itself.
+        for (link, base) in [
+            ("http://api.idx.example:8080/x", base),
+            ("http://cdn.idx.example/x", base),
+            ("http://idx.example/x", base),
+            ("http://prowlarr:9696/1/download", "http://prowlarr:9696/"),
+        ] {
+            assert_eq!(upgraded(link, base), link);
+        }
+    }
+
+    /// A TLS server for `localhost` that gives one connection each to `responses` (told its port),
+    /// and a client that trusts it. The count is of requests that came through TLS.
+    async fn tls_server(responses: impl FnOnce(u16) -> Vec<String>) -> (HttpClient, u16, Arc<AtomicUsize>) {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        crate::tls::install_provider();
+        let (cert_pem, key_pem) = crate::tls::generate(&["localhost".to_owned()]).unwrap();
+        let certs: Vec<_> = CertificateDer::pem_slice_iter(cert_pem.as_bytes()).collect::<Result<_, _>>().unwrap();
+        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&served);
+        let answers = responses(port);
+        tokio::spawn(async move {
+            for response in answers {
+                let Ok((tcp, _)) = listener.accept().await else { return };
+                let Ok(mut tls) = acceptor.accept(tcp).await else { continue };
+                let mut buf = [0u8; 4096];
+                let _ = tls.read(&mut buf).await;
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = tls.write_all(response.as_bytes()).await;
+                let _ = tls.shutdown().await;
+            }
+        });
+        (HttpClient::new(Some(cert_pem.as_bytes())).unwrap(), port, served)
+    }
+
+    const NZB_ANSWER: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/x-nzb\r\nConnection: close\r\n\
+                              Content-Length: 12\r\n\r\n<nzb></nzb>\n";
+
+    #[tokio::test]
+    async fn an_http_link_on_an_https_indexer_is_fetched_over_https() {
+        // With `allow_http` on too: a plain request would fail the handshake, and leak the key.
+        for allow_http in [false, true] {
+            let (http, port, served) = tls_server(|_| vec![NZB_ANSWER.to_owned()]).await;
+            let base = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+            let link = format!("http://localhost:{port}/api?t=get&id=1");
+            let got = download(&http, &link, &base, allow_http, false, Duration::from_secs(5), &NZB_RULES).await;
+            assert_eq!(got.unwrap().body, b"<nzb></nzb>\n");
+            assert_eq!(served.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_back_to_http_stays_on_https() {
+        let (http, port, served) = tls_server(|port| {
+            let hop = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/file\r\nConnection: close\r\n\
+                 Content-Length: 0\r\n\r\n"
+            );
+            vec![hop, NZB_ANSWER.to_owned()]
+        })
+        .await;
+        let base = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+        let link = format!("https://localhost:{port}/dl");
+        let got = download(&http, &link, &base, false, false, Duration::from_secs(5), &NZB_RULES).await;
+        assert_eq!(got.unwrap().body, b"<nzb></nzb>\n");
+        assert_eq!(served.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn an_http_link_elsewhere_is_refused_without_a_request() {
+        let upstream = wiremock::MockServer::start().await;
+        let http = HttpClient::new(None).unwrap();
+        let link = format!("{}/dl", upstream.uri());
+        // Another port and another host: the indexer's https says nothing of them.
+        for base in ["https://127.0.0.1:1/", "https://localhost:1/"] {
+            let base = Url::parse(base).unwrap();
+            let got = download(&http, &link, &base, false, false, Duration::from_secs(1), &NZB_RULES).await;
+            assert_eq!(got.map(|_| ()), Err(FetchError::LinkRefused("it is not https")));
+        }
+        assert!(upstream.received_requests().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_link_has_its_own_code_and_never_names_the_link() {
+        let e = FetchError::LinkRefused("it is not https");
+        assert_eq!(e.code(), "indexer_link_refused");
+        assert_eq!(e.to_string(), "the indexer's download link was refused: it is not https");
     }
 
     #[test]

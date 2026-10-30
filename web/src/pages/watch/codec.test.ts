@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { audioName, checkPlayability, videoFamily, type Ready, type Supported } from "./codec";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  acceptHigh10,
+  asHigh,
+  audioName,
+  checkPlayability,
+  videoFamily,
+  type Ready,
+  type Supported,
+} from "./codec";
 
 function ready(over: Partial<Ready> = {}): Ready {
   return {
@@ -38,6 +46,14 @@ describe("videoFamily", () => {
     expect(videoFamily("vp09.00.10.08").name).toBe("vp09.00.10.08");
   });
 
+  it("does not promise every browser for the rare H.264 profiles", () => {
+    expect(videoFamily("avc1.6e0032").name).toBe("10-bit H.264 (High 10 profile)");
+    expect(videoFamily("avc1.6E0032").who).toContain("Firefox refuses it");
+    expect(videoFamily("avc1.7a0032").name).toContain("High 4:2:2");
+    expect(videoFamily("avc1.f40032").name).toContain("High 4:4:4");
+    expect(videoFamily("avc1.640032").who).toBe("every current browser");
+  });
+
   it("names audio codecs", () => {
     expect(audioName("mp4a.40.2")).toBe("AAC");
     expect(audioName("ac-3")).toBe("Dolby Digital (AC-3)");
@@ -61,6 +77,19 @@ describe("checkPlayability", () => {
     });
     expect(p).toMatchObject({ kind: "video", family: { name: "HEVC (H.265)" } });
     expect(asked).toHaveLength(1);
+  });
+
+  it("offers a refused High 10 film under the name this browser accepts", async () => {
+    const r = ready({ video_codec: "avc1.6e0032" });
+    const p = await checkPlayability(r, only('avc1.640032"'));
+    expect(p).toMatchObject({ kind: "video", tryAs: "avc1.640032" });
+  });
+
+  it("offers nothing when the browser refuses High as well, or the profile is another", async () => {
+    const hi10 = await checkPlayability(ready({ video_codec: "avc1.6e0032" }), async () => false);
+    expect(hi10).toMatchObject({ kind: "video", tryAs: null });
+    const hi422 = await checkPlayability(ready({ video_codec: "avc1.7a0032" }), only("avc1.64"));
+    expect(hi422).toMatchObject({ kind: "video", tryAs: null });
   });
 
   it("falls back to another audio track when the default cannot be decoded", async () => {
@@ -106,5 +135,51 @@ describe("checkPlayability", () => {
   it("copes with a film without audio", async () => {
     const p = await checkPlayability(ready({ audio: [] }), async () => true);
     expect(p).toEqual({ kind: "ok", audio: null, fellBackFrom: null, missing: [] });
+  });
+});
+
+describe("acceptHigh10", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names High only for High 10, in a mixed codecs list too", () => {
+    expect(asHigh("avc1.6e0032")).toBe("avc1.640032");
+    expect(asHigh('video/mp4; codecs="avc1.6E0032,mp4a.40.2"')).toBe(
+      'video/mp4; codecs="avc1.640032,mp4a.40.2"',
+    );
+    expect(asHigh("avc1.640032")).toBeNull();
+    expect(asHigh("hvc1.1.6.L120.90")).toBeNull();
+  });
+
+  it("changes the name for the browser until it is undone", () => {
+    const seen: string[] = [];
+    class FakeMediaSource {
+      static isTypeSupported(t: string) {
+        seen.push(t);
+        return t.includes("avc1.64");
+      }
+      addSourceBuffer(t: string) {
+        seen.push(t);
+        return t;
+      }
+    }
+    vi.stubGlobal("MediaSource", FakeMediaSource);
+    const hi10 = 'video/mp4; codecs="avc1.6e0032"';
+    const high = 'video/mp4; codecs="avc1.640032"';
+
+    expect(MediaSource.isTypeSupported(hi10)).toBe(false);
+    const undo = acceptHigh10();
+    expect(MediaSource.isTypeSupported(hi10)).toBe(true);
+    new MediaSource().addSourceBuffer(hi10);
+    expect(seen.slice(1)).toEqual([high, high]);
+
+    undo();
+    expect(MediaSource.isTypeSupported(hi10)).toBe(false);
+    new MediaSource().addSourceBuffer(hi10);
+    expect(seen.at(-1)).toBe(hi10);
+  });
+
+  it("does nothing where there is no MediaSource", () => {
+    vi.stubGlobal("MediaSource", undefined);
+    expect(() => acceptHigh10()()).not.toThrow();
   });
 });

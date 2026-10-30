@@ -8,6 +8,7 @@ import { ApiError, errorMessage } from "../../api/client";
 import { buttonClass, Button, Card, EmptyState, Loading, PageHeader } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import {
+  acceptHigh10,
   audioName,
   browserSupports,
   checkPlayability,
@@ -101,15 +102,22 @@ function Playable({
   supported: Supported;
 }) {
   const [play, setPlay] = useState<Playability | null>(null);
+  // Set by "Try anyway": the name this browser accepts for a film it refused (§12.2).
+  const [tryAs, setTryAs] = useState<string | null>(null);
+  const checked = useMemo(
+    () => (tryAs === null ? ready : { ...ready, video_codec: tryAs }),
+    [ready, tryAs],
+  );
+  useEffect(() => (tryAs === null ? undefined : acceptHigh10()), [tryAs]);
   useEffect(() => {
     let stale = false;
-    void checkPlayability(ready, supported).then((p) => {
+    void checkPlayability(checked, supported).then((p) => {
       if (!stale) setPlay(p);
     });
     return () => {
       stale = true;
     };
-  }, [ready, supported]);
+  }, [checked, supported]);
 
   const saved = useMemo(() => loadPosition(ready.release_name), [ready.release_name]);
   // undefined: not asked yet; null: start over; number: resume there.
@@ -125,7 +133,20 @@ function Playable({
           and this browser has no decoder for it. {play.family.name} usually plays in{" "}
           {play.family.who}.
         </p>
-        <BackLink />
+        {play.tryAs !== null && (
+          <p>
+            This browser may still manage it: it refuses the format by name, and its decoder can
+            often play it anyway. If the picture stays black, it cannot.
+          </p>
+        )}
+        <div className={s.actions}>
+          {play.tryAs !== null && (
+            <Button variant="primary" onClick={() => setTryAs(play.tryAs)}>
+              Try anyway
+            </Button>
+          )}
+          <BackLink />
+        </div>
       </Card>
     );
   }
@@ -163,7 +184,13 @@ function Playable({
         </p>
       )}
       <Suspense fallback={<Loading label="Loading the player…" />}>
-        <Player id={info.id} ready={ready} initialAudio={play.audio} startAt={choice ?? 0} />
+        <Player
+          id={info.id}
+          ready={ready}
+          initialAudio={play.audio}
+          startAt={choice ?? 0}
+          trying={tryAs !== null}
+        />
       </Suspense>
       <p className={s.meta}>
         {ready.width}×{ready.height} · {ready.video_codec}

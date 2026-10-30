@@ -21,11 +21,14 @@ export function Player({
   ready,
   initialAudio,
   startAt,
+  trying = false,
 }: {
   id: string;
   ready: Ready;
   initialAudio: number | null;
   startAt: number;
+  /** The film plays under another name ("Try anyway"): hls.js must not re-check the real one. */
+  trying?: boolean;
 }) {
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
@@ -50,6 +53,7 @@ export function Player({
                   maxBufferLength: 60,
                   backBufferLength: 30,
                   enableWorker: false,
+                  useMediaCapabilities: !trying,
                 },
               },
             }}

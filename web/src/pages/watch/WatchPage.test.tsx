@@ -147,6 +147,23 @@ describe("the codec check", () => {
     expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
   });
 
+  it("plays a refused High 10 film after Try anyway, under the accepted name", async () => {
+    setup(
+      info("ready", ready({ video_codec: "avc1.6e0032", audio: [] })),
+      async (t) => !t.includes("avc1.6e"),
+    );
+    expect(await screen.findByText(/10-bit H\.264 \(High 10 profile\)/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Try anyway" }));
+    expect(await player()).toBeTruthy();
+  });
+
+  it("offers no Try anyway for a video the browser refuses under every name", async () => {
+    setup(info("ready", ready({ video_codec: "avc1.6e0032" })), async () => false);
+    await screen.findByRole("heading", { name: "This browser cannot play this video" });
+    expect(screen.queryByRole("button", { name: "Try anyway" })).toBeNull();
+  });
+
   it("picks another audio track when the default one cannot be decoded, and says so", async () => {
     const r = ready({
       audio: [

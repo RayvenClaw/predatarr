@@ -900,8 +900,9 @@ pub(crate) async fn grab(st: &AppState, ix: &IndexerRow, url: &str) -> Result<Gr
     let Some((client, public_only)) = st.indexers.download_client(ix, url).await else {
         return Err("internal_error");
     };
+    let Ok(base) = reqwest::Url::parse(&ix.base_url) else { return Err("internal_error") };
     let upstream_started = std::time::Instant::now();
-    let fetched = upstream::download(&client, url, ix.allow_http, public_only, timeout, rules).await;
+    let fetched = upstream::download(&client, url, &base, ix.allow_http, public_only, timeout, rules).await;
     let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
     st.indexers.record_call(ix.id, "grab", outcome, upstream_started.elapsed(), None);
     match fetched {

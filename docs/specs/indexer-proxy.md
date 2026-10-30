@@ -637,7 +637,12 @@ credentials/query/fragment in the stored URL, link-local refused, ≤ 512 chars.
 `apikey=` (Torznab/Newznab allow nothing else), so every upstream error message is built
 **without** the request URL, and `reqwest` errors are stripped of their URL before logging.
 Redirects: not followed for API calls. Downloads may follow ≤ 3 redirects to the same host over
-`https`, each hop re-validated.
+`https`, each hop re-validated. Newznab sites build links from their configured URL, which can
+still say `http` behind a TLS proxy (some indexers' caps do): a plain `http` link or hop on the host of
+an `https` indexer, with no port or the indexer's own, is moved to `https` before it is requested,
+with `allow_http` on or off, because it carries the API key. A link or hop that fails the checks is never requested and is
+`indexer_link_refused`, whose log line gives the reason without the link: it is not `https`, it
+carries credentials, it leads to another host or to a refused address.
 
 ### 9.3 Outbound proxy (optional, per indexer) **[built]**
 
@@ -689,7 +694,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 
 Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachable`,
 `indexer_auth_failed`, `indexer_invalid_response`, `indexer_response_too_large`,
-`sync_confirm_required`, `key_exists`.
+`indexer_link_refused`, `sync_confirm_required`, `key_exists`.
 
 ### 10.1 Web GUI: indexer management is its own area **[built]**
 
