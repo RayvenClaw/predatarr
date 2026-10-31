@@ -18,11 +18,11 @@ const datable = (unix: number | null | undefined): unix is number =>
   !!unix && Math.abs(unix) <= MAX_DATE_SECONDS;
 
 export function formatDateTime(unix: number | null | undefined): string {
-  return datable(unix) ? dateTimeFmt.format(new Date(unix * 1000)) : "—";
+  return datable(unix) ? dateTimeFmt.format(new Date(unix * 1000)) : NO_VALUE;
 }
 
 export function formatDate(unix: number | null | undefined): string {
-  return datable(unix) ? dateFmt.format(new Date(unix * 1000)) : "—";
+  return datable(unix) ? dateFmt.format(new Date(unix * 1000)) : NO_VALUE;
 }
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -47,6 +47,15 @@ export function formatRelative(unix: number | null | undefined, now = Date.now()
 }
 
 /** 90 → "1 min 30 s", 86400 → "1 day". */
+/** What a table cell or tile shows for a value there is none of. */
+export const NO_VALUE = "—";
+
+/** `S01E02`, or `S01` for a whole season. */
+export function formatEpisode(season: number, episode?: number | null): string {
+  const se = `S${String(season).padStart(2, "0")}`;
+  return episode == null ? se : `${se}E${String(episode).padStart(2, "0")}`;
+}
+
 export function formatDuration(seconds: number): string {
   if (seconds <= 0) return "0 s";
   const parts: string[] = [];
@@ -74,7 +83,7 @@ export function formatBytes(bytes: number): string {
 
 /** A response time: 640 → "640 ms", 1234 → "1.2 s", 61000 → "61 s"; null → "—". */
 export function formatMs(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return "—";
+  if (ms == null || !Number.isFinite(ms)) return NO_VALUE;
   if (ms < 1000) return `${Math.round(ms)} ms`;
   const s = ms / 1000;
   return `${s < 10 ? Math.round(s * 10) / 10 : Math.round(s)} s`;
@@ -82,7 +91,7 @@ export function formatMs(ms: number | null | undefined): string {
 
 /** A share as a whole percent; "—" when there is nothing to divide. */
 export function formatShare(part: number, whole: number): string {
-  if (!(whole > 0)) return "—";
+  if (!(whole > 0)) return NO_VALUE;
   return `${Math.round((part / whole) * 100)}%`;
 }
 
@@ -331,7 +340,7 @@ export const PHASE_LABEL: Record<string, string> = {
 };
 
 export function label(map: Record<string, string>, key: string | null | undefined): string {
-  if (!key) return "—";
+  if (!key) return NO_VALUE;
   return map[key] ?? key.replace(/_/g, " ");
 }
 

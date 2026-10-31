@@ -15,13 +15,12 @@ import {
   cx,
   ui,
 } from "../../components/ui";
-import { formatBytes, formatDate } from "../../lib/format";
+import { formatBytes, formatDate, NO_VALUE, formatEpisode } from "../../lib/format";
 import { useClock } from "../../lib/clock";
 import {
   RATING_LABEL,
   bySeason,
   channels,
-  episodeCode,
   externalLinks,
   imageUrl,
   progress,
@@ -162,14 +161,14 @@ function EpisodeRow({
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
-              {e.title || episodeCode(e.season, e.episode)}
+              {e.title || formatEpisode(e.season, e.episode)}
             </button>
           ) : (
-            e.title || episodeCode(e.season, e.episode)
+            e.title || formatEpisode(e.season, e.episode)
           )}
           {!e.monitored && <span className={s.muted}> · unmonitored</span>}
         </td>
-        <td className={s.nowrap}>{e.air_date ? formatDate(e.air_date) : "—"}</td>
+        <td className={s.nowrap}>{e.air_date ? formatDate(e.air_date) : NO_VALUE}</td>
         <td>{state}</td>
         <td className={s.nowrap}>{file ? formatBytes(file.size) : ""}</td>
         <td>
@@ -234,7 +233,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
               </span>
             </summary>
             <div className={ui.tableWrap}>
-              <table className={cx(ui.table, s.episodes)}>
+              <table className={cx(ui.table, s.episodes)} aria-label={title}>
                 <thead>
                   <tr>
                     <th scope="col">#</th>

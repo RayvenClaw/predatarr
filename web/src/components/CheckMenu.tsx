@@ -1,4 +1,5 @@
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
+import { formatCount } from "../lib/format";
 import { Badge, ui as s } from "./ui";
 
 /** A dropdown of checkboxes for a multi-value filter. */
@@ -7,12 +8,15 @@ export function CheckMenu({
   options,
   labels,
   value,
+  counts,
   onChange,
 }: {
   label: string;
   options: readonly string[];
   labels: Record<string, string>;
   value: string[];
+  /** Beside each option, e.g. how many match it. */
+  counts?: Record<string, number>;
   onChange: (v: string[]) => void;
 }) {
   return (
@@ -38,7 +42,8 @@ export function CheckMenu({
             onChange(options.filter((x) => (x === o ? !value.includes(o) : value.includes(x))))
           }
         >
-          {labels[o] ?? o}
+          <span>{labels[o] ?? o}</span>
+          {counts && <span className={s.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
         </MenuItem>
       ))}
       {value.length > 0 && (

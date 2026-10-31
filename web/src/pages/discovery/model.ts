@@ -1,3 +1,4 @@
+import { NO_VALUE } from "../../lib/format";
 /** Labels and pure helpers for the discovery pages (docs/specs/anime-discovery.md). */
 import type { Schemas } from "../../api/client";
 
@@ -236,7 +237,7 @@ export function formatPartialDate(d: PartialDate): string {
 
 /** What approving will do in Sonarr or Radarr, in words. */
 export function planText(plan: Plan | null | undefined): string {
-  if (!plan) return "—";
+  if (!plan) return NO_VALUE;
   switch (plan.kind) {
     case "add_series":
       return `Add series (TVDB ${plan.tvdb_id})`;

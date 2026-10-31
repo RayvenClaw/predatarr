@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
 import { Button, Chip, Confirm, cx, ErrorState, ui } from "../../components/ui";
-import { formatCount, formatDuration } from "../../lib/format";
+import { formatCount, formatDuration, NO_VALUE } from "../../lib/format";
 import s from "./Instances.module.css";
 
 /**
@@ -48,8 +48,8 @@ export function DelayPanel({ inst }: { inst: Instance }) {
       ) : (
         <p className={ui.hint}>
           The *arr waits {formatDuration(p.minutes * 60)} before grabbing a release for these tags;
-          one that scores at least {p.bypass_score == null ? "—" : formatCount(p.bypass_score)} for
-          the language goes at once.{" "}
+          one that scores at least {p.bypass_score == null ? NO_VALUE : formatCount(p.bypass_score)}{" "}
+          for the language goes at once.{" "}
           {p.mode === "off" && (
             <Link to={`/instances/${inst.id}?tab=settings`}>Turn on in Settings</Link>
           )}

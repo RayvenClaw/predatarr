@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { UsenetCard } from "./UsenetCard";
@@ -125,6 +125,35 @@ describe("Usenet providers card", () => {
     fireEvent.click(box);
     await waitFor(() => expect((box as HTMLInputElement).checked).toBe(false));
     expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ convert_video: false });
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+  });
+
+  it("sends one conversion change at a time and says it saves", async () => {
+    const api = server();
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (r.method === "PATCH") await held;
+      return api.fetch(r);
+    });
+    renderPage(<UsenetCard />);
+    const box = await screen.findByRole("checkbox", {
+      name: /Convert XviD and DivX video to H\.264/,
+    });
+    fireEvent.click(box);
+    expect(await screen.findByText("Saving…")).toBeTruthy();
+    fireEvent.click(box);
+    release();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(api.find("PATCH", "/usenet/settings")).toHaveLength(1);
+  });
+
+  it("offers a retry when the conversion setting did not load", async () => {
+    server(undefined, {
+      "GET /usenet/settings": { status: 500, body: apiError("internal", "Nope.") },
+    });
+    renderPage(<UsenetCard />);
+    expect(await screen.findByText("Could not load the conversion setting")).toBeTruthy();
   });
 
   it("lists the providers with their role and state, and the connection guide", async () => {

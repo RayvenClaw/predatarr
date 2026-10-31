@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LoadMore } from "../../components/LoadMore";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
-import { loadMore } from "../../api/queries";
 import { useMe } from "../../app/auth";
 import {
   Alert,
@@ -18,8 +18,9 @@ import {
   PageHeader,
   RelTime,
   ui,
+  useDiscardQuestion,
 } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, NO_VALUE } from "../../lib/format";
 import { BackupCard } from "./BackupCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
@@ -365,11 +366,12 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
     create.reset();
     onClose();
   };
+  const discard = useDiscardQuestion(KEY_DISCARD, "Close");
   /** Escape, ✕ or the backdrop. Closing while the key is being created would lose it unseen. */
   const requestClose = () => {
     if (create.isPending) return;
-    if (created && !saved && !window.confirm(KEY_DISCARD)) return;
-    close();
+    if (created && !saved) discard.ask(close);
+    else close();
   };
 
   // The button or field that created it is gone; the key takes focus, and selects itself on focus.
@@ -494,6 +496,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
           </>
         )}
       </div>
+      {discard.question}
     </Dialog>
   );
 }
@@ -645,7 +648,7 @@ function AuditCard() {
                   <td>
                     <code>{r.action}</code>
                   </td>
-                  <td>{r.target ?? "—"}</td>
+                  <td>{r.target ?? NO_VALUE}</td>
                   <td>
                     <Detail value={r.detail} />
                   </td>
@@ -655,14 +658,7 @@ function AuditCard() {
           </table>
         </div>
       )}
-      {audit.hasNextPage && (
-        <div className={s.more}>
-          <Button busy={audit.isFetchingNextPage} onClick={() => void loadMore(audit)}>
-            Load more
-          </Button>
-        </div>
-      )}
-      {audit.isFetchNextPageError && <ErrorText error={audit.error} />}
+      <LoadMore query={audit} />
     </Card>
   );
 }

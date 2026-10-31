@@ -1,4 +1,5 @@
 import { focusManager, QueryClientProvider } from "@tanstack/react-query";
+import { answerDiscard } from "../../test/discard";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -616,8 +617,6 @@ describe("link dialog while saving", () => {
 
 describe("unsaved input", () => {
   it("opens the indexer form on its name and asks before dropping a typed indexer", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     mockApi({ "GET /indexers": { status: 200, body: [] } });
     renderPage(<IndexersPage />);
     const [add] = await screen.findAllByRole("button", { name: "Add indexer" });
@@ -629,16 +628,16 @@ describe("unsaved input", () => {
     // Nothing typed yet: closing asks nothing.
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
 
     fireEvent.click(add as HTMLElement);
     const again = await screen.findByRole("dialog");
     fireEvent.change(within(again).getByLabelText("Indexer API key"), { target: { value: KEY } });
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    answerDiscard("Keep editing");
     expect(screen.getByRole("dialog")).toBe(again);
-    confirm.mockReturnValue(true);
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    answerDiscard("Discard");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -663,11 +662,9 @@ describe("unsaved input", () => {
     );
     // While it saves, Escape does nothing, not even ask; Chrome's second Escape closes it
     // regardless.
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     fireEvent(first, new Event("cancel", { cancelable: true }));
     expect(screen.getByRole("dialog")).toBe(first);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     fireEvent(first, new Event("cancel", { cancelable: false }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
@@ -682,10 +679,6 @@ describe("unsaved input", () => {
   });
 
   it("has the browser ask before closing the tab on a typed indexer", async () => {
-    vi.stubGlobal(
-      "confirm",
-      vi.fn(() => true),
-    );
     mockApi({ "GET /indexers": { status: 200, body: [] } });
     renderPage(<IndexersPage />);
     const [add] = await screen.findAllByRole("button", { name: "Add indexer" });
@@ -702,6 +695,7 @@ describe("unsaved input", () => {
     expect(unloadAsks()).toBe(true);
     // Dropped on purpose, the indexer leaves nothing to ask about.
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    answerDiscard("Discard");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(unloadAsks()).toBe(false);
   });
@@ -720,21 +714,22 @@ describe("unsaved input", () => {
     fireEvent.change(await within(dialog).findByLabelText("Tags"), { target: { value: "fast" } });
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    answerDiscard("Keep editing");
     fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
-    // The description's link leaves the page, and the dialog with it.
+    answerDiscard("Keep editing");
+    // The description's link leaves the page, and the dialog with it: only that the browser asks.
     fireEvent.click(within(dialog).getByRole("link", { name: "Index sync page" }));
-    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(currentLocation()).toBe("/indexers");
     expect(within(dialog).getByLabelText("Tags")).toBeTruthy();
 
-    confirm.mockReturnValue(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    answerDiscard("Discard");
     expect(await within(dialog).findByRole("button", { name: "Link Movies" })).toBeTruthy();
     // Back in the list nothing is unsaved, so the dialog closes without asking.
-    confirm.mockClear();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(0);
   });
 });
@@ -1571,7 +1566,7 @@ describe("index sync page", () => {
     expect(held()).toBe(true);
     view.unmount();
     // A second after the page lets go of it, not TanStack's default five minutes.
-    await waitFor(() => expect(held()).toBe(false), { timeout: 3_000 });
+    await waitFor(() => expect(held()).toBe(false));
   });
 });
 

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keys } from "../../api/queries";
 import { useState, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
@@ -73,7 +74,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
     void qc.invalidateQueries({ queryKey: ["webhook-preview", inst.id] });
-    void qc.invalidateQueries({ queryKey: ["indexer-sync", inst.id] });
+    void qc.invalidateQueries({ queryKey: keys.indexerSync(inst.id) });
   };
   const save = useMutation({
     mutationFn: (body: { level: "off" | "on"; address?: string }) =>

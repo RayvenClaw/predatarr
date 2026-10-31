@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -33,6 +34,11 @@ function limit(over: Partial<IndexerLimit> = {}): IndexerLimit {
     peak_24h: 0,
     ...over,
   };
+}
+
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
 }
 
 const noLimits = { searches: limit(), downloads: limit() };
@@ -253,7 +259,13 @@ describe("indexer statistics page", () => {
     mockApi({
       "GET /indexers/stats": answer([stats(), quiet], { days: 7 }),
     });
-    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    renderPage(
+      <>
+        <BackButton />
+        <StatsPage />
+      </>,
+      { path: "/indexers/stats?days=7&indexer=1" },
+    );
     const figures = await screen.findByRole("list", { name: "Indexer figures" });
     expect(within(figures).getByText("640 ms")).toBeTruthy();
     expect(within(figures).getByText("Median 420 ms · 95th percentile 2.3 s")).toBeTruthy();
@@ -281,6 +293,9 @@ describe("indexer statistics page", () => {
     // The range changes the request and the URL.
     fireEvent.click(screen.getByRole("button", { name: "90 days" }));
     await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=90&indexer=1"));
+    // Each filter is one step of Back, as on History, Activity and Requests.
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?days=7&indexer=1"));
   });
 
   it("switches to hours, and asks for them", async () => {

@@ -34,6 +34,9 @@ export const keys = {
   logs: ["logs"] as const,
   history: ["history"] as const,
   outcomes: ["outcomes"] as const,
+  preflight: (id: number) => ["preflight", id] as const,
+  assignments: (id: number) => ["assignments", id] as const,
+  indexerSync: (id: number) => ["indexer-sync", id] as const,
 };
 
 const anySyncing = (list: Instance[] | undefined) => !!list?.some((i) => i.run.syncing);
@@ -88,7 +91,7 @@ export function languageName(langs: Language[] | undefined, code: string): strin
 }
 
 /** What `loadMore` needs of an infinite query's result. */
-interface MorePages {
+export interface MorePages {
   data?: { pages: readonly unknown[] };
   fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<{
     data?: { pages: readonly unknown[] };

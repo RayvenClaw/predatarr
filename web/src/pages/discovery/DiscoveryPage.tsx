@@ -18,7 +18,7 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, label } from "../../lib/format";
+import { formatCount, label, NO_VALUE } from "../../lib/format";
 import {
   SEASONS_AHEAD_MAX,
   SOURCE_ERROR_LABEL,
@@ -194,6 +194,16 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
 
 function SourcesCard() {
   const status = useDiscoveryStatus();
+  if (status.isError && !status.data)
+    return (
+      <Card>
+        <ErrorState
+          title="Could not load the sources"
+          error={status.error}
+          onRetry={() => void status.refetch()}
+        />
+      </Card>
+    );
   if (!status.data) return null;
   const st = status.data;
   const health = st.sources as unknown as Record<
@@ -204,7 +214,7 @@ function SourcesCard() {
     <Card>
       <h2 className={ui.cardTitle}>Sources</h2>
       <div className={cx(ui.tableWrap, s.sources)}>
-        <table className={ui.table}>
+        <table className={ui.table} aria-label="Sources">
           <thead>
             <tr>
               <th scope="col">Source</th>
@@ -229,7 +239,7 @@ function SourcesCard() {
                         {label(SOURCE_ERROR_LABEL, h.last_error)} · <RelTime at={h.last_error_at} />
                       </Chip>
                     ) : (
-                      "—"
+                      NO_VALUE
                     )}
                   </td>
                 </tr>

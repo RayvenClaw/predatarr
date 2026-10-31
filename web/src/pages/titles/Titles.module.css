@@ -33,6 +33,12 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-3);
+  /* Load more adds up: the browser lays out only those near the view. That clips to the box, so
+     the padding keeps a button's focus ring inside it. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 3rem;
+  margin: -3px;
+  padding: 3px;
 }
 
 /* The search spans the card, as the filters under it do. */

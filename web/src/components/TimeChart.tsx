@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { compact, dayLabel, labelIndexes, ticks } from "../lib/chart";
-import { formatCount } from "../lib/format";
+import { formatCount, NO_VALUE } from "../lib/format";
 import s from "./TimeChart.module.css";
 import { cx } from "./ui";
 
@@ -350,7 +350,7 @@ export function TimeChart<D extends ChartDay>({
                 ) : (
                   <span className={cx(s.keyLine, s[sr.tone])} aria-hidden />
                 )}
-                <strong>{tipRow[i] == null ? "—" : format(tipRow[i])}</strong>
+                <strong>{tipRow[i] == null ? NO_VALUE : format(tipRow[i])}</strong>
                 <span>{sr.label}</span>
               </div>
             ))}

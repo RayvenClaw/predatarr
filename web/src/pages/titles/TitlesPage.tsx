@@ -1,15 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { LoadMore } from "../../components/LoadMore";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
-import { loadMore, useInstances } from "../../api/queries";
+import { useInstances } from "../../api/queries";
 import {
   Alert,
   Button,
   Card,
   Chip,
   EmptyState,
+  NoMatches,
   ErrorState,
   ErrorText,
   Field,
@@ -300,18 +303,11 @@ function Items() {
         <div className={s.two}>
           <Field label="Instance">
             {(p) => (
-              <Select
+              <InstanceSelect
                 {...p}
-                value={instance}
-                onChange={(e) => setParam("instance", e.target.value)}
-              >
-                <option value="">All instances</option>
-                {instances.data?.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.name}
-                  </option>
-                ))}
-              </Select>
+                value={instance ? Number(instance) : null}
+                onChange={(v) => setParam("instance", v === null ? "" : String(v))}
+              />
             )}
           </Field>
           <Field label="Show">
@@ -341,12 +337,7 @@ function Items() {
         {list.data &&
           rows.length === 0 &&
           (instance || status || text ? (
-            <EmptyState
-              title="Nothing matches"
-              action={<Button onClick={clearFilters}>Clear filters</Button>}
-            >
-              Try another search or filter.
-            </EmptyState>
+            <NoMatches onClear={clearFilters} />
           ) : (
             <EmptyState title="Nothing here">
               Titles appear after an instance has synced its library.
@@ -382,14 +373,7 @@ function Items() {
             ))}
           </ul>
         )}
-        {list.hasNextPage && (
-          <div className={s.actions}>
-            <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
-              Load more ({formatCount(rows.length)} of {formatCount(total)})
-            </Button>
-          </div>
-        )}
-        {list.isFetchNextPageError && <ErrorText error={list.error} />}
+        <LoadMore query={list} shown={formatCount(rows.length)} total={formatCount(total)} />
       </div>
       {open && <AliasesDialog item={open} onClose={() => setOpen(null)} />}
     </Card>

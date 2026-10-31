@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { LibraryPage } from "./LibraryPage";
 import { TitlePage } from "./TitlePage";
@@ -115,7 +115,19 @@ describe("library grid", () => {
       "GET /library/facets": { status: 200, body: FACETS },
     });
     renderGrid("/library?q=zzz");
-    expect(await screen.findByText("No title matches")).toBeTruthy();
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    // The way out sits beside the words, as well as in the toolbar.
+    expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(2);
+  });
+
+  it("says when the filter choices could not be loaded", async () => {
+    mockApi({
+      "GET /library": { status: 200, body: { items: [SHOW], total: 1, offset: 0 } },
+      "GET /library/facets": { status: 500, body: apiError("internal", "Facets failed.") },
+    });
+    renderGrid("/library");
+    expect(await screen.findByText("Facets failed.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });
 

@@ -14,6 +14,7 @@ import {
   Field,
   Loading,
   Modal,
+  useDiscardQuestion,
   ui,
   cx,
 } from "../../components/ui";
@@ -125,13 +126,16 @@ function LinkForm({
     e.preventDefault();
     if (!seedersError && !priorityError && !tagsBad && !catsError) save.mutate();
   }
+  const discard = useDiscardQuestion(DISCARD_MESSAGE);
   /** Leaves without saving, as the dialog's ✕ does: unsaved changes are asked about first. */
   function back() {
-    if (!dirty || window.confirm(DISCARD_MESSAGE)) onDone();
+    if (dirty) discard.ask(onDone);
+    else onDone();
   }
 
   return (
     <form className={s.form} onSubmit={submit} noValidate>
+      {discard.question}
       <h3 ref={heading} tabIndex={-1} className={cx(ui.cardTitle, ui.flush)}>
         {inst.name}
       </h3>
@@ -288,7 +292,7 @@ export function LinkDialog({
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
       )}
       {instances.data?.length === 0 && (
-        <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+        <EmptyState title="No instances yet">Add a Radarr or Sonarr instance first.</EmptyState>
       )}
       {instances.data && !inst && (
         <ul className={cx(ui.list, ui.divided)}>

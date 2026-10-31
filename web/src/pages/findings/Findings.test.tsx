@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { answerDiscard } from "../../test/discard";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -300,8 +301,6 @@ describe("findings table actions", () => {
   });
 
   it("opens the Ignore dialog on its reason and keeps a typed one from a stray close", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     server();
     renderFindings();
     await grid();
@@ -313,10 +312,10 @@ describe("findings table actions", () => {
     fireEvent.change(field, { target: { value: "fan dub only" } });
     // What a browser fires on Escape (jsdom has no modal dialogs).
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    answerDiscard("Keep editing");
     expect(screen.getByRole("dialog", { name: "Ignore 1 item" })).toBe(dialog);
-    confirm.mockReturnValue(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    answerDiscard("Discard");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 

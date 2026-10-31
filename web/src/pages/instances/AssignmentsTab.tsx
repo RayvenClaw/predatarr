@@ -112,7 +112,7 @@ function Editor({
       ),
     onSuccess: (out) => {
       setDraft(out);
-      qc.setQueryData(["assignments", inst.id], out);
+      qc.setQueryData(keys.assignments(inst.id), out);
       void qc.invalidateQueries({ queryKey: keys.targets });
       void qc.invalidateQueries({ queryKey: keys.stats });
       setNote("Assignments saved. Findings are re-evaluated.");
@@ -435,7 +435,7 @@ function Editor({
 
 export function AssignmentsTab({ inst }: { inst: Instance }) {
   const assignments = useQuery({
-    queryKey: ["assignments", inst.id],
+    queryKey: keys.assignments(inst.id),
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/instances/{id}/assignments", {

@@ -33,12 +33,6 @@
   white-space: nowrap;
 }
 
-.more {
-  display: flex;
-  justify-content: center;
-  padding-top: var(--sp-3);
-}
-
 .backups {
   display: grid;
   gap: var(--sp-4);

@@ -283,7 +283,7 @@
   min-width: 0;
 }
 
-@media (max-width: 64rem) {
+@media (max-width: 1023px) {
   .detailGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -421,7 +421,7 @@
   text-decoration: none;
 }
 
-@media (max-width: 40rem) {
+@media (max-width: 639px) {
   .season > summary {
     grid-template-columns: 1fr;
     gap: var(--sp-1);
@@ -434,7 +434,7 @@
 }
 
 /* A phone keeps number, title, file and finding; the rest is in the file's details. */
-@media (max-width: 40rem) {
+@media (max-width: 639px) {
   .episodes th:nth-child(3),
   .episodes td:nth-child(3),
   .episodes th:nth-child(5),

@@ -29,6 +29,7 @@ import {
   label,
   plural,
   WARNING_LABEL,
+  NO_VALUE,
 } from "../../lib/format";
 import { useLiveStatus } from "../../lib/events";
 import { skippedText, useItemAction, type ItemActionName } from "./actions";
@@ -410,7 +411,7 @@ function Body({ detail }: { detail: ItemDetail }) {
             <dt>Path</dt>
             <dd className={s.break}>{file.relative_path}</dd>
             <dt>Release</dt>
-            <dd className={s.break}>{file.release_name ?? "—"}</dd>
+            <dd className={s.break}>{file.release_name ?? NO_VALUE}</dd>
             <dt>Size</dt>
             <dd>{formatBytes(file.size)}</dd>
             <dt>Quality</dt>

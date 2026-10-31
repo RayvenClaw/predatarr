@@ -12,6 +12,9 @@ export function useDebounced<T>(value: T, ms: number): T {
 }
 
 /** Whether a media query matches, kept current. */
+/** The phone layout: the same width as the stylesheets' `@media (max-width: 639px)`. */
+export const NARROW = "(max-width: 639px)";
+
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {

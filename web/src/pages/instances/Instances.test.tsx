@@ -1,4 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
+import { answerDiscard } from "../../test/discard";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { keys } from "../../api/queries";
@@ -165,16 +166,14 @@ describe("instance form", () => {
     pressBackdrop(dialog);
     expect(screen.getByRole("dialog")).toBe(dialog);
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     pressEscape(dialog);
-    expect(confirm).toHaveBeenCalledOnce();
+    answerDiscard("Keep editing");
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(within(dialog).getByLabelText<HTMLInputElement>("API key").value).toBe("abc");
-    confirm.mockReturnValue(true);
     pressEscape(dialog);
+    answerDiscard("Discard");
     await waitFor(() => expect(currentLocation()).toBe("/instances"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    confirm.mockRestore();
   });
 
   it("closes an untouched dialog on a click beside it", async () => {
@@ -496,13 +495,11 @@ describe("instances pages", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add instance" }));
     await waitFor(() => expect(answer).toBeDefined());
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     pressEscape(dialog);
     pressBackdrop(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.getByRole("dialog")).toBe(dialog);
-    expect(confirm).not.toHaveBeenCalled();
-    confirm.mockRestore();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
 
     // Chrome closes it regardless on a second Escape; the request goes on.
     fireEvent(dialog, new Event("cancel", { cancelable: false }));
@@ -1226,11 +1223,9 @@ describe("Bazarr connection", () => {
     });
     pressBackdrop(dialog);
     expect(screen.getByRole("dialog")).toBe(dialog);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(confirm).toHaveBeenCalledOnce();
+    answerDiscard("Keep editing");
     expect(screen.getByRole("dialog")).toBe(dialog);
-    confirm.mockRestore();
   });
 
   it("shows a stored connection, never its key, and can test and remove it", async () => {

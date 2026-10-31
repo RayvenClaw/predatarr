@@ -3,6 +3,7 @@ import {
   formatCount,
   formatDate,
   formatDateTime,
+  formatEpisode,
   formatMs,
   formatShare,
   isForever,
@@ -74,5 +75,14 @@ describe("queue notes", () => {
       expect(QUEUE_NOTE_LABEL[code], code).toBeTruthy();
     }
     expect(QUEUE_NOTE_LABEL.arr_would_upgrade).toMatch(/by hand/);
+  });
+});
+
+describe("formatEpisode", () => {
+  it("writes a season alone or with its episode", () => {
+    expect(formatEpisode(1)).toBe("S01");
+    expect(formatEpisode(1, null)).toBe("S01");
+    expect(formatEpisode(1, 2)).toBe("S01E02");
+    expect(formatEpisode(12, 345)).toBe("S12E345");
   });
 });

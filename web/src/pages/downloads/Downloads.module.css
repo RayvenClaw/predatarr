@@ -81,11 +81,6 @@
   gap: var(--sp-2);
 }
 
-.more {
-  display: flex;
-  justify-content: center;
-}
-
 .items {
   display: flex;
   flex-wrap: wrap;

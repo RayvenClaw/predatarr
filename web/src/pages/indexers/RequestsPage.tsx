@@ -1,15 +1,16 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { LoadMore } from "../../components/LoadMore";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { loadMore, useInstances } from "../../api/queries";
 import {
   Button,
   Card,
   Chip,
   EmptyState,
+  NoMatches,
   ErrorState,
-  ErrorText,
   PageHeader,
   RelTime,
   Select,
@@ -245,10 +246,11 @@ function RequestRow({ r }: { r: LoggedRequest }) {
 export function RequestsPage() {
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => parseRequests(params), [params]);
-  const update = (f: RequestFilters) => setParams((p) => writeRequests(f, p));
+  // Each Back undoes one filter; typing does not leave an entry per settled word.
+  const update = (f: RequestFilters) =>
+    setParams((p) => writeRequests(f, p), { replace: f.release !== filters.release });
   const filtered = JSON.stringify(filters) !== JSON.stringify(NONE);
   const indexers = useIndexers();
-  const instances = useInstances();
   const query = useMemo(
     () => ({
       ...(filters.indexer !== null && { indexer: filters.indexer }),
@@ -324,13 +326,13 @@ export function RequestsPage() {
           named(indexers.data),
           (v) => update({ ...filters, indexer: id(v) }),
         )}
-        {select(
-          "Instance",
-          filters.instance === null ? "" : String(filters.instance),
-          "All instances",
-          named(instances.data),
-          (v) => update({ ...filters, instance: id(v) }),
-        )}
+        <label className={ui.inline}>
+          <span>Instance</span>
+          <InstanceSelect
+            value={filters.instance}
+            onChange={(instance) => update({ ...filters, instance })}
+          />
+        </label>
         {select("Kind", filters.kind, "All kinds", KINDS, (kind) => update({ ...filters, kind }))}
         {select("Answer", filters.origin, "All answers", ORIGINS, (origin) =>
           update({ ...filters, origin }),
@@ -361,12 +363,9 @@ export function RequestsPage() {
       {log.data && rows.length === 0 && (
         <Card>
           {filtered ? (
-            <EmptyState
-              title="No requests match these filters"
-              action={<Button onClick={() => update(NONE)}>Clear filters</Button>}
-            >
+            <NoMatches onClear={() => update(NONE)}>
               Clear the filters to see every request.
-            </EmptyState>
+            </NoMatches>
           ) : (
             <EmptyState title="No requests yet">
               Requests appear here once an instance searches through predatarr. Index sync puts
@@ -382,14 +381,7 @@ export function RequestsPage() {
           ))}
         </ol>
       )}
-      {log.hasNextPage && (
-        <div className={s.more}>
-          <Button busy={log.isFetchingNextPage} onClick={() => void loadMore(log)}>
-            Load more
-          </Button>
-        </div>
-      )}
-      {log.isFetchNextPageError && <ErrorText error={log.error} />}
+      <LoadMore query={log} />
     </>
   );
 }

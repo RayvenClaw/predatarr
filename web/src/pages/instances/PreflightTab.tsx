@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { keys } from "../../api/queries";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
 import { Alert, Card, Chip, EmptyState, ErrorState, Lang, Loading, ui } from "../../components/ui";
@@ -10,7 +11,7 @@ import s from "./Instances.module.css";
 
 export function PreflightTab({ inst }: { inst: Instance }) {
   const q = useQuery({
-    queryKey: ["preflight", inst.id],
+    queryKey: keys.preflight(inst.id),
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/instances/{id}/preflight", { params: { path: { id: inst.id } }, signal }),

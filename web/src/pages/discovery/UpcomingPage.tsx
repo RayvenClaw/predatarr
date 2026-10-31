@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { LoadMore } from "../../components/LoadMore";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { SearchBox } from "../../components/SearchBox";
 import { Tabs } from "../../components/Tabs";
 import {
   Button,
   Card,
+  Confirm,
   Checkbox,
   Chip,
   EmptyState,
+  NoMatches,
   ErrorState,
   ErrorText,
   PageHeader,
@@ -18,7 +21,6 @@ import {
   cx,
   ui,
 } from "../../components/ui";
-import { loadMore } from "../../api/queries";
 import { formatCount, label, plural } from "../../lib/format";
 import { CandidateDrawer, Cover } from "./CandidateDrawer";
 import {
@@ -60,6 +62,9 @@ function StatusBar() {
     <Card className={s.statusBar}>
       <div className={s.statusText}>
         {status.isPending && <Skeleton width="16rem" />}
+        {status.isError && !status.data && (
+          <ErrorState stale error={status.error} onRetry={() => void status.refetch()} />
+        )}
         {st && (
           <>
             <span>
@@ -199,6 +204,7 @@ export function UpcomingPage() {
   const picked = pickedItems.map((i) => i.anilist_id);
   // Films go to Radarr, shows to Sonarr; a mixed selection goes to both.
   const arrs = [...new Set(pickedItems.map((i) => (i.format === "MOVIE" ? "Radarr" : "Sonarr")))];
+  const target = arrs.sort().reverse().join(" and ");
   const action = useDiscoveryAction();
   // What the last bulk action did, shown where the bar was: the selection, and the bar with it,
   // is gone after an action.
@@ -276,24 +282,27 @@ export function UpcomingPage() {
   const bulk = (kind: "approve" | "reject" | "reset") => {
     setNote("");
     const ids = picked;
-    action.mutate(
-      { action: kind, ids },
-      {
-        onSuccess: (r) => {
-          const left = r.skipped.length;
-          setNote(
-            `${BULK_VERB[kind]} ${plural(r.affected.length, "show")}.` +
-              (left > 0
-                ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB or TMDB pick first.`
-                : ""),
-          );
-          // Only the shows sent: ones ticked since, under a new view or filter, stay ticked.
-          const done = new Set(ids);
-          setSelected((prev) => new Set([...prev].filter((id) => !done.has(id))));
-          setBarGone({ to: "note" });
+    // Never rejects: a failure shows once, under the bar, for all three.
+    return action
+      .mutateAsync(
+        { action: kind, ids },
+        {
+          onSuccess: (r) => {
+            const left = r.skipped.length;
+            setNote(
+              `${BULK_VERB[kind]} ${plural(r.affected.length, "show")}.` +
+                (left > 0
+                  ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB or TMDB pick first.`
+                  : ""),
+            );
+            // Only the shows sent: ones ticked since, under a new view or filter, stay ticked.
+            const done = new Set(ids);
+            setSelected((prev) => new Set([...prev].filter((id) => !done.has(id))));
+            setBarGone({ to: "note" });
+          },
         },
-      },
-    );
+      )
+      .catch(() => {});
   };
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.anilist_id));
 
@@ -337,25 +346,32 @@ export function UpcomingPage() {
       {picked.length > 0 && (
         <div ref={bar} className={s.bulk} role="region" aria-label="Selection">
           <span>{formatCount(picked.length)} selected</span>
-          <Button
-            variant="primary"
-            size="sm"
-            busy={action.isPending}
-            onClick={() => bulk("approve")}
-          >
-            Add to {arrs.sort().reverse().join(" and ")}
-          </Button>
-          <Button size="sm" disabled={action.isPending} onClick={() => bulk("reject")}>
+          <Confirm
+            trigger={
+              <Button variant="primary" size="sm" busy={action.isPending}>
+                Add to {target}
+              </Button>
+            }
+            title={`Add ${plural(picked.length, "show")} to ${target}?`}
+            description="Each one is added as its rule says. Shows that wait for a TVDB or TMDB pick stay here."
+            confirmLabel={`Add to ${target}`}
+            confirmVariant="primary"
+            onConfirm={() => bulk("approve")}
+          />
+          <Button size="sm" disabled={action.isPending} onClick={() => void bulk("reject")}>
             Reject
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={action.isPending}
-            onClick={() => bulk("reset")}
-          >
-            Reset
-          </Button>
+          <Confirm
+            trigger={
+              <Button size="sm" variant="ghost" disabled={action.isPending}>
+                Reset
+              </Button>
+            }
+            title={`Reset ${plural(picked.length, "show")}?`}
+            description="What was decided for them is forgotten, and they are checked against your rules again."
+            confirmLabel="Reset"
+            onConfirm={() => bulk("reset")}
+          />
           <Button
             size="sm"
             variant="ghost"
@@ -388,16 +404,9 @@ export function UpcomingPage() {
       {list.isSuccess && items.length === 0 && (
         <Card>
           {filtered ? (
-            <EmptyState
-              title="Nothing matches"
-              action={
-                <Button onClick={() => setFilters({ q: "", season: "", format: "" })}>
-                  Clear filters
-                </Button>
-              }
-            >
+            <NoMatches onClear={() => setFilters({ q: "", season: "", format: "" })}>
               No shows in this view match the search and filters.
-            </EmptyState>
+            </NoMatches>
           ) : (
             <EmptyState title="Nothing here">
               {view === "proposed"
@@ -431,12 +440,7 @@ export function UpcomingPage() {
               />
             ))}
           </ul>
-          {list.hasNextPage && (
-            <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
-              Load more
-            </Button>
-          )}
-          {list.isFetchNextPageError && <ErrorText error={list.error} />}
+          <LoadMore query={list} />
         </>
       )}
     </>

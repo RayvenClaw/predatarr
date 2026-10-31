@@ -1,8 +1,10 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { LoadMore } from "../../components/LoadMore";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { loadMore, useInstances, type Hunt } from "../../api/queries";
+import { type Hunt } from "../../api/queries";
 import { CheckMenu } from "../../components/CheckMenu";
 import { HuntRecordChip, outcomeText } from "../../components/HuntChips";
 import {
@@ -10,11 +12,10 @@ import {
   Card,
   Chip,
   EmptyState,
+  NoMatches,
   ErrorState,
-  ErrorText,
   PageHeader,
   RelTime,
-  Select,
   Skeleton,
   Skeletons,
   ui,
@@ -27,6 +28,7 @@ import {
   HUNT_RECORD_LABEL,
   HUNT_RECORD_STATES,
   label,
+  formatEpisode,
 } from "../../lib/format";
 import s from "./Activity.module.css";
 
@@ -58,9 +60,7 @@ export function writeActivity(f: ActivityFilters, base: URLSearchParams): URLSea
 }
 
 function itemLabel(i: Hunt["items"][number]) {
-  if (i.season == null) return i.title;
-  const se = `S${String(i.season).padStart(2, "0")}${i.episode != null ? `E${String(i.episode).padStart(2, "0")}` : ""}`;
-  return `${i.title} ${se}`;
+  return i.season == null ? i.title : `${i.title} ${formatEpisode(i.season, i.episode)}`;
 }
 
 function HuntRow({ h }: { h: Hunt }) {
@@ -122,7 +122,6 @@ function HuntRow({ h }: { h: Hunt }) {
 export function ActivityPage() {
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => parseActivity(params), [params]);
-  const instances = useInstances();
   const query = useMemo(
     () => ({
       ...(filters.instance !== null ? { instance: filters.instance } : {}),
@@ -159,19 +158,10 @@ export function ActivityPage() {
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Instance</span>
-          <Select
-            value={filters.instance ?? ""}
-            onChange={(e) =>
-              update({ ...filters, instance: e.target.value ? Number(e.target.value) : null })
-            }
-          >
-            <option value="">All instances</option>
-            {instances.data?.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
+          <InstanceSelect
+            value={filters.instance}
+            onChange={(instance) => update({ ...filters, instance })}
+          />
         </label>
         <CheckMenu
           label="State"
@@ -206,14 +196,9 @@ export function ActivityPage() {
       {hunts.data && rows.length === 0 && (
         <Card>
           {filters.instance !== null || filters.state.length > 0 ? (
-            <EmptyState
-              title="No hunts match these filters"
-              action={
-                <Button onClick={() => update({ instance: null, state: [] })}>Clear filters</Button>
-              }
-            >
+            <NoMatches onClear={() => update({ instance: null, state: [] })}>
               Clear the filters to see every hunt.
-            </EmptyState>
+            </NoMatches>
           ) : (
             <EmptyState title="No hunts yet">
               Hunts appear here once a cycle searches or you hunt items from Findings.
@@ -228,14 +213,7 @@ export function ActivityPage() {
           ))}
         </ol>
       )}
-      {hunts.hasNextPage && (
-        <div className={s.more}>
-          <Button busy={hunts.isFetchingNextPage} onClick={() => void loadMore(hunts)}>
-            Load more
-          </Button>
-        </div>
-      )}
-      {hunts.isFetchNextPageError && <ErrorText error={hunts.error} />}
+      <LoadMore query={hunts} />
     </>
   );
 }

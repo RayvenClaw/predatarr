@@ -184,7 +184,7 @@ async function startSearch(text = "some movie") {
   await screen.findByRole("heading", { name: "Manual search" });
   fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: text } });
   fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
-  return screen.findByRole("table", undefined, { timeout: 3000 });
+  return screen.findByRole("table");
 }
 
 // The panel starts closed; the tests that work in it open it first.
@@ -195,7 +195,6 @@ const filtersPanel = () => {
   return panel;
 };
 // Generous: the whole suite runs in parallel, and a request is a few round trips through react-query.
-const settle = { timeout: 6000 };
 
 // The page remembers itself for the tab and the browser (savedSearch.ts): every test starts fresh.
 beforeEach(() => {
@@ -320,7 +319,7 @@ describe("starting a search", () => {
       target: { value: "3" },
     });
     fireEvent.click(button);
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     expect(api.find("POST", "/search")[0]?.body).toEqual({
       q: "show",
       kind: "tv",
@@ -344,6 +343,17 @@ describe("starting a search", () => {
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
     fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/Search for 1–256 characters/)).toBeTruthy();
+  });
+
+  it("says when the indexers could not be loaded, and retries", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 500, body: apiError("internal", "The list failed.") },
+    });
+    renderSearch();
+    expect(await screen.findByText("The list failed.")).toBeTruthy();
+    const asked = api.find("GET", "/indexers").length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(api.find("GET", "/indexers").length).toBeGreaterThan(asked));
   });
 
   it("says when no indexer is enabled", async () => {
@@ -392,7 +402,7 @@ describe("while the search runs", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3);
 
     step = 1;
-    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(5), settle);
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(5));
     expect(
       within(screen.getByRole("region", { name: "Search progress" })).getByRole("status")
         .textContent,
@@ -475,7 +485,7 @@ describe("while the search runs", () => {
     fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Waiting for the first results")).toBeTruthy();
     state = "done";
-    expect(await screen.findByText("Nothing found", undefined, settle)).toBeTruthy();
+    expect(await screen.findByText("Nothing found")).toBeTruthy();
   });
 });
 
@@ -516,25 +526,22 @@ describe("sorting", () => {
       // The default sort is Age (published, newest first): a first click on it flips it.
       if (key === "published") {
         click();
-        await waitFor(
-          () => expect(lastParams(api)).toMatchObject({ sort: "published", dir: "asc" }),
-          settle,
+        await waitFor(() =>
+          expect(lastParams(api)).toMatchObject({ sort: "published", dir: "asc" }),
         );
         click();
-        await waitFor(
-          () => expect(lastParams(api)).toMatchObject({ sort: "published", dir: "desc" }),
-          settle,
+        await waitFor(() =>
+          expect(lastParams(api)).toMatchObject({ sort: "published", dir: "desc" }),
         );
         return;
       }
       click();
-      await waitFor(
-        () => expect(lastParams(api)).toMatchObject({ sort: key, dir: first, offset: "0" }),
-        settle,
+      await waitFor(() =>
+        expect(lastParams(api)).toMatchObject({ sort: key, dir: first, offset: "0" }),
       );
       expect(header().getAttribute("aria-sort")).toBe(first === "asc" ? "ascending" : "descending");
       click();
-      await waitFor(() => expect(lastParams(api)).toMatchObject({ sort: key, dir: other }), settle);
+      await waitFor(() => expect(lastParams(api)).toMatchObject({ sort: key, dir: other }));
       expect(header().getAttribute("aria-sort")).toBe(other === "asc" ? "ascending" : "descending");
     },
   );
@@ -543,14 +550,11 @@ describe("sorting", () => {
     const { api } = serve();
     await startSearch();
     fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }));
     fireEvent.click(
       within(screen.getByRole("columnheader", { name: /^Size/ })).getByRole("button"),
     );
-    await waitFor(
-      () => expect(lastParams(api)).toMatchObject({ sort: "size", offset: "0" }),
-      settle,
-    );
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ sort: "size", offset: "0" }));
   });
 });
 
@@ -566,9 +570,8 @@ describe("searching and filtering the results", () => {
     fireEvent.change(resultsBox(), { target: { value: '"blu ray" -hdr' } });
     // Nothing yet: the box waits for the typing to settle.
     expect(api.find("GET", "/search/ab12/releases").length).toBe(before);
-    await waitFor(
-      () => expect(lastParams(api)).toMatchObject({ q: '"blu ray" -hdr', offset: "0" }),
-      settle,
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({ q: '"blu ray" -hdr', offset: "0" }),
     );
     expect(lastParams(api)).toEqual({
       q: '"blu ray" -hdr',
@@ -589,22 +592,22 @@ describe("searching and filtering the results", () => {
     const box = panel.getByRole("checkbox", { name: /1080p/ });
     expect(box.closest("label")?.textContent).toContain("100");
     fireEvent.click(box);
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080" }));
     fireEvent.click(panel.getByRole("checkbox", { name: /720p/ }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080,720" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080,720" }));
     fireEvent.click(panel.getByRole("checkbox", { name: /NZBs/ }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ indexer: "1" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ indexer: "1" }));
     const chips = within(screen.getByRole("list", { name: "Active filters" }));
     expect(chips.getByRole("button", { name: "Remove filter Resolution: 1080p" })).toBeTruthy();
     expect(chips.getByRole("button", { name: "Remove filter Indexer: NZBs" })).toBeTruthy();
     fireEvent.click(chips.getByRole("button", { name: "Remove filter Resolution: 1080p" }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "720" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "720" }));
     fireEvent.click(chips.getByRole("button", { name: "Clear all" }));
     await waitFor(() => {
       const p = lastParams(api);
       expect(p.resolution).toBeUndefined();
       expect(p.indexer).toBeUndefined();
-    }, settle);
+    });
     expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull();
   });
 
@@ -634,24 +637,20 @@ describe("searching and filtering the results", () => {
     fireEvent.change(panel.getByRole("combobox", { name: "Size unit" }), {
       target: { value: "GB" },
     });
-    await waitFor(
-      () =>
-        expect(lastParams(api)).toMatchObject({
-          min_size: String(500 * 1024 ** 3),
-          max_size: String(2 * 1024 ** 3),
-        }),
-      settle,
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({
+        min_size: String(500 * 1024 ** 3),
+        max_size: String(2 * 1024 ** 3),
+      }),
     );
     fireEvent.change(panel.getByRole("combobox", { name: "Size unit" }), {
       target: { value: "MB" },
     });
-    await waitFor(
-      () =>
-        expect(lastParams(api)).toMatchObject({
-          min_size: String(500 * 1024 ** 2),
-          max_size: String(2 * 1024 ** 2),
-        }),
-      settle,
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({
+        min_size: String(500 * 1024 ** 2),
+        max_size: String(2 * 1024 ** 2),
+      }),
     );
     fireEvent.change(panel.getByRole("combobox", { name: "Age" }), { target: { value: "7" } });
     fireEvent.change(panel.getByRole("textbox", { name: "Seeders at least" }), {
@@ -664,16 +663,14 @@ describe("searching and filtering the results", () => {
       target: { value: "no" },
     });
     fireEvent.click(panel.getByRole("checkbox", { name: /Playable only/ }));
-    await waitFor(
-      () =>
-        expect(lastParams(api)).toMatchObject({
-          max_age: "7",
-          min_seeders: "5",
-          min_grabs: "2",
-          password: "no",
-          playable: "true",
-        }),
-      settle,
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({
+        max_age: "7",
+        min_seeders: "5",
+        min_grabs: "2",
+        password: "no",
+        playable: "true",
+      }),
     );
     const chips = screen.getByRole("list", { name: "Active filters" }).textContent ?? "";
     for (const part of [
@@ -689,7 +686,7 @@ describe("searching and filtering the results", () => {
     }
     // Clearing a typed filter through its chip empties its box too.
     fireEvent.click(screen.getByRole("button", { name: "Remove filter Seeders ≥ 5" }));
-    await waitFor(() => expect(lastParams(api).min_seeders).toBeUndefined(), settle);
+    await waitFor(() => expect(lastParams(api).min_seeders).toBeUndefined());
     expect(
       (panel.getByRole("textbox", { name: "Seeders at least" }) as HTMLInputElement).value,
     ).toBe("");
@@ -699,12 +696,9 @@ describe("searching and filtering the results", () => {
     const { api } = serve();
     await startSearch();
     fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }));
     fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
-    await waitFor(
-      () => expect(lastParams(api)).toMatchObject({ resolution: "1080", offset: "0" }),
-      settle,
-    );
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ resolution: "1080", offset: "0" }));
   });
 });
 
@@ -724,9 +718,9 @@ describe("what the filters leave", () => {
     );
     await startSearch();
     fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
-    expect(await screen.findByText("No release matches", undefined, settle)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
-    expect(await screen.findByRole("table", undefined, settle)).toBeTruthy();
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("table")).toBeTruthy();
     expect(calls[calls.length - 1]?.resolution).toBeUndefined();
   });
 });
@@ -758,25 +752,25 @@ describe("the pager", () => {
       (nav().getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.click(nav().getByRole("button", { name: "Next page" }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }));
     expect(await nav().findByText("Page 2 of 3")).toBeTruthy();
     fireEvent.click(nav().getByRole("button", { name: "Last page" }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }));
     expect(await nav().findByText("101–125 of 125 (300 in this search)")).toBeTruthy();
     expect((nav().getByRole("button", { name: "Next page" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
     fireEvent.click(nav().getByRole("button", { name: "Previous page" }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }));
     fireEvent.click(nav().getByRole("button", { name: "First page" }));
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }));
   });
 
   it("changes and remembers the page size", async () => {
     const { api } = serve();
     await startSearch();
     fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "50" }));
     expect(
       within(nav().getByRole("combobox", { name: "Rows per page" }))
         .getAllByRole("option")
@@ -785,10 +779,7 @@ describe("the pager", () => {
     fireEvent.change(nav().getByRole("combobox", { name: "Rows per page" }), {
       target: { value: "250" },
     });
-    await waitFor(
-      () => expect(lastParams(api)).toMatchObject({ limit: "250", offset: "0" }),
-      settle,
-    );
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ limit: "250", offset: "0" }));
     expect(loadPrefs().limit).toBe(250);
   });
 
@@ -807,9 +798,9 @@ describe("the pager", () => {
     });
     await startSearch();
     fireEvent.click(screen.getAllByRole("button", { name: "Last page" })[0] as HTMLElement);
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "100" }));
     matched = 30;
-    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }), settle);
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ offset: "0" }));
   });
 });
 
@@ -822,7 +813,7 @@ describe("the columns", () => {
     await screen.findByRole("heading", { name: "Manual search" });
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
     fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     const names = () =>
       screen.getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, "").trim());
     expect(names()).toEqual([
@@ -853,7 +844,7 @@ describe("the columns", () => {
     await screen.findByRole("heading", { name: "Manual search" });
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
     fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     expect(screen.queryByRole("columnheader", { name: /^Codec/ })).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Languages" })).toBeTruthy();
   });
@@ -1045,16 +1036,14 @@ describe("coming back to the search", () => {
     await screen.findByRole("heading", { name: "Manual search" });
     fireEvent.change(queryBox(), { target: { value: "some movie" } });
     fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: /1080p/ }));
     fireEvent.click(
       within(screen.getByRole("columnheader", { name: /^Size/ })).getByRole("button"),
     );
     fireEvent.click(screen.getAllByRole("button", { name: "Next page" })[0] as HTMLElement);
-    await waitFor(
-      () =>
-        expect(lastParams(api)).toMatchObject({ resolution: "1080", sort: "size", offset: "50" }),
-      settle,
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({ resolution: "1080", sort: "size", offset: "50" }),
     );
     const expected = lastParams(api);
 
@@ -1062,7 +1051,7 @@ describe("coming back to the search", () => {
     first.unmount();
     renderSearch();
     expect(queryBox().value).toBe("some movie");
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     expect(api.find("POST", "/search")).toHaveLength(1);
     expect(lastParams(api)).toEqual(expected);
     expect(
@@ -1108,7 +1097,7 @@ describe("coming back to the search", () => {
       ...rest,
     });
     renderSearch();
-    expect(await screen.findByRole("table", undefined, settle)).toBeTruthy();
+    expect(await screen.findByRole("table")).toBeTruthy();
     expect(posted).toBe(1);
     // No error was shown, and the text filter and the sort came through.
     expect(screen.queryByRole("alert")).toBeNull();
@@ -1139,7 +1128,7 @@ describe("coming back to the search", () => {
     );
     const { api } = serve();
     renderSearch();
-    await screen.findByRole("table", undefined, settle);
+    await screen.findByRole("table");
     expect(api.find("POST", "/search")).toHaveLength(1);
   });
 

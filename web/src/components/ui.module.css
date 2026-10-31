@@ -1187,3 +1187,17 @@ textarea.input {
     padding-inline: var(--sp-2);
   }
 }
+
+/* The end of a list that loads page by page. */
+.loadMore {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--sp-3);
+}
+
+/* A column of numbers: right-aligned, digits under digits. */
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -16,7 +16,7 @@ import {
   ui,
   type Tone,
 } from "../../components/ui";
-import { formatBytes, formatCount, formatDateTime, formatMs } from "../../lib/format";
+import { formatBytes, formatCount, formatDateTime, formatMs, NO_VALUE } from "../../lib/format";
 import { ruleText } from "./queries";
 import s from "./Requests.module.css";
 import { describeQuery, errorText } from "./RequestsPage";
@@ -119,8 +119,8 @@ function ReleaseRow({ r }: { r: Release }) {
         {r.would_title && <span className={s.was}>Would be renamed to {r.would_title}</span>}
       </td>
       <td>{r.indexer_name ?? "A deleted indexer"}</td>
-      <td className={s.num}>{formatBytes(r.size)}</td>
-      <td className={s.num}>{r.seeders ?? "–"}</td>
+      <td className={ui.num}>{formatBytes(r.size)}</td>
+      <td className={ui.num}>{r.seeders ?? NO_VALUE}</td>
       <td>{why(r)}</td>
     </tr>
   );
@@ -156,10 +156,10 @@ function Releases({ d }: { d: Detail }) {
                 <th scope="col">What happened</th>
                 <th scope="col">Release</th>
                 <th scope="col">Indexer</th>
-                <th scope="col" className={s.num}>
+                <th scope="col" className={ui.num}>
                   Size
                 </th>
-                <th scope="col" className={s.num}>
+                <th scope="col" className={ui.num}>
                   Seeders
                 </th>
                 <th scope="col">Why</th>
@@ -310,10 +310,10 @@ export function ArrRequestPage() {
                   <th scope="col">Indexer</th>
                   <th scope="col">Asked as</th>
                   <th scope="col">Answer</th>
-                  <th scope="col" className={s.num}>
+                  <th scope="col" className={ui.num}>
                     Releases
                   </th>
-                  <th scope="col" className={s.num}>
+                  <th scope="col" className={ui.num}>
                     Time
                   </th>
                 </tr>
@@ -331,8 +331,8 @@ export function ArrRequestPage() {
                       {ORIGIN_TEXT[a.origin] ?? a.origin}
                       {a.error && <span className={s.was}>{errorText(a.error)}</span>}
                     </td>
-                    <td className={s.num}>{formatCount(a.releases + a.filtered)}</td>
-                    <td className={s.num}>{formatMs(a.ms)}</td>
+                    <td className={ui.num}>{formatCount(a.releases + a.filtered)}</td>
+                    <td className={ui.num}>{formatMs(a.ms)}</td>
                   </tr>
                 ))}
               </tbody>

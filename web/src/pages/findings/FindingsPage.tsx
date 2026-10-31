@@ -4,18 +4,20 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
-import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
+import { Menu, MenuItem } from "../../components/Menu";
 import {
   Badge,
   Button,
   buttonClass,
   Card,
+  Confirm,
   cx,
   EmptyState,
   ErrorState,
   ErrorText,
   Field,
   Modal,
+  NoMatches,
   Select,
   Skeleton,
   Skeletons,
@@ -30,8 +32,9 @@ import {
   KINDS,
   STATUS_LABEL,
   STATUSES,
+  plural,
 } from "../../lib/format";
-import { useMediaQuery } from "../../lib/hooks";
+import { NARROW, useMediaQuery } from "../../lib/hooks";
 import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
   activeFilterCount,
@@ -47,6 +50,7 @@ import {
   type Sort,
 } from "./filters";
 import { FindingsTable, type FindingsTableHandle } from "./FindingsTable";
+import { CheckMenu } from "../../components/CheckMenu";
 import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ItemDrawer } from "./ItemDrawer";
@@ -54,58 +58,6 @@ import s from "./Findings.module.css";
 import { HELP } from "../../app/help";
 
 const PAGE = 100;
-
-function MultiMenu({
-  label,
-  options,
-  labels,
-  value,
-  counts,
-  onChange,
-}: {
-  label: string;
-  options: readonly string[];
-  labels: Record<string, string>;
-  value: string[];
-  counts?: Record<string, number>;
-  onChange: (v: string[]) => void;
-}) {
-  return (
-    <Menu
-      button={{
-        size: "sm",
-        className: value.length ? ui.activeFilter : undefined,
-        children: (
-          <>
-            {label}
-            {value.length > 0 && <Badge count={value.length} />}
-            <span aria-hidden="true">▾</span>
-          </>
-        ),
-      }}
-    >
-      {options.map((o) => (
-        <MenuItem
-          key={o}
-          type="checkbox"
-          checked={value.includes(o)}
-          onSelect={() =>
-            onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])
-          }
-        >
-          <span>{labels[o] ?? o}</span>
-          {counts && <span className={ui.menuCount}>{formatCount(counts[o] ?? 0)}</span>}
-        </MenuItem>
-      ))}
-      {value.length > 0 && (
-        <>
-          <MenuSeparator />
-          <MenuItem onSelect={() => onChange([])}>Clear</MenuItem>
-        </>
-      )}
-    </Menu>
-  );
-}
 
 function InstanceMenu({
   value,
@@ -359,15 +311,29 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             >
               Rescan
             </Button>
-            <Button
-              size="sm"
-              busy={action.isPending && running === "reset"}
-              disabled={action.isPending}
-              title="Clears attempts, cooldown, exhausted state and an upgrade loop."
-              onClick={() => run("reset", "Reset")}
-            >
-              Reset
-            </Button>
+            <Confirm
+              trigger={
+                <Button
+                  size="sm"
+                  busy={action.isPending && running === "reset"}
+                  disabled={action.isPending}
+                  title="Clears attempts, cooldown, exhausted state and an upgrade loop."
+                >
+                  Reset
+                </Button>
+              }
+              title={`Reset ${plural(ids.length, "item")}?`}
+              description="Clears their attempts, cooldown, exhausted state and any upgrade loop, so they can be hunted again."
+              confirmLabel="Reset"
+              onConfirm={() => {
+                setRunning("reset");
+                setNote("");
+                // A failure shows in the bar, like every other action's.
+                return action
+                  .mutateAsync({ action: "reset", ids }, { onSuccess: done("reset", "Reset") })
+                  .catch(() => {});
+              }}
+            />
             {/* Busy once the browser closed its dialog while the ignore runs, as Hunt is. */}
             <Button
               size="sm"
@@ -492,7 +458,7 @@ export function FindingsPage() {
   const filters = useMemo(() => parseFilters(params), [params]);
   const query = useMemo(() => toQuery(filters), [filters]);
   const queryKey = JSON.stringify(query);
-  const narrow = useMediaQuery("(max-width: 639px)");
+  const narrow = useMediaQuery(NARROW);
   const instances = useInstances();
   const itemParam = Number(params.get("item"));
   const openItem = Number.isSafeInteger(itemParam) && itemParam > 0 ? itemParam : null;
@@ -671,17 +637,10 @@ export function FindingsPage() {
       >
         Connect a Radarr or Sonarr to see its findings.
       </EmptyState>
+    ) : activeFilterCount(filters) ? (
+      <NoMatches onClear={() => update(clearFilters(filters))} />
     ) : (
-      <EmptyState
-        title={activeFilterCount(filters) ? "Nothing matches these filters" : "No findings yet"}
-        action={
-          activeFilterCount(filters) ? (
-            <Button onClick={() => update(clearFilters(filters))}>Clear filters</Button>
-          ) : undefined
-        }
-      >
-        {activeFilterCount(filters) ? "Try removing a filter." : "Findings appear after a sync."}
-      </EmptyState>
+      <EmptyState title="No findings yet">Findings appear after a sync.</EmptyState>
     );
   } else {
     // One table per result set: a new filter or sort starts at the top, with no active row,
@@ -741,7 +700,7 @@ export function FindingsPage() {
           value={filters.q}
           onChange={(q) => update({ ...filters, q }, true)}
         />
-        <MultiMenu
+        <CheckMenu
           label="Status"
           options={STATUSES}
           labels={STATUS_LABEL}
@@ -749,7 +708,7 @@ export function FindingsPage() {
           counts={facets.data?.status}
           onChange={(status) => update({ ...filters, status })}
         />
-        <MultiMenu
+        <CheckMenu
           label="Kind"
           options={KINDS}
           labels={KIND_LABEL}
@@ -757,7 +716,7 @@ export function FindingsPage() {
           counts={facets.data?.kind}
           onChange={(kind) => update({ ...filters, kind })}
         />
-        <MultiMenu
+        <CheckMenu
           label="Hunt state"
           options={HUNT_STATES}
           labels={HUNT_STATE_LABEL}

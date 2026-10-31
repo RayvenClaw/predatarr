@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keys } from "../../api/queries";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Button, Confirm, ErrorText, ui } from "../../components/ui";
+import { Button, Confirm, ErrorState, ErrorText, ui } from "../../components/ui";
 
 /**
  * "Fix this in Radarr" for the `extras_not_imported` warning (docs/specs/arr-extra-files.md):
@@ -20,13 +21,15 @@ export function ExtraFilesFix({ inst }: { inst: Instance }) {
   });
   const done = () => {
     void qc.invalidateQueries({ queryKey: key });
-    void qc.invalidateQueries({ queryKey: ["preflight", inst.id] });
+    void qc.invalidateQueries({ queryKey: keys.preflight(inst.id) });
   };
   const undo = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/instances/{id}/extra-files/undo", params)),
     onSettled: done,
   });
   const d = state.data;
+  if (state.isError && !d)
+    return <ErrorState stale error={state.error} onRetry={() => void state.refetch()} />;
   if (!d?.applies) return null;
   const now = d.current;
   const to = d.proposed;

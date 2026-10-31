@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keys } from "../../api/queries";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
@@ -13,13 +14,13 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
-import { formatCount } from "../../lib/format";
+import { formatCount, NO_VALUE } from "../../lib/format";
 import s from "./Instances.module.css";
 
 /** "0 → 1000", or just the value when it does not change. */
 function change(before: unknown, after: unknown) {
-  const b = before ?? "—";
-  const a = after ?? "—";
+  const b = before ?? NO_VALUE;
+  const a = after ?? NO_VALUE;
   return b === a ? String(b) : `${String(b)} → ${String(a)}`;
 }
 
@@ -39,7 +40,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
-    void qc.invalidateQueries({ queryKey: ["preflight", inst.id] });
+    void qc.invalidateQueries({ queryKey: keys.preflight(inst.id) });
   };
   const apply = useMutation({
     mutationFn: (plan_hash: string) =>

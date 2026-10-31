@@ -22,7 +22,7 @@ vi.mock("./Player", () => ({
   ),
 }));
 
-const player = () => screen.findByRole("region", { name: "Player" }, { timeout: 3000 });
+const player = () => screen.findByRole("region", { name: "Player" });
 
 function ready(over: Partial<Ready> = {}): Ready {
   return {

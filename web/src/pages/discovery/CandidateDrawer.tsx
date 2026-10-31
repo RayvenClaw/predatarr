@@ -14,7 +14,7 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { formatCount, label, plural } from "../../lib/format";
+import { formatCount, label, plural, NO_VALUE } from "../../lib/format";
 import {
   CONFIDENCE_LABEL,
   FORMAT_LABEL,
@@ -108,6 +108,9 @@ function MapPicker({ detail }: { detail: CandidateDetail }) {
 
   return (
     <div className={s.mapPicker}>
+      {instances.isError && !instances.data && (
+        <ErrorState stale error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
       {sonarrs.length > 1 && (
         <Field label="Look up in">
           {(p) => (
@@ -219,6 +222,9 @@ function MovieMapPicker({ detail }: { detail: CandidateDetail }) {
 
   return (
     <div className={s.mapPicker}>
+      {instances.isError && !instances.data && (
+        <ErrorState stale error={instances.error} onRetry={() => void instances.refetch()} />
+      )}
       {radarrs.length > 1 && (
         <Field label="Look up in">
           {(p) => (
@@ -418,7 +424,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
               const id = detail.evidence.movie?.[key];
               return (
                 <li key={key}>
-                  {name}: {id != null ? `TMDB ${id}` : "—"}
+                  {name}: {id != null ? `TMDB ${id}` : NO_VALUE}
                 </li>
               );
             })}
@@ -433,7 +439,8 @@ function Body({ detail }: { detail: CandidateDetail }) {
               | undefined;
             return (
               <li key={key}>
-                {name}: {a ? `TVDB ${a.tvdb_id}${a.season != null ? ` · S${a.season}` : ""}` : "—"}
+                {name}:{" "}
+                {a ? `TVDB ${a.tvdb_id}${a.season != null ? ` · S${a.season}` : ""}` : NO_VALUE}
               </li>
             );
           })}

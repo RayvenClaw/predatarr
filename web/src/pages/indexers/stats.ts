@@ -2,7 +2,7 @@
  * Pure helpers for the indexer statistics page: the URL state, the totals over indexers and the
  * wording of the estimated limits.
  */
-import { formatCount, plural } from "../../lib/format";
+import { formatCount, plural, NO_VALUE } from "../../lib/format";
 import type { IndexerLimit, IndexerStats } from "./queries";
 
 export const STATS_RANGES = [7, 30, 90, 365] as const;
@@ -83,7 +83,7 @@ export function limitText(l: IndexerLimit, what: "searches" | "downloads"): Limi
       note: `Up to ${formatCount(l.peak_24h)} ${what} in 24 hours went through.${own}`,
     };
   }
-  return { short: "—", value: "—", note: `No ${what} yet.${own}` };
+  return { short: NO_VALUE, value: NO_VALUE, note: `No ${what} yet.${own}` };
 }
 
 export interface StatsTotals {

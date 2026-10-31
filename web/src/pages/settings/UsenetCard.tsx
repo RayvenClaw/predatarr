@@ -537,7 +537,14 @@ function ConvertSetting() {
       void qc.invalidateQueries({ queryKey: AUDIT });
     },
   });
-  if (q.isError) return <ErrorText error={q.error} />;
+  if (q.isError && !q.data)
+    return (
+      <ErrorState
+        title="Could not load the conversion setting"
+        error={q.error}
+        onRetry={() => void q.refetch()}
+      />
+    );
   if (!q.data) return null;
   return (
     <div>
@@ -545,8 +552,15 @@ function ConvertSetting() {
         label="Convert XviD and DivX video to H.264"
         hint="Browsers cannot play these old files, so the server converts them while you watch. It uses about one CPU core per stream. Off: such releases are refused."
         checked={q.data.convert_video}
-        onChange={(v) => save.mutate(v)}
+        // Answers could arrive out of order, leaving the box on the older choice.
+        onChange={(v) => {
+          if (!save.isPending) save.mutate(v);
+        }}
       />
+      {/* It saves at once; this says it did (there is no Save button to watch). */}
+      <p className={ui.hint} role="status">
+        {save.isPending ? "Saving…" : save.isSuccess ? "Saved." : ""}
+      </p>
       <ErrorText error={save.error} />
     </div>
   );

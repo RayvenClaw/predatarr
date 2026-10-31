@@ -1,15 +1,17 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { LoadMore } from "../../components/LoadMore";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, errorMessage, unwrap } from "../../api/client";
-import { keys, loadMore, useInstances, type Instance, type QueueEntry } from "../../api/queries";
+import { keys, useInstances, type Instance, type QueueEntry } from "../../api/queries";
 import {
   Alert,
   Button,
   Card,
   EmptyState,
+  NoMatches,
   ErrorState,
-  ErrorText,
   PageHeader,
   RequestId,
   Select,
@@ -26,7 +28,7 @@ import {
   QUEUE_CLASS_LABEL,
   QUEUE_NOTE_LABEL,
 } from "../../lib/format";
-import { useMediaQuery } from "../../lib/hooks";
+import { NARROW, useMediaQuery } from "../../lib/hooks";
 import s from "./Downloads.module.css";
 import { ActionCard, type Decision } from "./ActionCard";
 import { BulkBar, BulkResult, useBulkDecision } from "./BulkBar";
@@ -166,7 +168,7 @@ const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name
 export function DownloadsPage() {
   const [instance, setInstance] = useInstanceFilter();
   const filter = useQueueFilter();
-  const narrow = useMediaQuery("(max-width: 639px)");
+  const narrow = useMediaQuery(NARROW);
   const instances = useInstances();
   // The instance filter narrows everything on the page, whether automation is on included.
   const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);
@@ -337,17 +339,7 @@ export function DownloadsPage() {
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Instance</span>
-          <Select
-            value={instance ?? ""}
-            onChange={(e) => chooseInstance(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">All instances</option>
-            {instances.data?.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
+          <InstanceSelect value={instance} onChange={chooseInstance} />
         </label>
         <Button
           busy={scan.isPending}
@@ -489,7 +481,7 @@ export function DownloadsPage() {
               </Select>
             </label>
             <label className={ui.inline}>
-              <span>Sort by</span>
+              <span>Sort</span>
               <Select value={filter.sort} onChange={(e) => filter.set({ sort: e.target.value })}>
                 {SORT.map((v) => (
                   <option key={v} value={v}>
@@ -516,16 +508,9 @@ export function DownloadsPage() {
           </div>
           <Card className={s.qCardBox}>
             {matching.length === 0 ? (
-              <EmptyState
-                title="Nothing matches"
-                action={
-                  <Button onClick={() => filter.set({ q: "", show: "all" })}>
-                    Show every download
-                  </Button>
-                }
-              >
+              <NoMatches onClear={() => filter.set({ q: "", show: "all" })}>
                 {needle ? "Try another search." : "No download is in this state."}
-              </EmptyState>
+              </NoMatches>
             ) : (
               <QueueTable entries={matching} narrow={narrow} />
             )}
@@ -561,14 +546,7 @@ export function DownloadsPage() {
               <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} />
             ))}
           </ol>
-          {history.hasNextPage && (
-            <div className={s.more}>
-              <Button busy={history.isFetchingNextPage} onClick={() => void loadMore(history)}>
-                Load more
-              </Button>
-            </div>
-          )}
-          {history.isFetchNextPageError && <ErrorText error={history.error} />}
+          <LoadMore query={history} />
         </section>
       )}
 

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { Link, useSearchParams } from "react-router";
-import { useInstances } from "../../api/queries";
 import { RangePicker } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
@@ -226,10 +226,13 @@ export function SmartStatsPage() {
   const [params, setParams] = useSearchParams();
   const f = parseAnswers(params);
   const answers = useIndexerAnswers(f);
-  const instances = useInstances();
   const indexers = useIndexers();
-  const set = (next: Partial<typeof f>) =>
-    setParams(writeAnswers({ ...f, ...next }, params), { replace: true });
+  // A new entry, as on History, so each Back undoes one change; none for a press that changes
+  // nothing.
+  const set = (next: Partial<typeof f>) => {
+    const sp = writeAnswers({ ...f, ...next }, params);
+    if (sp.toString() !== writeAnswers(f, params).toString()) setParams(sp);
+  };
   const a = answers.data;
   const dimmed = answers.isFetching && answers.isPlaceholderData;
   const pick = (key: "instance" | "indexer") => (id: number) =>
@@ -251,17 +254,7 @@ export function SmartStatsPage() {
         />
         <label className={ui.inline}>
           <span>Instance</span>
-          <Select
-            value={f.instance ?? ""}
-            onChange={(e) => set({ instance: e.target.value ? Number(e.target.value) : null })}
-          >
-            <option value="">All instances</option>
-            {instances.data?.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
+          <InstanceSelect value={f.instance} onChange={(instance) => set({ instance })} />
         </label>
         <label className={ui.inline}>
           <span>Indexer</span>

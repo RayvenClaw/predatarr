@@ -78,6 +78,9 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  /* Load more adds up: the browser lays out only those near the view. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 6rem;
 }
 
 .rowCheck {
@@ -248,7 +251,7 @@
   align-items: start;
 }
 
-@media (max-width: 64rem) {
+@media (max-width: 1023px) {
   .discoveryGrid {
     grid-template-columns: 1fr;
   }

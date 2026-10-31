@@ -197,7 +197,7 @@ describe("request log page", () => {
       "GET /indexers/requests": page([]),
     });
     renderRequests("/indexers/requests?indexer=2&kind=grab&origin=nope");
-    await screen.findByText("No requests match these filters");
+    await screen.findByText("Nothing matches");
     const [call] = api.find("GET", "/indexers/requests");
     expect(call?.url.searchParams.get("indexer")).toBe("2");
     expect(call?.url.searchParams.get("kind")).toBe("grab");

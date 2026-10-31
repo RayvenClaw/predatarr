@@ -53,6 +53,10 @@ describe("bulk hunting actions", () => {
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
     fireEvent.click(await screen.findByLabelText("Select Movie 2 (2020)"));
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    // Attempts and cooldowns cannot be brought back, so it asks first.
+    const asked = await screen.findByRole("alertdialog", { name: "Reset 1 item?" });
+    expect(api.find("POST", "/items/actions")).toHaveLength(1);
+    fireEvent.click(within(asked).getByRole("button", { name: "Reset" }));
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(2));
     expect(api.find("POST", "/items/actions").map((c) => c.body)).toEqual([
       { action: "rescan", item_ids: [2] },
@@ -298,9 +302,7 @@ describe("item drawer release check", () => {
     expect(await within(dialog).findByText(/Counts as one search toward your caps/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Check for releases" }));
     await waitFor(() => expect(api.find("POST", "/items/1/release-check")).toHaveLength(1));
-    expect(
-      await within(dialog).findByText("A fix is out there.", {}, { timeout: 5000 }),
-    ).toBeTruthy();
+    expect(await within(dialog).findByText("A fix is out there.")).toBeTruthy();
     expect(within(dialog).getByText("Movie.2020.GERMAN.DL.1080p")).toBeTruthy();
     expect(within(dialog).getByText(/NZBdemo · WEBDL-1080p · German, English/)).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Check again" })).toBeTruthy();

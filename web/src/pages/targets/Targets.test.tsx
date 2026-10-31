@@ -582,9 +582,7 @@ describe("target builder", () => {
 
     fail = true;
     fireEvent.click(within(alternative(1)).getByLabelText("All of"));
-    expect(
-      await screen.findByText("A language list must hold 1–16 languages.", {}, { timeout: 2000 }),
-    ).toBeTruthy();
+    expect(await screen.findByText("A language list must hold 1–16 languages.")).toBeTruthy();
     expect(screen.getByText(/r-9/)).toBeTruthy();
   });
 
@@ -646,7 +644,7 @@ describe("target builder", () => {
     renderNew();
     await waitFor(() => expect(held).toHaveLength(1));
     fireEvent.click(within(alternative(1)).getByLabelText("All of"));
-    await waitFor(() => expect(held).toHaveLength(2), { timeout: 2000 });
+    await waitFor(() => expect(held).toHaveLength(2));
     expect(held[0]?.signal.aborted).toBe(true);
     expect(held[1]?.signal.aborted).toBe(false);
   });

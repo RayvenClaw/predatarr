@@ -109,10 +109,6 @@ export function progress(e: Pick<LibraryEntry, "file_count" | "wanted_count" | "
   return { tone, share, text: `${have} of ${want} on disk${tail}` };
 }
 
-export function episodeCode(season: number, episode: number) {
-  return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
-}
-
 /** `5.1`, `2.0`; the *arr reports 6 channels as 5.1 already. */
 export function channels(c: number | null | undefined) {
   return c ? c.toFixed(1) : null;

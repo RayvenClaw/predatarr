@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 import type { Tone } from "../../components/ui";
 import { formatCount } from "../../lib/format";
+import { keys } from "../../api/queries";
 
 export type Indexer = Schemas["IndexerOut"];
 export type IndexerLink = Schemas["LinkOut"];
@@ -21,7 +22,7 @@ export type AnswerGroup = Schemas["AnswerGroupOut"];
 
 export const indexerKeys = {
   all: ["indexers"] as const,
-  sync: (instanceId: number) => ["indexer-sync", instanceId] as const,
+  sync: keys.indexerSync,
   proxyKey: (instanceId: number) => ["proxy-key", instanceId] as const,
   cache: ["indexer-cache"] as const,
   stats: (range: StatsRange) => ["indexer-stats", range] as const,

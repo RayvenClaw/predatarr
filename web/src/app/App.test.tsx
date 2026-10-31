@@ -417,7 +417,7 @@ describe("page changes", () => {
     const api = shell();
     const scroll = vi.spyOn(window, "scrollTo");
     renderApp("/findings");
-    const search = await screen.findByLabelText("Search titles", {}, { timeout: 5_000 });
+    const search = await screen.findByLabelText("Search titles");
     search.focus();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const box = await screen.findByRole("combobox", { name: "Go to" });
@@ -542,7 +542,7 @@ describe("main navigation", () => {
   ])("marks one item current on %s: %s", async (path, label) => {
     shell();
     renderApp(path);
-    await screen.findByRole("heading", { level: 1 }, { timeout: 5_000 });
+    await screen.findByRole("heading", { level: 1 });
     const nav = screen.getAllByRole("navigation", { name: "Main" })[0] as HTMLElement;
     const current = [...nav.querySelectorAll('[aria-current="page"]')];
     expect(current.map((a) => a.textContent)).toEqual([label]);

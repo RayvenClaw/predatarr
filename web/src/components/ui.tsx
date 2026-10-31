@@ -457,6 +457,21 @@ export function EmptyState({
   );
 }
 
+/** A filtered list came back empty: the same words everywhere, and the way out beside them. */
+export function NoMatches({
+  onClear,
+  children = "Try another search or clear the filters.",
+}: {
+  onClear: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <EmptyState title="Nothing matches" action={<Button onClick={onClear}>Clear filters</Button>}>
+      {children}
+    </EmptyState>
+  );
+}
+
 export function Alert({
   tone = "warn",
   icon = "!",
@@ -683,6 +698,40 @@ export function Dialog({
 const DISCARD_MESSAGE = "Close without saving? Your changes will be lost.";
 
 /** Modal dialog with a title, optional description and footer. */
+/**
+ * A question before input is thrown away, in the app's own dialog rather than the browser's,
+ * which ignores the theme. `ask` takes what to do on yes; render `question` in the dialog it
+ * guards, which stays open beneath it.
+ */
+export function useDiscardQuestion(message: string, discardLabel = "Discard") {
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
+  const id = useId();
+  const question = discard && (
+    <Dialog
+      role="alertdialog"
+      dismissable={false}
+      onClose={() => setDiscard(null)}
+      className={s.dialog}
+      aria-labelledby={`${id}-title`}
+    >
+      <h2 id={`${id}-title`}>{message}</h2>
+      <div className={s.dialogFooter}>
+        <Button onClick={() => setDiscard(null)}>Keep editing</Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            setDiscard(null);
+            discard();
+          }}
+        >
+          {discardLabel}
+        </Button>
+      </div>
+    </Dialog>
+  );
+  return { ask: (then: () => void) => setDiscard(() => then), question };
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -715,10 +764,12 @@ export function Modal({
   const id = useId();
   // Navigating away (the quick-jump palette) would drop it with the page: ask first there too.
   useDirtyGuard(open && dirty);
+  const discard = useDiscardQuestion(DISCARD_MESSAGE);
   if (!open) return null;
   const requestClose = () => {
     if (busy) return;
-    if (!dirty || window.confirm(DISCARD_MESSAGE)) onOpenChange(false);
+    if (dirty) discard.ask(() => onOpenChange(false));
+    else onOpenChange(false);
   };
   return (
     <Dialog
@@ -751,6 +802,7 @@ export function Modal({
       </div>
       {children}
       {footer && <div className={s.dialogFooter}>{footer}</div>}
+      {discard.question}
     </Dialog>
   );
 }

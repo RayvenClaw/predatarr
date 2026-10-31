@@ -259,7 +259,7 @@ export function ReleaseFilterPage() {
       )}
       {instances.data?.length === 0 && (
         <Card>
-          <EmptyState title="No instances">Add a Radarr or Sonarr instance first.</EmptyState>
+          <EmptyState title="No instances yet">Add a Radarr or Sonarr instance first.</EmptyState>
         </Card>
       )}
       <div className={s.stack}>

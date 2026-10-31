@@ -1,9 +1,11 @@
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
-// Routes load lazily: on a busy machine the first import of a page's chunk can take longer than
-// the default 1 s that findBy* waits. A passing query still returns as soon as it matches.
-configure({ asyncUtilTimeout: 5_000 });
+// Routes load lazily, and the first import of a page compiles everything it reaches: over 10 s on
+// a CI runner that shares its cores with the Rust build. A passing query still returns as soon as
+// it matches, so this only makes a real failure slow. Tests pass no timeouts of their own: this
+// stays the one wait, below `testTimeout` in vite.config.ts.
+configure({ asyncUtilTimeout: 20_000 });
 
 if (typeof window !== "undefined") {
   // jsdom lacks the layout APIs that TanStack Virtual and the charts touch.

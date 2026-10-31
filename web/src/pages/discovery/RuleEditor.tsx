@@ -1,6 +1,15 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useInstances } from "../../api/queries";
-import { Button, Checkbox, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
+import {
+  Button,
+  Checkbox,
+  ErrorState,
+  ErrorText,
+  Field,
+  Modal,
+  Select,
+  ui,
+} from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import {
   GENRES,
@@ -322,6 +331,9 @@ export function RuleEditor({
         </Fieldset>
 
         <Fieldset legend={arr}>
+          {instances.isError && !instances.data && (
+            <ErrorState stale error={instances.error} onRetry={() => void instances.refetch()} />
+          )}
           {instances.isSuccess && candidates.length === 0 && (
             <p className={ui.hint}>Add a {arr} instance first; this rule sends to it.</p>
           )}

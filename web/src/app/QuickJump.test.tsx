@@ -78,9 +78,7 @@ describe("quick jump", () => {
     fireEvent.change(box, { target: { value: "matrix" } });
     fireEvent.keyDown(box, { key: "Enter" });
 
-    expect(
-      await screen.findByRole("heading", { name: "Findings" }, { timeout: 5_000 }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull();
     await waitFor(() =>
       expect(api.find("GET", "/items").some((c) => c.url.searchParams.get("q") === "matrix")).toBe(
@@ -99,7 +97,7 @@ describe("quick jump", () => {
       "GET /languages": { status: 200, body: [] },
     });
     renderApp("/findings");
-    const search = await screen.findByLabelText("Search titles", {}, { timeout: 5_000 });
+    const search = await screen.findByLabelText("Search titles");
     fireEvent.keyDown(document.body, { key: "/" });
     expect(document.activeElement).toBe(search);
     search.blur();

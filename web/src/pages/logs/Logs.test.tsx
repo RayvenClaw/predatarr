@@ -388,7 +388,7 @@ describe("logs page", () => {
     expect(screen.queryByText("line 3")).toBeNull();
     release();
     // Well before the next poll would have been due, had it kept going.
-    expect(await screen.findByText("line 2", {}, { timeout: 2_000 })).toBeTruthy();
+    expect(await screen.findByText("line 2")).toBeTruthy();
     expect(await screen.findByText("line 3")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -514,7 +514,7 @@ describe("logs page", () => {
     expect(await screen.findByText("line 4")).toBeTruthy();
   });
 
-  it("says when a refresh may have left lines out", { timeout: 20_000 }, async () => {
+  it("says when a refresh may have left lines out", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const server = [line(1, { level: "debug" })];
     mockApi({
@@ -624,38 +624,34 @@ describe("logs page", () => {
     expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
   });
 
-  it(
-    "keeps the lines being read while paused, however many come",
-    { timeout: 20_000 },
-    async () => {
-      installEventSource();
-      mockApi({
-        "GET /logs": { status: 200, body: Array.from({ length: 10 }, (_, i) => line(i + 1)) },
-      });
-      const stop = connectEvents(new QueryClient(), { batchMs: 1 });
-      const es = MockEventSource.latest();
-      act(() => es.open());
-      renderLogs();
-      await screen.findByText("line 10");
-      fireEvent.click(screen.getByRole("button", { name: "Pause auto-scroll" }));
-      const last = 10 + LOG_CAP + 5;
-      act(() => {
-        for (let seq = 11; seq <= last; seq++) es.emit("log", line(seq));
-      });
-      expect(
-        await screen.findByRole("button", { name: "Resume auto-scroll (2,005 new)" }),
-      ).toBeTruthy();
-      const list = screen.getByRole("log", { name: "Log lines" });
-      expect(screen.getByText("line 1")).toBeTruthy();
-      expect(list.querySelectorAll("li")).toHaveLength(10);
+  it("keeps the lines being read while paused, however many come", async () => {
+    installEventSource();
+    mockApi({
+      "GET /logs": { status: 200, body: Array.from({ length: 10 }, (_, i) => line(i + 1)) },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await screen.findByText("line 10");
+    fireEvent.click(screen.getByRole("button", { name: "Pause auto-scroll" }));
+    const last = 10 + LOG_CAP + 5;
+    act(() => {
+      for (let seq = 11; seq <= last; seq++) es.emit("log", line(seq));
+    });
+    expect(
+      await screen.findByRole("button", { name: "Resume auto-scroll (2,005 new)" }),
+    ).toBeTruthy();
+    const list = screen.getByRole("log", { name: "Log lines" });
+    expect(screen.getByText("line 1")).toBeTruthy();
+    expect(list.querySelectorAll("li")).toHaveLength(10);
 
-      fireEvent.click(screen.getByRole("button", { name: /^Resume auto-scroll/ }));
-      expect(await screen.findByText(`line ${last}`)).toBeTruthy();
-      expect(list.querySelectorAll("li")).toHaveLength(LOG_CAP);
-      expect(screen.queryByText("line 1")).toBeNull();
-      stop();
-    },
-  );
+    fireEvent.click(screen.getByRole("button", { name: /^Resume auto-scroll/ }));
+    expect(await screen.findByText(`line ${last}`)).toBeTruthy();
+    expect(list.querySelectorAll("li")).toHaveLength(LOG_CAP);
+    expect(screen.queryByText("line 1")).toBeNull();
+    stop();
+  });
 
   it("stops following while the reader scrolls up and resumes at the bottom", async () => {
     installEventSource();

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { SearchBox } from "../../components/SearchBox";
 import {
   memo,
   useEffect,
@@ -24,9 +25,9 @@ import {
   ui,
   type Tone,
 } from "../../components/ui";
+import { useClock } from "../../lib/clock";
 import { onLiveLog, useLiveStatus } from "../../lib/events";
 import { formatCount, levelAtLeast, LOG_LEVELS, plural } from "../../lib/format";
-import { useDebounced } from "../../lib/hooks";
 import s from "./Logs.module.css";
 
 /** Lines kept in the browser; older ones drop off the top. */
@@ -266,15 +267,6 @@ export function LogsPage() {
   const level = parseLevel(params.get("level"));
   const q = (params.get("q") ?? "").slice(0, 200);
   const live = useLiveStatus();
-  const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
-  // Follow the URL (back/forward, the sidebar link) without clobbering text typed since the
-  // last settled search.
-  const [syncedQ, setSyncedQ] = useState(q);
-  if (q !== syncedQ) {
-    setSyncedQ(q);
-    if (q !== debounced.trim()) setText(q);
-  }
   const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
   const listRef = useRef<HTMLOListElement>(null);
 
@@ -288,12 +280,6 @@ export function LogsPage() {
       },
       { replace: k === "q" },
     );
-
-  useEffect(() => {
-    if (debounced.trim() !== q) setParam("q", debounced.trim(), "");
-    // Only a settled search goes to the URL.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced]);
 
   const initial = useQuery({
     queryKey: ["logs", level, q],
@@ -440,7 +426,7 @@ export function LogsPage() {
 
   const buffer = t.shown;
   // Changes once a day, so every row renders again only then.
-  const today = new Date().toDateString();
+  const today = new Date(useClock()).toDateString();
   return (
     <div className={s.page}>
       <PageHeader
@@ -470,21 +456,13 @@ export function LogsPage() {
             <option value="debug">Debug and up</option>
           </Select>
         </label>
-        <div className={ui.search}>
-          <label htmlFor="log-search" className="visually-hidden">
-            Search logs
-          </label>
-          <input
-            id="log-search"
-            data-page-search
-            className={ui.input}
-            type="search"
-            placeholder="Search messages…"
-            maxLength={200}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </div>
+        <SearchBox
+          id="log-search"
+          label="Search logs"
+          placeholder="Search messages…"
+          value={q}
+          onChange={(v) => setParam("q", v.trim(), "")}
+        />
         {/* The label names what a press does, so no aria-pressed: "Resume auto-scroll, pressed"
             would contradict itself, as on History's view switch. */}
         <Button size="sm" onClick={() => dispatch({ type: "follow", on: !t.following })}>

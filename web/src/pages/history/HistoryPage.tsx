@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
@@ -10,7 +11,6 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
-  Select,
   Skeleton,
   Skeletons,
   ui,
@@ -20,7 +20,7 @@ import {
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
-import { formatCount, plural } from "../../lib/format";
+import { formatCount, plural, NO_VALUE } from "../../lib/format";
 import { dayLabel } from "../../lib/chart";
 import {
   daysOf,
@@ -89,7 +89,7 @@ function SummaryTiles({ sum }: { sum: Summary }) {
     <Tiles label="Summary">
       <Tile
         label="Needing attention"
-        value={sum.attentionNow === null ? "—" : formatCount(sum.attentionNow)}
+        value={sum.attentionNow === null ? NO_VALUE : formatCount(sum.attentionNow)}
         note={change(sum)}
       />
       <Tile
@@ -101,7 +101,7 @@ function SummaryTiles({ sum }: { sum: Summary }) {
       />
       <Tile
         label="Fixed after a hunt"
-        value={sum.fixRate === null ? "—" : formatRate(sum.fixRate)}
+        value={sum.fixRate === null ? NO_VALUE : formatRate(sum.fixRate)}
         note={`${formatCount(sum.fixed)} of ${formatCount(sum.checked)} items checked.`}
       />
       <Tile
@@ -171,7 +171,7 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
                 <th scope="row">{dayLabel(d.date, true)}</th>
                 {COLUMNS.map((c) => {
                   const v = c.value(d);
-                  return <td key={c.head}>{v === null ? "—" : formatCount(v)}</td>;
+                  return <td key={c.head}>{v === null ? NO_VALUE : formatCount(v)}</td>;
                 })}
               </tr>
             ))}
@@ -271,17 +271,7 @@ export function HistoryPage() {
         )}
         <label className={ui.inline}>
           <span>Instance</span>
-          <Select
-            value={f.instance ?? ""}
-            onChange={(e) => set({ instance: e.target.value ? Number(e.target.value) : null })}
-          >
-            <option value="">All instances</option>
-            {instances.data?.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
+          <InstanceSelect value={f.instance} onChange={(instance) => set({ instance })} />
         </label>
         <div className={ui.toolbarEnd}>
           {/* The label names what a press does, so no aria-pressed: "Show charts, pressed" would

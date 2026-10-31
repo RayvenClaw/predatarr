@@ -12,7 +12,13 @@ import {
   Tiles,
   ui,
 } from "../../components/ui";
-import { formatCount as n, formatDate, formatDuration, KIND_LABEL } from "../../lib/format";
+import {
+  formatCount as n,
+  formatDate,
+  formatDuration,
+  KIND_LABEL,
+  NO_VALUE,
+} from "../../lib/format";
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
 import { formatRate } from "./model";
@@ -35,7 +41,7 @@ function OutcomeTiles({ o }: { o: Outcomes }) {
       />
       <Tile
         label="Median time to fix"
-        value={ttf.median_secs == null ? "—" : formatDuration(ttf.median_secs)}
+        value={ttf.median_secs == null ? NO_VALUE : formatDuration(ttf.median_secs)}
         note={
           ttf.p90_secs == null
             ? "No fixes in this period."
@@ -44,7 +50,7 @@ function OutcomeTiles({ o }: { o: Outcomes }) {
       />
       <Tile
         label="Searches per hunt fix"
-        value={sum.searches_per_hunt_fix == null ? "—" : sum.searches_per_hunt_fix.toFixed(1)}
+        value={sum.searches_per_hunt_fix == null ? NO_VALUE : sum.searches_per_hunt_fix.toFixed(1)}
         note={`${n(sum.searches)} searches, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
       />
       <Tile
@@ -166,7 +172,7 @@ function Indexers({ o }: { o: Outcomes }) {
               <td>{n(i.failed)}</td>
               <td>{n(i.stalled)}</td>
               <td>{n(i.pending)}</td>
-              <td>{i.fix_rate == null ? "—" : formatRate(i.fix_rate)}</td>
+              <td>{i.fix_rate == null ? NO_VALUE : formatRate(i.fix_rate)}</td>
             </tr>
           ))}
         </tbody>

@@ -1,4 +1,5 @@
 import { timeoutManager } from "@tanstack/react-query";
+import { answerDiscard } from "../../test/discard";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -308,8 +309,6 @@ describe("settings page", () => {
         body: { id: 3, name: "backup", created_at: 1, key: "pdt_3_secret" },
       },
     });
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
@@ -319,11 +318,11 @@ describe("settings page", () => {
     // Focus leaves the vanished Create API key button for the key itself.
     expect(document.activeElement).toBe(key);
     pressBackdrop(dialog);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     pressEscape(dialog);
+    answerDiscard("Keep editing");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("not shown again"));
+    expect(answerDiscard("Keep editing")).toContain("not shown again");
     expect(screen.getByDisplayValue("pdt_3_secret")).toBe(key);
     fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -350,7 +349,7 @@ describe("settings page", () => {
     expect(held()).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
     // A second after the dialog lets go of it.
-    await waitFor(() => expect(held()).toBe(false), { timeout: 3_000 });
+    await waitFor(() => expect(held()).toBe(false));
   });
 
   it("closes a copied key's dialog without asking", async () => {
@@ -363,8 +362,6 @@ describe("settings page", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     onTestFinished(() => void Reflect.deleteProperty(navigator, "clipboard"));
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
@@ -377,7 +374,7 @@ describe("settings page", () => {
     pressBackdrop(dialog);
     expect(screen.getByRole("dialog")).toBe(dialog);
     pressEscape(dialog);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -395,8 +392,6 @@ describe("settings page", () => {
     // A creation left running would keep its mutation, and TanStack's checks on it, alive.
     onTestFinished(() => answerPost());
     // Closing now would lose the key unseen, so there is nothing to confirm, and no yes closes it.
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     renderApp("/settings");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
@@ -415,7 +410,7 @@ describe("settings page", () => {
     );
     pressBackdrop(dialog);
     pressEscape(dialog);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("dialog")).toBe(dialog);
 
     // Chrome closes it regardless on a second Escape. The creation runs on with nobody watching,

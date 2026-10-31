@@ -5,6 +5,7 @@ import { SearchBox } from "../../components/SearchBox";
 import {
   Button,
   EmptyState,
+  NoMatches,
   ErrorState,
   PageHeader,
   Select,
@@ -236,6 +237,7 @@ export function LibraryPage() {
       { replace: key === "q" },
     );
   };
+  const clear = () => setParams(f.sort === "title" ? {} : { sort: f.sort });
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = list;
   const loadMore = () => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
@@ -325,11 +327,7 @@ export function LibraryPage() {
         />
         <div className={ui.toolbarEnd}>
           {anyFilter(f) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setParams(f.sort === "title" ? {} : { sort: f.sort })}
-            >
+            <Button size="sm" variant="ghost" onClick={clear}>
               Clear filters
             </Button>
           )}
@@ -342,6 +340,10 @@ export function LibraryPage() {
           />
         </div>
       </div>
+      {/* Without them the filters offer only "All": say why. */}
+      {facets.isError && !facets.data && (
+        <ErrorState stale error={facets.error} onRetry={() => void facets.refetch()} />
+      )}
       <p className={s.count} aria-live="polite">
         {total === undefined ? " " : `${total} ${total === 1 ? "title" : "titles"}`}
       </p>
@@ -359,7 +361,7 @@ export function LibraryPage() {
         </div>
       ) : items.length === 0 ? (
         anyFilter(f) ? (
-          <EmptyState title="No title matches">Try another search or clear the filters.</EmptyState>
+          <NoMatches onClear={clear} />
         ) : (
           <EmptyState title="The library is empty">
             It fills on the next sync of a Radarr or Sonarr instance.

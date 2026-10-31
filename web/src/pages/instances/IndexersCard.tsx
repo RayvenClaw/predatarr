@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { keys } from "../../api/queries";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
@@ -20,7 +21,7 @@ export function IndexersCard({ inst }: { inst: Instance }) {
       ),
   });
   const sync = useQuery({
-    queryKey: ["indexer-sync", inst.id],
+    queryKey: keys.indexerSync(inst.id),
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/instances/{id}/indexer-sync", {

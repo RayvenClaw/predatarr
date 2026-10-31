@@ -1062,8 +1062,7 @@ describe("downloads page", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
-  // 200 cards take a few seconds in jsdom, so this test gets more than the default 5 s.
-  it("says when only the newest 200 proposals are shown", { timeout: 20_000 }, async () => {
+  it("says when only the newest 200 proposals are shown", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },
       "GET /queue/actions": (c) => ({
@@ -1078,11 +1077,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
     });
     renderDownloads();
-    const note = await screen.findByText(
-      /Showing the newest 200 proposals/,
-      {},
-      { timeout: 10_000 },
-    );
+    const note = await screen.findByText(/Showing the newest 200 proposals/);
     expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("dl-proposed");
     const proposedCall = api
       .find("GET", "/queue/actions")
@@ -1211,7 +1206,7 @@ describe("downloads page", () => {
 
     fireEvent.change(screen.getByLabelText("Search downloads"), { target: { value: "dune" } });
     expect(await screen.findByText("Nothing matches")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show every download" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(currentLocation()).toBe("/downloads?show=all"));
     expect(await queueRows()).toHaveLength(3);
 
@@ -1443,7 +1438,7 @@ describe("downloads page", () => {
     const titles = async () =>
       (await queueRows()).map((r) => within(r).getByText(/^(Zulu|Alpha)$/).textContent);
     expect(await titles()).toEqual(["Zulu", "Alpha"]);
-    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "title" } });
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "title" } });
     await waitFor(() => expect(currentLocation()).toBe("/downloads?sort=title"));
     expect(await titles()).toEqual(["Alpha", "Zulu"]);
   });

@@ -6,6 +6,8 @@ import {
   Button,
   Card,
   EmptyState,
+  NoMatches,
+  ErrorState,
   ErrorText,
   PageHeader,
   Select,
@@ -291,6 +293,10 @@ export function SearchPage() {
         </form>
       </Card>
 
+      {/* Without this the picker is just empty, and a search looks like it asks every indexer. */}
+      {indexers.isError && !indexers.data && (
+        <ErrorState stale error={indexers.error} onRetry={() => void indexers.refetch()} />
+      )}
       {indexers.data && enabled.length === 0 && (
         <Card>
           <EmptyState title="No enabled indexers">
@@ -372,15 +378,10 @@ export function SearchPage() {
               </Card>
             ) : results.matched === 0 ? (
               <Card>
-                <EmptyState
-                  title="No release matches"
-                  action={
-                    <Button onClick={() => setView((v) => cleared(v))}>Clear all filters</Button>
-                  }
-                >
+                <NoMatches onClear={() => setView((v) => cleared(v))}>
                   {results.total === 1 ? "The one release" : `All ${results.total} releases`} of
                   this search are filtered out.
-                </EmptyState>
+                </NoMatches>
               </Card>
             ) : (
               <>

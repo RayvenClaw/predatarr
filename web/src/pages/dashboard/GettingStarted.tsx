@@ -2,7 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { useInstances, useTargets } from "../../api/queries";
+import { keys, useInstances, useTargets } from "../../api/queries";
 import { useNavCounts } from "../../app/navCounts";
 import { Button, buttonClass, Card, cx, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
@@ -52,7 +52,7 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
   // The assignments say whether an instance has a target at all; the instance list does not.
   const assignments = useQueries({
     queries: list.map((i) => ({
-      queryKey: ["assignments", i.id],
+      queryKey: keys.assignments(i.id),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         unwrap(
           api.GET("/api/v1/instances/{id}/assignments", {

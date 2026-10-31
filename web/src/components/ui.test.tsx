@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { answerDiscard } from "../test/discard";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, useSearchParams } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -241,25 +242,22 @@ describe("modal dialog", () => {
   });
 
   it("asks before Escape or its close button discard unsaved input, and ignores the backdrop", () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     render(<Editor dirty />);
     const dialog = screen.getByRole("dialog");
     pressBackdrop(dialog);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     pressEscape(dialog);
+    answerDiscard("Keep editing");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(confirm).toHaveBeenCalledTimes(2);
+    answerDiscard("Keep editing");
     expect(screen.getByRole("dialog")).toBe(dialog);
 
-    confirm.mockReturnValue(true);
     pressEscape(dialog);
+    answerDiscard("Discard");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("ignores Escape, its close button and the backdrop while its action runs", () => {
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     render(<Editor dirty busy />);
     const dialog = screen.getByRole("dialog");
     pressEscape(dialog);
@@ -269,19 +267,17 @@ describe("modal dialog", () => {
     fireEvent.click(close);
     expect(screen.getByRole("dialog")).toBe(dialog);
     // Not even asked: there is nothing to discard that the running save would not keep.
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     // Chrome's forced close (a second Escape) still wins.
     fireEvent(dialog, new Event("cancel", { cancelable: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("follows the browser when it closes regardless", () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     render(<Editor dirty />);
     fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("closes only the innermost of nested dialogs, and a confirmation not from its backdrop", () => {

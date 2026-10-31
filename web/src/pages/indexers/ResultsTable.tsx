@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { Button, Chip, ErrorText, RelTime, cx, ui } from "../../components/ui";
-import { formatBytes, formatCount } from "../../lib/format";
+import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/format";
 import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
 import s from "./Search.module.css";
@@ -39,8 +39,7 @@ const SOURCE: Record<string, string> = {
   vhs: "VHS",
 };
 
-const noValue = "–";
-const dash = <span className={s.none}>{noValue}</span>;
+const dash = <span className={s.none}>{NO_VALUE}</span>;
 
 const upper = (v: string | null | undefined) => (v ? v.toUpperCase() : dash);
 
@@ -52,10 +51,7 @@ function number(n: number | null | undefined) {
 export function episodeTag(r: FoundRelease): string | null {
   const { season, episode } = r.parsed;
   if (season === null || season === undefined) return null;
-  const sn = `S${String(season).padStart(2, "0")}`;
-  return episode === null || episode === undefined
-    ? sn
-    : `${sn}E${String(episode).padStart(2, "0")}`;
+  return formatEpisode(season, episode);
 }
 
 /** A release name that wraps after its dots, dashes and underscores, not inside a word. */
@@ -221,7 +217,7 @@ function Cell({ column, r }: { column: Column; r: FoundRelease }) {
     case "age":
       return (
         <td className={s.nowrap}>
-          <RelTime at={r.published} empty={noValue} />
+          <RelTime at={r.published} empty={NO_VALUE} />
         </td>
       );
     case "size":
@@ -305,7 +301,7 @@ export function ResultsTable({
   const shown = COLUMNS.filter((c) => columns.includes(c.key));
   return (
     <div className={s.tableScroll} aria-busy={busy || undefined}>
-      <table className={cx(ui.table, s.table)}>
+      <table className={cx(ui.table, s.table)} aria-label="Search results">
         <thead>
           <tr>
             {shown.map((c) => (

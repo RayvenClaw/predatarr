@@ -93,7 +93,7 @@ describe("activity page", () => {
       "GET /hunts": { status: 200, body: [] },
     });
     renderActivity("/activity?instance=3&state=failed,bogus");
-    await screen.findByText("No hunts match these filters");
+    await screen.findByText("Nothing matches");
     const [call] = api.find("GET", "/hunts");
     expect(call?.url.searchParams.get("instance")).toBe("3");
     expect(call?.url.searchParams.get("state")).toBe("failed");
@@ -110,7 +110,7 @@ describe("activity page", () => {
       "GET /hunts": { status: 200, body: [] },
     });
     renderActivity("/activity?instance=3&state=failed");
-    const empty = (await screen.findByText("No hunts match these filters")).parentElement;
+    const empty = (await screen.findByText("Nothing matches")).parentElement;
     fireEvent.click(within(empty as HTMLElement).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(currentLocation()).toBe("/activity"));
     expect(await screen.findByText("No hunts yet")).toBeTruthy();

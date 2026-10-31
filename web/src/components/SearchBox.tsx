@@ -26,10 +26,11 @@ export function SearchBox({
   const [synced, setSynced] = useState(value);
   const debounced = useDebounced(text, 300);
   // Follow the URL (back/forward, chip removal) without clobbering text typed since the
-  // last debounced update.
+  // last debounced update. A page may trim what it stores: a space typed before the next word
+  // stays in the box.
   if (value !== synced) {
     setSynced(value);
-    if (value !== debounced) setText(value);
+    if (value !== debounced && value !== debounced.trim()) setText(value);
   }
   useEffect(() => {
     if (debounced !== synced) onChange(debounced);

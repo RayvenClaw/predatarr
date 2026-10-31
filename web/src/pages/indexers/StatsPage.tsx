@@ -18,7 +18,7 @@ import {
   ui,
 } from "../../components/ui";
 import { dayLabel } from "../../lib/chart";
-import { formatCount, formatMs, formatShare, plural } from "../../lib/format";
+import { formatCount, formatMs, formatShare, plural, NO_VALUE } from "../../lib/format";
 import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
@@ -47,7 +47,7 @@ const RESOLUTIONS = [
 ] as const;
 
 /** A figure that may be missing: grouped digits, or a dash. */
-const fmtOpt = (n: number | null | undefined) => (n == null ? "—" : formatCount(n));
+const fmtOpt = (n: number | null | undefined) => (n == null ? NO_VALUE : formatCount(n));
 
 // Dashed as well as coloured, so the two lines are told apart without colour too.
 const RESPONSE: Series<StatsDay>[] = [
@@ -414,8 +414,12 @@ export function StatsPage() {
   const [params, setParams] = useSearchParams();
   const f = parseStats(params);
   const stats = useIndexerStats(f.hours !== null ? { hours: f.hours } : { days: f.days });
-  const set = (next: Partial<typeof f>) =>
-    setParams(writeStats({ ...f, ...next }, params), { replace: true });
+  // A new entry, as on History, so each Back undoes one change; none for a press that changes
+  // nothing.
+  const set = (next: Partial<typeof f>) => {
+    const sp = writeStats({ ...f, ...next }, params);
+    if (sp.toString() !== writeStats(f, params).toString()) setParams(sp);
+  };
   const list = stats.data?.indexers ?? [];
   const chosen = f.indexer === null ? undefined : list.find((i) => i.id === f.indexer);
   const dimmed = stats.isFetching && stats.isPlaceholderData;

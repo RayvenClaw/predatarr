@@ -1,8 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { InstanceSelect } from "../../components/InstanceSelect";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage, unwrap } from "../../api/client";
-import { useInstances } from "../../api/queries";
 import { KindChips, StatusChip } from "../../components/StatusChips";
 import {
   Card,
@@ -10,7 +10,6 @@ import {
   Field,
   Lang,
   RequestId,
-  Select,
   Skeleton,
   Spinner,
   ui,
@@ -26,7 +25,6 @@ export const SAMPLE_SHOWN = 10;
 
 /** Dry-run of the current definition, debounced so typing does not flood the server. */
 export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean }) {
-  const instances = useInstances();
   const [instanceId, setInstanceId] = useState<number | null>(null);
   const [allSamples, setAllSamples] = useState(false);
   const titleId = useId();
@@ -79,20 +77,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         {summary}
       </p>
       <Field label="Evaluate against">
-        {(p) => (
-          <Select
-            {...p}
-            value={instanceId ?? ""}
-            onChange={(e) => setInstanceId(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">All instances</option>
-            {instances.data?.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
-        )}
+        {(p) => <InstanceSelect {...p} value={instanceId} onChange={setInstanceId} />}
       </Field>
 
       <div className={s.previewBody}>
