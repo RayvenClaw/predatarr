@@ -496,7 +496,7 @@ export function LogsPage() {
             {q ? "Nothing matches this search." : "New lines appear here as they are written."}
           </EmptyState>
         )}
-        {buffer.length > 0 && (
+        {initial.data && buffer.length > 0 && (
           <ol
             ref={listRef}
             className={s.list}

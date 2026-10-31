@@ -183,7 +183,9 @@ export function RetentionCard() {
         field empty to keep that kind forever.
       </p>
       {q.isPending && <Loading />}
-      {q.isError && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}
+      {q.isError && (
+        <ErrorState stale={!!q.data} error={q.error} onRetry={() => void q.refetch()} />
+      )}
       {q.data && <RetentionForm current={q.data} />}
     </Card>
   );

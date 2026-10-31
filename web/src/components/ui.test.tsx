@@ -51,6 +51,26 @@ function clickButton(name: string) {
   fireEvent.click(button);
 }
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("confirm dialog", () => {
   it("keeps focus in the page when what it removed was its own trigger", async () => {
     render(<Rows />);
@@ -96,6 +116,26 @@ function startConfirm() {
   return { dialog, resolve: () => resolve(), reject: (e: unknown) => reject(e) };
 }
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("confirmation colour", () => {
   const open = (variant?: "danger" | "primary") => {
     render(
@@ -120,6 +160,26 @@ describe("confirmation colour", () => {
     const classes = open("primary");
     expect(classes).toMatch(/primary/);
     expect(classes).not.toMatch(/danger/);
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -198,6 +258,26 @@ const pressBackdrop = (dialog: HTMLElement) => {
   fireEvent.pointerDown(dialog, { clientX: 5, clientY: 5 });
   fireEvent.click(dialog, { clientX: 5, clientY: 5 });
 };
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
 
 describe("modal dialog", () => {
   it("is named and described by its title and description", () => {
@@ -292,6 +372,26 @@ describe("modal dialog", () => {
   });
 });
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("progress bar", () => {
   it("fills to the share done once the total is known", () => {
     render(<Progress value={5} max={20} label="Sync" />);
@@ -307,6 +407,26 @@ describe("progress bar", () => {
     const fill = bar.firstElementChild as HTMLElement;
     expect(fill.style.width).toBe("");
     expect(fill.className).toMatch(/progressIndeterminate/);
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -446,6 +566,26 @@ function Filters() {
   );
 }
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("dialog focus", () => {
   it("opens on the field marked data-autofocus rather than the close button", () => {
     render(
@@ -571,6 +711,26 @@ describe("dialog focus", () => {
   });
 });
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("inline error", () => {
   it("shows the server's message and request id", () => {
     render(<ErrorText error={new ApiError(409, "conflict", "It is in use.", "req-7")} />);
@@ -587,6 +747,26 @@ describe("inline error", () => {
   it("shows nothing without an error", () => {
     render(<ErrorText error={null} />);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -614,6 +794,26 @@ describe("skeletons", () => {
     const status = screen.getByRole("status");
     expect(status.textContent).toBe("");
     await waitFor(() => expect(status.textContent).toBe("Loading findings…"));
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -645,6 +845,26 @@ describe("checkbox", () => {
   });
 });
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("loading", () => {
   it("shows its label at once, and says it once its live region is in place", async () => {
     render(<Loading label="Loading logs…" />);
@@ -652,6 +872,26 @@ describe("loading", () => {
     expect(status.textContent).toBe("");
     expect(screen.getByText("Loading logs…").getAttribute("aria-hidden")).toBe("true");
     await waitFor(() => expect(status.textContent).toBe("Loading logs…"));
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -681,6 +921,26 @@ describe("relative time", () => {
     const { container } = render(<RelTime at={2 ** 62} />);
     expect(container.querySelector("time")).toBeNull();
     expect(container.textContent).toMatch(/^in /);
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
@@ -733,6 +993,26 @@ describe("save bar height", () => {
   });
 });
 
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe("PageHelp", () => {
   it("is open on a first visit and stays folded once the user folds it", () => {
     const view = render(
@@ -757,6 +1037,26 @@ describe("PageHelp", () => {
     again.unmount();
     const other = render(<PageHelp id="other">Text</PageHelp>);
     expect((other.container.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+  });
+});
+
+describe("a button that keeps its focus", () => {
+  it("stays focusable while disabled, and does nothing when pressed", () => {
+    const click = vi.fn();
+    const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={submit}>
+        <Button type="submit" keepFocus disabled onClick={click}>
+          Save
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 

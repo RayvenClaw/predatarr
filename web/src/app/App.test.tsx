@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MutationObserver, QueryObserver } from "@tanstack/react-query";
+import { MutationObserver, onlineManager, QueryObserver } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import { saveTheme } from "../lib/theme";
 import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
-import { AppBoundary, appPath, makeQueryClient, PageBoundary } from "./App";
+import { App, AppBoundary, appPath, makeQueryClient, PageBoundary } from "./App";
 import shellStyles from "./Shell.module.css";
 
 const ME = { kind: "user", name: "admin" };
@@ -612,5 +612,39 @@ describe("coming back to an infinite list", () => {
     expect(await mounts(6, false)).toBe(0);
     expect(await mounts(6, true)).toBe(1);
     expect(await mounts(2, false)).toBe(1);
+  });
+});
+
+describe("offline", () => {
+  it("fails a request at once instead of pausing it until the network returns", async () => {
+    const qc = makeQueryClient();
+    onlineManager.setOnline(false);
+    try {
+      await expect(
+        qc.fetchQuery({ queryKey: ["x"], queryFn: () => Promise.reject(new Error("no route")) }),
+      ).rejects.toThrow("no route");
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+});
+
+describe("a failed refresh of the session", () => {
+  it("keeps the app", async () => {
+    let calls = 0;
+    mockApi({
+      "GET /auth/me": () =>
+        ++calls === 1 ? { status: 200, body: ME } : { status: 400, body: apiError("invalid") },
+    });
+    const qc = makeQueryClient();
+    render(
+      <MemoryRouter>
+        <App queryClient={qc} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    await act(() => qc.invalidateQueries({ queryKey: ["me"] }));
+    expect(screen.queryByText("Cannot reach predatarr")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
   });
 });

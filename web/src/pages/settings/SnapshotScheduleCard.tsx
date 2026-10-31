@@ -28,6 +28,7 @@ type Schedule = Schemas["Schedule"];
 export const SNAPSHOT_SCHEDULE = ["backup", "schedule"];
 /** How often the card asks again while a snapshot is written. */
 const POLL_MS = 2000;
+const OVERDUE_MS = 30_000;
 const CRON_MAX = 100;
 
 /** Schedules that fill the field; any other cron expression works too. */
@@ -375,11 +376,22 @@ function Snapshots({ data }: { data: Out }) {
   );
 }
 
+/** No event tells of a scheduled snapshot: look when one is due, and until it has come. */
+export function nextRead(
+  d: { running: boolean; next_run_at?: number | null } | undefined,
+  now: number,
+): number | false {
+  if (d?.running) return POLL_MS;
+  if (d?.next_run_at == null) return false;
+  // A longer delay than a timer can hold would fire at once.
+  return Math.min(Math.max(d.next_run_at * 1000 - now, OVERDUE_MS), 3_600_000);
+}
+
 export function SnapshotScheduleCard() {
   const q = useQuery({
     queryKey: SNAPSHOT_SCHEDULE,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/backup/schedule", { signal })),
-    refetchInterval: (query) => (query.state.data?.running ? POLL_MS : false),
+    refetchInterval: (query) => nextRead(query.state.data, Date.now()),
   });
   return (
     <Card aria-labelledby="snapshots-title">

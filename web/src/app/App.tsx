@@ -266,6 +266,9 @@ export function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
+        // navigator.onLine would pause every request without a word, and hold a mutation back for
+        // hours. Let it fail: the retries and error states below know what to do.
+        networkMode: "always",
         // Retry only outages (a restart behind a proxy), twice; any other error will not fix itself.
         retry: (count, e) => count < 2 && isTransient(e),
         // Showing the tab again fetches only what live events marked stale while it was hidden
@@ -277,6 +280,7 @@ export function makeQueryClient() {
         staleTime: 5_000,
       },
       mutations: {
+        networkMode: "always",
         // A finished mutation's input and answer (a parsed backup of up to 4 MB, a new key's
         // secret) stay in the cache for TanStack's default five minutes once no component
         // watches it, yet nothing reads them there: a remounted form starts afresh. Not 0:
@@ -406,7 +410,8 @@ function AuthGate() {
   useEffect(() => onUnauthorized(() => signedOut(qc)), [qc]);
 
   if (me.isPending) return <Loading />;
-  if (me.isError) {
+  // A failed refresh of a known session keeps the app: only a first answer decides.
+  if (me.isError && me.data === undefined) {
     if (me.error instanceof ApiError && me.error.code === "setup_required") return <Setup />;
     return <Unreachable onRetry={() => void me.refetch()} />;
   }

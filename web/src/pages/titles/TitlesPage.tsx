@@ -185,7 +185,14 @@ function Tester() {
             <div className={s.two}>
               <Field label="Instance">
                 {(p) => (
-                  <Select {...p} value={chosen} onChange={(e) => setInstance(e.target.value)}>
+                  <Select
+                    {...p}
+                    value={chosen}
+                    onChange={(e) => {
+                      check.reset();
+                      setInstance(e.target.value);
+                    }}
+                  >
                     {enabled.map((i) => (
                       <option key={i.id} value={i.id}>
                         {i.name}
@@ -202,7 +209,10 @@ function Tester() {
                     value={release}
                     maxLength={512}
                     placeholder="Der.Pate.1972.German.DL.1080p.BluRay.x264-GROUP"
-                    onChange={(e) => setRelease(e.target.value)}
+                    onChange={(e) => {
+                      check.reset();
+                      setRelease(e.target.value);
+                    }}
                   />
                 )}
               </Field>
@@ -332,7 +342,7 @@ function Items() {
         {list.isPending && <Loading />}
         {/* A failed "Load more" keeps what is loaded and says so at the button. */}
         {list.isError && !list.isFetchNextPageError && (
-          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+          <ErrorState stale={!!list.data} error={list.error} onRetry={() => void list.refetch()} />
         )}
         {list.data &&
           rows.length === 0 &&

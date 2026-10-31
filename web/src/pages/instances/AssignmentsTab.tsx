@@ -102,16 +102,20 @@ function Editor({
     draft.type_defaults?.find((d) => d.series_type === type);
   const tagLabel = (id: number) => tags.find((t) => t.id === id)?.label ?? `tag #${id}`;
 
+  const sent = useRef(draft);
   const save = useMutation({
-    mutationFn: () =>
-      unwrap(
+    mutationFn: () => {
+      sent.current = draft;
+      return unwrap(
         api.PUT("/api/v1/instances/{id}/assignments", {
           params: { path: { id: inst.id } },
           body: draft,
         }),
-      ),
+      );
+    },
     onSuccess: (out) => {
-      setDraft(out);
+      // An edit made while the save ran stays, still unsaved.
+      setDraft((now) => (now === sent.current ? out : now));
       qc.setQueryData(keys.assignments(inst.id), out);
       void qc.invalidateQueries({ queryKey: keys.targets });
       void qc.invalidateQueries({ queryKey: keys.stats });
@@ -255,7 +259,9 @@ function Editor({
           ) : (
             <ol className={s.overrides}>
               {draft.overrides.map((o, i) => (
-                <li key={ruleKey(o)} className={s.override}>
+                // By place: the rule's values are what its selects edit, so a key made of them would
+                // replace the row, and the focus in it, on every change.
+                <li key={i} className={s.override}>
                   <span className={s.order} aria-hidden="true">
                     {i + 1}
                   </span>
@@ -416,11 +422,12 @@ function Editor({
           {note || (dirty ? "Unsaved changes" : "No changes")}
         </span>
         <div className={ui.actions}>
-          <Button disabled={!dirty} onClick={() => update(() => initial)}>
+          <Button keepFocus disabled={!dirty} onClick={() => update(() => initial)}>
             Discard
           </Button>
           <Button
             variant="primary"
+            keepFocus
             busy={save.isPending}
             disabled={!dirty}
             onClick={() => save.mutate()}

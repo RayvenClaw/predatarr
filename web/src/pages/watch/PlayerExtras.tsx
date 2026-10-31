@@ -12,7 +12,7 @@ import {
   selectTime,
   usePlayer,
 } from "@videojs/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { audioName, type Audio, type Ready } from "./codec";
 import { savePosition } from "./resume";
 import s from "./Watch.module.css";
@@ -54,13 +54,53 @@ function AudioMenu({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const wrap = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const toggle = (next: boolean) => {
     setOpen(next);
     onOpenChange(next);
   };
+
+  // Open: focus goes to the track in use, and a press elsewhere closes the menu, which otherwise
+  // would keep the controls locked up over the film.
+  useEffect(() => {
+    if (!open) return;
+    const items = wrap.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+    const current = wrap.current?.querySelector<HTMLElement>('[aria-checked="true"]');
+    (current ?? items?.[0])?.focus();
+    const away = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) {
+        setOpen(false);
+        onOpenChange(false);
+      }
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [open, onOpenChange]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      toggle(false);
+      trigger.current?.focus();
+      return;
+    }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const items = [
+      ...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []),
+    ];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    items[(at + step + items.length) % items.length]?.focus();
+  };
+
   return (
-    <div className={s.audioWrap} data-visible={visible}>
+    <div ref={wrap} className={s.audioWrap} data-visible={visible} onKeyDown={onKeyDown}>
       <button
+        ref={trigger}
         type="button"
         className={s.audioBtn}
         aria-haspopup="menu"

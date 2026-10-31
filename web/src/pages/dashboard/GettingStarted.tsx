@@ -191,7 +191,9 @@ export function WaitingForYou() {
     },
   ].filter((i) => (i.count ?? 0) > 0);
 
-  if (counts.findings === undefined) return null;
+  // Calm only once every count is in: one that failed may be the one waiting.
+  const known = [counts.findings, counts.downloads, counts.upcoming].every((c) => c !== undefined);
+  if (counts.findings === undefined || (items.length === 0 && !known)) return null;
   return (
     <section aria-labelledby="waiting-title" className={s.waiting}>
       <h2 id="waiting-title" className="visually-hidden">

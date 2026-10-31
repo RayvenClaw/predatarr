@@ -456,8 +456,24 @@ describe("getting started", () => {
     mockApi({
       "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
       "GET /stats": { status: 200, body: [counts(3, 0)] },
+      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
+      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0 } } },
     });
     renderPage(<DashboardPage />);
     expect(await screen.findByText(/Nothing needs you right now/)).toBeTruthy();
+  });
+
+  it("does not call it calm while a count is missing", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+      "GET /queue/pending": { status: 500, body: apiError("internal") },
+      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0 } } },
+    });
+    renderPage(<DashboardPage />);
+    await waitFor(() => expect(api.find("GET", "/queue/pending").length).toBeGreaterThan(0));
+    await screen.findByRole("heading", { name: "Dashboard" });
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText(/Nothing needs you right now/)).toBeNull();
   });
 });

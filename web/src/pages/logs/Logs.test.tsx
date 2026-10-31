@@ -180,6 +180,19 @@ describe("log buffer", () => {
 });
 
 describe("logs page", () => {
+  it("shows no line of the last filter under a filter that failed", async () => {
+    mockApi({
+      "GET /logs": (c) =>
+        c.url.searchParams.get("level") === "error"
+          ? { status: 500, body: { error: { code: "internal", message: "no" } } }
+          : { status: 200, body: [line(1, { message: "an info line" })] },
+    });
+    renderLogs();
+    expect(await screen.findByText("an info line")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "error" } });
+    await waitFor(() => expect(screen.queryByText("an info line")).toBeNull());
+  });
+
   it("loads with the URL's level and search, then tails live lines that match", async () => {
     installEventSource();
     const api = mockApi({

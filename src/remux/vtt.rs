@@ -10,8 +10,9 @@ use crate::vfs::read::ReadAt;
 
 pub const MAX_CUES: usize = 100_000;
 pub const MAX_OUTPUT: usize = 4 << 20;
-/// Cluster bytes read while collecting a track's text blocks.
-pub const MAX_READ: u64 = 64 << 20;
+/// Text bytes kept while collecting a track's blocks. The clusters themselves are not counted: a
+/// subtitle track is spread over the whole film, so reading it passes every video byte.
+pub const MAX_TEXT: usize = 16 << 20;
 const MAX_CLUSTERS: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -46,19 +47,32 @@ pub fn is_supported(t: &Track) -> bool {
     t.kind == TrackKind::Text && t.unsupported.is_none() && format_of(&t.codec_id).is_some()
 }
 
-/// The text blocks of `track`, in file order. Reading stops at [`MAX_READ`] bytes of clusters.
+/// The text blocks of `track`, in file order. Reading fails once the text kept passes [`MAX_TEXT`].
 pub async fn read_frames(src: &dyn ReadAt, index: &MkvIndex, track: &Track) -> Result<Vec<Frame>, MkvError> {
+    read_frames_within(src, index, track, MAX_TEXT).await
+}
+
+async fn read_frames_within(
+    src: &dyn ReadAt,
+    index: &MkvIndex,
+    track: &Track,
+    max_text: usize,
+) -> Result<Vec<Frame>, MkvError> {
     let rule = TrackRule { number: track.number, strip: track.header_strip.clone(), frame_units: None };
     let mut frames = Vec::new();
-    let mut read = 0u64;
+    let mut kept = 0usize;
     let mut pos = mkv::next_cluster_pos(src, index, index.segment_start).await?;
     for _ in 0..MAX_CLUSTERS {
         let Some(at) = pos else { break };
         let (cluster, next) = mkv::read_cluster(src, at).await?;
-        read = read.saturating_add(cluster.len() as u64);
-        frames.extend(parse_cluster(&cluster, std::slice::from_ref(&rule))?);
-        if read > MAX_READ {
-            return Err(MkvError::Corrupt("subtitle clusters exceed the read budget"));
+        for mut f in parse_cluster(&cluster, std::slice::from_ref(&rule))? {
+            // A copy, so the frame does not keep its whole cluster (video included) alive.
+            f.data = Bytes::copy_from_slice(&f.data);
+            kept = kept.saturating_add(f.data.len());
+            frames.push(f);
+        }
+        if kept > max_text {
+            return Err(MkvError::Corrupt("subtitle text exceeds the size limit"));
         }
         pos = mkv::next_cluster_pos(src, index, next).await?;
     }
@@ -235,6 +249,18 @@ mod tests {
         // The offset shifts every time.
         let shifted = to_webvtt(&frames, &t, index.timecode_scale, 83).unwrap();
         assert!(shifted.contains("00:00:00.583 --> 00:00:02.083"));
+    }
+
+    #[tokio::test]
+    async fn the_text_kept_is_bounded_but_the_video_read_is_not() {
+        let src = MemFile(H264.to_vec());
+        let index = mkv::open(&src).await.unwrap();
+        let t = index.tracks.iter().find(|t| t.kind == TrackKind::Text).unwrap().clone();
+        let all = read_frames(&src, &index, &t).await.unwrap();
+        let size: usize = all.iter().map(|f| f.data.len()).sum();
+        assert!(H264.len() > size, "the clusters hold more than the text");
+        assert!(read_frames_within(&src, &index, &t, size).await.is_ok());
+        assert!(read_frames_within(&src, &index, &t, size - 1).await.is_err());
     }
 
     #[test]

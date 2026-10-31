@@ -256,3 +256,11 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
+
+/* A finger needs a bigger target than the native box. */
+@media (pointer: coarse) {
+  .check {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}

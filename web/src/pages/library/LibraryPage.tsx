@@ -24,6 +24,8 @@ import {
   type Filters,
   type LibraryEntry,
 } from "./model";
+import { loadMore } from "../../api/queries";
+import { LoadMore } from "../../components/LoadMore";
 import { useLibrary, useLibraryFacets } from "./queries";
 import s from "./Library.module.css";
 
@@ -238,9 +240,12 @@ export function LibraryPage() {
     );
   };
   const clear = () => setParams(f.sort === "title" ? {} : { sort: f.sort });
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = list;
-  const loadMore = () => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  // Not again by itself after a failure, which would repeat the request without end: the
+  // button below the grid asks. Joining a refresh keeps it, where a new fetch would cancel it.
+  const loadNext = () => {
+    if (list.hasNextPage && !list.isFetchingNextPage && !list.isFetchNextPageError) {
+      void loadMore(list);
+    }
   };
 
   const fc = facets.data;
@@ -368,8 +373,14 @@ export function LibraryPage() {
           </EmptyState>
         )
       ) : (
-        <Grid items={items} hasMore={!!hasNextPage} loadMore={loadMore} restoreKey={restoreKey} />
+        <Grid
+          items={items}
+          hasMore={list.hasNextPage && !list.isFetchNextPageError}
+          loadMore={loadNext}
+          restoreKey={restoreKey}
+        />
       )}
+      {list.isFetchNextPageError && <LoadMore query={list} />}
     </>
   );
 }

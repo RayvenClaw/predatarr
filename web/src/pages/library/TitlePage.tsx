@@ -15,7 +15,14 @@ import {
   cx,
   ui,
 } from "../../components/ui";
-import { formatBytes, formatDate, NO_VALUE, formatEpisode } from "../../lib/format";
+import {
+  formatBytes,
+  formatCalendarDate,
+  formatDate,
+  NO_VALUE,
+  formatEpisode,
+  plural,
+} from "../../lib/format";
 import { useClock } from "../../lib/clock";
 import {
   RATING_LABEL,
@@ -328,7 +335,7 @@ function Hero({ d }: { d: LibraryDetail }) {
     d.studio,
     statusLabel(d.status),
     d.media === "series" && d.seasons.filter((x) => x.number > 0).length
-      ? `${d.seasons.filter((x) => x.number > 0).length} seasons`
+      ? plural(d.seasons.filter((x) => x.number > 0).length, "season")
       : null,
   ].filter(Boolean);
   return (
@@ -396,6 +403,9 @@ function Hero({ d }: { d: LibraryDetail }) {
   );
 }
 
+/** Air times, shown in the reader's zone. The other dates are calendar days. */
+const INSTANTS = new Set(["Last aired", "Next airing"]);
+
 function Facts({ d }: { d: LibraryDetail }) {
   const app = d.instance_kind === "radarr" ? "Radarr" : "Sonarr";
   const dates: [string, number | null | undefined][] =
@@ -457,7 +467,7 @@ function Facts({ d }: { d: LibraryDetail }) {
           .map(([k, at]) => (
             <div key={k}>
               <dt>{k}</dt>
-              <dd>{formatDate(at)}</dd>
+              <dd>{INSTANTS.has(k) ? formatDate(at) : formatCalendarDate(at)}</dd>
             </div>
           ))}
         {d.added_at ? (

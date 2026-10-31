@@ -475,7 +475,9 @@ function Guide() {
         </Field>
       </div>
       {q.isPending && <Loading />}
-      {q.isError && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}
+      {q.isError && (
+        <ErrorState stale={!!q.data} error={q.error} onRetry={() => void q.refetch()} />
+      )}
       {g && (
         <>
           <p>
@@ -592,6 +594,7 @@ export function UsenetCard() {
       {q.isError && (
         <ErrorState
           title="Could not load the providers"
+          stale={!!q.data}
           error={q.error}
           onRetry={() => void q.refetch()}
         />

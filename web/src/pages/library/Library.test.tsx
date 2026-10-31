@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -118,6 +118,26 @@ describe("library grid", () => {
     expect(await screen.findByText("Nothing matches")).toBeTruthy();
     // The way out sits beside the words, as well as in the toolbar.
     expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(2);
+  });
+
+  it("asks once for a next page that failed, and offers it again by hand", async () => {
+    const api = mockApi({
+      "GET /library/facets": { status: 200, body: FACETS },
+      "GET /library": (c) =>
+        c.url.searchParams.get("offset") === "0"
+          ? { status: 200, body: { items: [SHOW], total: 200, offset: 0 } }
+          : { status: 500, body: { error: { code: "internal", message: "no" } } },
+    });
+    renderGrid();
+    expect(await screen.findByRole("button", { name: "Load more" })).toBeTruthy();
+    const asked = api
+      .find("GET", "/library")
+      .filter((c) => c.url.searchParams.get("offset") !== "0");
+    expect(asked).toHaveLength(1);
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(
+      api.find("GET", "/library").filter((c) => c.url.searchParams.get("offset") !== "0"),
+    ).toHaveLength(1);
   });
 
   it("says when the filter choices could not be loaded", async () => {

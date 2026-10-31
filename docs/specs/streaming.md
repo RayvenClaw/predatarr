@@ -453,8 +453,10 @@ playlist as `EXT-X-MEDIA TYPE=SUBTITLES`.
 - Times are `HH:MM:SS.mmm` from the track's timecode scale, plus the stream's video offset
   (`Stream::shift_ticks / 90` ms) which the caller passes in, so subtitles stay in step with the
   shifted video timeline.
-- Bounds: at most 100 000 cues and 4 MiB of output; clusters are read only until the byte budget
-  (64 MiB of cluster data) is spent.
+- Bounds: at most 100 000 cues and 4 MiB of output; reading stops with an error once the text kept
+  passes 16 MiB. The clusters read are not limited (a track is spread over the whole film, so a
+  budget on them would fail every real film); each block's text is copied out so a cluster is freed
+  as soon as it is parsed.
 
 ## 11. Health check in detail (`vfs::health`, written before the code)
 

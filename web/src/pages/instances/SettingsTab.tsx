@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import { keys, useTitleLanguages, type Instance } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
@@ -358,7 +358,8 @@ function SectionNav({
           className={s.sectionLink}
           onClick={() => {
             const el = document.getElementById(`settings-${sec.id}`);
-            el?.scrollIntoView({ behavior: "smooth", block: "start" });
+            const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+            el?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
             el?.focus({ preventScroll: true });
           }}
         >
@@ -445,8 +446,10 @@ export function SettingsTab({ inst }: { inst: Instance }) {
     showAll || !ADVANCED_KEYS.has(sp.key) || !!errors[sp.key] || changed.includes(sp.key);
   const hiddenCount = specs.filter((sp) => !shown(sp)).length;
 
+  const sent = useRef(draft);
   const save = useMutation({
     mutationFn: () => {
+      sent.current = draft;
       const patch: Partial<Settings> = Object.fromEntries(changed.map((k) => [k, draft[k]]));
       return unwrap(
         api.PATCH("/api/v1/instances/{id}", {
@@ -461,7 +464,8 @@ export function SettingsTab({ inst }: { inst: Instance }) {
         list?.map((i) => (i.id === out.id ? out : i)),
       );
       void qc.invalidateQueries({ queryKey: keys.instances });
-      setDraft({ ...out.settings });
+      // An edit made while the save ran stays, still unsaved.
+      setDraft((now) => (now === sent.current ? { ...out.settings } : now));
       setSaved("Settings saved.");
     },
   });
@@ -583,7 +587,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       <div ref={trackSaveBarHeight} className={s.stickyBar}>
         <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
-          {saved ||
+          {(changed.length === 0 && saved) ||
             (invalid
               ? `Fix ${plural(problems, "field")} before saving`
               : changed.length
@@ -592,6 +596,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
         </span>
         <div className={ui.actions}>
           <Button
+            keepFocus
             disabled={changed.length === 0}
             onClick={() => {
               setDraft({ ...inst.settings });
@@ -605,6 +610,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           <Button
             type="submit"
             variant="primary"
+            keepFocus
             busy={save.isPending}
             disabled={invalid || changed.length === 0}
           >

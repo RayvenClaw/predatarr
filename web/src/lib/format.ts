@@ -25,6 +25,13 @@ export function formatDate(unix: number | null | undefined): string {
   return datable(unix) ? dateFmt.format(new Date(unix * 1000)) : NO_VALUE;
 }
 
+const calendarFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+
+/** A date with no time of day, which the *arr sends as midnight UTC: the same day everywhere. */
+export function formatCalendarDate(unix: number | null | undefined): string {
+  return datable(unix) ? calendarFmt.format(new Date(unix * 1000)) : NO_VALUE;
+}
+
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 86400],
   ["month", 30 * 86400],

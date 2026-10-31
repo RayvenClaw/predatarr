@@ -1422,6 +1422,46 @@ describe("downloads page", () => {
     expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
   });
 
+  it("keeps a bulk decision's answer when it emptied the list", async () => {
+    let waiting = true;
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed" && waiting
+            ? [action(5, { title: "Alpha" }), action(7, { title: "Beta" })]
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/dismiss": () => {
+        waiting = false;
+        return { status: 200, body: action(5, { state: "dismissed" }) };
+      },
+    });
+    renderDownloads();
+    fireEvent.click(await screen.findByLabelText("Select Alpha"));
+    fireEvent.click(screen.getByRole("button", { name: "Select all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss selected" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Dismissed 2 proposals.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Proposed actions" })).toBeNull(),
+    );
+    expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
+  });
+
+  it("drops the filter of an instance that no longer exists", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads("/downloads?instance=99");
+    await waitFor(() => expect(currentLocation()).toBe("/downloads"));
+  });
+
   it("orders the queue as chosen and keeps the order in the URL", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [on()] },

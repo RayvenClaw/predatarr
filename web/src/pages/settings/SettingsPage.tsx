@@ -213,6 +213,7 @@ function SessionsCard() {
       {sessions.isError && (
         <ErrorState
           title="Could not load the sessions"
+          stale={!!sessions.data}
           error={sessions.error}
           onRetry={() => void sessions.refetch()}
         />
@@ -526,6 +527,7 @@ function KeysCard({ kind }: { kind: KeyKind }) {
       {keysQ.isError && (
         <ErrorState
           title={`Could not load the ${kind.plural}`}
+          stale={!!keysQ.data}
           error={keysQ.error}
           onRetry={() => void keysQ.refetch()}
         />
@@ -623,6 +625,7 @@ function AuditCard() {
       {audit.isError && !audit.isFetchNextPageError && (
         <ErrorState
           title="Could not load the audit log"
+          stale={!!audit.data}
           error={audit.error}
           onRetry={() => void audit.refetch()}
         />

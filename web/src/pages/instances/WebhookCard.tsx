@@ -105,6 +105,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
     save.mutate({ level: data.level, ...(draft ? { address: draft } : {}) });
   }
   function toggle(on: boolean) {
+    if (save.isPending) return;
     if (!data) return;
     setTouched(true);
     if (on && !draft) return;
@@ -155,7 +156,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
               label="Webhook on"
               hint={!draft ? "Needs the address above." : undefined}
               checked={data.level === "on"}
-              disabled={save.isPending || (!draft && data.level === "off")}
+              disabled={!draft && data.level === "off"}
               onChange={toggle}
             />
             {changed && (

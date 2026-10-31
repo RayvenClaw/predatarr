@@ -226,6 +226,7 @@ export function SearchPage() {
               className={ui.input}
               type="search"
               name="q"
+              autoComplete="off"
               placeholder="Title, release name, anything…"
               maxLength={TEXT_MAX}
               value={q}

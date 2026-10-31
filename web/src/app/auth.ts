@@ -11,7 +11,11 @@ export async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
   try {
     return await unwrap(api.GET("/api/v1/auth/me", { signal }), { authCall: true });
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) return null;
+    if (e instanceof ApiError && e.status === 401) {
+      // A session that ended while this tab slept gets no sign-out here: only this answer tells.
+      forgetSessionTraces();
+      return null;
+    }
     throw e;
   }
 }

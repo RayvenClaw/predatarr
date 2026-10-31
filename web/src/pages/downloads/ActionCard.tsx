@@ -203,6 +203,7 @@ export function ActionCard({
         {open && onSelect && (
           <input
             type="checkbox"
+            className={s.check}
             aria-label={`Select ${a.title}`}
             checked={selected ?? false}
             disabled={decided}

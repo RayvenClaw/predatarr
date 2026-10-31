@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
 import { InstanceSelect } from "../../components/InstanceSelect";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, errorMessage, unwrap } from "../../api/client";
 import { keys, useInstances, type Instance, type QueueEntry } from "../../api/queries";
@@ -47,13 +47,16 @@ function useInstanceFilter() {
   const [params, setParams] = useSearchParams();
   const n = Number(params.get("instance"));
   const instance = Number.isSafeInteger(n) && n > 0 ? n : null;
-  const set = (id: number | null) =>
-    setParams((p) => {
-      const next = new URLSearchParams(p);
-      if (id === null) next.delete("instance");
-      else next.set("instance", String(id));
-      return next;
-    });
+  const set = useCallback(
+    (id: number | null) =>
+      setParams((p) => {
+        const next = new URLSearchParams(p);
+        if (id === null) next.delete("instance");
+        else next.set("instance", String(id));
+        return next;
+      }),
+    [setParams],
+  );
   return [instance, set] as const;
 }
 
@@ -170,6 +173,24 @@ export function DownloadsPage() {
   const filter = useQueueFilter();
   const narrow = useMediaQuery(NARROW);
   const instances = useInstances();
+  // An instance that no longer exists (Back, a bookmark) answers empty lists under "Queue
+  // automation is off", while the select cannot show it. As on History, only a list fetched since
+  // the page opened tells: a cached one may predate a new instance.
+  const [opened] = useState(Date.now);
+  const unlisted =
+    instance !== null &&
+    instances.isSuccess &&
+    !instances.isFetching &&
+    !instances.data.some((i) => i.id === instance);
+  const unknown = unlisted && instances.dataUpdatedAt >= opened;
+  const recheck = unlisted && instances.dataUpdatedAt < opened;
+  const { refetch: refetchInstances } = instances;
+  useEffect(() => {
+    if (recheck) void refetchInstances();
+  }, [recheck, refetchInstances]);
+  useEffect(() => {
+    if (unknown) setInstance(null);
+  }, [unknown, setInstance]);
   // The instance filter narrows everything on the page, whether automation is on included.
   const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);
   const queueInsts = inScope.filter(queueOn);
@@ -279,13 +300,15 @@ export function DownloadsPage() {
   // Only proposals still listed count: one decided elsewhere is off the screen and out of it.
   const open = proposed.data ?? [];
   const chosen = open.filter((a) => picked.has(a.id)).map((a) => a.id);
-  const toggleOne = (id: number, on: boolean) =>
+  const toggleOne = (id: number, on: boolean) => {
+    bulk.reset();
     setPicked((p) => {
       const next = new Set(p);
       if (on) next.add(id);
       else next.delete(id);
       return next;
     });
+  };
   const decideChosen = (what: "approve" | "dismiss") => {
     setDecision(null);
     return bulk.mutateAsync({ what, ids: chosen });
@@ -398,6 +421,9 @@ export function DownloadsPage() {
         </Alert>
       )}
 
+      {/* Out here: a bulk decision often empties the list, and its answer must outlive it. */}
+      <BulkResult outcome={bulk.data} />
+
       {proposed.isPending && (
         <Skeletons label="Loading downloads…">
           <Skeleton height="6rem" />
@@ -430,7 +456,6 @@ export function DownloadsPage() {
               }}
             />
           )}
-          <BulkResult outcome={bulk.data} />
           <ol className={s.list} aria-label="Proposed actions">
             {open.map((a) => (
               <ActionCard

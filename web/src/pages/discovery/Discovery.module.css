@@ -315,3 +315,11 @@
   align-content: start;
   gap: var(--sp-4);
 }
+
+/* A finger needs a bigger target than the native box. */
+@media (pointer: coarse) {
+  .rowCheck {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}

@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ready } from "./codec";
@@ -184,6 +184,25 @@ describe("the audio menu", () => {
     expect(lock).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("menuitemradio", { name: /ENG/ }));
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the audio menu", () => {
+  it("closes on Escape and on a press elsewhere, and takes the arrow keys", async () => {
+    const user = userEvent.setup();
+    setup();
+    const button = await screen.findByRole("button", { name: "Audio track" });
+    await user.click(button);
+    const items = screen.getAllByRole("menuitemradio");
+    expect(document.activeElement).toBe(items.find((i) => i.ariaChecked === "true") ?? items[0]);
+    await user.keyboard("{ArrowDown}");
+    expect(items).toContain(document.activeElement);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 

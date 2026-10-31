@@ -1,10 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { answerDiscard } from "../../test/discard";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { keys } from "../../api/queries";
 import { makeQueryClient } from "../../app/App";
-import { apiError, mockApi } from "../../test/mockApi";
+import { apiError, mockApi, type Reply } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
 import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
@@ -739,6 +739,34 @@ describe("instances pages", () => {
     });
   });
 
+  it("keeps an edit made while a save was running", async () => {
+    let finish: (reply: Reply) => void = () => {};
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "PATCH /instances/{id}": () => new Promise<Reply>((r) => (finish = r)),
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
+    const attempts = screen.getByLabelText<HTMLInputElement>("Attempts before giving up");
+    fireEvent.change(attempts, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    const wait = screen.getByLabelText<HTMLInputElement>("Attempts before giving up");
+    fireEvent.change(wait, { target: { value: "6" } });
+    await act(async () => {
+      finish({
+        status: 200,
+        body: { ...INST, settings: { ...INST.settings, max_attempts: 5 } },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByLabelText<HTMLInputElement>("Attempts before giving up").value).toBe("6");
+    expect(screen.getByText("1 unsaved change")).toBeTruthy();
+  });
+
   it("shows the main settings first, every one on request, and remembers the choice", async () => {
     mockApi({ "GET /instances": { status: 200, body: [INST] } });
     const page = renderPage(<InstanceDetailPage />, {
@@ -787,7 +815,7 @@ describe("instances pages", () => {
     });
     expect(await screen.findByText("Use 1 – 20.")).toBeTruthy();
     const save = screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
     fireEvent.change(screen.getByLabelText("Attempts before giving up"), {
       target: { value: "5" },
     });
@@ -854,13 +882,13 @@ describe("instances pages", () => {
       fireEvent.click(screen.getByRole("button", { name: `Remove ${name}` }));
     expect(description(picker)).toContain("Pick at least one language.");
     const save = screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
 
     fireEvent.change(picker, { target: { value: "kor" } });
     fireEvent.keyDown(picker, { key: "Enter" });
     fireEvent.change(picker, { target: { value: "fr" } });
     fireEvent.keyDown(picker, { key: "Enter" });
-    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(save);
     await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
     expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
@@ -1113,9 +1141,9 @@ describe("schedule settings", () => {
     expect(
       await screen.findByText("The window must start and end at different times."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(
-      true,
-    );
+    expect(
+      screen.getByRole("button", { name: "Save settings" }).getAttribute("aria-disabled"),
+    ).toBe("true");
   });
 });
 
@@ -1419,9 +1447,10 @@ describe("assignments", () => {
     fireEvent.change(anime, { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "exclude" } });
     fireEvent.click(screen.getByRole("button", { name: "+ Add tag rule" }));
-    fireEvent.change(screen.getByLabelText("Series type for rule 1"), {
-      target: { value: "anime" },
-    });
+    const typeSelect = screen.getByLabelText("Series type for rule 1");
+    fireEvent.change(typeSelect, { target: { value: "anime" } });
+    // The same element: a new row would have dropped the keyboard's focus.
+    expect(screen.getByLabelText("Series type for rule 1")).toBe(typeSelect);
     fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
     await screen.findByText("Assignments saved. Findings are re-evaluated.");
     const [put] = api.find("PUT", "/instances/7/assignments");

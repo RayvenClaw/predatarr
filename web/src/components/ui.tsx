@@ -33,6 +33,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "sm" | "md";
   icon?: boolean;
   busy?: boolean;
+  /**
+   * Disabled only for ARIA and clicks: a button that disables itself while focused, as Save does
+   * when saved, would drop the keyboard's place.
+   */
+  keepFocus?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
@@ -59,19 +64,21 @@ export function Button({
   className,
   children,
   disabled,
+  keepFocus,
   type = "button",
   onClick,
   ...rest
 }: ButtonProps) {
+  const inert = busy || (keepFocus && disabled);
   return (
     <button
       type={type}
       className={cx(buttonClass(variant, size), icon && s.iconButton, className)}
-      disabled={disabled && !busy}
-      aria-disabled={busy || undefined}
+      disabled={disabled && !busy && !keepFocus}
+      aria-disabled={inert || undefined}
       aria-busy={busy || undefined}
       {...rest}
-      onClick={busy ? (e) => e.preventDefault() : onClick}
+      onClick={inert ? (e) => e.preventDefault() : onClick}
     >
       {busy && <span className={s.spinner} aria-hidden="true" />}
       {children}

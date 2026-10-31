@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatCount,
+  formatCalendarDate,
   formatDate,
   formatDateTime,
   formatEpisode,
@@ -84,5 +85,13 @@ describe("formatEpisode", () => {
     expect(formatEpisode(1, null)).toBe("S01");
     expect(formatEpisode(1, 2)).toBe("S01E02");
     expect(formatEpisode(12, 345)).toBe("S12E345");
+  });
+});
+
+describe("calendar dates", () => {
+  it("shows the *arr's midnight UTC as that day in every time zone", () => {
+    expect(formatCalendarDate(Date.UTC(2021, 4, 20) / 1000)).toMatch(/20/);
+    expect(formatCalendarDate(Date.UTC(2021, 4, 20, 23, 59) / 1000)).toMatch(/20/);
+    expect(formatCalendarDate(null)).toBe(formatDate(null));
   });
 });

@@ -680,6 +680,11 @@ describe("language titles page", () => {
       instance_id: 1,
       release_title: "Der.Pate.1972.German.DL-GRP",
     });
+    // A verdict never stands beside a name it was not given for.
+    fireEvent.change(within(tester).getByLabelText("Release name"), {
+      target: { value: "Der.Pate.1972.German.DL-OTHER" },
+    });
+    expect(within(tester).queryByText("Would be renamed.")).toBeNull();
   });
 
   it("tells you to switch the feature on when no instance uses it", async () => {

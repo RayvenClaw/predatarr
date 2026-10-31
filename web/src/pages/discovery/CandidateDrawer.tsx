@@ -478,7 +478,13 @@ export function CandidateDrawer({ id, onClose }: { id: number | null; onClose: (
           <Skeleton height="6rem" />
         </Skeletons>
       )}
-      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
+      {detail.isError && (
+        <ErrorState
+          stale={!!detail.data}
+          error={detail.error}
+          onRetry={() => void detail.refetch()}
+        />
+      )}
       {detail.data && <Body detail={detail.data} />}
     </Dialog>
   );

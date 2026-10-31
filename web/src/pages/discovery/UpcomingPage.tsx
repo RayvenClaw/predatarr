@@ -399,7 +399,7 @@ export function UpcomingPage() {
       )}
       {/* A failed Load more is told at its button, and Retry there loads that page only. */}
       {list.isError && !list.isFetchNextPageError && (
-        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        <ErrorState stale={!!list.data} error={list.error} onRetry={() => void list.refetch()} />
       )}
       {list.isSuccess && items.length === 0 && (
         <Card>
