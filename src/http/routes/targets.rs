@@ -1,10 +1,12 @@
 //! `/targets` and `/languages`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -220,63 +222,88 @@ pub async fn preview_target(
             (i.id, Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased })
         })
         .collect();
-    let rows = item_db::preview_rows(&st.db, req.instance_id).await?;
-    let out = tokio::task::spawn_blocking(move || preview(&def, &rows, &policies)).await?;
-    Ok(Json(out))
+    let (def, policies) = (Arc::new(def), Arc::new(policies));
+    let mut tally = Tally::default();
+    let mut rows = std::pin::pin!(item_db::preview_rows(&st.db, req.instance_id).chunks(PREVIEW_BATCH));
+    while let Some(batch) = rows.next().await {
+        let batch = batch.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let (def, policies) = (Arc::clone(&def), Arc::clone(&policies));
+        tally = tokio::task::spawn_blocking(move || {
+            tally.add(&def, &batch, &policies);
+            tally
+        })
+        .await?;
+    }
+    Ok(Json(tally.out()))
 }
 
-fn preview(def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, Policy>) -> PreviewOut {
-    let mut statuses: HashMap<&'static str, usize> = HashMap::new();
-    let mut kind_counts: HashMap<&'static str, usize> = HashMap::new();
+/// Items judged at a time: a whole library at once held some 60 MB per edit of a target.
+const PREVIEW_BATCH: usize = 2000;
+
+/// What a preview has counted so far.
+#[derive(Default)]
+struct Tally {
+    total: usize,
+    statuses: HashMap<&'static str, usize>,
+    kind_counts: HashMap<&'static str, usize>,
     // One bucket per status rank, each capped, so memory stays bounded.
-    let mut buckets: [Vec<PreviewSample>; 5] = Default::default();
-    for row in rows {
-        let file: Option<FileEvidence> = row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
-        let policy =
-            policies.get(&row.instance_id).copied().unwrap_or(Policy { monitored_only: true, skip_unreleased: true });
-        let facts = Facts {
-            monitored: row.monitored,
-            available: row.available,
-            original: row.original_lang.as_deref().and_then(Lang::parse),
-            file: file.as_ref(),
-        };
-        let f = rules::evaluate(Some(def), &facts, policy);
-        *statuses.entry(f.status.as_str()).or_default() += 1;
-        if matches!(f.status, Status::Violation | Status::Missing) {
-            for k in kinds::names(f.kinds) {
-                *kind_counts.entry(k).or_default() += 1;
+    buckets: [Vec<PreviewSample>; 5],
+}
+
+impl Tally {
+    fn add(&mut self, def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, Policy>) {
+        let Self { statuses, kind_counts, buckets, .. } = self;
+        self.total += rows.len();
+        for row in rows {
+            let file: Option<FileEvidence> = row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
+            let policy = policies
+                .get(&row.instance_id)
+                .copied()
+                .unwrap_or(Policy { monitored_only: true, skip_unreleased: true });
+            let facts = Facts {
+                monitored: row.monitored,
+                available: row.available,
+                original: row.original_lang.as_deref().and_then(Lang::parse),
+                file: file.as_ref(),
+            };
+            let f = rules::evaluate(Some(def), &facts, policy);
+            *statuses.entry(f.status.as_str()).or_default() += 1;
+            if matches!(f.status, Status::Violation | Status::Missing) {
+                for k in kinds::names(f.kinds) {
+                    *kind_counts.entry(k).or_default() += 1;
+                }
+            }
+            let rank = match f.status {
+                Status::Violation => 0,
+                Status::Unknown => 1,
+                Status::Missing => 2,
+                Status::Ok => 3,
+                Status::Excluded => 4,
+            };
+            if buckets[rank].len() < SAMPLES {
+                buckets[rank].push(PreviewSample {
+                    item_id: row.id,
+                    instance_id: row.instance_id,
+                    title: row.title.clone(),
+                    season: row.season,
+                    episode: row.episode,
+                    status: f.status,
+                    kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
+                    audio: split_langs(&row.audio_langs),
+                    subtitles: split_langs(&row.sub_langs),
+                });
             }
         }
-        let rank = match f.status {
-            Status::Violation => 0,
-            Status::Unknown => 1,
-            Status::Missing => 2,
-            Status::Ok => 3,
-            Status::Excluded => 4,
-        };
-        if buckets[rank].len() < SAMPLES {
-            buckets[rank].push(PreviewSample {
-                item_id: row.id,
-                instance_id: row.instance_id,
-                title: row.title.clone(),
-                season: row.season,
-                episode: row.episode,
-                status: f.status,
-                kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
-                audio: split_langs(&row.audio_langs),
-                subtitles: split_langs(&row.sub_langs),
-            });
-        }
     }
-    let mut statuses: Vec<Count> = statuses.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
-    statuses.sort_by(|a, b| a.key.cmp(&b.key));
-    let mut kinds_out: Vec<Count> = kind_counts.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
-    kinds_out.sort_by(|a, b| a.key.cmp(&b.key));
-    PreviewOut {
-        total: rows.len(),
-        statuses,
-        kinds: kinds_out,
-        samples: buckets.into_iter().flatten().take(SAMPLES).collect(),
+
+    fn out(self) -> PreviewOut {
+        let Self { total, statuses, kind_counts, buckets } = self;
+        let mut statuses: Vec<Count> = statuses.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
+        statuses.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut kinds_out: Vec<Count> =
+            kind_counts.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
+        kinds_out.sort_by(|a, b| a.key.cmp(&b.key));
+        PreviewOut { total, statuses, kinds: kinds_out, samples: buckets.into_iter().flatten().take(SAMPLES).collect() }
     }
 }
 

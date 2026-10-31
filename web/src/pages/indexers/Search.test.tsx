@@ -137,6 +137,10 @@ interface Server {
 const isReply = (v: unknown): v is Reply => typeof v === "object" && v !== null && "status" in v;
 
 /** A search server that answers from `server`, whose fields a test may swap while it runs. */
+/** The request's view, its values as text. */
+const asStrings = (body: unknown) =>
+  Object.fromEntries(Object.entries(body as object).map(([k, v]) => [k, String(v)]));
+
 function routes(server: Server) {
   return {
     "GET /indexers": {
@@ -151,8 +155,8 @@ function routes(server: Server) {
       const s = server.status();
       return isReply(s) ? s : { status: 200, body: s };
     },
-    "GET /search/{id}/releases": (c: Call) => {
-      const p = server.page(Object.fromEntries(c.url.searchParams));
+    "POST /search/{id}/releases": (c: Call) => {
+      const p = server.page(asStrings(c.body));
       return isReply(p) ? p : { status: 200, body: p };
     },
     "DELETE /search/{id}": { status: 204 },
@@ -172,9 +176,9 @@ const renderSearch = () =>
 
 /** The params of the last releases request. */
 const lastParams = (api: ReturnType<typeof mockApi>) => {
-  const calls = api.find("GET", "/search/ab12/releases");
+  const calls = api.find("POST", "/search/ab12/releases");
   const last = calls[calls.length - 1];
-  return last ? Object.fromEntries(last.url.searchParams) : {};
+  return last ? asStrings(last.body) : {};
 };
 
 const form = () => screen.getByRole("search", { name: "Manual search" });
@@ -566,10 +570,10 @@ describe("searching and filtering the results", () => {
   it("sends the text once it settles, with phrases and exclusions as typed", async () => {
     const { api } = serve();
     await startSearch();
-    const before = api.find("GET", "/search/ab12/releases").length;
+    const before = api.find("POST", "/search/ab12/releases").length;
     fireEvent.change(resultsBox(), { target: { value: '"blu ray" -hdr' } });
     // Nothing yet: the box waits for the typing to settle.
-    expect(api.find("GET", "/search/ab12/releases").length).toBe(before);
+    expect(api.find("POST", "/search/ab12/releases").length).toBe(before);
     await waitFor(() =>
       expect(lastParams(api)).toMatchObject({ q: '"blu ray" -hdr', offset: "0" }),
     );
@@ -796,9 +800,9 @@ describe("the pager", () => {
     });
     await startSearch();
     await waitFor(() => expect(api.find("GET", "/search/ab12").length).toBeGreaterThan(3));
-    expect(api.find("GET", "/search/ab12/releases")).toHaveLength(1);
+    expect(api.find("POST", "/search/ab12/releases")).toHaveLength(1);
     total = 4;
-    await waitFor(() => expect(api.find("GET", "/search/ab12/releases")).toHaveLength(2));
+    await waitFor(() => expect(api.find("POST", "/search/ab12/releases")).toHaveLength(2));
   });
 
   it("moves back to the last page that has rows when the result set shrinks", async () => {

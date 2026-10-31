@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST, ORIGIN};
@@ -246,6 +247,15 @@ pub(crate) async fn still_valid(st: &AppState, headers: &HeaderMap, principal: &
         // No event stream is open to AI keys.
         Principal::Ai { .. } => false,
     })
+}
+
+/// How long an event stream of a proxy-authenticated user runs. Each request is vouched for by the
+/// proxy, so only a new one notices a signed-out user; the GUI reconnects by itself.
+const PROXY_STREAM_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// Whether a stream must end so its next request goes past the proxy again.
+pub(crate) fn stream_outlived(principal: &Principal, age: Duration) -> bool {
+    matches!(principal, Principal::Proxy { .. }) && age >= PROXY_STREAM_MAX
 }
 
 /// The AI key of a request: `Authorization: Bearer <key>` or `X-Api-Key: <key>`.
@@ -749,5 +759,19 @@ mod tests {
             t.record_failure(&format!("u{i}"), ip, 100);
         }
         assert!(t.lock().len() <= MAX_TRACKED);
+    }
+}
+
+#[cfg(test)]
+mod stream_age {
+    use super::*;
+
+    #[test]
+    fn only_a_proxy_user_stream_has_to_come_back_past_the_proxy() {
+        let proxy = Principal::Proxy { username: "a".into() };
+        let user = Principal::User { id: 1, username: "a".into(), session_id: 1 };
+        assert!(!stream_outlived(&proxy, PROXY_STREAM_MAX - Duration::from_secs(1)));
+        assert!(stream_outlived(&proxy, PROXY_STREAM_MAX));
+        assert!(!stream_outlived(&user, PROXY_STREAM_MAX * 100));
     }
 }

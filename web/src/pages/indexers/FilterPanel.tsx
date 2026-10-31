@@ -130,12 +130,13 @@ export function FilterPanel({
   open: boolean;
   onToggle: () => void;
   /** Gets the new view; the page goes back to the first row. */
-  onChange: (next: View) => void;
+  onChange: (next: (view: View) => View) => void;
 }) {
   const f = view.filters;
   const body = useId();
+  // On the view of the moment: two fields that settle together would otherwise undo each other.
   const set = (patch: Partial<Filters>) =>
-    onChange({ ...view, offset: 0, filters: { ...f, ...patch } });
+    onChange((v) => ({ ...v, offset: 0, filters: { ...v.filters, ...patch } }));
   const toggle = (key: ListKey, value: string) =>
     set({ [key]: f[key].includes(value) ? f[key].filter((x) => x !== value) : [...f[key], value] });
   const count = activeCount(f);

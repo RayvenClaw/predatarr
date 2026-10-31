@@ -63,7 +63,7 @@ export function RecentHunts({ instanceId }: { instanceId: number }) {
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/v1/hunts", {
-          params: { query: { instance: instanceId, limit: 5 } },
+          params: { query: { instance: instanceId, limit: 5, items: 1 } },
           signal,
         }),
       ),

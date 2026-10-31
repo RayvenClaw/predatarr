@@ -482,11 +482,17 @@ async fn posters_are_proxied_and_checked() {
 }
 
 #[tokio::test]
-async fn posters_come_as_the_arrs_small_copy_when_it_has_one() {
-    let c = Ctx::new().await;
+async fn posters_come_from_the_library_cover_without_asking_the_arr_again() {
+    // Its own covers: the default data directory is shared with the other tests of this file.
+    let dir = std::env::temp_dir().join(format!("predatarr-covers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = app_with_user(&[("PREDATARR_DATA_DIR", dir.to_str().unwrap())]).await;
+    let cookie = app.login().await;
+    let c = Ctx { app, cookie };
     let server = arr::radarr().await;
-    Mock::given(path("/api/v3/mediacover/1/poster-250.jpg"))
+    Mock::given(path("/api/v3/mediacover/1/poster-500.jpg"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "image/jpeg"))
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(path("/api/v3/mediacover/1/poster.jpg"))
@@ -499,7 +505,8 @@ async fn posters_come_as_the_arrs_small_copy_when_it_has_one() {
     let item = c.get("/api/v1/items?q=Eng%20Only").await.body["items"][0]["id"].as_i64().unwrap();
     let r = c.get(&format!("/api/v1/items/{item}/poster")).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.bytes, vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "the 250 px copy, not the original");
+    assert_eq!(r.bytes, vec![0xFF, 0xD8, 0xFF, 0xE0, 2, 5, 0], "the small copy, not the original");
+    assert_eq!(c.get(&format!("/api/v1/items/{item}/poster")).await.bytes, r.bytes);
 }
 
 #[tokio::test]

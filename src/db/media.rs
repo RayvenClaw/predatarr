@@ -363,6 +363,22 @@ fn push_where(q: &mut QueryBuilder<Sqlite>, f: &Filter) {
     }
 }
 
+/// The Library's row of a movie or series.
+pub async fn title_id(db: &SqlitePool, instance_id: i64, kind: &str, arr_id: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM library_title WHERE instance_id = ? AND kind = ? AND arr_id = ?")
+        .bind(instance_id)
+        .bind(kind)
+        .bind(arr_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// How many rows a list has, when its page shows the end: a short page that is not past it.
+pub(crate) fn list_end(offset: i64, limit: i64, rows: usize) -> Option<i64> {
+    let rows = rows as i64;
+    (rows < limit && (rows > 0 || offset == 0)).then_some(offset + rows)
+}
+
 /// A page of titles and how many match in all.
 pub async fn list(
     db: &SqlitePool,
@@ -372,10 +388,6 @@ pub async fn list(
     offset: i64,
     limit: i64,
 ) -> Result<(Vec<TitleRow>, i64), sqlx::Error> {
-    let mut count: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT count(*) FROM library_title t");
-    push_where(&mut count, f);
-    let total: i64 = count.build_query_scalar().fetch_one(db).await?;
-
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {COLUMNS} FROM library_title t"));
     q.push(" JOIN instance i ON i.id = t.instance_id");
     push_where(&mut q, f);
@@ -388,7 +400,15 @@ pub async fn list(
         q.push(format!(" ORDER BY {col} IS NULL, {col} {dir}, t.sort_title ASC, t.id ASC", col = sort.column()));
     }
     q.push(" LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(offset);
-    Ok((q.build_query_as().fetch_all(db).await?, total))
+    let rows: Vec<TitleRow> = q.build_query_as().fetch_all(db).await?;
+    // A page that did not fill ended the list, which spares a text search its second pass over
+    // every alias: the usual case, and the last page of any list.
+    if let Some(total) = list_end(offset, limit, rows.len()) {
+        return Ok((rows, total));
+    }
+    let mut count: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT count(*) FROM library_title t");
+    push_where(&mut count, f);
+    Ok((rows, count.build_query_scalar().fetch_one(db).await?))
 }
 
 /// One combination of what the grid's filters offer, and how many titles have it.
@@ -524,4 +544,19 @@ pub async fn last_full_sync(db: &SqlitePool, instance_id: i64) -> Result<Option<
         .fetch_optional(db)
         .await?;
     Ok(at.and_then(|(t,)| t))
+}
+
+#[cfg(test)]
+mod list_end_tests {
+    use super::list_end;
+
+    #[test]
+    fn a_short_page_tells_the_total_and_a_full_or_empty_late_one_does_not() {
+        assert_eq!(list_end(0, 120, 7), Some(7));
+        assert_eq!(list_end(0, 120, 0), Some(0));
+        assert_eq!(list_end(240, 120, 3), Some(243));
+        assert_eq!(list_end(0, 120, 120), None);
+        // Past the end, nothing says where it was.
+        assert_eq!(list_end(240, 120, 0), None);
+    }
 }

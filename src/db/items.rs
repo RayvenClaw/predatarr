@@ -477,17 +477,19 @@ pub struct PreviewRow {
     pub sub_langs: String,
 }
 
-/// Every item (optionally of one instance) with what a target preview needs.
-pub async fn preview_rows(db: &SqlitePool, instance: Option<i64>) -> Result<Vec<PreviewRow>, sqlx::Error> {
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+/// Every item (optionally of one instance) with what a target preview needs, one at a time: their
+/// file facts together run to tens of megabytes.
+pub fn preview_rows(
+    db: &SqlitePool,
+    instance: Option<i64>,
+) -> impl futures_util::Stream<Item = Result<PreviewRow, sqlx::Error>> + Send + '_ {
+    sqlx::query_as(
         "SELECT id, instance_id, kind, title, season, episode, monitored, available, original_lang, file_json, \
-         audio_langs, sub_langs FROM item",
-    );
-    if let Some(id) = instance {
-        qb.push(" WHERE instance_id = ").push_bind(id);
-    }
-    qb.push(" ORDER BY sort_title, season, episode, id");
-    qb.build_query_as().fetch_all(db).await
+         audio_langs, sub_langs FROM item WHERE (?1 IS NULL OR instance_id = ?1) \
+         ORDER BY sort_title, season, episode, id",
+    )
+    .bind(instance)
+    .fetch(db)
 }
 
 /// Distinct instances owning `ids`.

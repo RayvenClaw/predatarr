@@ -123,18 +123,21 @@ fn url_ok(v: &str) -> Option<String> {
 /// Query parameters that carry an indexer credential in a URL.
 const CREDENTIAL_PARAMS: [&str; 6] = ["apikey=", "api_key=", "passkey=", "torrent_pass=", "authkey=", "token="];
 
+/// Whether a text that goes on to the *arr holds the release link's query or a credential.
+fn carries_key(text: &str, link: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let query = link.split_once('?').map(|(_, q)| q).filter(|q| !q.is_empty());
+    query.is_some_and(|q| text.contains(q))
+        || CREDENTIAL_PARAMS.iter().any(|p| lower.contains(&format!("?{p}")) || lower.contains(&format!("&{p}")))
+}
+
 /// The guid passed on to the *arr, which stores and shows it. A missing guid used to become the
 /// upstream link, and some indexers send the link as their guid: either way the indexer's key went
 /// to the *arr (spec §5.4: the upstream URL never leaves predatarr). Such a guid is replaced by a
 /// digest of itself, which is just as stable.
 fn safe_guid(guid: Option<String>, link: &str) -> String {
     let raw = guid.as_deref().unwrap_or(link);
-    let lower = raw.to_ascii_lowercase();
-    let query = link.split_once('?').map(|(_, q)| q).filter(|q| !q.is_empty());
-    let leaks = guid.is_none()
-        || query.is_some_and(|q| raw.contains(q))
-        || CREDENTIAL_PARAMS.iter().any(|p| lower.contains(&format!("?{p}")) || lower.contains(&format!("&{p}")));
-    if leaks {
+    if guid.is_none() || carries_key(raw, link) {
         format!("predatarr-{}", crate::hex::encode(&crate::secrets::sha256(raw.as_bytes())[..16]))
     } else {
         raw.to_owned()
@@ -185,23 +188,17 @@ impl Item {
                     continue;
                 }
             } else if k == "coverurl" {
-                match url_ok(&val) {
+                match url_ok(&val).filter(|u| !carries_key(u, &link)) {
                     Some(u) => val = u,
                     None => continue,
                 }
             }
             attrs.push((k, val));
         }
-        Some(Release {
-            title,
-            guid,
-            link,
-            pub_date: clean(&self.pub_date, 64),
-            size,
-            categories,
-            comments: url_ok(&self.comments),
-            attrs,
-        })
+        // Goes to the *arr and to the manual search page as the release's page, so it is held to the
+        // same rule as the guid. Such a link is just left out.
+        let comments = url_ok(&self.comments).filter(|c| !carries_key(c, &link));
+        Some(Release { title, guid, link, pub_date: clean(&self.pub_date, 64), size, categories, comments, attrs })
     }
 }
 
@@ -594,6 +591,25 @@ pub fn page_xml(page: &Page, torrent: bool, link_for: impl Fn(&Release) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_page_or_cover_link_never_carries_the_upstream_key() {
+        let release = |comments: &str, cover: &str| {
+            let xml = format!(
+                r#"<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><item>
+                <title>A.Release</title><guid>g1</guid><link>https://idx.example/dl/7?id=7&amp;apikey=K</link>
+                <comments>{comments}</comments><size>10</size>
+                <newznab:attr name="coverurl" value="{cover}"/></item></channel></rss>"#
+            );
+            parse_page(xml.as_bytes()).unwrap().releases.remove(0)
+        };
+        let clean = release("https://idx.example/details/7", "https://img.example/7.jpg");
+        assert_eq!(clean.comments.as_deref(), Some("https://idx.example/details/7"));
+        assert!(clean.attrs.iter().any(|(k, _)| k == "coverurl"));
+        let leaky = release("https://idx.example/details/7?apikey=K", "https://idx.example/c/7?passkey=K");
+        assert_eq!(leaky.comments, None);
+        assert!(!leaky.attrs.iter().any(|(k, _)| k == "coverurl"));
+    }
 
     #[test]
     fn a_guid_never_carries_the_upstream_key() {

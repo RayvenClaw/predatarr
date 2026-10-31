@@ -11,7 +11,12 @@ export function HuntTimeline({ itemId }: { itemId: number }) {
   const q = useQuery({
     queryKey: [...keys.hunts, { item: itemId }],
     queryFn: ({ signal }) =>
-      unwrap(api.GET("/api/v1/hunts", { params: { query: { item: itemId, limit: 20 } }, signal })),
+      unwrap(
+        api.GET("/api/v1/hunts", {
+          params: { query: { item: itemId, limit: 20, items: 0 } },
+          signal,
+        }),
+      ),
   });
   if (q.isError) return <ErrorText error={q.error} />;
   if (!q.data)

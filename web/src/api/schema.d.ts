@@ -1863,13 +1863,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * One page of a search's releases, sorted, filtered and text-searched on the server, with the facet
          *     counts.
          */
-        get: operations["search_releases"];
-        put?: never;
-        post?: never;
+        post: operations["search_releases"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5817,6 +5817,53 @@ export interface components {
             /** @description The title predatarr would give it, when the instance only logs renames. */
             would_title?: string | null;
         };
+        /**
+         * @description The view of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
+         *     separated. A body, not a query string: the words of a manual search would land in the access
+         *     log of any proxy in front (the same reason the NZB library filters in the browser).
+         */
+        ReleasesQuery: {
+            audio?: string | null;
+            category?: string | null;
+            codec?: string | null;
+            /** @description `asc` or `desc`. */
+            dir?: string | null;
+            group?: string | null;
+            hdr?: string | null;
+            /** @description Indexer ids. */
+            indexer?: string | null;
+            language?: string | null;
+            /** @description 1–500, default 50. */
+            limit?: number | null;
+            /**
+             * Format: int32
+             * @description Days.
+             */
+            max_age?: number | null;
+            /** Format: int64 */
+            max_size?: number | null;
+            /** Format: int64 */
+            min_grabs?: number | null;
+            /** Format: int64 */
+            min_seeders?: number | null;
+            /** Format: int64 */
+            min_size?: number | null;
+            offset?: number | null;
+            /** @description `any` (default), `no` or `yes`. */
+            password?: string | null;
+            /** @description `true`: only releases with a Play button (Usenet with a download link). */
+            playable?: boolean | null;
+            protocol?: string | null;
+            /** @description Words that must all be in the title; `"phrases"` and `-word` work. */
+            q?: string | null;
+            resolution?: string | null;
+            /**
+             * @description `published` (default), `title`, `indexer`, `protocol`, `size`, `grabs`, `seeders`, `peers`,
+             *     `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year` or `category`.
+             */
+            sort?: string | null;
+            source?: string | null;
+        };
         /** @description One removal, for the report (spec §7). `would`: counted in `log` mode, not removed. */
         Removal: {
             /** Format: int64 */
@@ -8343,6 +8390,8 @@ export interface operations {
                 before?: number;
                 /** @description 1–200, default 50. */
                 limit?: number;
+                /** @description How many items of each hunt to name, 0–25 (default). `item_count` always tells them all. */
+                items?: number;
             };
             header?: never;
             path?: never;
@@ -11586,48 +11635,18 @@ export interface operations {
     };
     search_releases: {
         parameters: {
-            query?: {
-                /** @description Words that must all be in the title; `"phrases"` and `-word` work. */
-                q?: string;
-                /**
-                 * @description `published` (default), `title`, `indexer`, `protocol`, `size`, `grabs`, `seeders`, `peers`,
-                 *     `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year` or `category`.
-                 */
-                sort?: string;
-                /** @description `asc` or `desc`. */
-                dir?: string;
-                offset?: number;
-                /** @description 1–500, default 50. */
-                limit?: number;
-                /** @description Indexer ids. */
-                indexer?: string;
-                protocol?: string;
-                resolution?: string;
-                source?: string;
-                codec?: string;
-                audio?: string;
-                hdr?: string;
-                group?: string;
-                category?: string;
-                language?: string;
-                min_size?: number;
-                max_size?: number;
-                /** @description Days. */
-                max_age?: number;
-                min_seeders?: number;
-                min_grabs?: number;
-                /** @description `any` (default), `no` or `yes`. */
-                password?: string;
-                /** @description `true`: only releases with a Play button (Usenet with a download link). */
-                playable?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleasesQuery"];
+            };
+        };
         responses: {
             200: {
                 headers: {

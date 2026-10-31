@@ -180,7 +180,7 @@ pub async fn run_search(app: &TestApp, cookie: &str, body: Value) -> Resp {
     assert_eq!(start.status, StatusCode::ACCEPTED, "{}", start.raw);
     let id = start.body["id"].as_str().expect("a search id").to_owned();
     wait_search(app, cookie, &id).await;
-    app.send(get(&format!("/api/v1/search/{id}/releases?limit=500")).cookie(cookie)).await
+    app.send(post(&format!("/api/v1/search/{id}/releases"), serde_json::json!({ "limit": 500 })).cookie(cookie)).await
 }
 
 /// Polls a search's status until it is no longer running; returns the status.

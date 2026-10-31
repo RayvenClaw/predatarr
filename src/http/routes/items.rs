@@ -18,6 +18,7 @@ use crate::arr::models::cover_api_path;
 use crate::db::hunts;
 use crate::db::items::{self as item_db, Cursor, HUNT_STATES, ItemFilter, ItemRow, STATUSES, Sort};
 use crate::db::library as db;
+use crate::db::media as media_db;
 use crate::db::outcomes;
 use crate::db::probes::{self, CheckRow};
 use crate::http::auth::Principal;
@@ -519,6 +520,16 @@ pub async fn item_poster(State(st): State<AppState>, _: Principal, Path(id): Pat
     let row = item_db::get(&st.db, valid_id(id)?, crate::now()).await?.ok_or(ApiError::NOT_FOUND)?;
     let path = row.poster_path.as_deref().and_then(cover_api_path).ok_or(ApiError::NOT_FOUND)?;
     let path = path.as_str();
+    // The Library's cached cover, when its title is known: every episode of a series shares it, and
+    // the *arr is not asked again. Anything else about it goes the live way below.
+    let (kind, arr_id) =
+        if row.kind == "movie" { ("movie", row.arr_id) } else { ("series", row.series_arr_id.unwrap_or(row.arr_id)) };
+    if let Some(title) = media_db::title_id(&st.db, row.instance_id, kind, arr_id).await?
+        && let Ok(image) = st.images.get(title, "poster").await
+    {
+        return Ok(([(CONTENT_TYPE, image.content_type), (CACHE_CONTROL, "private, max-age=86400")], image.bytes)
+            .into_response());
+    }
     let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let client = client_for(&st, &inst)?;
     // The *arr keeps a 250 px wide copy beside each poster: a tenth of the original's bytes or less,

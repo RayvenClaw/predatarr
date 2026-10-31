@@ -626,7 +626,9 @@ sorted, filtered and text-searched there, so a few thousand rows cost the browse
   validation of before: `q` 1–256 characters, at most 32 categories and 200 indexers, season and
   episode only for `tv`) starts a search and answers `202 {"id": "<32 hex>"}` at once.
 - `GET /api/v1/search/{id}` is the status (below); 404 once the search is gone.
-- `GET /api/v1/search/{id}/releases?…` is one page of the releases, with the facet counts (below).
+- `POST /api/v1/search/{id}/releases` takes the view as its JSON body and answers one page of the
+  releases, with the facet counts (below). A body, because a query string with the filter words
+  would land in the access log of any proxy in front.
 - `POST /api/v1/search/{id}/stop` stops the collecting at once and keeps what came: the releases stay
   readable, the state becomes `cancelled`, the answer is the status (200; a finished search is left
   as it is; 404 when gone). Indexers still working end as `done` with `error: "cancelled"` and

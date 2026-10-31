@@ -18,14 +18,14 @@ use utoipa::{IntoParams, ToSchema};
 use crate::db::hunts::{self as hdb, HuntRow};
 use crate::db::library as db;
 use crate::discover::service::DiscoveryEvent;
-use crate::http::auth::{Principal, still_valid};
+use crate::http::auth::{Principal, still_valid, stream_outlived};
 use crate::http::{ApiError, AppState, ErrorBody};
 use crate::hunt::Event;
 use crate::logs::{LogBuffer, LogEntry, parse_level};
 
 const HUNT_STATES: &[&str] =
     &["dispatching", "dispatched", "completed", "failed", "aborted", "dispatch_failed", "dispatch_unknown"];
-const ITEMS_SHOWN: usize = 25;
+pub(crate) const ITEMS_SHOWN: usize = 25;
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +40,8 @@ pub struct HuntQuery {
     pub before: Option<i64>,
     /// 1–200, default 50.
     pub limit: Option<i64>,
+    /// How many items of each hunt to name, 0–25 (default). `item_count` always tells them all.
+    pub items: Option<usize>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -85,12 +87,12 @@ pub struct HuntOutcome {
     pub error: Option<String>,
 }
 
-pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>) -> Result<Vec<HuntOut>, ApiError> {
+pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>, named: usize) -> Result<Vec<HuntOut>, ApiError> {
     let names: HashMap<i64, String> = db::list_instances(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
     let rows: Vec<(Vec<i64>, HuntRow)> = rows.into_iter().map(|h| (h.item_ids(), h)).collect();
     // One titles query for the whole page: at most 200 hunts × 25 items, far below
     // SQLite's limit on bound values.
-    let mut shown: Vec<i64> = rows.iter().flat_map(|(ids, _)| ids.iter().take(ITEMS_SHOWN).copied()).collect();
+    let mut shown: Vec<i64> = rows.iter().flat_map(|(ids, _)| ids.iter().take(named).copied()).collect();
     shown.sort_unstable();
     shown.dedup();
     let titles: HashMap<i64, (String, Option<i64>, Option<i64>)> =
@@ -100,7 +102,7 @@ pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>) -> Result<Vec<Hu
         // In the hunt's order; items deleted since are left out.
         let items: Vec<HuntItem> = ids
             .iter()
-            .take(ITEMS_SHOWN)
+            .take(named)
             .filter_map(|id| {
                 let (title, season, episode) = titles.get(id)?;
                 Some(HuntItem { id: *id, title: title.clone(), season: *season, episode: *episode })
@@ -140,6 +142,10 @@ pub async fn list_hunts(
     if !(1..=200).contains(&limit) {
         return Err(ApiError::invalid("limit must be 1–200."));
     }
+    let named = q.items.unwrap_or(ITEMS_SHOWN);
+    if named > ITEMS_SHOWN {
+        return Err(ApiError::invalid("items must be 0–25."));
+    }
     let states: Vec<&str> = match q.state.as_deref().filter(|s| !s.is_empty()) {
         None => vec![],
         Some(s) => s
@@ -151,7 +157,7 @@ pub async fn list_hunts(
             .collect::<Result<_, _>>()?,
     };
     let rows = hdb::list_hunts(&st.db, q.instance, q.item, &states, q.before, limit).await?;
-    Ok(Json(hunt_out(&st, rows).await?))
+    Ok(Json(hunt_out(&st, rows, named).await?))
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -213,6 +219,7 @@ struct Feed {
     shutdown: watch::Receiver<bool>,
     /// The stream authenticated once; it ends when its session or API key no longer holds.
     recheck: Interval,
+    opened: Instant,
     /// A `ping` on a fixed beat that other events do not push back.
     ping: Interval,
     st: AppState,
@@ -229,6 +236,7 @@ impl Feed {
                 // (The block drops the watch guard, which must not live across an await.)
                 _ = async { self.shutdown.wait_for(|down| *down).await.is_ok() } => return None,
                 _ = self.recheck.tick() => match still_valid(&self.st, &self.headers, &self.principal).await {
+                    Ok(true) if stream_outlived(&self.principal, self.opened.elapsed()) => return None,
                     Ok(true) => continue,
                     // Revoked, expired or signed out (or the check failed): a reconnect re-authenticates.
                     Ok(false) | Err(_) => return None,
@@ -283,6 +291,7 @@ pub async fn events(State(st): State<AppState>, principal: Principal, headers: H
         disc: st.discover.events.subscribe(),
         shutdown: st.on_shutdown(),
         recheck,
+        opened: Instant::now(),
         ping: ping_beat,
         st,
         headers,

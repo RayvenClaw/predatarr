@@ -9,12 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query as UrlQuery, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 
 use super::torznab::{file_ext, grab, served};
 use super::valid_id;
@@ -291,11 +290,11 @@ impl PasswordFilter {
     }
 }
 
-/// The query of `GET /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
-/// separated.
-#[derive(Debug, Default, Deserialize, IntoParams)]
+/// The view of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
+/// separated. A body, not a query string: the words of a manual search would land in the access
+/// log of any proxy in front (the same reason the NZB library filters in the browser).
+#[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
 pub struct ReleasesQuery {
     /// Words that must all be in the title; `"phrases"` and `-word` work.
     pub q: Option<String>,
@@ -463,17 +462,16 @@ pub async fn search_status(
 /// One page of a search's releases, sorted, filtered and text-searched on the server, with the facet
 /// counts.
 #[utoipa::path(
-    get, path = "/api/v1/search/{id}/releases", tag = "indexers", params(("id" = String, Path), ReleasesQuery),
+    post, path = "/api/v1/search/{id}/releases", tag = "indexers", params(("id" = String, Path)), request_body = ReleasesQuery,
     responses((status = 200, body = SearchPage), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
 )]
 pub async fn search_releases(
     State(st): State<AppState>,
     _: Principal,
     Path(id): Path<String>,
-    query: Result<UrlQuery<ReleasesQuery>, QueryRejection>,
+    ApiJson(q): ApiJson<ReleasesQuery>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let search = open_search(&st, &id)?;
-    let UrlQuery(q) = query.map_err(|_| ApiError::invalid("A parameter of the releases query is not valid."))?;
     let params = Params::from_query(&q, crate::now()).map_err(ApiError::invalid)?;
     let rows = search.rows();
     let out = search_store::run(&rows, &search.metas, &params);

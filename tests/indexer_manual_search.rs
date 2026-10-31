@@ -45,8 +45,15 @@ async fn status(s: &Setup, id: &str) -> Resp {
     s.app.send(get(&format!("/api/v1/search/{id}")).cookie(&s.cookie)).await
 }
 
-async fn releases(s: &Setup, id: &str, query: &str) -> Resp {
-    s.app.send(get(&format!("/api/v1/search/{id}/releases?{query}")).cookie(&s.cookie)).await
+/// One page, with the view written like a query string for short.
+async fn releases(s: &Setup, id: &str, view: &str) -> Resp {
+    const NUMBERS: [&str; 7] = ["offset", "limit", "min_size", "max_size", "max_age", "min_seeders", "min_grabs"];
+    let mut body = serde_json::Map::new();
+    for (k, v) in view.split('&').filter_map(|p| p.split_once('=')) {
+        let number = NUMBERS.contains(&k).then(|| v.parse::<i64>().ok()).flatten();
+        body.insert(k.to_owned(), number.map_or_else(|| json!(v.replace('+', " ")), |n| json!(n)));
+    }
+    s.app.send(post(&format!("/api/v1/search/{id}/releases"), json!(body)).cookie(&s.cookie)).await
 }
 
 // ---- a mock indexer that has `total` releases and gives them page by page ------------------------
@@ -416,7 +423,7 @@ async fn every_endpoint_needs_a_login_and_an_unknown_id_is_404() {
     let id = start(&s, json!({ "q": "x" })).await;
     for (m, p) in [
         (Method::GET, format!("/api/v1/search/{id}")),
-        (Method::GET, format!("/api/v1/search/{id}/releases")),
+        (Method::POST, format!("/api/v1/search/{id}/releases")),
         (Method::POST, format!("/api/v1/search/{id}/stop")),
         (Method::DELETE, format!("/api/v1/search/{id}")),
     ] {
@@ -424,14 +431,11 @@ async fn every_endpoint_needs_a_login_and_an_unknown_id_is_404() {
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{m} {p}");
     }
     let unknown = "0123456789abcdef0123456789abcdef";
-    for p in [
-        format!("/api/v1/search/{unknown}"),
-        format!("/api/v1/search/{unknown}/releases"),
-        "/api/v1/search/xyz".to_owned(),
-    ] {
+    for p in [format!("/api/v1/search/{unknown}"), "/api/v1/search/xyz".to_owned()] {
         let r = s.app.send(get(&p).cookie(&s.cookie)).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{p}: {}", r.raw);
     }
+    assert_eq!(releases(&s, unknown, "").await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

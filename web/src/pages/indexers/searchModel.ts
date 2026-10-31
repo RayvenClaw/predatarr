@@ -1,10 +1,9 @@
 /**
  * What the manual search page holds besides the server's answers: the filters, the sort and the
- * page, how they become the query of `GET /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7)
+ * page, how they become the body of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7)
  * and the removable chips that name them.
  */
 import type { Schemas } from "../../api/client";
-import type { paths } from "../../api/schema";
 
 export type SearchIn = Schemas["SearchIn"];
 export type SearchStatus = Schemas["SearchStatus"];
@@ -14,9 +13,7 @@ export type FacetValue = Schemas["FacetValue"];
 export type Facets = Schemas["SearchFacets"];
 export type SearchResults = Schemas["SearchPage"];
 export type IndexerProgress = Schemas["IndexerProgress"];
-export type ReleasesParams = NonNullable<
-  paths["/api/v1/search/{id}/releases"]["get"]["parameters"]["query"]
->;
+export type ReleasesParams = Schemas["ReleasesQuery"];
 
 export const SORT_KEYS = [
   "published",
@@ -145,7 +142,7 @@ function bytesOf(text: string, unit: SizeUnit): number | null {
   return n === null ? null : Math.round(n * 1024 ** (unit === "GB" ? 3 : 2));
 }
 
-/** The query string of the releases request for this view. */
+/** The body of the releases request for this view. */
 export function releaseQuery(v: View): ReleasesParams {
   const f = v.filters;
   const q: ReleasesParams = { sort: v.sort, dir: v.dir, offset: v.offset, limit: v.limit };

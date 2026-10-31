@@ -738,6 +738,14 @@ async fn manual_hunts_go_through_the_worker_and_the_api() {
     }
     let manual = manual.expect("no manual hunt was dispatched");
     let by_item = h.app.send(common::get(&format!("/api/v1/hunts?item={frozen}")).cookie(&cookie)).await.body;
+    // A reader that shows only counts asks for no names, and the count stays whole.
+    let bare = h.app.send(common::get(&format!("/api/v1/hunts?item={frozen}&items=0")).cookie(&cookie)).await.body;
+    assert_eq!(bare[0]["items"], serde_json::json!([]));
+    assert_eq!(bare[0]["item_count"], by_item[0]["item_count"]);
+    assert_eq!(
+        h.app.send(common::get("/api/v1/hunts?items=26").cookie(&cookie)).await.status,
+        axum::http::StatusCode::BAD_REQUEST,
+    );
     assert!(
         by_item.as_array().unwrap().iter().all(|x| x["items"].as_array().unwrap().iter().any(|i| i["id"] == frozen))
     );

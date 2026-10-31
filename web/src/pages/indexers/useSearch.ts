@@ -64,8 +64,9 @@ export function useSearch({
     enabled: id !== null,
     queryFn: async ({ signal }): Promise<SearchResults> =>
       unwrap(
-        api.GET("/api/v1/search/{id}/releases", {
-          params: { path: { id: id as string }, query: params },
+        api.POST("/api/v1/search/{id}/releases", {
+          params: { path: { id: id as string } },
+          body: params,
           signal,
         }),
       ),

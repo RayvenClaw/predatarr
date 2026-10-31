@@ -541,12 +541,6 @@ pub async fn list_media(
     // the list, and the language judge needs each item's aliases in Rust.
     let Some(status) = status else {
         let pattern = q.map(like);
-        let total: i64 =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM media_title m WHERE {SHOWN}")))
-                .bind(instance_id)
-                .bind(&pattern)
-                .fetch_one(db)
-                .await?;
         let mut rows: Vec<MediaListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {MEDIA_COLS} FROM media_title m WHERE {SHOWN} ORDER BY m.title COLLATE NOCASE, m.id LIMIT ?3 OFFSET ?4"
         )))
@@ -556,6 +550,16 @@ pub async fn list_media(
         .bind(offset)
         .fetch_all(db)
         .await?;
+        let total = match crate::db::media::list_end(offset, limit, rows.len()) {
+            Some(total) => total,
+            None => {
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM media_title m WHERE {SHOWN}")))
+                    .bind(instance_id)
+                    .bind(&pattern)
+                    .fetch_one(db)
+                    .await?
+            }
+        };
         if !rows.is_empty() {
             let mut query: QueryBuilder<Sqlite> =
                 QueryBuilder::new(format!("SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN ("));
