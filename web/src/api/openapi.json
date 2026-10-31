@@ -9077,6 +9077,14 @@
             "type": "string",
             "description": "Informational. Restore never changes the URL or the API key."
           },
+          "cache_max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Longest age of a served cached answer, minutes; absent (in older backups too) = the usual."
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -12727,6 +12735,14 @@
           "base_url": {
             "type": "string"
           },
+          "cache_max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Serve a cached search or RSS answer only while it is younger than this many minutes (1–43200);\nan older one is replaced by asking the indexer. Omit or `null` for the usual freshness."
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -12915,6 +12931,14 @@
           },
           "base_url": {
             "type": "string"
+          },
+          "cache_max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A cached search or RSS answer older than this many minutes is not served: the indexer is asked\nagain; `null` = the usual freshness of each kind."
           },
           "caps": {
             "oneOf": [

@@ -634,3 +634,81 @@ async fn the_prowlarr_inventory_reports_failures_generically() {
         assert_eq!((r.status, r.code()), (StatusCode::BAD_GATEWAY, code), "{status} {body}");
     }
 }
+
+#[tokio::test]
+async fn a_long_maximum_cache_age_removes_nothing_that_is_younger_than_it() {
+    let s = setup().await;
+    s.api("t=caps").await;
+    s.api("t=movie&cat=2000&tmdbid=603").await;
+    // The search ran over two days ago and its own window has since ended; it is not the new age's doing.
+    sqlx::query(
+        "UPDATE cache_entry SET created_at = created_at - 200000, fresh_until = fresh_until - 200000,
+           stale_until = stale_until - 200000 WHERE kind = 'search'",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    let r = s.app.send(put("/api/v1/cache/settings", json!({ "max_age_minutes": 43_200 })).cookie(&s.cookie)).await;
+    assert_eq!(r.body, json!({ "max_age_minutes": 43_200, "removed": 0 }), "{}", r.raw);
+    let stats = s.app.send(get("/api/v1/cache").cookie(&s.cookie)).await;
+    assert_eq!(stats.body["entries"], json!(1), "the expired one is swept silently, the caps answer stays");
+}
+
+async fn cache_origin(s: &Setup) -> String {
+    let r = s.api("t=movie&cat=2000&tmdbid=603").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    r.headers.get("x-predatarr-cache").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned()
+}
+
+async fn age_cache(s: &Setup, secs: i64) {
+    sqlx::query(
+        "UPDATE cache_entry SET created_at = created_at - ?1, fresh_until = fresh_until - ?1,
+           stale_until = stale_until - ?1 WHERE kind = 'search'",
+    )
+    .bind(secs)
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    predatarr::indexers::service::cache_changed();
+}
+
+async fn set_cache_age(s: &Setup, minutes: Value) -> Resp {
+    let body = json!({
+        "name": "mock", "protocol": "torrent", "base_url": s.upstream.uri(), "allow_http": true,
+        "cache_max_age_minutes": minutes,
+    });
+    s.app.send(put(&format!("/api/v1/indexers/{}", s.indexer), body).cookie(&s.cookie)).await
+}
+
+#[tokio::test]
+async fn an_indexer_with_its_own_cache_age_serves_only_answers_younger_than_it() {
+    let s = setup().await;
+    for bad in [json!(0), json!(43_201), json!(-1), json!("10")] {
+        let r = set_cache_age(&s, bad.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    let r = set_cache_age(&s, json!(10)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["cache_max_age_minutes"], json!(10));
+
+    assert_eq!(cache_origin(&s).await, "miss");
+    assert_eq!(cache_origin(&s).await, "hit");
+    // Five minutes old: still younger than ten.
+    age_cache(&s, 300).await;
+    assert_eq!(cache_origin(&s).await, "hit");
+    // A shorter age applies to the answers already cached: this one is older than three minutes.
+    let r = set_cache_age(&s, json!(3)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(cache_origin(&s).await, "miss", "the indexer is asked again");
+    assert_eq!(cache_origin(&s).await, "hit");
+    age_cache(&s, 240).await;
+    assert_eq!(cache_origin(&s).await, "miss", "four minutes is past the three allowed");
+    // A longer age brings the cached answer's window out to it.
+    age_cache(&s, 60).await;
+    let r = set_cache_age(&s, json!(60)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(cache_origin(&s).await, "hit");
+    // Without it the kind's own hour applies again to new answers.
+    let r = set_cache_age(&s, Value::Null).await;
+    assert_eq!(r.body["cache_max_age_minutes"], Value::Null);
+}

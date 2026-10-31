@@ -2688,6 +2688,11 @@ export interface components {
             api_path: string;
             /** @description Informational. Restore never changes the URL or the API key. */
             base_url: string;
+            /**
+             * Format: int64
+             * @description Longest age of a served cached answer, minutes; absent (in older backups too) = the usual.
+             */
+            cache_max_age_minutes?: number | null;
             enabled: boolean;
             /** Format: int64 */
             grabs_per_day?: number | null;
@@ -3911,6 +3916,12 @@ export interface components {
             api_key?: string | null;
             api_path?: string;
             base_url: string;
+            /**
+             * Format: int64
+             * @description Serve a cached search or RSS answer only while it is younger than this many minutes (1–43200);
+             *     an older one is replaced by asking the indexer. Omit or `null` for the usual freshness.
+             */
+            cache_max_age_minutes?: number | null;
             enabled?: boolean;
             /**
              * Format: int64
@@ -4008,6 +4019,12 @@ export interface components {
             /** Format: int64 */
             backoff_until?: number | null;
             base_url: string;
+            /**
+             * Format: int64
+             * @description A cached search or RSS answer older than this many minutes is not served: the indexer is asked
+             *     again; `null` = the usual freshness of each kind.
+             */
+            cache_max_age_minutes?: number | null;
             caps?: components["schemas"]["CapsOut"] | null;
             /** Format: int64 */
             caps_fetched_at?: number | null;

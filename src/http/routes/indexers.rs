@@ -155,6 +155,9 @@ pub struct IndexerOut {
     pub proxy_url_set: bool,
     /// Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// A cached search or RSS answer older than this many minutes is not served: the indexer is asked
+    /// again; `null` = the usual freshness of each kind.
+    pub cache_max_age_minutes: Option<i64>,
     /// The indexer announces id search (tvdbid, imdbid, …) but ignores the ids: predatarr leaves
     /// them out and searches it by the library item's title.
     pub ignores_ids: bool,
@@ -199,6 +202,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         max_concurrent: r.max_concurrent,
         proxy_url_set: r.proxy_url_enc.is_some(),
         rss_prefetch_minutes: r.rss_prefetch_minutes,
+        cache_max_age_minutes: r.cache_max_age_minutes,
         ignores_ids: r.ignores_ids,
         rss_feeds,
         queries_today: today.queries,
@@ -268,6 +272,9 @@ pub struct IndexerIn {
     /// Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
     /// answered from the cache; omit or `null` for off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// Serve a cached search or RSS answer only while it is younger than this many minutes (1–43200);
+    /// an older one is replaced by asking the indexer. Omit or `null` for the usual freshness.
+    pub cache_max_age_minutes: Option<i64>,
     /// The indexer ignores the ids it announces (its id searches bring other titles): leave the ids
     /// out and search it by the library item's title instead. Default `false`.
     #[serde(default)]
@@ -315,6 +322,9 @@ fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
     }
     if req.rss_prefetch_minutes.is_some_and(|m| !PREFETCH_MINUTES.contains(&m)) {
         return Err(ApiError::invalid("The RSS prefetch interval is 5–120 minutes, or empty for off."));
+    }
+    if req.cache_max_age_minutes.is_some_and(|m| !CACHE_MAX_AGE_MINUTES.contains(&m)) {
+        return Err(ApiError::invalid("The cache age is 1–43200 minutes (30 days), or empty for the usual."));
     }
     let proxy = match req.proxy_url.as_deref().map(str::trim) {
         None => None,
@@ -402,6 +412,7 @@ pub async fn create_indexer(
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
         rss_prefetch_minutes: req.rss_prefetch_minutes,
+        cache_max_age_minutes: req.cache_max_age_minutes,
         ignores_ids: req.ignores_ids,
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
@@ -459,11 +470,16 @@ pub async fn update_indexer(
         min_interval_ms: req.min_interval_ms,
         max_concurrent: req.max_concurrent,
         rss_prefetch_minutes: req.rss_prefetch_minutes,
+        cache_max_age_minutes: req.cache_max_age_minutes,
         ignores_ids: req.ignores_ids,
     };
     let proxy_changed = c.proxy.is_some();
     let connection_changed = moved || enc.is_some() || proxy_changed;
     db::update(&st.db, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
+    if !connection_changed && row.cache_max_age_minutes != req.cache_max_age_minutes {
+        let global = db::cache_max_age(&st.db).await?;
+        db::retime_cache(&st.db, row.id, req.cache_max_age_minutes, global, crate::now()).await?;
+    }
     if connection_changed {
         st.indexers.forget_backoff(row.id);
     }

@@ -624,6 +624,7 @@ mod tests {
             max_concurrent: 2,
             proxy_url_enc: None,
             rss_prefetch_minutes: None,
+            cache_max_age_minutes: None,
             ignores_ids: false,
             created_at: 0,
             updated_at: 0,

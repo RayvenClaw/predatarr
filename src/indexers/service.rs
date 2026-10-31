@@ -279,7 +279,15 @@ struct Job {
 
 /// (fresh, stale-if-error) seconds, spec §7.2. An indexer whose RSS predatarr prefetches keeps it
 /// fresh until the next prefetch is due (§7.6).
+/// An indexer with its own cache age keeps search and RSS answers for exactly that long, fresh and
+/// stale alike: an older answer is never served, not even when the indexer fails.
 fn ttl(ix: &IndexerRow, kind: Kind, empty: bool) -> (i64, i64) {
+    if kind != Kind::Caps
+        && let Some(minutes) = ix.cache_max_age_minutes
+    {
+        let secs = minutes.clamp(1, 43_200) * 60;
+        return (secs, secs);
+    }
     match (kind, empty) {
         (Kind::Caps, _) => (24 * 3600, 7 * 86_400),
         (Kind::Rss, _) => match prefetch_secs(ix) {

@@ -38,6 +38,7 @@ use crate::db::titles as tdb;
 use crate::discover::rules::RuleDef;
 use crate::discover::settings::DiscoverySettings;
 use crate::http::auth::Principal;
+use crate::http::routes::indexers::CACHE_MAX_AGE_MINUTES;
 use crate::http::routes::indexers::{Protocol, SyncLevel};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::SeriesType;
@@ -173,6 +174,9 @@ pub struct BackupIndexer {
     /// Minutes between RSS prefetches; absent (in older backups too) = off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rss_prefetch_minutes: Option<i64>,
+    /// Longest age of a served cached answer, minutes; absent (in older backups too) = the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_max_age_minutes: Option<i64>,
     /// Searched by title because it ignores ids; absent (in older backups too) = no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_ids: bool,
@@ -343,6 +347,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             min_interval_ms: ix.min_interval_ms,
             max_concurrent: ix.max_concurrent,
             rss_prefetch_minutes: ix.rss_prefetch_minutes,
+            cache_max_age_minutes: ix.cache_max_age_minutes,
             ignores_ids: ix.ignores_ids,
             links,
         });
@@ -596,6 +601,7 @@ fn plan_indexers(
             || !(1..=10).contains(&ix.max_concurrent)
             || [ix.queries_per_day, ix.grabs_per_day].into_iter().flatten().any(|n| !(1..=1_000_000).contains(&n))
             || ix.rss_prefetch_minutes.is_some_and(|m| !PREFETCH_MINUTES.contains(&m))
+            || ix.cache_max_age_minutes.is_some_and(|m| !CACHE_MAX_AGE_MINUTES.contains(&m))
         {
             return bad("An indexer in the backup has a setting out of range.");
         }
@@ -814,6 +820,7 @@ async fn apply(
             min_interval_ms: b.min_interval_ms,
             max_concurrent: b.max_concurrent,
             rss_prefetch_minutes: b.rss_prefetch_minutes,
+            cache_max_age_minutes: b.cache_max_age_minutes,
             ignores_ids: b.ignores_ids,
         };
         idb::update_in(&mut tx, row.id, &new, None, false, now).await?;

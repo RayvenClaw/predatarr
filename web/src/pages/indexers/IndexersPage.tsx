@@ -59,6 +59,11 @@ function IndexerRow({
               {ix.proxy_url_set ? " · through a proxy" : ""}
             </span>
             {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
+            {ix.cache_max_age_minutes != null && (
+              <span className={ui.hint}>
+                Cached answers served up to {ix.cache_max_age_minutes} min old
+              </span>
+            )}
             {ix.rss_prefetch_minutes != null && (
               <span className={ui.hint}>
                 RSS fetched every {ix.rss_prefetch_minutes} min ·{" "}

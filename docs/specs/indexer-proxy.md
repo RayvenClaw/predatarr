@@ -378,6 +378,14 @@ A global **maximum age** (`PUT /api/v1/cache/settings`, 1 min – 30 d, off by d
 windows of every entry: no answer is served or kept past that age. Setting it cuts the existing
 entries to it and deletes the ones already older.
 
+An indexer can have its own **cache age** (`cache_max_age_minutes` on the indexer, 1 min – 30 d,
+empty = the windows above). It replaces both windows of its `search` and `rss` entries (not `caps`):
+an answer is served only while it is younger than the age, and an older one is never served, not
+even when the indexer fails (no stale-if-error, no RSS stale-while-revalidate): the indexer is
+asked and its answer is sent and stored. The global maximum age still caps it. Saving a different
+age re-times the entries already cached (`created_at` plus the age) and deletes the ones that are
+now too old.
+
 ### 7.3 Behaviour
 
 - **Single flight.** Concurrent identical misses wait for one upstream call (a per-key

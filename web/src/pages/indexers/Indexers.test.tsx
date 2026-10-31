@@ -288,6 +288,7 @@ describe("indexers page", () => {
       min_interval_ms: 0,
       max_concurrent: 2,
       rss_prefetch_minutes: null,
+      cache_max_age_minutes: null,
       ignores_ids: false,
       api_key: KEY,
     });
@@ -1833,6 +1834,34 @@ describe("limits, proxy and tags", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
     expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_url: "" });
+  });
+
+  it("sends the indexer's own cache age, empty for the usual, and checks its range", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(
+      <IndexerForm indexer={indexer({ cache_max_age_minutes: 90 })} open onOpenChange={() => {}} />,
+    );
+    const field = screen.getByLabelText("Maximum cache age (minutes)") as HTMLInputElement;
+    expect(field.value).toBe("90");
+    for (const bad of ["0", "43201", "7.5", "x"]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText("A whole number from 1 to 43,200, or empty for the usual."),
+      ).toBeTruthy();
+    }
+    expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ cache_max_age_minutes: 15 });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
+    expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ cache_max_age_minutes: null });
   });
 
   it("sends the RSS prefetch interval, empty for off, and checks its range", async () => {

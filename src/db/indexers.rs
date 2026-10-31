@@ -29,6 +29,8 @@ pub struct IndexerRow {
     pub proxy_url_enc: Option<Vec<u8>>,
     /// Minutes between predatarr's own RSS fetches (spec §7.6); `None` = off.
     pub rss_prefetch_minutes: Option<i64>,
+    /// Longest age, in minutes, at which a cached search or RSS answer is still served; `None` = each kind's own freshness.
+    pub cache_max_age_minutes: Option<i64>,
     /// The indexer announces id search but answers it with anything: it is searched by title.
     pub ignores_ids: bool,
     pub created_at: i64,
@@ -49,7 +51,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
-    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, ignores_ids, created_at, updated_at";
+    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
@@ -83,6 +85,7 @@ pub struct NewIndexer<'a> {
     pub max_concurrent: i64,
     pub rss_prefetch_minutes: Option<i64>,
     pub ignores_ids: bool,
+    pub cache_max_age_minutes: Option<i64>,
 }
 
 /// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
@@ -96,8 +99,8 @@ pub async fn insert(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
             timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, rss_prefetch_minutes,
-            ignores_ids, created_at, updated_at)
-         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            ignores_ids, cache_max_age_minutes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -113,6 +116,7 @@ pub async fn insert(
     .bind(n.max_concurrent)
     .bind(n.rss_prefetch_minutes)
     .bind(n.ignores_ids)
+    .bind(n.cache_max_age_minutes)
     .bind(now)
     .bind(now)
     .fetch_one(&mut *tx)
@@ -163,7 +167,7 @@ pub async fn update_in(
     sqlx::query(
         "UPDATE indexer SET name = ?, protocol = ?, base_url = ?, api_path = ?, allow_http = ?, enabled = ?,
             priority = ?, timeout_s = ?, queries_per_day = ?, grabs_per_day = ?, min_interval_ms = ?,
-            max_concurrent = ?, rss_prefetch_minutes = ?, ignores_ids = ?, updated_at = ? WHERE id = ?",
+            max_concurrent = ?, rss_prefetch_minutes = ?, ignores_ids = ?, cache_max_age_minutes = ?, updated_at = ? WHERE id = ?",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -179,6 +183,7 @@ pub async fn update_in(
     .bind(n.max_concurrent)
     .bind(n.rss_prefetch_minutes)
     .bind(n.ignores_ids)
+    .bind(n.cache_max_age_minutes)
     .bind(now)
     .bind(id)
     .execute(&mut *tx)
@@ -666,7 +671,7 @@ pub async fn cache_max_age(db: &SqlitePool) -> Result<Option<i64>, sqlx::Error> 
 }
 
 /// Store the maximum age and cut the existing entries down to it, so entries older than it are
-/// gone at once and the others expire when they reach it. Raising it later does not lengthen the
+/// gone at once (the count is only those, not entries already past their own window) and the others expire when they reach it. Raising it later does not lengthen the
 /// entries already cut; they are fetched again when they expire.
 pub async fn set_cache_max_age(db: &SqlitePool, max_age: Option<i64>, now: i64) -> Result<u64, sqlx::Error> {
     sqlx::query(
@@ -679,12 +684,42 @@ pub async fn set_cache_max_age(db: &SqlitePool, max_age: Option<i64>, now: i64) 
     let Some(age) = max_age else {
         return Ok(0);
     };
+    // Entries past their own window were going to be swept anyway: drop them first, uncounted, so
+    // the number returned is only what the new maximum age removed.
+    cache_expire(db, now).await?;
     sqlx::query(
         "UPDATE cache_entry SET fresh_until = MIN(fresh_until, created_at + ?1),
            stale_until = MIN(stale_until, created_at + ?1)
          WHERE stale_until > created_at + ?1",
     )
     .bind(age)
+    .execute(db)
+    .await?;
+    let removed = cache_expire(db, now).await?;
+    crate::indexers::service::cache_changed();
+    Ok(removed)
+}
+
+/// Give the cached search and RSS answers of one indexer the window of its cache age: each is
+/// served until `created_at` plus the age (cut to the global maximum), longer or shorter than it
+/// was stored for. `None` leaves them as they are; they are fetched again when they expire.
+pub async fn retime_cache(
+    db: &SqlitePool,
+    indexer_id: i64,
+    minutes: Option<i64>,
+    global_max_secs: Option<i64>,
+    now: i64,
+) -> Result<u64, sqlx::Error> {
+    let Some(minutes) = minutes else {
+        return Ok(0);
+    };
+    let age = global_max_secs.map_or(minutes * 60, |g| (minutes * 60).min(g));
+    sqlx::query(
+        "UPDATE cache_entry SET fresh_until = created_at + ?1, stale_until = created_at + ?1
+         WHERE indexer_id = ?2 AND kind IN ('search', 'rss')",
+    )
+    .bind(age)
+    .bind(indexer_id)
     .execute(db)
     .await?;
     let removed = cache_expire(db, now).await?;

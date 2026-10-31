@@ -1883,6 +1883,7 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         min_interval_ms: 0,
         max_concurrent: 2,
         rss_prefetch_minutes: None,
+        cache_max_age_minutes: None,
         ignores_ids: false,
     };
     let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
@@ -1952,6 +1953,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
         min_interval_ms: 0,
         max_concurrent: 2,
         rss_prefetch_minutes: None,
+        cache_max_age_minutes: None,
         ignores_ids: false,
     };
     let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
@@ -2014,6 +2016,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
             min_interval_ms: 0,
             max_concurrent: 2,
             rss_prefetch_minutes: None,
+            cache_max_age_minutes: None,
             ignores_ids: false,
         };
         let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();

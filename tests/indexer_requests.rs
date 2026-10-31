@@ -175,6 +175,7 @@ async fn what_is_still_pending_at_shutdown_is_written_out() {
         min_interval_ms: 0,
         max_concurrent: 2,
         rss_prefetch_minutes: None,
+        cache_max_age_minutes: None,
         ignores_ids: false,
     };
     let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();
@@ -226,6 +227,7 @@ async fn a_read_does_not_wait_out_a_held_write_lock_and_loses_nothing() {
         min_interval_ms: 0,
         max_concurrent: 2,
         rss_prefetch_minutes: None,
+        cache_max_age_minutes: None,
         ignores_ids: false,
     };
     let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();

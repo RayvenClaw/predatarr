@@ -26,6 +26,9 @@ const LIMIT_ERROR = `A whole number from 1 to ${formatCount(LIMIT_MAX)}, or empt
 /** The RSS prefetch interval's range in minutes (PREFETCH_MINUTES in src/indexers/service.rs). */
 const PREFETCH_MIN = 5;
 const PREFETCH_MAX = 120;
+/** A cached answer's own maximum age in minutes (CACHE_MAX_AGE_MINUTES in src/http/routes/indexers.rs). */
+const CACHE_AGE_MIN = 1;
+const CACHE_AGE_MAX = 43_200;
 
 /** Values to start a new indexer from (the Prowlarr import fills these in). */
 export interface Prefill {
@@ -50,6 +53,7 @@ interface Draft {
   interval: string;
   concurrent: string;
   prefetch: string;
+  cacheAge: string;
   ignoresIds: boolean;
   proxy: string;
   clearProxy: boolean;
@@ -66,6 +70,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     interval: String(ix?.min_interval_ms ?? 0),
     concurrent: String(ix?.max_concurrent ?? 2),
     prefetch: ix?.rss_prefetch_minutes != null ? String(ix.rss_prefetch_minutes) : "",
+    cacheAge: ix?.cache_max_age_minutes != null ? String(ix.cache_max_age_minutes) : "",
     ignoresIds: ix?.ignores_ids ?? false,
     proxy: "",
     clearProxy: false,
@@ -114,6 +119,7 @@ export function IndexerForm({
   const queries = limit(draft.queries);
   const grabs = limit(draft.grabs);
   const prefetch = limit(draft.prefetch);
+  const cacheAge = limit(draft.cacheAge);
   const proxy = draft.proxy.trim();
   const badLimit = (n: number | null) =>
     n !== null && !(Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX);
@@ -153,6 +159,10 @@ export function IndexerForm({
       prefetch !== null && !wholeIn(draft.prefetch, PREFETCH_MIN, PREFETCH_MAX)
         ? `A whole number from ${PREFETCH_MIN} to ${PREFETCH_MAX}, or empty for off.`
         : undefined,
+    cacheAge:
+      cacheAge !== null && !wholeIn(draft.cacheAge, CACHE_AGE_MIN, CACHE_AGE_MAX)
+        ? `A whole number from ${CACHE_AGE_MIN} to ${formatCount(CACHE_AGE_MAX)}, or empty for the usual.`
+        : undefined,
     proxy:
       proxy && !/^(https?|socks5h?):\/\/[^\s/?#]+/i.test(proxy)
         ? "Start with http://, https://, socks5:// or socks5h://."
@@ -172,6 +182,7 @@ export function IndexerForm({
     min_interval_ms: interval,
     max_concurrent: concurrent,
     rss_prefetch_minutes: prefetch,
+    cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
@@ -430,6 +441,29 @@ export function IndexerForm({
                 inputMode="numeric"
                 value={draft.prefetch}
                 onChange={(e) => set({ prefetch: e.target.value })}
+              />
+            )}
+          </Field>
+        </fieldset>
+        <fieldset className={ui.fieldset}>
+          <legend>Cache</legend>
+          <p className={ui.hint}>
+            Search and RSS answers are cached for a while, so the indexer is not asked the same
+            thing again. Set an age to serve a cached answer only while it is younger than that; an
+            older one is replaced by asking the indexer and sending you its answer.
+          </p>
+          <Field
+            label="Maximum cache age (minutes)"
+            hint={`Empty: the usual (an hour for searches, minutes for RSS). ${CACHE_AGE_MIN}–${formatCount(CACHE_AGE_MAX)}.`}
+            error={show(errors.cacheAge)}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={draft.cacheAge}
+                onChange={(e) => set({ cacheAge: e.target.value })}
               />
             )}
           </Field>
