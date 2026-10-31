@@ -156,3 +156,71 @@ async fn the_event_stream_is_never_held_in_a_compressor() {
     let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
     assert!(text.contains("ping"), "{text}");
 }
+
+#[tokio::test]
+async fn the_install_files_are_public_and_typed() {
+    let dir = web_dir();
+    for (name, body) in [("manifest.webmanifest", "{}"), ("sw.js", "// worker"), ("offline.html", "<!doctype html>")] {
+        std::fs::write(dir.path().join(name), body).unwrap();
+    }
+    let app = app_with_web(&[], dir.path()).await;
+
+    // Asked for by the browser with no cookie, before anyone signs in.
+    let manifest = app.send(get("/manifest.webmanifest")).await;
+    assert_eq!(manifest.status, StatusCode::OK);
+    assert_eq!(manifest.headers["content-type"], "application/manifest+json");
+    let worker = app.send(get("/sw.js")).await;
+    assert_eq!(worker.status, StatusCode::OK);
+    assert_eq!(worker.headers["content-type"], "text/javascript");
+    // A new worker must reach the browser on its next check, and be held to the same policy.
+    assert_eq!(worker.headers["cache-control"], "no-cache");
+    assert_eq!(worker.headers["content-security-policy"], manifest.headers["content-security-policy"]);
+    let offline = app.send(get("/offline.html")).await;
+    assert_eq!(offline.status, StatusCode::OK);
+
+    // The default-src of the page's policy covers the worker and the manifest; a rule of their own
+    // would be easy to get wrong the day the policy changes.
+    let csp = manifest.headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        csp.contains("default-src 'self'") && !csp.contains("worker-src") && !csp.contains("manifest-src"),
+        "{csp}"
+    );
+}
+
+#[tokio::test]
+async fn the_local_ca_goes_only_to_someone_signed_in() {
+    let data = predatarr::testutil::tempdir().unwrap();
+    let tls = data.path().join("tls");
+    predatarr::tls::ensure_generated(&tls, &["localhost".to_owned()]).unwrap();
+    let dir = data.path().to_str().unwrap();
+    let app = app_with_user(&[("PREDATARR_DATA_DIR", dir)]).await;
+
+    assert_eq!(app.send(get("/api/v1/system/certificate")).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.send(get("/api/v1/system/certificate/download")).await.status, StatusCode::UNAUTHORIZED);
+
+    let cookie = app.login().await;
+    let info = app.send(get("/api/v1/system/certificate").cookie(&cookie)).await;
+    assert_eq!(info.status, StatusCode::OK);
+    let der = predatarr::tls::ca_der(&tls).unwrap();
+    assert_eq!(info.body["sha256"], predatarr::tls::fingerprint(&der));
+
+    let file = app.send(get("/api/v1/system/certificate/download").cookie(&cookie)).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.headers["content-type"], "application/x-x509-ca-cert");
+    assert_eq!(file.headers["content-disposition"], "attachment; filename=\"predatarr-ca.crt\"");
+    assert_eq!(file.bytes, der, "DER, not PEM");
+}
+
+#[tokio::test]
+async fn a_server_on_someone_elses_certificate_offers_no_ca() {
+    let data = predatarr::testutil::tempdir().unwrap();
+    // Left over from before the certificate moved to a proxy: it no longer says anything.
+    predatarr::tls::ensure_generated(&data.path().join("tls"), &["localhost".to_owned()]).unwrap();
+    let dir = data.path().to_str().unwrap();
+    let app = app_with_user(&[("PREDATARR_DATA_DIR", dir), ("PREDATARR_TLS", "off")]).await;
+    let cookie = app.login().await;
+    let info = app.send(get("/api/v1/system/certificate").cookie(&cookie)).await;
+    assert_eq!(info.body["sha256"], serde_json::Value::Null);
+    let file = app.send(get("/api/v1/system/certificate/download").cookie(&cookie)).await;
+    assert_eq!((file.status, file.code()), (StatusCode::NOT_FOUND, "not_found"));
+}

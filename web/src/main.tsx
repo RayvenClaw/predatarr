@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { basePath } from "./api/client";
 import { App, appPath, makeQueryClient, preloadRoute } from "./app/App";
+import { startInstallSupport } from "./lib/install";
 import { applyTheme, followThemeChanges, loadTheme } from "./lib/theme";
 // Self-hosted (the CSP allows only this origin): bundled into /assets with the rest.
 import "@fontsource-variable/geist";
@@ -11,6 +12,7 @@ import "./styles.css";
 
 applyTheme(loadTheme());
 followThemeChanges();
+startInstallSupport();
 // The page at the address starts loading now, beside the sign-in check, instead of after it.
 preloadRoute(appPath(window.location.href) ?? "/");
 

@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import page from "../../index.html?raw";
 import early from "../../public/theme.js?raw";
-import { followThemeChanges, saveTheme, useThemePref } from "./theme";
+import { applyTheme, BAR_COLORS, followThemeChanges, saveTheme, useThemePref } from "./theme";
 
 describe("theme before the app loads", () => {
   afterEach(() => {
@@ -78,5 +78,45 @@ describe("theme preference", () => {
     expect(drawer.result.current).toBe("system");
     expect(document.documentElement.dataset.theme).toBeUndefined();
     stop();
+  });
+});
+
+describe("the phone's status bar", () => {
+  const fs = async () =>
+    (await import(/* @vite-ignore */ `node:${"fs"}`)) as {
+      readFileSync: (path: string, encoding: "utf8") => string;
+    };
+
+  afterEach(() => {
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.remove());
+    delete document.documentElement.dataset.theme;
+  });
+
+  function addTags() {
+    const parsed = new DOMParser().parseFromString(page, "text/html");
+    parsed.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      document.head.append(document.importNode(m, true));
+    });
+    return [...document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+  }
+
+  it("takes each theme's page background", async () => {
+    const css = (await fs()).readFileSync("src/styles.css", "utf8");
+    expect(css).toContain(`--bg: ${BAR_COLORS.light};`);
+    expect(css).toContain(`--bg: ${BAR_COLORS.dark};`);
+  });
+
+  it("follows a manual choice, and the system again without one", () => {
+    const tags = addTags();
+    expect(tags).toHaveLength(2);
+    const colors = () => tags.map((t) => t.getAttribute("content"));
+    const system = colors();
+    expect(system).toEqual([BAR_COLORS.light, BAR_COLORS.dark]);
+    applyTheme("dark");
+    expect(colors()).toEqual([BAR_COLORS.dark, BAR_COLORS.dark]);
+    applyTheme("light");
+    expect(colors()).toEqual([BAR_COLORS.light, BAR_COLORS.light]);
+    applyTheme("system");
+    expect(colors()).toEqual(system);
   });
 });

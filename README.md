@@ -271,7 +271,7 @@ cached answer or an empty page, and a failed grab looks like a release that is g
 or warn about it. predatarr keeps the indexer's health, and its hunts wait while no linked indexer can search. A hunt (and a release check) first clears the cached searches for its item
 so it asks the indexers. `GET /api/v1/cache` and `POST /api/v1/cache/purge` show and empty the cache.
 
-**One port, https and plain http.** Radarr and Sonarr reject predatarr's self-signed certificate by default,
+**One port, https and plain http.** Radarr and Sonarr reject predatarr's generated certificate by default,
 so the normal port also answers plain http, but only to private-network peers and only for `/torznab/…`
 (and the liveness probe): `PREDATARR_PLAIN_HTTP=off` turns it off, `PREDATARR_PLAIN_HTTP_NETS` changes the
 networks (default loopback, RFC 1918, `fc00::/7`). The GUI, the API and logins always require https. The
@@ -431,7 +431,7 @@ curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:80
 ## HTTPS
 
 The session cookie is `Secure`, so browsers on other machines need https. predatarr serves it
-itself. With no certificate configured it generates a self-signed one into `<data dir>/tls/` on first
+itself. With no certificate configured it generates one into `<data dir>/tls/` on first
 start and reuses it (names: `localhost`, the bind address, the `PREDATARR_PUBLIC_ORIGIN` host and any
 `PREDATARR_TLS_HOSTS`, comma-separated). Bring your own with `PREDATARR_TLS_CERT_FILE` and
 `PREDATARR_TLS_KEY_FILE` (PEM; `predatarr gen-cert --out DIR HOST...` writes a pair), or set
@@ -439,6 +439,33 @@ start and reuses it (names: `localhost`, the bind address, the `PREDATARR_PUBLIC
 Behind a proxy also set `PREDATARR_TRUSTED_PROXIES` to its address: without it every visitor counts as the
 proxy, so a few wrong passwords lock everyone out of signing in and the audit log shows only the proxy.
 `PREDATARR_PUBLIC_ORIGIN` unset means the login origin check uses the request's `Host`.
+
+The certificate is issued by a small CA predatarr keeps in `<data dir>/tls/`, which can sign only for
+those names. Installing that CA on a device ends the browser warning, and is what makes a phone
+willing to install the app.
+
+### Install on a phone
+
+predatarr is a PWA: it installs to the home screen and opens in its own window. Browsers offer that
+only on a site whose certificate the device trusts, so with the generated certificate a phone needs
+predatarr's CA first. Open **Settings → Install as an app** on the phone, click past the warning to
+get there, and follow the steps for your device. They come down to:
+
+- **Android**: download the certificate, then in Android's Settings search for *CA certificate* and
+  install the file. Reload, then choose **Install predatarr**. Android shows a "network may be
+  monitored" notice from then on; it does for any certificate a user adds.
+- **iPhone, iPad**: in Safari, download the certificate, install the profile under *General → VPN &
+  Device Management*, turn it on under *General → About → Certificate Trust Settings*, then Share →
+  *Add to Home Screen*.
+
+The phone must reach predatarr at an address the certificate names: `PREDATARR_TLS_HOSTS` or
+`PREDATARR_PUBLIC_ORIGIN`. Adding a name the CA does not cover creates a new CA at the next start, and
+devices install that one again. Compare the SHA-256 fingerprint on the page with the one in the
+server's log if you want proof the download was not swapped on the way. A certificate of your own, or
+a proxy with one the phone already trusts, needs none of this: the app installs straight away.
+
+The installed app keeps no data: the service worker stores only the page shown when the server is out of
+reach, so the app needs your server like the website does.
 
 The secret key and first admin password can be given directly as `PREDATARR_SECRET_KEY` and
 `PREDATARR_ADMIN_PASSWORD`, or as files via the `_FILE` variants (not both).

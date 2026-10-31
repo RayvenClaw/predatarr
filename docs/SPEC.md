@@ -479,8 +479,8 @@ hunts, open actions and open outcomes are never deleted. Hourly statistics keep 
 | `PREDATARR_PROXY_USER_HEADER` | `Remote-User` | HTTP token |
 | `PREDATARR_PUBLIC_ORIGIN` | unset (falls back to `Host`) | `https://host[:port]`; its host is added to a generated certificate |
 | `PREDATARR_BASE_PATH` | `/` | `^/[a-z0-9_/-]{0,64}$`; injected as `<base href>` into `index.html` |
-| `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a self-signed pair is generated into `<data dir>/tls/` and reused |
-| `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificate |
+| `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a local CA and a server certificate are generated into `<data dir>/tls/` and reused (§8.3) |
+| `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificates |
 | `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
 | `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | tracing filter / `json`, `pretty` |
 
@@ -649,6 +649,21 @@ and the indexers table.
 | Headers | `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`. No HSTS: it covers every port on the host (it would force other plain-http services on the same name to https) and browsers ignore it with the default self-signed certificate; a TLS-terminating proxy owns it. |
 | Containers | §10 |
 | Supply chain | `Cargo.lock` and `web/pnpm-lock.yaml` committed (integrity hashes). `cargo deny check` (advisories, licenses, sources) and `pnpm audit --prod` gate releases; `web/pnpm-workspace.yaml` adds a release-age gate, a trust policy, no git/tarball subdependencies and blocked dependency install scripts. Images pinned by tag + digest. |
+
+### 8.3 Installing as an app (PWA) and the local CA
+
+A browser offers a real install only on a page whose certificate the device trusts, and it refuses the service worker on any other, even after the user clicked past the warning. A self-signed certificate that is not a CA cannot be made trustworthy on a phone: Android installs only CA certificates. So with no certificate configured, predatarr runs a small CA of its own.
+
+| File in `<data dir>/tls/` | Is | Lifetime |
+|---|---|---|
+| `ca.pem`, `ca-key.pem` (0600) | The local CA a device installs. `pathLen 0`, and **name-constrained to the configured hosts**: its key sits on the server, so a stolen key must not be able to impersonate any other site | 20 years; replaced only when a host outside its constraints is configured, which means installing it on devices again |
+| `cert.pem`, `key.pem` (0600) | The server's certificate: the hosts as SANs, `serverAuth`, 800 days because Apple's clients refuse more than 825 | Replaced at a start when the hosts differ or under 60 days remain. `key.pem` stays, so a client can pin the key across certificates, and through the upgrade from the old pair |
+
+All four are reused across starts, so a browser keeps a warning it was told to skip. A pair from before the CA existed is replaced once at the first start: it cannot be trusted for the address it serves, since it was issued without the configured hosts. `PREDATARR_TLS_CERT_FILE` and `PREDATARR_TLS=off` skip all of this; no local CA exists then.
+
+`GET /api/v1/system/certificate` gives the CA's SHA-256 fingerprint (also logged at every start, so it can be compared over a channel the download did not use) and `GET /api/v1/system/certificate/download` the DER file. Both need a signed-in user, like the rest of the API, though a certificate is public by nature.
+
+The PWA itself: `manifest.webmanifest` with relative URLs, so one build works under any base path; icons rendered from `favicon.svg` by `web/scripts/render-icons.mjs` and committed. `sw.js` answers page loads the server cannot reach with `offline.html` and does nothing else. It caches that one file: API answers are private to a session and must not outlive it, and hashed bundle files are already immutable in the HTTP cache. Static routes keep every other request from waking it. The CSP needs no change: `default-src 'self'` covers the worker and the manifest, and `offline.html` has no script or stylesheet. Settings shows the steps for the device: it reads a `SecurityError` from registering the worker as a certificate the device does not trust.
 
 ## 9. Web GUI
 

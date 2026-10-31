@@ -153,3 +153,18 @@
 .schedule + .report {
   margin-top: var(--sp-4);
 }
+
+.steps {
+  display: grid;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+  padding-left: var(--sp-5);
+}
+
+.fingerprint {
+  overflow-wrap: anywhere;
+}
+
+.install {
+  margin-top: var(--sp-3);
+}

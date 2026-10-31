@@ -279,8 +279,10 @@ async fn serve() -> Result<()> {
         TlsMode::Auto { hosts } => {
             let dir = cfg.data_dir.join("tls");
             let paths = predatarr::tls::ensure_generated(&dir, hosts)
-                .context(format!("generating a self-signed certificate in {}", dir.display()))?;
-            tracing::info!(dir = %dir.display(), "serving https with a self-signed certificate; set PREDATARR_TLS_CERT_FILE/_KEY_FILE for your own, or PREDATARR_TLS=off behind a TLS proxy");
+                .context(format!("generating certificates in {}", dir.display()))?;
+            let ca = predatarr::tls::ca_der(&dir).context("reading the local CA")?;
+            let ca_sha256 = predatarr::tls::fingerprint(&ca);
+            tracing::info!(dir = %dir.display(), ca_sha256, "serving https with a certificate from predatarr's local CA; set PREDATARR_TLS_CERT_FILE/_KEY_FILE for your own, or PREDATARR_TLS=off behind a TLS proxy");
             Some(paths)
         }
     };
@@ -331,7 +333,8 @@ async fn serve() -> Result<()> {
         let listener = std::net::TcpListener::bind(bind).context(format!("binding {bind}"))?;
         listener.set_nonblocking(true)?;
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
-        let mut server = axum_server::from_tcp(listener)?.handle(handle);
+        let mut server =
+            axum_server::from_tcp(listener)?.acceptor(axum_server::accept::NoDelayAcceptor::new()).handle(handle);
         predatarr::listener::harden(server.http_builder(), header_read);
         server.serve(service).await.context(format!("serving {bind}"))?;
     }

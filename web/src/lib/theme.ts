@@ -15,10 +15,18 @@ export function loadTheme(): ThemePref {
   return "system";
 }
 
+/** The page background of each theme (--bg in styles.css): what a phone paints its status bar with. */
+export const BAR_COLORS = { light: "#f7f7fa", dark: "#0d0d12" };
+
 export function applyTheme(pref: ThemePref): void {
   const root = document.documentElement;
   if (pref === "system") delete root.dataset.theme;
   else root.dataset.theme = pref;
+  // The system choice is the media query on each tag in index.html; a manual one overrules both.
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
+    const follows = meta.getAttribute("media")?.includes("dark") ? "dark" : "light";
+    meta.setAttribute("content", BAR_COLORS[pref === "system" ? follows : pref]);
+  });
 }
 
 /** The choice in effect here, which survives blocked storage; read on first use. */

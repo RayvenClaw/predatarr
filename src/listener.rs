@@ -155,6 +155,9 @@ impl<S: Send + 'static> Accept<TcpStream, S> for SniffAcceptor {
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         let me = self.clone();
         Box::pin(async move {
+            // Off unless asked for (axum-server's acceptors leave it to NoDelayAcceptor). An answer
+            // written in two parts could otherwise wait out the client's delayed ACK.
+            let _ = stream.set_nodelay(true);
             let mut first = [0u8; 1];
             let n = tokio::time::timeout(SNIFF_TIMEOUT, stream.peek(&mut first))
                 .await
@@ -185,6 +188,25 @@ impl<S: Send + 'static> Accept<TcpStream, S> for SniffAcceptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn accepted_connections_do_not_wait_for_nagle() {
+        crate::tls::install_provider();
+        let dir = crate::testutil::tempdir().unwrap();
+        let (cert, key) = crate::tls::generate(&["localhost".to_owned()]).unwrap();
+        std::fs::write(dir.path().join("c.pem"), cert).unwrap();
+        std::fs::write(dir.path().join("k.pem"), key).unwrap();
+        let config = crate::tls::load(&dir.path().join("c.pem"), &dir.path().join("k.pem")).await.unwrap();
+        let nets = vec!["127.0.0.0/8".parse().unwrap()];
+        let acceptor = SniffAcceptor::new(config, Some((nets, Arc::new(PlainConns::default()))));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut client, b"GET").await.unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let (conn, ()) = Accept::accept(&acceptor, stream, ()).await.unwrap();
+        let Conn::Plain(stream, _) = conn else { panic!("sniffed as TLS") };
+        assert!(stream.nodelay().unwrap());
+    }
 
     #[test]
     fn a_tls_handshake_starts_with_0x16_and_http_does_not() {

@@ -2129,6 +2129,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/certificate/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The local CA as a file a phone's certificate installer takes. Public by nature, but like the
+         *     rest of the API it answers only to someone signed in.
+         */
+        get: operations["certificate_download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -3135,6 +3171,13 @@ export interface components {
             /** @description The target the tag selects. */
             target: string;
             why_not?: string | null;
+        };
+        DeviceCertificate: {
+            /**
+             * @description SHA-256 of the local CA, to compare with what a device shows before trusting it. Null when
+             *     this server has no local CA: its certificate comes from a file or a TLS proxy.
+             */
+            sha256?: string | null;
         };
         /** @enum {string} */
         DiscoveryAction: "approve" | "reject" | "reset" | "map";
@@ -12466,6 +12509,53 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceCertificate"];
+                };
+            };
+        };
+    };
+    certificate_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certificate, DER */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-x509-ca-cert": unknown;
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -262,6 +262,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::auth::me))
         .routes(routes!(routes::auth::change_password))
         .routes(routes!(routes::system::status))
+        .routes(routes!(routes::system::certificate))
+        .routes(routes!(routes::system::certificate_download))
         .routes(routes!(routes::retention::get_retention, routes::retention::put_retention))
         .routes(routes!(routes::keys::list_api_keys, routes::keys::create_api_key))
         .routes(routes!(routes::keys::delete_api_key))

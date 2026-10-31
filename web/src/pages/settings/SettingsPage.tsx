@@ -22,6 +22,7 @@ import {
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
 import { BackupCard } from "./BackupCard";
+import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { UsenetCard } from "./UsenetCard";
@@ -673,7 +674,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Your account, sessions, API and AI keys, Usenet providers, backups and audit log."
+        description="Your account, sessions, the app on your devices, API and AI keys, Usenet providers, backups and audit log."
       />
       <div className={s.grid}>
         {isUser ? (
@@ -690,6 +691,7 @@ export function SettingsPage() {
           </Card>
         )}
         <SessionsCard />
+        <InstallCard />
         <KeysCard kind={API_KEYS} />
         <KeysCard kind={AI_KEYS} />
         <BackupCard />

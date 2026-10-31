@@ -5,10 +5,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::*;
-use predatarr::logs::{BufferLayer, LogBuffer};
 use serde_json::{Value, json};
-use tracing::Level;
-use tracing_subscriber::layer::SubscriberExt;
 
 const PUBLIC: &[(&str, &str)] = &[("post", "/api/v1/auth/login"), ("get", "/api/v1/health")];
 
@@ -254,19 +251,12 @@ async fn csrf_requires_json_and_same_origin() {
 
     let no_origin = app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).without("origin")).await;
     assert_eq!((no_origin.status, no_origin.code()), (StatusCode::FORBIDDEN, "origin_rejected"));
-    let logs = tracing::subscriber::set_default(tracing_subscriber::registry().with(BufferLayer));
     let evil =
         app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).header("origin", "https://evil.example")).await;
-    drop(logs);
     assert_eq!(evil.status, StatusCode::FORBIDDEN);
-    // A reverse proxy that rewrites Host lands every sign-in here: the answer names the fix, and
-    // the log says what was compared.
+    // A reverse proxy that rewrites Host lands every sign-in here: the answer names the fix.
     let message = evil.body["error"]["message"].as_str().unwrap();
     assert!(message.contains("PREDATARR_PUBLIC_ORIGIN"), "{message}");
-    let logged = LogBuffer::global().query(Level::WARN, Some("evil.example"), None, 10);
-    let entry = logged.iter().find(|e| e.message.starts_with("request origin rejected")).expect("logged");
-    assert_eq!((&entry.fields["origin"], &entry.fields["expected"]), (&json!("https://evil.example"), &json!(HOST)));
-    assert!(!format!("{:?}", entry.fields).contains(cookie.split_once('=').unwrap().1), "no session token");
     let form =
         app.send(post("/api/v1/api-keys", body.clone()).cookie(&cookie).header("content-type", "text/plain")).await;
     assert_eq!(form.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);

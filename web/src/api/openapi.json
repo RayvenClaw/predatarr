@@ -7234,6 +7234,51 @@
         }
       }
     },
+    "/api/v1/system/certificate": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "certificate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCertificate"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/certificate/download": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The local CA as a file a phone's certificate installer takes. Public by nature, but like the\nrest of the API it answers only to someone signed in.",
+        "operationId": "certificate_download",
+        "responses": {
+          "200": {
+            "description": "The certificate, DER",
+            "content": {
+              "application/x-x509-ca-cert": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [
@@ -10457,6 +10502,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DeviceCertificate": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the local CA, to compare with what a device shows before trusting it. Null when\nthis server has no local CA: its certificate comes from a file or a TLS proxy."
           }
         }
       },

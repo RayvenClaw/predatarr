@@ -1,6 +1,6 @@
 # Run predatarr with built-in https (the session cookie is Secure, so browsers
 # on other machines need TLS; SPEC §8). Without a certificate configured,
-# predatarr generates a self-signed one into its data volume on first start.
+# predatarr generates its own local CA and certificate into its data volume.
 #
 #   docker build -t predatarr:local .
 #   cat > .env <<EOF     # .env is gitignored; compose reads it automatically
@@ -10,7 +10,8 @@
 #   EOF
 #   docker compose -f compose.deploy.yaml up -d
 #
-# Open https://$PREDATARR_HOST_IP:9797/ (self-signed: accept the warning once).
+# Open https://$PREDATARR_HOST_IP:9797/ and accept the warning once; installing
+# the CA (Settings, Install as an app) ends it and lets phones install the app.
 #
 # Optional, in .env:
 #   PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797  (unset: derived from the Host header)

@@ -1635,6 +1635,7 @@ dependencies = [
  "utoipa-axum",
  "webpki-root-certs",
  "wiremock",
+ "x509-parser",
  "zeroize",
 ]
 
