@@ -32,6 +32,14 @@
   font-size: var(--fs-sm);
 }
 
+/* No room beside the head on a phone: a line of its own, at the card's edge like the rest. */
+@media (max-width: 639px) {
+  .when {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
 /* A release name or a request is one long word: let it break anywhere rather than widen the page. */
 .what {
   font-family: var(--mono);

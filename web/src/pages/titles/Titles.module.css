@@ -33,15 +33,17 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-3);
-  /* Load more adds up: the browser lays out only those near the view. That clips to the box, so
-     the padding keeps a button's focus ring inside it. */
+  /* Load more adds up: the browser lays out only those near the view. */
   content-visibility: auto;
-  contain-intrinsic-size: auto 3rem;
-  margin: -3px;
-  padding: 3px;
+  contain-intrinsic-size: auto 4.5rem;
 }
 
-/* The search spans the card, as the filters under it do. */
+/* That clips to the box, and the rows run to the card's edge: the ring stays inside the button. */
+.item button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The search takes the room the filters leave. */
 .searchFull {
   max-width: none;
 }

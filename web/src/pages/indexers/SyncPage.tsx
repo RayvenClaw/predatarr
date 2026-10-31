@@ -586,7 +586,6 @@ function InstanceSync({
                 Preview changes
               </Button>
               <Button
-                variant="primary"
                 disabled={unsaved || off}
                 busy={run.isPending}
                 onClick={() => sync(false)}

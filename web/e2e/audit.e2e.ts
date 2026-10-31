@@ -102,6 +102,65 @@ for (const [name, viewport] of [
   });
 }
 
+for (const [name, viewport] of [
+  ["desktop", { width: 1280, height: 800 }],
+  ["phone", { width: 390, height: 780 }],
+] as const) {
+  test(`controls side by side line up on ${name}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize(viewport);
+    await signIn(page);
+    const problems: string[] = [];
+    for (const route of routes) {
+      await page.goto(route);
+      await page.waitForLoadState("networkidle");
+      const off = await page.evaluate(() => {
+        const controls = [
+          ...document.querySelectorAll(
+            'main button, main a[class*="button"], main select, main input:not([type=checkbox]):not([type=radio])',
+          ),
+        ].filter((e) => {
+          const r = e.getBoundingClientRect();
+          // The buttons of a segmented control sit inside its frame; a chip's cross inside a field.
+          return r.width > 1 && r.height > 1 && !e.closest('[class*="range"], [class*="chip"]');
+        });
+        const named = (e: Element) =>
+          e.getAttribute("aria-label") ?? e.textContent?.trim().slice(0, 40) ?? e.tagName;
+        const out: string[] = [];
+        for (const a of controls) {
+          for (const b of controls) {
+            if (a === b || a.contains(b) || b.contains(a) || !a.parentElement?.parentElement)
+              continue;
+            // Only neighbours in one row: within a shared grandparent, overlapping vertically.
+            if (!a.parentElement.parentElement.contains(b)) continue;
+            const [ra, rb] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+            const overlap = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+            if (overlap < Math.min(ra.height, rb.height) / 2) continue;
+            const middle = Math.abs(ra.top + ra.bottom - rb.top - rb.bottom) / 2;
+            if (middle > 1) out.push(`${named(a)} is ${middle}px off ${named(b)}`);
+          }
+        }
+        return out;
+      });
+      problems.push(...off.map((o) => `${route}: ${o}`));
+    }
+    expect(problems).toEqual([]);
+  });
+}
+
+test("the dashboard leaves the accent to one action: no card's Sync now takes it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await signIn(page);
+  await page.goto("/");
+  const sync = page.getByRole("button", { name: "Sync now" });
+  await expect(sync).toHaveCount(2);
+  for (const button of await sync.all()) {
+    await expect(button).not.toHaveClass(/primary/);
+  }
+});
+
 test("every sub-page leads back up through its breadcrumb", async ({ page }) => {
   await signIn(page);
   for (const [path, parent, parentPath] of [

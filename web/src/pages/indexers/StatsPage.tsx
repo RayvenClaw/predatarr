@@ -147,13 +147,27 @@ function Comparison({
                 <tr>
                   <th scope="col">Indexer</th>
                   <th scope="col">State</th>
-                  <th scope="col">Searches</th>
-                  <th scope="col">Worked</th>
-                  <th scope="col">Average</th>
-                  <th scope="col">95th pct.</th>
-                  <th scope="col">From cache</th>
-                  <th scope="col">Downloads</th>
-                  <th scope="col">Results per search</th>
+                  <th scope="col" className={ui.num}>
+                    Searches
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Worked
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Average
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    95th pct.
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    From cache
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Downloads
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Results per search
+                  </th>
                   <th scope="col">Search limit</th>
                   <th scope="col">Download limit</th>
                 </tr>
@@ -178,13 +192,15 @@ function Comparison({
                       <td>
                         <HealthChip ix={i} />
                       </td>
-                      <td>{formatCount(searches)}</td>
-                      <td>{formatShare(i.searches_ok, searches)}</td>
-                      <td>{formatMs(i.latency.avg_ms)}</td>
-                      <td>{formatMs(i.latency.p95_ms)}</td>
-                      <td>{formatShare(i.cache_hits, i.cache_hits + i.queries)}</td>
-                      <td>{formatCount(i.grabs)}</td>
-                      <td>{fmtOpt(resultsPerAnswer(i))}</td>
+                      <td className={ui.num}>{formatCount(searches)}</td>
+                      <td className={ui.num}>{formatShare(i.searches_ok, searches)}</td>
+                      <td className={ui.num}>{formatMs(i.latency.avg_ms)}</td>
+                      <td className={ui.num}>{formatMs(i.latency.p95_ms)}</td>
+                      <td className={ui.num}>
+                        {formatShare(i.cache_hits, i.cache_hits + i.queries)}
+                      </td>
+                      <td className={ui.num}>{formatCount(i.grabs)}</td>
+                      <td className={ui.num}>{fmtOpt(resultsPerAnswer(i))}</td>
                       <td>{limitText(i.limits.searches, "searches").short}</td>
                       <td>{limitText(i.limits.downloads, "downloads").short}</td>
                     </tr>
@@ -356,24 +372,36 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
                 <thead>
                   <tr>
                     <th scope="col">Kind</th>
-                    <th scope="col">Worked</th>
-                    <th scope="col">Failed</th>
-                    <th scope="col">Average</th>
-                    <th scope="col">Median</th>
-                    <th scope="col">95th pct.</th>
-                    <th scope="col">Slowest</th>
+                    <th scope="col" className={ui.num}>
+                      Worked
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Failed
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Average
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Median
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      95th pct.
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Slowest
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {kinds.map((k) => (
                     <tr key={k.kind}>
                       <th scope="row">{CALL_KIND_TEXT[k.kind] ?? k.kind}</th>
-                      <td>{formatCount(k.ok)}</td>
-                      <td>{formatCount(k.failed)}</td>
-                      <td>{formatMs(k.latency.avg_ms)}</td>
-                      <td>{formatMs(k.latency.p50_ms)}</td>
-                      <td>{formatMs(k.latency.p95_ms)}</td>
-                      <td>{formatMs(k.latency.max_ms)}</td>
+                      <td className={ui.num}>{formatCount(k.ok)}</td>
+                      <td className={ui.num}>{formatCount(k.failed)}</td>
+                      <td className={ui.num}>{formatMs(k.latency.avg_ms)}</td>
+                      <td className={ui.num}>{formatMs(k.latency.p50_ms)}</td>
+                      <td className={ui.num}>{formatMs(k.latency.p95_ms)}</td>
+                      <td className={ui.num}>{formatMs(k.latency.max_ms)}</td>
                     </tr>
                   ))}
                 </tbody>

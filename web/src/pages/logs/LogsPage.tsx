@@ -447,6 +447,13 @@ export function LogsPage() {
       />
 
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <SearchBox
+          id="log-search"
+          label="Search logs"
+          placeholder="Search messages…"
+          value={q}
+          onChange={(v) => setParam("q", v.trim(), "")}
+        />
         <label className={ui.inline}>
           <span>Level</span>
           <Select value={level} onChange={(e) => setParam("level", e.target.value, "info")}>
@@ -456,23 +463,18 @@ export function LogsPage() {
             <option value="debug">Debug and up</option>
           </Select>
         </label>
-        <SearchBox
-          id="log-search"
-          label="Search logs"
-          placeholder="Search messages…"
-          value={q}
-          onChange={(v) => setParam("q", v.trim(), "")}
-        />
-        {/* The label names what a press does, so no aria-pressed: "Resume auto-scroll, pressed"
+        <div className={ui.toolbarEnd}>
+          {/* The label names what a press does, so no aria-pressed: "Resume auto-scroll, pressed"
             would contradict itself, as on History's view switch. */}
-        <Button size="sm" onClick={() => dispatch({ type: "follow", on: !t.following })}>
-          {t.following
-            ? "Pause auto-scroll"
-            : `Resume auto-scroll${t.unseen ? ` (${formatCount(t.unseen)} new)` : ""}`}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "clear" })}>
-          Clear view
-        </Button>
+          <Button size="sm" onClick={() => dispatch({ type: "follow", on: !t.following })}>
+            {t.following
+              ? "Pause auto-scroll"
+              : `Resume auto-scroll${t.unseen ? ` (${formatCount(t.unseen)} new)` : ""}`}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "clear" })}>
+            Clear view
+          </Button>
+        </div>
       </div>
 
       {/* In place before any notice, so the notice is announced; empty, it takes no room. */}

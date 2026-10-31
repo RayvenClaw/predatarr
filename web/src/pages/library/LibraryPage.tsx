@@ -284,52 +284,6 @@ export function LibraryPage() {
           value={f.q}
           onChange={(q) => set("q", q)}
         />
-        <FilterSelect
-          label="Type"
-          value={f.media}
-          onChange={(v) => set("media", v)}
-          options={[
-            ["", "Movies and series"],
-            ["movie", `Movies${fc ? ` (${fc.movies})` : ""}`],
-            ["series", `Series${fc ? ` (${fc.series})` : ""}`],
-          ]}
-        />
-        {instanceOptions.length > 2 && (
-          <FilterSelect
-            label="Instance"
-            value={f.instance ? String(f.instance) : ""}
-            onChange={(v) => set("instance", v)}
-            options={instanceOptions}
-          />
-        )}
-        <FilterSelect
-          label="Files"
-          value={f.files}
-          onChange={(v) => set("files", v)}
-          options={FILES}
-        />
-        <FilterSelect
-          label="Status"
-          value={f.status}
-          onChange={(v) => set("status", v)}
-          options={statusOptions}
-        />
-        <FilterSelect
-          label="Genre"
-          value={f.genre}
-          onChange={(v) => set("genre", v)}
-          options={genreOptions}
-        />
-        <FilterSelect
-          label="Monitored"
-          value={f.monitored}
-          onChange={(v) => set("monitored", v)}
-          options={[
-            ["", "Monitored or not"],
-            ["true", "Monitored"],
-            ["false", "Unmonitored"],
-          ]}
-        />
         <div className={ui.toolbarEnd}>
           {anyFilter(f) && (
             <Button size="sm" variant="ghost" onClick={clear}>
@@ -342,6 +296,54 @@ export function LibraryPage() {
             initial="title"
             onChange={(v) => set("sort", v)}
             options={SORTS}
+          />
+        </div>
+        <div className={ui.filterGrid}>
+          <FilterSelect
+            label="Type"
+            value={f.media}
+            onChange={(v) => set("media", v)}
+            options={[
+              ["", "Movies and series"],
+              ["movie", `Movies${fc ? ` (${fc.movies})` : ""}`],
+              ["series", `Series${fc ? ` (${fc.series})` : ""}`],
+            ]}
+          />
+          {instanceOptions.length > 2 && (
+            <FilterSelect
+              label="Instance"
+              value={f.instance ? String(f.instance) : ""}
+              onChange={(v) => set("instance", v)}
+              options={instanceOptions}
+            />
+          )}
+          <FilterSelect
+            label="Files"
+            value={f.files}
+            onChange={(v) => set("files", v)}
+            options={FILES}
+          />
+          <FilterSelect
+            label="Status"
+            value={f.status}
+            onChange={(v) => set("status", v)}
+            options={statusOptions}
+          />
+          <FilterSelect
+            label="Genre"
+            value={f.genre}
+            onChange={(v) => set("genre", v)}
+            options={genreOptions}
+          />
+          <FilterSelect
+            label="Monitored"
+            value={f.monitored}
+            onChange={(v) => set("monitored", v)}
+            options={[
+              ["", "Monitored or not"],
+              ["true", "Monitored"],
+              ["false", "Unmonitored"],
+            ]}
           />
         </div>
       </div>

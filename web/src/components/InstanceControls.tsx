@@ -144,7 +144,7 @@ export function SyncSummary({ inst }: { inst: Instance }) {
 }
 
 /** Sync now + Hunt now + Pause/Resume with the latest action's result below them. */
-export function InstanceButtons({ inst }: { inst: Instance }) {
+export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet?: boolean }) {
   const qc = useQueryClient();
   // One result for all three buttons, the latest to arrive: an older action's error must not
   // sit under a later success. Starting an action clears it, so a repeated success is a fresh
@@ -219,7 +219,8 @@ export function InstanceButtons({ inst }: { inst: Instance }) {
       <div className={ui.actions} ref={group}>
         <Button
           size="sm"
-          variant="primary"
+          // A page of several instances has no one main action: `quiet` leaves the accent to it.
+          variant={quiet ? "secondary" : "primary"}
           // Busy, not disabled, while any sync runs: the server says so moments after the click,
           // and a button disabled then would drop the keyboard focus that pressed it.
           busy={sync.isPending || inst.run.syncing}

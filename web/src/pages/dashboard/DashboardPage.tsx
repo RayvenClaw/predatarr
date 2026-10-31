@@ -162,7 +162,7 @@ function InstanceCard({
       </section>
 
       <div className={s.footer}>
-        <InstanceButtons inst={inst} />
+        <InstanceButtons inst={inst} quiet />
         <Link className={buttonClass("ghost", "sm")} to={`/instances/${inst.id}`}>
           Details <span aria-hidden="true">→</span>
         </Link>

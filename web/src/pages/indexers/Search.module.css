@@ -3,8 +3,14 @@
   gap: var(--sp-3);
 }
 
+.queryRow {
+  display: flex;
+  gap: var(--sp-2);
+}
+
 .query {
-  display: block;
+  flex: 1;
+  min-width: 0;
 }
 
 .query input {

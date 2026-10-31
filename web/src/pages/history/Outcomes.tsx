@@ -73,16 +73,20 @@ function ByKind({ o }: { o: Outcomes }) {
         <thead>
           <tr>
             <th scope="col">Kind</th>
-            <th scope="col">Fixes</th>
-            <th scope="col">Median time</th>
+            <th scope="col" className={ui.num}>
+              Fixes
+            </th>
+            <th scope="col" className={ui.num}>
+              Median time
+            </th>
           </tr>
         </thead>
         <tbody>
           {o.time_to_fix.by_kind.map((k) => (
             <tr key={k.kind}>
               <th scope="row">{KIND_LABEL[k.kind] ?? k.kind}</th>
-              <td>{n(k.count)}</td>
-              <td>{formatDuration(k.median_secs)}</td>
+              <td className={ui.num}>{n(k.count)}</td>
+              <td className={ui.num}>{formatDuration(k.median_secs)}</td>
             </tr>
           ))}
         </tbody>
@@ -102,12 +106,26 @@ function Targets({ o }: { o: Outcomes }) {
         <thead>
           <tr>
             <th scope="col">Target</th>
-            <th scope="col">Open</th>
-            <th scope="col">Fixed</th>
-            <th scope="col">Searches</th>
-            <th scope="col">On open findings</th>
-            <th scope="col">Given up</th>
-            <th scope="col" title="Imported again and again without a fix, so no longer searched">
+            <th scope="col" className={ui.num}>
+              Open
+            </th>
+            <th scope="col" className={ui.num}>
+              Fixed
+            </th>
+            <th scope="col" className={ui.num}>
+              Searches
+            </th>
+            <th scope="col" className={ui.num}>
+              On open findings
+            </th>
+            <th scope="col" className={ui.num}>
+              Given up
+            </th>
+            <th
+              scope="col"
+              className={ui.num}
+              title="Imported again and again without a fix, so no longer searched"
+            >
               Loops
             </th>
           </tr>
@@ -122,14 +140,14 @@ function Targets({ o }: { o: Outcomes }) {
                   (t.name ?? "Deleted target")
                 )}
               </th>
-              <td>{n(t.open)}</td>
-              <td>{n(t.fixed)}</td>
-              <td>{n(t.searches)}</td>
-              <td className={cx(t.unresolved_searches > 0 && s.warn)}>
+              <td className={ui.num}>{n(t.open)}</td>
+              <td className={ui.num}>{n(t.fixed)}</td>
+              <td className={ui.num}>{n(t.searches)}</td>
+              <td className={cx(ui.num, t.unresolved_searches > 0 && s.warn)}>
                 {n(t.unresolved_searches)}
               </td>
-              <td>{n(t.exhausted)}</td>
-              <td className={cx(t.looping > 0 && s.warn)}>{n(t.looping)}</td>
+              <td className={ui.num}>{n(t.exhausted)}</td>
+              <td className={cx(ui.num, t.looping > 0 && s.warn)}>{n(t.looping)}</td>
             </tr>
           ))}
         </tbody>
@@ -153,26 +171,40 @@ function Indexers({ o }: { o: Outcomes }) {
         <thead>
           <tr>
             <th scope="col">Indexer</th>
-            <th scope="col">Grabs</th>
-            <th scope="col">Fixed</th>
-            <th scope="col">Still below target</th>
-            <th scope="col">Failed</th>
-            <th scope="col">Stalled</th>
-            <th scope="col">Pending</th>
-            <th scope="col">Fix rate</th>
+            <th scope="col" className={ui.num}>
+              Grabs
+            </th>
+            <th scope="col" className={ui.num}>
+              Fixed
+            </th>
+            <th scope="col" className={ui.num}>
+              Still below target
+            </th>
+            <th scope="col" className={ui.num}>
+              Failed
+            </th>
+            <th scope="col" className={ui.num}>
+              Stalled
+            </th>
+            <th scope="col" className={ui.num}>
+              Pending
+            </th>
+            <th scope="col" className={ui.num}>
+              Fix rate
+            </th>
           </tr>
         </thead>
         <tbody>
           {o.indexers.map((i) => (
             <tr key={i.indexer}>
               <th scope="row">{i.indexer}</th>
-              <td>{n(i.grabs)}</td>
-              <td>{n(i.fixed)}</td>
-              <td>{n(i.no_fix)}</td>
-              <td>{n(i.failed)}</td>
-              <td>{n(i.stalled)}</td>
-              <td>{n(i.pending)}</td>
-              <td>{i.fix_rate == null ? NO_VALUE : formatRate(i.fix_rate)}</td>
+              <td className={ui.num}>{n(i.grabs)}</td>
+              <td className={ui.num}>{n(i.fixed)}</td>
+              <td className={ui.num}>{n(i.no_fix)}</td>
+              <td className={ui.num}>{n(i.failed)}</td>
+              <td className={ui.num}>{n(i.stalled)}</td>
+              <td className={ui.num}>{n(i.pending)}</td>
+              <td className={ui.num}>{i.fix_rate == null ? NO_VALUE : formatRate(i.fix_rate)}</td>
             </tr>
           ))}
         </tbody>

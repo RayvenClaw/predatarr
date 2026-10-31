@@ -16,6 +16,7 @@ import {
   Select,
   Skeleton,
   Skeletons,
+  cx,
   ui,
   type Tone,
 } from "../../components/ui";
@@ -321,32 +322,34 @@ export function RequestsPage() {
             update({ ...filters, release: release.trim().slice(0, RELEASE_MAX) })
           }
         />
-        {select(
-          "Indexer",
-          filters.indexer === null ? "" : String(filters.indexer),
-          "All indexers",
-          named(indexers.data),
-          (v) => update({ ...filters, indexer: id(v) }),
-        )}
-        <label className={ui.inline}>
-          <span>Instance</span>
-          <InstanceSelect
-            value={filters.instance}
-            onChange={(instance) => update({ ...filters, instance })}
-          />
-        </label>
-        {select("Kind", filters.kind, "All kinds", KINDS, (kind) => update({ ...filters, kind }))}
-        {select("Answer", filters.origin, "All answers", ORIGINS, (origin) =>
-          update({ ...filters, origin }),
-        )}
-        {select("Asked by", filters.source, "Anyone", SOURCES, (source) =>
-          update({ ...filters, source }),
-        )}
         {filtered && (
           <Button size="sm" variant="ghost" onClick={() => update(NONE)}>
             Clear filters
           </Button>
         )}
+        <div className={cx(ui.filterGrid, ui.filterGridLabelled)}>
+          {select(
+            "Indexer",
+            filters.indexer === null ? "" : String(filters.indexer),
+            "All indexers",
+            named(indexers.data),
+            (v) => update({ ...filters, indexer: id(v) }),
+          )}
+          <label className={ui.inline}>
+            <span>Instance</span>
+            <InstanceSelect
+              value={filters.instance}
+              onChange={(instance) => update({ ...filters, instance })}
+            />
+          </label>
+          {select("Kind", filters.kind, "All kinds", KINDS, (kind) => update({ ...filters, kind }))}
+          {select("Answer", filters.origin, "All answers", ORIGINS, (origin) =>
+            update({ ...filters, origin }),
+          )}
+          {select("Asked by", filters.source, "Anyone", SOURCES, (source) =>
+            update({ ...filters, source }),
+          )}
+        </div>
       </div>
 
       {log.isPending && (

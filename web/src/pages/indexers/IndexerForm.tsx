@@ -375,7 +375,7 @@ export function IndexerForm({
             Usenet indexers cap API hits and downloads per day. predatarr counts them (UTC days) and
             stops asking when a limit is spent; cached answers keep being served.
           </p>
-          <div className={s.two}>
+          <div className={s.limits}>
             <Field label="Queries per day" hint="Empty: no limit." error={show(errors.queries)}>
               {(p) => (
                 <input

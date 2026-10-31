@@ -442,6 +442,28 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   useLeaveGuard(changed.length > 0);
   const [showAll, setShowAll] = useState(readShowAll);
   // A fine-tuning field stays in view while it is edited or wrong, so nothing changes unseen.
+  // Fields and switches apart: side by side a tall field leaves holes beside the short switches.
+  const controls = (group: Spec[]) =>
+    group.length > 0 && (
+      <div className={s.settingsGrid}>
+        {group.map((sp) => (
+          <SettingControl
+            key={`${sp.key}:${versions[sp.key] ?? 0}`}
+            spec={sp}
+            value={draft[sp.key]}
+            error={errors[sp.key] ?? null}
+            bazarrReady={inst.bazarr.configured}
+            disabled={idle(sp) && !usable.includes(sp.key)}
+            onChange={(v) => {
+              setSaved("");
+              // An edit answers a failed save; one still running keeps its busy button.
+              if (save.isError) save.reset();
+              setDraft((d) => ({ ...d, [sp.key]: v }));
+            }}
+          />
+        ))}
+      </div>
+    );
   const shown = (sp: Spec) =>
     showAll || !ADVANCED_KEYS.has(sp.key) || !!errors[sp.key] || changed.includes(sp.key);
   const hiddenCount = specs.filter((sp) => !shown(sp)).length;
@@ -557,24 +579,8 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                       {g.title}
                     </h3>
                     <p className={ui.hint}>{g.description}</p>
-                    <div className={s.settingsGrid}>
-                      {g.specs.filter(shown).map((sp) => (
-                        <SettingControl
-                          key={`${sp.key}:${versions[sp.key] ?? 0}`}
-                          spec={sp}
-                          value={draft[sp.key]}
-                          error={errors[sp.key] ?? null}
-                          bazarrReady={inst.bazarr.configured}
-                          disabled={idle(sp) && !usable.includes(sp.key)}
-                          onChange={(v) => {
-                            setSaved("");
-                            // An edit answers a failed save; one still running keeps its busy button.
-                            if (save.isError) save.reset();
-                            setDraft((d) => ({ ...d, [sp.key]: v }));
-                          }}
-                        />
-                      ))}
-                    </div>
+                    {controls(g.specs.filter((sp) => shown(sp) && sp.kind !== "bool"))}
+                    {controls(g.specs.filter((sp) => shown(sp) && sp.kind === "bool"))}
                   </div>
                 ) : null,
               )}

@@ -67,27 +67,29 @@ function MaxAge({ current }: { current: number | null }) {
         }}
       >
         <h2 className={cx(ui.cardTitle, ui.flush)}>Maximum age</h2>
-        <Field
-          label="Delete cached answers older than"
-          hint="Older answers are deleted and asked again from the indexer. Saving deletes the ones already older."
-        >
-          {(p) => (
-            <Select
-              {...p}
-              value={age}
-              onChange={(e) => {
-                setAge(e.target.value);
-                save.reset();
-              }}
-            >
-              {options.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {a.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        <div className={s.narrow}>
+          <Field
+            label="Delete cached answers older than"
+            hint="Older answers are deleted and asked again from the indexer. Saving deletes the ones already older."
+          >
+            {(p) => (
+              <Select
+                {...p}
+                value={age}
+                onChange={(e) => {
+                  setAge(e.target.value);
+                  save.reset();
+                }}
+              >
+                {options.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
         <div className={s.actions}>
           <Button type="submit" variant="primary" busy={save.isPending}>
             Save maximum age

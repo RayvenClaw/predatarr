@@ -302,33 +302,30 @@ function Items() {
     <Card aria-label="Library titles">
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>Library titles</h2>
-        <SearchBox
-          id="titles-search"
-          className={s.searchFull}
-          label="Search titles"
-          placeholder="Search titles…"
-          value={typed}
-          onChange={(q) => setParam("q", q.trim() ? q.slice(0, MAX_SEARCH) : "")}
-        />
-        <div className={s.two}>
-          <Field label="Instance">
-            {(p) => (
-              <InstanceSelect
-                {...p}
-                value={instance ? Number(instance) : null}
-                onChange={(v) => setParam("instance", v === null ? "" : String(v))}
-              />
-            )}
-          </Field>
-          <Field label="Show">
-            {(p) => (
-              <Select {...p} value={status} onChange={(e) => setParam("status", e.target.value)}>
-                <option value="">All</option>
-                <option value="resolved">With an alternative title</option>
-                <option value="gap">Without one</option>
-              </Select>
-            )}
-          </Field>
+        <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+          <SearchBox
+            id="titles-search"
+            className={s.searchFull}
+            label="Search titles"
+            placeholder="Search titles…"
+            value={typed}
+            onChange={(q) => setParam("q", q.trim() ? q.slice(0, MAX_SEARCH) : "")}
+          />
+          <label className={ui.inline}>
+            <span>Instance</span>
+            <InstanceSelect
+              value={instance ? Number(instance) : null}
+              onChange={(v) => setParam("instance", v === null ? "" : String(v))}
+            />
+          </label>
+          <label className={ui.inline}>
+            <span>Show</span>
+            <Select value={status} onChange={(e) => setParam("status", e.target.value)}>
+              <option value="">All</option>
+              <option value="resolved">With an alternative title</option>
+              <option value="gap">Without one</option>
+            </Select>
+          </label>
         </div>
         <p className={cx(ui.hint, ui.flush)} role="status">
           {searching

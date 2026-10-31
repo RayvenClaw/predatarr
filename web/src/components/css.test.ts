@@ -10,6 +10,10 @@ const styles = fs.readFileSync("src/styles.css", "utf8");
 const ui = fs.readFileSync("src/components/ui.module.css", "utf8");
 const picker = fs.readFileSync("src/components/LanguagePicker.module.css", "utf8");
 const search = fs.readFileSync("src/pages/indexers/Search.module.css", "utf8");
+const findings = fs.readFileSync("src/pages/findings/Findings.module.css", "utf8");
+const instances = fs.readFileSync("src/pages/instances/Instances.module.css", "utf8");
+const settings = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");
+const titles = fs.readFileSync("src/pages/titles/Titles.module.css", "utf8");
 
 /** What sits between the braces of the first `header {` in `css`, nested blocks included. */
 function block(css: string, header: string) {
@@ -23,6 +27,59 @@ function block(css: string, header: string) {
   }
   throw new Error(`"${header}" is not closed`);
 }
+
+describe("controls beside each other", () => {
+  it("draws a select's arrow itself, so it matches the menu buttons in the same toolbar", () => {
+    expect(ui).toMatch(
+      /appearance: none;\n\s+background:\n\s+linear-gradient\(45deg, transparent 50%, currentcolor 50%\)/,
+    );
+  });
+
+  it("keeps that arrow on a disabled select, whose fill must not reset the image", () => {
+    expect(block(ui, ".input:disabled,\n.select:disabled")).toContain("background-color:");
+  });
+
+  it("gives a bare select in a toolbar the width of its text, not the whole row", () => {
+    expect(block(ui, ".toolbar > .select")).toContain("width: auto;");
+  });
+
+  it("lays many filters out in even columns, so none is left alone on a line", () => {
+    const grid = block(ui, ".filterGrid");
+    expect(grid).toContain("flex-basis: 100%;");
+    expect(grid).toContain("auto-fit");
+  });
+
+  it("right-aligns numbers over the shared table's left-aligned cells", () => {
+    expect(ui).toMatch(/\.num,\n\.table th\.num,\n\.table td\.num \{\n {2}text-align: right;/);
+  });
+
+  it("shades a table's cut side, so it reads as more to scroll to", () => {
+    expect(block(ui, ".tableWrap")).toContain("no-repeat scroll");
+  });
+});
+
+describe("the pages' own layouts", () => {
+  it("hide Findings columns by the room beside the sidebar, not by the window", () => {
+    expect(block(findings, ".tableCard")).toContain("container-type: inline-size;");
+    expect(block(findings, "@container (max-width: 58.9rem)")).toContain(".col_hunt");
+  });
+
+  it("keep a library title's row inside the card: no negative margin", () => {
+    expect(block(titles, ".item")).not.toContain("margin");
+  });
+
+  it("break the week into even rows, never Sunday alone", () => {
+    expect(block(instances, ".days")).toContain("repeat(4, max-content)");
+  });
+
+  it("keep a section's switch top right beside any summary", () => {
+    expect(block(instances, ".sectionHead")).not.toContain("flex-wrap");
+  });
+
+  it("let a settings form run to a dialog's footer", () => {
+    expect(block(settings, "dialog .form")).toContain("max-width: none;");
+  });
+});
 
 describe("the manual search table", () => {
   it("keeps a row's actions on one line, or the column shrinks to one and every row is tall", () => {
@@ -104,7 +161,7 @@ describe("disabled fields", () => {
     // The field's own fill and text colour would otherwise hide the browser's disabled look.
     // tokens.test.ts holds --text-muted at 4.5:1 on --surface-2 in every theme.
     const off = block(ui, ".input:disabled,\n.select:disabled");
-    expect(off).toContain("background: var(--surface-2);");
+    expect(off).toContain("background-color: var(--surface-2);");
     expect(off).toContain("color: var(--text-muted);");
     expect(off).toContain("cursor: not-allowed;");
   });

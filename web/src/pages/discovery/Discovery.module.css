@@ -251,7 +251,8 @@
   align-items: start;
 }
 
-@media (max-width: 1023px) {
+/* Beside the sidebar a 1024 px window leaves two columns too thin for the Sources table. */
+@media (max-width: 1279px) {
   .discoveryGrid {
     grid-template-columns: 1fr;
   }

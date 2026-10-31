@@ -210,7 +210,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
           <Button
             key={p.cron}
             size="sm"
-            variant="ghost"
+            className={draft.cron.trim() === p.cron ? ui.activeFilter : undefined}
             aria-pressed={draft.cron.trim() === p.cron}
             onClick={() => edit({ cron: p.cron })}
           >

@@ -220,19 +220,24 @@ export function SearchPage() {
       />
       <Card>
         <form className={s.form} role="search" aria-label="Manual search" onSubmit={submit}>
-          <label className={s.query}>
-            <span className="visually-hidden">Search for</span>
-            <input
-              className={ui.input}
-              type="search"
-              name="q"
-              autoComplete="off"
-              placeholder="Title, release name, anything…"
-              maxLength={TEXT_MAX}
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </label>
+          <div className={s.queryRow}>
+            <label className={s.query}>
+              <span className="visually-hidden">Search for</span>
+              <input
+                className={ui.input}
+                type="search"
+                name="q"
+                autoComplete="off"
+                placeholder="Title, release name, anything…"
+                maxLength={TEXT_MAX}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </label>
+            <Button type="submit" variant="primary" busy={search.starting} disabled={!text}>
+              Search
+            </Button>
+          </div>
           <div className={ui.toolbar}>
             <label className={ui.inline}>
               <span>Kind</span>
@@ -285,11 +290,6 @@ export function SearchPage() {
               value={categories}
               onChange={setCategories}
             />
-            <div className={ui.toolbarEnd}>
-              <Button type="submit" variant="primary" busy={search.starting} disabled={!text}>
-                Search
-              </Button>
-            </div>
           </div>
         </form>
       </Card>

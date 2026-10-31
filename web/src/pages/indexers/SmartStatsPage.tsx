@@ -141,24 +141,36 @@ function OriginTable({ a }: { a: Answers }) {
             <thead>
               <tr>
                 <th scope="col">Origin</th>
-                <th scope="col">Answers</th>
-                <th scope="col">Share</th>
-                <th scope="col">Average</th>
-                <th scope="col">Median</th>
-                <th scope="col">95th pct.</th>
-                <th scope="col">Slowest</th>
+                <th scope="col" className={ui.num}>
+                  Answers
+                </th>
+                <th scope="col" className={ui.num}>
+                  Share
+                </th>
+                <th scope="col" className={ui.num}>
+                  Average
+                </th>
+                <th scope="col" className={ui.num}>
+                  Median
+                </th>
+                <th scope="col" className={ui.num}>
+                  95th pct.
+                </th>
+                <th scope="col" className={ui.num}>
+                  Slowest
+                </th>
               </tr>
             </thead>
             <tbody>
               {a.by_origin.map((o) => (
                 <tr key={o.origin}>
                   <th scope="row">{ORIGIN_TEXT[o.origin] ?? o.origin}</th>
-                  <td>{formatCount(o.answers)}</td>
-                  <td>{formatShare(o.answers, a.totals.answers)}</td>
-                  <td>{formatMs(o.latency.avg_ms)}</td>
-                  <td>{formatMs(o.latency.p50_ms)}</td>
-                  <td>{formatMs(o.latency.p95_ms)}</td>
-                  <td>{formatMs(o.latency.max_ms)}</td>
+                  <td className={ui.num}>{formatCount(o.answers)}</td>
+                  <td className={ui.num}>{formatShare(o.answers, a.totals.answers)}</td>
+                  <td className={ui.num}>{formatMs(o.latency.avg_ms)}</td>
+                  <td className={ui.num}>{formatMs(o.latency.p50_ms)}</td>
+                  <td className={ui.num}>{formatMs(o.latency.p95_ms)}</td>
+                  <td className={ui.num}>{formatMs(o.latency.max_ms)}</td>
                 </tr>
               ))}
             </tbody>
@@ -190,13 +202,27 @@ function GroupTable({
             <thead>
               <tr>
                 <th scope="col">{label}</th>
-                <th scope="col">Answers</th>
-                <th scope="col">From cache</th>
-                <th scope="col">Average</th>
-                <th scope="col">95th pct.</th>
-                <th scope="col">Errors</th>
-                <th scope="col">Releases</th>
-                <th scope="col">Filtered</th>
+                <th scope="col" className={ui.num}>
+                  Answers
+                </th>
+                <th scope="col" className={ui.num}>
+                  From cache
+                </th>
+                <th scope="col" className={ui.num}>
+                  Average
+                </th>
+                <th scope="col" className={ui.num}>
+                  95th pct.
+                </th>
+                <th scope="col" className={ui.num}>
+                  Errors
+                </th>
+                <th scope="col" className={ui.num}>
+                  Releases
+                </th>
+                <th scope="col" className={ui.num}>
+                  Filtered
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -205,13 +231,13 @@ function GroupTable({
                   <th scope="row">
                     <Link to={{ search: pick(g.id) }}>{g.name}</Link>
                   </th>
-                  <td>{formatCount(g.answers)}</td>
-                  <td>{formatShare(g.hits, g.answers)}</td>
-                  <td>{formatMs(g.latency.avg_ms)}</td>
-                  <td>{formatMs(g.latency.p95_ms)}</td>
-                  <td>{formatCount(g.errors)}</td>
-                  <td>{formatCount(g.releases)}</td>
-                  <td>{formatCount(g.filtered)}</td>
+                  <td className={ui.num}>{formatCount(g.answers)}</td>
+                  <td className={ui.num}>{formatShare(g.hits, g.answers)}</td>
+                  <td className={ui.num}>{formatMs(g.latency.avg_ms)}</td>
+                  <td className={ui.num}>{formatMs(g.latency.p95_ms)}</td>
+                  <td className={ui.num}>{formatCount(g.errors)}</td>
+                  <td className={ui.num}>{formatCount(g.releases)}</td>
+                  <td className={ui.num}>{formatCount(g.filtered)}</td>
                 </tr>
               ))}
             </tbody>

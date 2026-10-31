@@ -328,6 +328,11 @@
   border-top: 1px solid var(--border);
 }
 
+/* Wrapped under the buttons on a phone, the link stays at the card's right edge. */
+.footer > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+
 .hunting {
   padding-top: var(--sp-3);
   border-top: 1px solid var(--border);

@@ -184,9 +184,10 @@
   }
 }
 
+/* Two even rows: seven never fit a column of the settings grid, and Sunday alone looks forgotten. */
 .days {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
   gap: var(--sp-2) var(--sp-3);
 }
 
@@ -232,12 +233,26 @@
   scroll-margin-top: calc(var(--control-h) + var(--sp-4));
 }
 
+/* The switch stays top right of every section, however long the section's summary. */
 .sectionHead {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-3);
+}
+
+.sectionHead > :first-child {
+  min-width: 0;
+}
+
+.sectionHead > :last-child:not(:first-child) {
+  flex: none;
+}
+
+@media (max-width: 639px) {
+  .sectionHead {
+    flex-wrap: wrap;
+  }
 }
 
 .sectionTitle {

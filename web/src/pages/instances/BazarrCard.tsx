@@ -349,9 +349,7 @@ export function BazarrCard({ inst }: { inst: Instance }) {
           </>
         ) : (
           <div className={ui.actions}>
-            <Button variant="primary" onClick={() => setEditing(true)}>
-              Connect Bazarr
-            </Button>
+            <Button onClick={() => setEditing(true)}>Connect Bazarr</Button>
           </div>
         )}
       </div>

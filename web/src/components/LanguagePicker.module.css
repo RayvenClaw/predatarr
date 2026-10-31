@@ -54,8 +54,9 @@
 .remove {
   display: inline-grid;
   place-items: center;
-  width: 1.4rem;
-  height: 1.4rem;
+  /* 24 px: the smallest target allowed beside a text field (WCAG 2.5.8). */
+  width: 1.5rem;
+  height: 1.5rem;
   border: 0;
   border-radius: 50%;
   background: transparent;
