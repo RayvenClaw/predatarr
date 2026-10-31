@@ -541,7 +541,7 @@ What predatarr adds, as children of the skin so that it also shows in full scree
   loads the other playlist **at the current time**; the player keeps the paused/playing state, the
   playback speed and the chosen caption track (matched by language and name) across the switch.
 - **"Waiting for Usenet…"** over the picture while the video is stalled waiting for data.
-- **Position.** The position is saved every 5 s under the release name (§12.5) and the chosen
+- **Position.** The position is saved every 5 s under the stream's `resume_key` (§12.5) and the chosen
   resume position is applied as the engine's start position.
 - **Errors.** A fatal media error shows the skin's error dialog; a segment that cannot be built is
   a 502 (not a 404) and hls.js retries it with back-off before the dialog appears.
@@ -582,7 +582,8 @@ our own CSS module and the public `--media-*` custom properties.
 
 Leaving the page (route change, tab close) sends `DELETE /api/v1/stream/{id}` (a `keepalive`
 fetch, so it survives unload), which frees the connections. The playback position is saved every
-few seconds in `localStorage` under the release name; opening the same release offers to resume
+few seconds in `localStorage` under `resume_key`, a keyed digest of the release name that says
+nothing without the server's key, so no release name stays in the browser; opening the same release offers to resume
 from there ("Resume at 41:12" / "Start over") and applies the choice before playing.
 
 ### 12.6 Accessibility

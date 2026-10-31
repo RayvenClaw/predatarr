@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
 import {
@@ -19,16 +19,26 @@ import {
   Field,
   Loading,
   Modal,
+  NoMatches,
   PageHeader,
   RelTime,
   Select,
   ui,
 } from "../../components/ui";
-import { formatBytes, formatCount, plural } from "../../lib/format";
-import { arrange, NAME_MAX, NZB_LIBRARY_KEY, SORTS, type NzbEntry, type Sort } from "./model";
+import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
+import {
+  arrange,
+  loadFilter,
+  NAME_MAX,
+  NZB_LIBRARY_KEY,
+  saveFilter,
+  SORTS,
+  type NzbEntry,
+  type Sort,
+} from "./model";
 import s from "./NzbLibrary.module.css";
 
-/** Rows shown at first and added by "Show more". */
+/** Rows shown at first and added by "Load more". */
 const ROWS = 200;
 
 function Rename({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
@@ -99,10 +109,10 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
       <th scope="row" className={s.name}>
         {entry.name}
       </th>
-      <td className={s.wide}>{entry.indexer ?? "–"}</td>
-      <td className={s.num}>{formatBytes(entry.posted_bytes)}</td>
+      <td className={s.wide}>{entry.indexer ?? NO_VALUE}</td>
+      <td className={ui.num}>{formatBytes(entry.posted_bytes)}</td>
       <td className={s.wide}>
-        <RelTime at={entry.saved_at} empty="–" />
+        <RelTime at={entry.saved_at} empty={NO_VALUE} />
       </td>
       <td className={s.wide}>
         <RelTime at={entry.last_played_at} empty="Never" />
@@ -131,7 +141,7 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
         </Button>
         <Confirm
           trigger={
-            <Button size="sm" variant="ghost" aria-label={`Delete ${entry.name}`}>
+            <Button size="sm" variant="danger" aria-label={`Delete ${entry.name}`}>
               Delete
             </Button>
           }
@@ -153,8 +163,16 @@ export function NzbLibraryPage() {
     queryKey: NZB_LIBRARY_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library", { signal })),
   });
-  const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState<Sort>("new");
+  // Watching one and coming back keeps the place. The sort lives in the address; the filter holds
+  // words of release names, so it stays out of it, and out of the browser's history.
+  const [params, setParams] = useSearchParams();
+  const sort = SORTS.find((o) => o.value === params.get("sort"))?.value ?? "new";
+  const [filter, setFilter] = useState(loadFilter);
+  const narrow = (v: string) => {
+    setFilter(v);
+    saveFilter(v);
+    setShown(ROWS);
+  };
   const [shown, setShown] = useState(ROWS);
   const [renaming, setRenaming] = useState<number | null>(null);
 
@@ -191,14 +209,17 @@ export function NzbLibraryPage() {
             label="Filter by name"
             placeholder="Name contains…"
             value={filter}
-            onChange={(v) => {
-              setFilter(v);
-              setShown(ROWS);
-            }}
+            onChange={narrow}
           />
           <label className={ui.inline}>
             <span>Sort</span>
-            <Select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+            <Select
+              value={sort}
+              onChange={(e) => {
+                const value = e.target.value as Sort;
+                setParams(value === "new" ? {} : { sort: value });
+              }}
+            >
               {SORTS.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -214,11 +235,11 @@ export function NzbLibraryPage() {
         </div>
         {rows.length === 0 ? (
           <Card>
-            <EmptyState title="No entry matches">Try fewer words.</EmptyState>
+            <NoMatches onClear={() => narrow("")}>Try fewer words.</NoMatches>
           </Card>
         ) : (
           <div className={ui.tableWrap}>
-            <table className={cx(ui.table, s.list)}>
+            <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
               <thead>
                 <tr>
                   <th scope="col">Name</th>
@@ -241,7 +262,7 @@ export function NzbLibraryPage() {
         )}
         {rows.length > shown && (
           <div className={s.more}>
-            <Button onClick={() => setShown((n) => n + ROWS)}>Show more</Button>
+            <Button onClick={() => setShown((n) => n + ROWS)}>Load more</Button>
           </div>
         )}
       </>
@@ -251,7 +272,7 @@ export function NzbLibraryPage() {
   return (
     <>
       <PageHeader
-        title="NZB Library"
+        title="NZB library"
         description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
       />
       {body}

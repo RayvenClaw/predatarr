@@ -155,7 +155,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/nzb-library",
-        label: "NZB Library",
+        label: "NZB library",
         hint: "Releases you saved from a stream: watch them again, download or rename them.",
         icon: ICON.bookmark,
         end: false,

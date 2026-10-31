@@ -229,8 +229,11 @@ export function PageHeader({
   actions,
   crumbs,
   help,
+  documentTitle,
 }: {
   title: ReactNode;
+  /** The tab's title and so the browser history's, when it should differ from `title`. */
+  documentTitle?: string;
   description?: ReactNode;
   actions?: ReactNode;
   /** The pages above this one, outermost first. Top-level pages have none. */
@@ -238,7 +241,7 @@ export function PageHeader({
   /** How the page works, in a few points: see PageHelp. */
   help?: { id: string; content: ReactNode };
 }) {
-  useDocumentTitle(typeof title === "string" ? title : undefined);
+  useDocumentTitle(documentTitle ?? (typeof title === "string" ? title : undefined));
   return (
     <>
       <header className={s.pageHeader}>

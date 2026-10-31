@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, ApiError, isTransient, unwrap, type Schemas } from "../api/client";
+import { forgetSessionTraces } from "../lib/traces";
 
 export type Me = Schemas["Me"];
 
@@ -33,6 +34,7 @@ export function signedOut(qc: QueryClient) {
   qc.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
   qc.getMutationCache().clear();
   qc.setQueryData(ME_KEY, null);
+  forgetSessionTraces();
 }
 
 /**

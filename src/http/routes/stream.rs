@@ -154,6 +154,9 @@ where
 /// read on each answer rather than kept in the session.
 pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
     let mut info = s.info();
+    if let Some(ready) = &mut info.ready {
+        ready.resume_key = st.key.tag("stream-resume", ready.release_name.as_bytes());
+    }
     if let Some(source) = s.source() {
         info.library_id = crate::db::nzb_library::id_of(&st.db, &source.digest).await?;
     }

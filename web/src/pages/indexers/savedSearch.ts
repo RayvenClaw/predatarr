@@ -4,6 +4,7 @@
  * the page as it was; when the server has forgotten the search, the saved request is run again.
  * What is kept for good (localStorage) is only the page size and the columns shown.
  */
+import { MANUAL_SEARCH_KEY } from "../../lib/traces";
 import { COLUMN_KEYS, DEFAULT_COLUMNS, FIXED } from "./searchColumns";
 import {
   DEFAULT_LIMIT,
@@ -19,7 +20,7 @@ import {
   type View,
 } from "./searchModel";
 
-const KEY = "predatarr.manual-search.v2";
+const KEY = MANUAL_SEARCH_KEY;
 const PREFS_KEY = "predatarr.manual-search.prefs.v1";
 const MAX_LIST = 200;
 

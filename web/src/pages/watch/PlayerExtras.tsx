@@ -122,8 +122,8 @@ export function PlayerExtras({
   useEffect(() => {
     if (!(at > 0) || (!paused && Math.abs(at - saved.current) < SAVE_EVERY)) return;
     saved.current = at;
-    savePosition(ready.release_name, at, duration, Date.now());
-  }, [at, paused, duration, ready.release_name]);
+    savePosition(ready.resume_key, at, duration, Date.now());
+  }, [at, paused, duration, ready.resume_key]);
 
   // The lock screen and the media notification show the release name.
   useEffect(() => {

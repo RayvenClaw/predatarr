@@ -123,7 +123,7 @@ async fn open(st: &AppState, id: i64, row: SealedRow) -> Option<(Zeroizing<Vec<u
 /// Builds the session's NZB from the row. It runs inside the session, like a grab from the indexer.
 async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     let failure = |detail: &str| {
-        StreamFailure::new("library_unreadable", "This entry of the NZB Library cannot be read.").with_detail(detail)
+        StreamFailure::new("library_unreadable", "This entry of the NZB library cannot be read.").with_detail(detail)
     };
     let row = db::sealed(&st.db, id).await.map_err(|_| failure("the entry could not be read"))?;
     let row = row.ok_or_else(|| failure("the entry was deleted"))?;
@@ -190,7 +190,7 @@ pub async fn save_nzb(
         Inserted::Full => Err(ApiError::new(
             StatusCode::CONFLICT,
             "library_full",
-            "The NZB Library is full. Delete some entries first.",
+            "The NZB library is full. Delete some entries first.",
         )),
     }
 }

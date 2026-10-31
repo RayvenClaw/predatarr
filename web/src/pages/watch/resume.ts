@@ -1,6 +1,9 @@
-/** The playback position per release, kept in localStorage (docs/specs/streaming.md §12.5). */
+/**
+ * The playback position per release, kept in localStorage (docs/specs/streaming.md §12.5), under
+ * the server's opaque `resume_key`: a release name never stays behind in the browser.
+ */
 
-const KEY = "predatarr.watch.resume";
+const KEY = "predatarr.watch.resume.v2";
 const MAX_ENTRIES = 50;
 /** Not worth resuming near the start or the end. */
 const MIN_SECONDS = 15;

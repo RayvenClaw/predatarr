@@ -429,13 +429,20 @@ pub async fn update_indexer(
         return Err(name_taken());
     }
     let moved = row.base_url != c.base_url || row.api_path != c.api_path || row.protocol != req.protocol.as_str();
+    // A new proxy sees the whole request of a plain-http indexer, the key included. Only setting
+    // one counts: taking a proxy away sends the key to no one new.
+    let saved_proxy = row.proxy_url_enc.as_ref().and_then(|enc| {
+        let plain = st.key.decrypt(enc, &db::outbound_proxy_aad(row.id)).ok()?;
+        String::from_utf8(plain.to_vec()).ok()
+    });
+    let reproxied = matches!(&c.proxy, Some(Some(new)) if saved_proxy.as_deref() != Some(new.as_str()));
     let enc = match req.api_key.as_deref() {
         Some(k) => {
             validate_key(k)?;
             Some(st.key.encrypt(k.as_bytes(), &db::api_key_aad(row.id)))
         }
         // A stored key never follows the connection to a different server.
-        None if moved => return Err(key_required()),
+        None if moved || reproxied => return Err(key_required()),
         None => None,
     };
     let new = NewIndexer {
@@ -468,8 +475,14 @@ pub async fn update_indexer(
         Some(None) => db::set_outbound_proxy(&st.db, row.id, None).await?,
         None => {}
     }
-    audit_ix(&st, &principal, "indexer_updated", row.id, json!({ "key_replaced": enc.is_some(), "moved": moved }))
-        .await?;
+    audit_ix(
+        &st,
+        &principal,
+        "indexer_updated",
+        row.id,
+        json!({ "key_replaced": enc.is_some(), "moved": moved, "proxy_changed": proxy_changed }),
+    )
+    .await?;
     st.indexers.request_sync();
     Ok(Json(to_out(&st, load_ix(&st, row.id).await?).await?))
 }

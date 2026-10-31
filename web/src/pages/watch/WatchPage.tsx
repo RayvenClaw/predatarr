@@ -5,13 +5,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, ApiError, errorMessage, unwrap } from "../../api/client";
+import { api, unwrap } from "../../api/client";
 import {
   buttonClass,
   Button,
   Card,
   Chip,
   EmptyState,
+  ErrorState,
   ErrorText,
   Loading,
   PageHeader,
@@ -28,7 +29,7 @@ import {
   type Supported,
 } from "./codec";
 import { clock, loadPosition } from "./resume";
-import { streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
+import { streamGone, streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
 // The player (Video.js, hls.js, the skin's styles: about 250 kB gzipped) is its own chunk, not
@@ -78,7 +79,7 @@ function SaveNzb({ info }: { info: StreamInfo }) {
     },
   });
   if (info.library_id !== null && info.library_id !== undefined) {
-    return <Chip tone="ok">Saved to the NZB Library</Chip>;
+    return <Chip tone="ok">Saved to the NZB library</Chip>;
   }
   if (!info.saveable) return null;
   return (
@@ -168,7 +169,7 @@ function Playable({
     };
   }, [checked, supported]);
 
-  const saved = useMemo(() => loadPosition(ready.release_name), [ready.release_name]);
+  const saved = useMemo(() => loadPosition(ready.resume_key), [ready.resume_key]);
   // undefined: not asked yet; null: start over; number: resume there.
   const [choice, setChoice] = useState<number | null | undefined>(undefined);
 
@@ -260,17 +261,19 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
   const title = info?.ready?.release_name ?? "Watch";
 
   let body;
-  if (q.error) {
-    const gone = q.error instanceof ApiError && q.error.status === 404;
+  if (streamGone(q.error)) {
     body = (
-      <EmptyState
-        title={gone ? "This stream has ended" : "Could not reach the stream"}
-        action={<BackLink />}
-      >
-        {gone
-          ? `Streams stop after a few minutes without a viewer. Start it again from the ${origin.name}.`
-          : errorMessage(q.error)}
+      <EmptyState title="This stream has ended" action={<BackLink />}>
+        {`Streams stop after a few minutes without a viewer. Start it again from the ${origin.name}.`}
       </EmptyState>
+    );
+  } else if (q.error && !info) {
+    body = (
+      <ErrorState
+        title="Could not reach the stream"
+        error={q.error}
+        onRetry={() => void q.refetch()}
+      />
     );
   } else if (!info) {
     body = <Loading label="Opening the stream…" />;
@@ -290,6 +293,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
     <>
       <PageHeader
         title={title}
+        documentTitle="Watch"
         actions={
           <>
             {info && <SaveNzb info={info} />}

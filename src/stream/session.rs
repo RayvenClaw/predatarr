@@ -270,6 +270,9 @@ pub struct StreamReady {
     pub video_converted: bool,
     pub subtitles: Vec<StreamSubtitle>,
     pub release_name: String,
+    /// What the browser files this release's playback position under: it says nothing about the
+    /// release, so a release name never stays behind in the browser's storage.
+    pub resume_key: String,
     pub duration_ms: u64,
     pub segments: usize,
     pub video_codec: String,
@@ -394,6 +397,7 @@ impl Session {
                     },
                     subtitles: r.subs.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
                     release_name: r.release_name.clone(),
+                    resume_key: String::new(),
                     duration_ms: r.stream.duration_ms(),
                     segments: r.stream.segment_count(),
                     video_codec: r.stream.video_entry().codec_string.clone(),

@@ -63,6 +63,7 @@ const release = "Film.2020.1080p.WEB";
 function ready(over: Partial<Ready> = {}): Ready {
   return {
     release_name: release,
+    resume_key: "opaque",
     duration_ms: 7_200_000,
     segments: 1500,
     video_codec: "avc1.640028",
@@ -279,11 +280,11 @@ describe("status, position and lock screen", () => {
 
   const saved = () =>
     (
-      JSON.parse(localStorage.getItem("predatarr.watch.resume") ?? "{}") as Record<
+      JSON.parse(localStorage.getItem("predatarr.watch.resume.v2") ?? "{}") as Record<
         string,
         { t: number }
       >
-    )[release]?.t;
+    ).opaque?.t;
 
   it("saves the position every five seconds while playing, and when paused", () => {
     player.set({ playback: { paused: false } });

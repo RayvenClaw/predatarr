@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { arrange, type NzbEntry } from "./model";
@@ -43,6 +43,25 @@ describe("arrange", () => {
 });
 
 describe("the NZB Library page", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  it("keeps the filter across a visit to the player, out of the address", async () => {
+    sessionStorage.setItem("predatarr.nzb-library.filter", "movie");
+    mockApi({
+      "GET /nzb-library": {
+        status: 200,
+        body: [entry(), entry({ id: 2, name: "Other.Show.S01" })],
+      },
+    });
+    renderPage(<NzbLibraryPage />, { path: "/nzb-library?sort=name", route: "/nzb-library" });
+    expect(await screen.findByRole("searchbox", { name: "Filter by name" })).toHaveProperty(
+      "value",
+      "movie",
+    );
+    expect(screen.getByText("1 of 2 entries")).toBeTruthy();
+    expect(screen.getByLabelText("Sort")).toHaveProperty("value", "name");
+  });
+
   it("says how to fill an empty library", async () => {
     page({ "GET /nzb-library": { status: 200, body: [] } });
     expect(await screen.findByText("Nothing saved yet")).toBeTruthy();
@@ -148,6 +167,8 @@ describe("the NZB Library page", () => {
     );
     expect(screen.getByText("1 of 2 entries")).toBeTruthy();
     await user.type(screen.getByRole("searchbox", { name: "Filter by name" }), " zzz");
-    expect(await screen.findByText("No entry matches")).toBeTruthy();
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("table", { name: "Saved NZB files" })).toBeTruthy();
   });
 });

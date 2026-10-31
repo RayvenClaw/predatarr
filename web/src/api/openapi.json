@@ -19166,6 +19166,7 @@
           "video_converted",
           "subtitles",
           "release_name",
+          "resume_key",
           "duration_ms",
           "segments",
           "video_codec",
@@ -19209,6 +19210,10 @@
           },
           "release_name": {
             "type": "string"
+          },
+          "resume_key": {
+            "type": "string",
+            "description": "What the browser files this release's playback position under: it says nothing about the\nrelease, so a release name never stays behind in the browser's storage."
           },
           "segments": {
             "type": "integer",

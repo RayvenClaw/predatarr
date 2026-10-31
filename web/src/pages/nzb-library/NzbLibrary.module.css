@@ -6,12 +6,6 @@
   min-width: 16rem;
 }
 
-.num {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .actions {
   white-space: nowrap;
 }

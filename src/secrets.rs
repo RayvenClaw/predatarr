@@ -6,6 +6,7 @@ use std::path::Path;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -107,6 +108,16 @@ impl SecretKey {
         Ok(Self::from_bytes(*bytes))
     }
 
+    /// A keyed digest of `data` for `purpose`, in hex: stable across restarts, and without the key
+    /// it says nothing about `data`, not even by guessing it.
+    pub fn tag(&self, purpose: &str, data: &[u8]) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.0.expose_secret()).expect("HMAC takes a key of any length");
+        mac.update(purpose.as_bytes());
+        mac.update(&[0]);
+        mac.update(data);
+        hex::encode(mac.finalize().into_bytes())
+    }
+
     /// Encrypt `plaintext` with XChaCha20-Poly1305. `aad` binds the ciphertext
     /// to its use (e.g. `instance:3:api_key`) so it cannot be moved to another row.
     pub fn encrypt(&self, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
@@ -166,6 +177,17 @@ pub fn is_lower_hex(s: &str, len: usize) -> bool {
 mod tests {
     use super::*;
     use crate::testutil::tempdir;
+
+    #[test]
+    fn a_tag_depends_on_key_purpose_and_data_alone() {
+        let (a, b) = (SecretKey::from_bytes([1; 32]), SecretKey::from_bytes([2; 32]));
+        let tag = a.tag("p", b"Film");
+        assert_eq!((tag.len(), tag.clone()), (64, a.tag("p", b"Film")), "stable");
+        assert_ne!(tag, b.tag("p", b"Film"), "a guess needs the key");
+        assert_ne!(tag, a.tag("q", b"Film"));
+        assert_ne!(tag, a.tag("p", b"Film2"));
+        assert_ne!(a.tag("p", b"xy"), a.tag("px", b"y"), "purpose and data cannot run together");
+    }
 
     #[test]
     fn round_trips_and_binds_aad() {

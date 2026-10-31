@@ -475,7 +475,7 @@ hunts, open actions and open outcomes are never deleted. Hourly statistics keep 
 | `PREDATARR_SECRET_KEY` / `PREDATARR_SECRET_KEY_FILE` | one **required** | 64 hex chars (32 bytes), inline or in a file; not both. Refuse to start otherwise. Warn if a file is world-readable. |
 | `PREDATARR_ADMIN_USER` / `PREDATARR_ADMIN_PASSWORD` or `_FILE` | `admin` / unset | Password inline or in a file, not both; read only while no user exists. Password 12–256 chars. |
 | `PREDATARR_AUTH_MODE` | `local` | `local` or `proxy` |
-| `PREDATARR_TRUSTED_PROXIES` | empty | CIDR list; required for `proxy` |
+| `PREDATARR_TRUSTED_PROXIES` | empty | CIDR list; required for `proxy`. Set it behind any TLS proxy: a request from one of these has its client read from `X-Forwarded-For` (the nearest entry that is not a listed proxy), for the login throttles and the audit log |
 | `PREDATARR_PROXY_USER_HEADER` | `Remote-User` | HTTP token |
 | `PREDATARR_PUBLIC_ORIGIN` | unset (falls back to `Host`) | `https://host[:port]`; its host is added to a generated certificate |
 | `PREDATARR_BASE_PATH` | `/` | `^/[a-z0-9_/-]{0,64}$`; injected as `<base href>` into `index.html` |

@@ -6562,6 +6562,11 @@ export interface components {
             /** Format: int64 */
             missing_articles: number;
             release_name: string;
+            /**
+             * @description What the browser files this release's playback position under: it says nothing about the
+             *     release, so a release name never stays behind in the browser's storage.
+             */
+            resume_key: string;
             segments: number;
             subtitles: components["schemas"]["StreamSubtitle"][];
             /** Format: int64 */

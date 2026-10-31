@@ -216,6 +216,13 @@ async fn testing_an_indexer_fetches_its_capabilities() {
         s.app.send(post("/api/v1/indexers/test", json!({ "base_url": url, "allow_http": true })).cookie(c)).await;
     assert_eq!(nokey.code(), "api_key_required");
 
+    // Saving follows the same rule as testing: the stored key is not handed to a new proxy.
+    let saved = |proxy: Value| json!({ "name": "Up", "protocol": "usenet", "base_url": url, "allow_http": true, "proxy_url": proxy });
+    let path = format!("/api/v1/indexers/{}", s.indexer);
+    let set =
+        s.app.send(req(Method::PUT, &path).body(saved(json!("http://127.0.0.1:3128")).to_string()).cookie(c)).await;
+    assert_eq!((set.status, set.code()), (StatusCode::BAD_REQUEST, "api_key_required"), "{}", set.raw);
+
     // Failures are described in generic terms, with a code.
     let down = s
         .app

@@ -65,7 +65,7 @@ const MAX_LOCATION: usize = 4096;
 /// `media-src` names `blob:` because the player feeds the video element from a MediaSource, whose URL is
 /// a `blob:` one the page created itself (docs/specs/streaming.md §9.4). `style-src-elem` allows exactly one
 /// inline stylesheet by its hash: the buffering spinner's keyframes, which the Video.js player injects.
-const CSP: &str = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src-elem 'self' 'sha256-20mtW7QL/m+GnGSlicaFajrhxQFmju52t2iGt9eIJ9A='; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const CSP: &str = "default-src 'self'; object-src 'none'; img-src 'self' data:; media-src 'self' blob:; style-src-elem 'self' 'sha256-20mtW7QL/m+GnGSlicaFajrhxQFmju52t2iGt9eIJ9A='; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 #[derive(Clone)]
 pub struct AppState {

@@ -92,7 +92,7 @@ describe("navigation", () => {
     expect(names(indexers)).toEqual([
       "Indexers",
       "Manual search",
-      "NZB Library",
+      "NZB library",
       "Index sync",
       "Indexer statistics",
     ]);
@@ -106,7 +106,7 @@ describe("navigation", () => {
     expect(names(indexers)).toEqual([
       "Indexers",
       "Manual search",
-      "NZB Library",
+      "NZB library",
       "Index sync",
       "Indexer statistics",
       "Smart indexing flow",

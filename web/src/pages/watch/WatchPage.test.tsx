@@ -27,6 +27,7 @@ const player = () => screen.findByRole("region", { name: "Player" });
 function ready(over: Partial<Ready> = {}): Ready {
   return {
     release_name: "Film.2020.1080p.WEB",
+    resume_key: "opaque",
     duration_ms: 7_200_000,
     segments: 1500,
     video_codec: "avc1.640028",
@@ -136,7 +137,7 @@ describe("preparing and failing", () => {
     });
     renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
     await user.click(await screen.findByRole("button", { name: "Save NZB" }));
-    expect(await screen.findByText("Saved to the NZB Library")).toBeTruthy();
+    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save NZB" })).toBeNull();
     expect(api.find("POST", "/stream/s1/save")).toHaveLength(1);
   });
@@ -150,7 +151,7 @@ describe("preparing and failing", () => {
   it("shows an entry that is already saved, and why a save failed", async () => {
     const user = userEvent.setup();
     setup({ ...info("ready", ready()), saveable: true, library_id: 3 });
-    expect(await screen.findByText("Saved to the NZB Library")).toBeTruthy();
+    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Saved/ })).toBeNull();
     cleanup();
 
@@ -160,13 +161,13 @@ describe("preparing and failing", () => {
       "POST /stream/{id}/save": {
         status: 409,
         body: {
-          error: { code: "library_full", message: "The NZB Library is full.", request_id: "r" },
+          error: { code: "library_full", message: "The NZB library is full.", request_id: "r" },
         },
       },
     });
     renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
     await user.click(await screen.findByRole("button", { name: "Save NZB" }));
-    expect(await screen.findByText(/The NZB Library is full/)).toBeTruthy();
+    expect(await screen.findByText(/The NZB library is full/)).toBeTruthy();
   });
 
   it("goes back to the library, and skips the indexer step, for a stream started there", async () => {
@@ -176,6 +177,32 @@ describe("preparing and failing", () => {
     expect(screen.getByRole("link", { name: "Stop and go back" }).getAttribute("href")).toBe(
       "/nzb-library",
     );
+  });
+
+  it("keeps a playing film through a failed poll, and keeps polling", async () => {
+    let n = 0;
+    const api = mockApi({
+      "GET /stream/{id}": () =>
+        n++ === 0
+          ? { status: 200, body: info("ready", ready()) }
+          : { status: 500, body: { error: { code: "internal", message: "x" } } },
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    expect(await player()).toBeTruthy();
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 5_200));
+    });
+    expect(api.find("GET", "/stream/s1").length).toBeGreaterThan(1);
+    expect(screen.getByRole("region", { name: "Player" })).toBeTruthy();
+    expect(screen.queryByText("Could not reach the stream")).toBeNull();
+  });
+
+  it("keeps the release's name out of the tab's title, and so the browser's history", async () => {
+    setup();
+    expect(await screen.findByRole("heading", { name: "Film.2020.1080p.WEB" })).toBeTruthy();
+    expect(document.title).not.toContain("Film");
+    expect(document.title).toContain("Watch");
   });
 
   it("says a stream that is gone has ended", async () => {
@@ -342,7 +369,7 @@ describe("leaving and resuming", () => {
   });
 
   it("offers to resume where the release was left and applies the choice", async () => {
-    savePosition("Film.2020.1080p.WEB", 2472, 7200, 1);
+    savePosition("opaque", 2472, 7200, 1);
     const user = userEvent.setup();
     setup();
     expect(
@@ -354,7 +381,7 @@ describe("leaving and resuming", () => {
   });
 
   it("starts over when asked to", async () => {
-    savePosition("Film.2020.1080p.WEB", 2472, 7200, 1);
+    savePosition("opaque", 2472, 7200, 1);
     const user = userEvent.setup();
     setup();
     await user.click(await screen.findByRole("button", { name: "Start over" }));

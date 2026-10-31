@@ -24,7 +24,7 @@ describe("resume position", () => {
     expect(loadPosition("Film 59")).toBe(100);
     expect(loadPosition("Film 0")).toBeNull();
     expect(
-      Object.keys(JSON.parse(localStorage.getItem("predatarr.watch.resume") ?? "{}")),
+      Object.keys(JSON.parse(localStorage.getItem("predatarr.watch.resume.v2") ?? "{}")),
     ).toHaveLength(50);
   });
 

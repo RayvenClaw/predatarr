@@ -108,16 +108,42 @@ impl<S: Send + Sync> FromRequestParts<S> for Principal {
     }
 }
 
-/// The TCP peer address, if the server recorded one.
+/// The client's address: the TCP peer, or behind a trusted proxy the one that proxy names. Login
+/// throttles and the audit log key on it, so without this every visitor of a proxied install
+/// would share one bucket and one failed-login lockout.
 pub struct PeerIp(pub IpAddr);
 
-impl<S: Send + Sync> FromRequestParts<S> for PeerIp {
+impl FromRequestParts<AppState> for PeerIp {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self(peer_ip(&parts.extensions).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))))
+    async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
+        let peer = peer_ip(&parts.extensions).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        Ok(Self(client_ip(peer, &parts.headers, |ip| st.cfg.is_trusted_proxy(ip))))
     }
 }
+
+/// The nearest address in `X-Forwarded-For` that is not itself a trusted proxy, read from the
+/// right: a client writes whatever it likes on the left, only what trusted proxies appended counts.
+/// Without a trusted peer the header means nothing; if it holds junk, the last good address stands.
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted: impl Fn(IpAddr) -> bool) -> IpAddr {
+    let mut client = peer;
+    if !trusted(peer) {
+        return client;
+    }
+    let values: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
+    let hops = values.iter().rev().flat_map(|v| v.to_str().unwrap_or_default().rsplit(','));
+    for hop in hops.take(MAX_FORWARDED_HOPS) {
+        let Ok(ip) = hop.trim().parse::<IpAddr>() else { break };
+        client = canonical_ip(ip);
+        if !trusted(client) {
+            break;
+        }
+    }
+    client
+}
+
+/// `X-Forwarded-For` entries looked at: more proxies than this in a row is not a real setup.
+const MAX_FORWARDED_HOPS: usize = 16;
 
 fn peer_ip(ext: &Extensions) -> Option<IpAddr> {
     ext.get::<ConnectInfo<SocketAddr>>().map(|c| canonical_ip(c.0.ip()))
@@ -571,6 +597,29 @@ impl Drop for Attempt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_is_the_nearest_address_no_trusted_proxy_vouches_past() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let trusted = |ip: IpAddr| ip.to_string().starts_with("10.");
+        let ip = |headers: &[&str], peer| {
+            let mut h = HeaderMap::new();
+            for v in headers {
+                h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+            }
+            client_ip(peer, &h, trusted).to_string()
+        };
+        assert_eq!(ip(&["203.0.113.9"], proxy), "203.0.113.9");
+        assert_eq!(ip(&["1.1.1.1, 203.0.113.9"], proxy), "203.0.113.9", "the left is the client's to write");
+        assert_eq!(ip(&["203.0.113.9, 10.0.0.2"], proxy), "203.0.113.9", "a second proxy is skipped");
+        assert_eq!(ip(&["1.1.1.1", "203.0.113.9"], proxy), "203.0.113.9", "several headers read as one list");
+        assert_eq!(ip(&["::ffff:203.0.113.9"], proxy), "203.0.113.9");
+        assert_eq!(ip(&[], proxy), "10.0.0.1", "no header: the proxy itself");
+        assert_eq!(ip(&["junk"], proxy), "10.0.0.1");
+        assert_eq!(ip(&["1.1.1.1, junk, 10.0.0.2"], proxy), "10.0.0.2", "nothing past junk counts");
+        // Anyone else cannot choose their own address.
+        assert_eq!(ip(&["203.0.113.9"], "192.0.2.7".parse().unwrap()), "192.0.2.7");
+    }
 
     #[test]
     fn api_key_format() {

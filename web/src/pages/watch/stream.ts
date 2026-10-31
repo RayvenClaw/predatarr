@@ -1,7 +1,7 @@
 /** Data and lifecycle of one stream session (docs/specs/streaming.md §12). */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { api, baseUrl, isTransient, unwrap, type Schemas } from "../../api/client";
+import { api, ApiError, baseUrl, isTransient, unwrap, type Schemas } from "../../api/client";
 
 export type StreamInfo = Schemas["StreamInfo"];
 
@@ -11,13 +11,19 @@ export const streamKey = (id: string) => ["stream", id] as const;
 export const PREPARING_MS = 500;
 export const PLAYING_MS = 5_000;
 
+/** The stream no longer exists, or the session that owned it does not. */
+export const streamGone = (e: unknown) =>
+  e instanceof ApiError && (e.status === 404 || e.status === 401);
+
 export function useStream(id: string) {
   return useQuery({
     queryKey: streamKey(id),
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/stream/{id}", { params: { path: { id } }, signal })),
     refetchInterval: (q) => {
-      if (q.state.error) return false;
+      // Only an answer that ends the stream stops the polling. A failed poll must not: these keep
+      // the reaper away from a film that is playing fine from its buffer.
+      if (streamGone(q.state.error)) return false;
       const phase = q.state.data?.phase;
       return phase === "failed" ? false : phase === "ready" ? PLAYING_MS : PREPARING_MS;
     },

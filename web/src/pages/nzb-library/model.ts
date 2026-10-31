@@ -1,5 +1,6 @@
 /** What the NZB Library page shows and how it narrows it (docs/specs/nzb-library.md). */
 import type { Schemas } from "../../api/client";
+import { NZB_FILTER_KEY } from "../../lib/traces";
 
 export type NzbEntry = Schemas["NzbEntry"];
 
@@ -16,7 +17,29 @@ export const SORTS = [
 ] as const;
 export type Sort = (typeof SORTS)[number]["value"];
 
-/** Entries matching `filter` (every word, in any order, ignoring case), sorted by `sort`. */
+/** The filter of this tab, kept while it watches a film; a sign-out forgets it. */
+export function loadFilter(): string {
+  try {
+    return sessionStorage.getItem(NZB_FILTER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveFilter(filter: string) {
+  try {
+    if (filter) sessionStorage.setItem(NZB_FILTER_KEY, filter);
+    else sessionStorage.removeItem(NZB_FILTER_KEY);
+  } catch {
+    // Storage blocked: the filter lasts as long as the page.
+  }
+}
+
+/**
+ * Entries matching `filter` (every word, in any order, ignoring case), sorted by `sort`. Done here on
+ * purpose: the words are parts of release names, and a query string ends up in a proxy's log. The
+ * server caps the list at 5000 entries.
+ */
 export function arrange(entries: NzbEntry[], filter: string, sort: Sort): NzbEntry[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const kept = words.length

@@ -412,6 +412,8 @@ start and reuses it (names: `localhost`, the bind address, the `PREDATARR_PUBLIC
 `PREDATARR_TLS_HOSTS`, comma-separated). Bring your own with `PREDATARR_TLS_CERT_FILE` and
 `PREDATARR_TLS_KEY_FILE` (PEM; `predatarr gen-cert --out DIR HOST...` writes a pair), or set
 `PREDATARR_TLS=off` behind a TLS-terminating proxy. The container healthcheck follows.
+Behind a proxy also set `PREDATARR_TRUSTED_PROXIES` to its address: without it every visitor counts as the
+proxy, so a few wrong passwords lock everyone out of signing in and the audit log shows only the proxy.
 `PREDATARR_PUBLIC_ORIGIN` unset means the login origin check uses the request's `Host`.
 
 The secret key and first admin password can be given directly as `PREDATARR_SECRET_KEY` and
