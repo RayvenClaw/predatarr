@@ -139,7 +139,7 @@ describe("indexers page", () => {
             last_error: "indexer_error",
             backoff_until: 4_000_000_000,
           }),
-          indexer({ id: 4, name: "Off", enabled: false }),
+          indexer({ id: 4, name: "Idle", enabled: false }),
         ],
       },
     });
@@ -147,10 +147,10 @@ describe("indexers page", () => {
     const list = await screen.findByRole("list", { name: "Indexer list" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
     expect(within(list).getByText("Used by 1 instance")).toBeTruthy();
-    expect(within(list).getByText("Disabled")).toBeTruthy();
+    expect(within(list).getByText("Key refused")).toBeTruthy();
     expect(within(list).getByText(/The indexer refused the API key\. Replace it/)).toBeTruthy();
     expect(within(list).getByText("Backing off")).toBeTruthy();
-    expect(within(list).getByText("Switched off")).toBeTruthy();
+    expect(within(list).getByText("Off")).toBeTruthy();
     expect(document.body.textContent).not.toContain(KEY);
     expectLabelsInNames(document.body);
     // A relative time also gives the exact one.
@@ -267,7 +267,7 @@ describe("indexers page", () => {
     expect(api.find("POST", "/indexers")).toHaveLength(0);
 
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "NZBs" } });
-    fireEvent.change(within(dialog).getByLabelText("Indexer URL"), {
+    fireEvent.change(within(dialog).getByLabelText("Indexer address"), {
       target: { value: "http://nzbs.lan" },
     });
     expect(within(dialog).getByText(/Plain HTTP needs/)).toBeTruthy();
@@ -318,7 +318,7 @@ describe("indexers page", () => {
     expect(screen.getByText("A key is stored. Enter a new one to replace it.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
-    expect(await screen.findByText(/Works · search, movie-search · 1 category$/)).toBeTruthy();
+    expect(await screen.findByText(/Works · text and movie search · 1 category$/)).toBeTruthy();
     expect(api.find("POST", "/indexers/test")[0]?.body).toEqual({
       base_url: "https://nzbs.example.com",
       api_path: "/api",
@@ -327,15 +327,17 @@ describe("indexers page", () => {
       indexer_id: 1,
     });
 
-    fireEvent.change(screen.getByLabelText("Indexer URL"), {
+    fireEvent.change(screen.getByLabelText("Indexer address"), {
       target: { value: "https://other.example.com" },
     });
     expect(
-      screen.queryByText("Changing the URL, API path or protocol needs the API key again."),
+      screen.queryByText("Changing the address, API path or protocol needs the API key again."),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(
-      await screen.findByText("Changing the URL, API path or protocol needs the API key again."),
+      await screen.findByText(
+        "Changing the address, API path or protocol needs the API key again.",
+      ),
     ).toBeTruthy();
     expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
@@ -357,7 +359,7 @@ describe("indexers page", () => {
     expect(screen.queryByText("Use 1–64 characters.")).toBeNull();
     expect(api.find("POST", "/indexers/test")).toHaveLength(0);
 
-    fireEvent.change(screen.getByLabelText("Indexer URL"), {
+    fireEvent.change(screen.getByLabelText("Indexer address"), {
       target: { value: "https://nzbs.example.com" },
     });
     fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
@@ -748,7 +750,7 @@ describe("link removal", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Edit Movies" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Remove from Movies" }));
     const confirm = await screen.findByRole("alertdialog", { name: "Remove NZBs from Movies?" });
-    expect(within(confirm).getByText(/the next sync deletes its entry in Movies/)).toBeTruthy();
+    expect(within(confirm).getByText(/predatarr stops asking it for Movies/)).toBeTruthy();
     expect(api.find("DELETE", "/instances/1/indexers/1")).toHaveLength(0);
 
     fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
@@ -918,7 +920,7 @@ describe("index sync page", () => {
     });
     renderPage(<SyncPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
-    const confirm = await screen.findByRole("button", { name: "Confirm and remove" });
+    const confirm = await screen.findByRole("button", { name: "Remove these entries" });
     expect(screen.getByText(/would delete most of the entries/)).toBeTruthy();
     // What it removes is listed before the button, without a separate Preview.
     const plan = screen.getByRole("table", { name: "Planned changes" });
@@ -926,6 +928,12 @@ describe("index sync page", () => {
     expect(plan.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(api.find("GET", "/instances/1/indexer-sync/preview")).toHaveLength(1);
     fireEvent.click(confirm);
+    expect(api.find("POST", "/instances/1/indexer-sync")).toHaveLength(1);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Confirm and remove",
+      }),
+    );
     expect(await screen.findByText(/removed 1,205/)).toBeTruthy();
     expect(api.find("POST", "/instances/1/indexer-sync").map((c) => c.body)).toEqual([
       { confirm_deletes: false },
@@ -963,7 +971,7 @@ describe("index sync page", () => {
     expect(screen.getByText(/would delete most of the entries/)).toBeTruthy();
     // The earlier plan is not what this sync would do: it goes, and nothing offers to confirm.
     expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove these entries" })).toBeNull();
   });
 
   it("drops a plan or a sync answer that arrives after the settings are saved", async () => {
@@ -1003,7 +1011,7 @@ describe("index sync page", () => {
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
     expect(screen.queryByText(/would delete most of the entries/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove these entries" })).toBeNull();
     expect(api.find("GET", "/instances/1/indexer-sync/preview")).toHaveLength(1);
   });
 
@@ -1024,7 +1032,7 @@ describe("index sync page", () => {
     });
     renderPage(<SyncPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
-    expect(await screen.findByRole("button", { name: "Confirm and remove" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Remove these entries" })).toBeTruthy();
 
     const form = screen.getByRole("form", { name: "Sync settings for Movies" });
     fireEvent.change(within(form).getByLabelText(/Check for changes every/), {
@@ -1032,7 +1040,7 @@ describe("index sync page", () => {
     });
     fireEvent.click(within(form).getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("Saved")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Confirm and remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove these entries" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Planned changes" })).toBeNull();
     expect(screen.queryByText(/would delete most of the entries/)).toBeNull();
   });
@@ -1074,7 +1082,7 @@ describe("index sync page", () => {
     renderPage(<SyncPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Sync now for Movies" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("predatarr could not reach the instance.");
+    expect(alert.textContent).toContain("Could not reach the instance.");
     expect(alert.textContent).toContain("Request ID: req-42");
   });
 
@@ -1173,7 +1181,7 @@ describe("index sync page", () => {
       [
         "off",
         "No key yet. Create one below.",
-        /Index sync is off, so enter it in Movies's predatarr indexers by hand/,
+        /Index sync is off, so enter it in Movies's predatarr entries by hand/,
         /by hand/,
       ],
       // Add and remove puts the key into the entries it makes; with no key yet there are none.
@@ -1511,6 +1519,43 @@ describe("index sync page", () => {
     expect(await within(card).findByText("No key yet. Create one below.")).toBeTruthy();
   });
 
+  it("words a stored sync failure and keeps the *arr's own words", async () => {
+    mockApi({
+      ...base,
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ id: 1, links: [link({ last_sync_error: "arr_schema_missing" })] })],
+      },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+    });
+    const page = renderPage(<SyncPage />);
+    expect(await screen.findByText(/offers no Newznab or Torznab/)).toBeTruthy();
+    page.unmount();
+
+    mockApi({
+      ...base,
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ id: 1, links: [link({ last_sync_error: "instance_auth_failed" })] })],
+      },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+    });
+    const next = renderPage(<SyncPage />);
+    expect(await screen.findByText("The instance rejected the API key.")).toBeTruthy();
+    next.unmount();
+
+    mockApi({
+      ...base,
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ id: 1, links: [link({ last_sync_error: "Query successful" })] })],
+      },
+      "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
+    });
+    renderPage(<SyncPage />);
+    expect(await screen.findByText("Query successful")).toBeTruthy();
+  });
+
   it("shows a rotated proxy key once and never loads it again", async () => {
     const api = mockApi({
       ...base,
@@ -1590,7 +1635,7 @@ describe("cache page", () => {
     expect(within(stats).getByText("40")).toBeTruthy();
     expect(within(stats).getByText("of 1.0 GB allowed")).toBeTruthy();
     expect(await screen.findByText("Backing off")).toBeTruthy();
-    expect(screen.getAllByText(/Today: 0 queries · 0 downloads/).length).toBe(2);
+    expect(screen.getAllByText(/Today: 0 searches · 0 downloads/).length).toBe(2);
 
     fireEvent.change(screen.getByLabelText("Indexer"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "search" } });
@@ -1682,7 +1727,7 @@ describe("cache page", () => {
       "GET /indexers": {
         status: 200,
         body: [
-          indexer({ id: 3, name: "Off", enabled: false }),
+          indexer({ id: 3, name: "Idle", enabled: false }),
           indexer({
             id: 4,
             name: "Refused",
@@ -1695,11 +1740,11 @@ describe("cache page", () => {
     renderPage(<CachePage />);
     const health = await screen.findByRole("region", { name: "Indexer health" });
     const row = (name: string) => within(health).getByText(name).closest("li") as HTMLElement;
-    await within(health).findByText("Off");
+    await within(health).findByText("Idle");
     // Switched off keeps its "ok" state; it must not read as working.
-    expect(within(row("Off")).getByText("Switched off")).toBeTruthy();
-    expect(within(row("Off")).queryByText("Working")).toBeNull();
-    expect(within(row("Refused")).getByText("Disabled")).toBeTruthy();
+    expect(within(row("Idle")).getByText("Off")).toBeTruthy();
+    expect(within(row("Idle")).queryByText("Working")).toBeNull();
+    expect(within(row("Refused")).getByText("Key refused")).toBeTruthy();
     expect(within(row("Refused")).getByText(/refused the API key/)).toBeTruthy();
   });
 });
@@ -1747,7 +1792,7 @@ describe("limits, proxy and tags", () => {
     });
     renderPage(<IndexersPage />);
     expect(
-      await screen.findByText(/Today: 12 of 100 queries · 3 of 20 downloads · through a proxy/),
+      await screen.findByText(/Today: 12 of 100 searches · 3 of 20 downloads · through a proxy/),
     ).toBeTruthy();
   });
 
@@ -1761,13 +1806,13 @@ describe("limits, proxy and tags", () => {
     });
     const view = renderPage(<IndexersPage />);
     expect(
-      await screen.findByText(/Today: 12,345 of 20,000 queries · 1,500 downloads/),
+      await screen.findByText(/Today: 12,345 of 20,000 searches · 1,500 downloads/),
     ).toBeTruthy();
     view.unmount();
     renderPage(<CachePage />);
     // The cache page words the day's usage like the indexer list.
     expect(
-      await screen.findByText(/Today: 12,345 of 20,000 queries · 1,500 downloads/),
+      await screen.findByText(/Today: 12,345 of 20,000 searches · 1,500 downloads/),
     ).toBeTruthy();
   });
 
@@ -1778,11 +1823,11 @@ describe("limits, proxy and tags", () => {
     });
     renderPage(<IndexerForm indexer={null} open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NZBs" } });
-    fireEvent.change(screen.getByLabelText("Indexer URL"), {
+    fireEvent.change(screen.getByLabelText("Indexer address"), {
       target: { value: "https://nzbs.example.com" },
     });
     fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
-    fireEvent.change(screen.getByLabelText("Queries per day"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Searches per day"), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "11" } });
     fireEvent.change(screen.getByLabelText("Proxy for this indexer"), {
       target: { value: "ftp://p" },
@@ -1795,9 +1840,9 @@ describe("limits, proxy and tags", () => {
     ).toBeTruthy();
     expect(api.find("POST", "/indexers")).toHaveLength(0);
 
-    fireEvent.change(screen.getByLabelText("Queries per day"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Searches per day"), { target: { value: "100" } });
     fireEvent.change(screen.getByLabelText("Downloads per day"), { target: { value: "20" } });
-    fireEvent.change(screen.getByLabelText("Least time between requests (ms)"), {
+    fireEvent.change(screen.getByLabelText("Minimum time between requests (ms)"), {
       target: { value: "500" },
     });
     fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "3" } });
@@ -1844,7 +1889,7 @@ describe("limits, proxy and tags", () => {
     renderPage(
       <IndexerForm indexer={indexer({ cache_max_age_minutes: 90 })} open onOpenChange={() => {}} />,
     );
-    const field = screen.getByLabelText("Maximum cache age (minutes)") as HTMLInputElement;
+    const field = screen.getByLabelText("Cache lifetime (minutes)") as HTMLInputElement;
     expect(field.value).toBe("90");
     for (const bad of ["0", "43201", "7.5", "x"]) {
       fireEvent.change(field, { target: { value: bad } });
@@ -2059,10 +2104,34 @@ describe("prowlarr import page", () => {
     fireEvent.click(within(table).getByRole("button", { name: "Add NZBdemo" }));
     const dialog = await screen.findByRole("dialog");
     expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("NZBdemo");
-    expect((within(dialog).getByLabelText("Indexer URL") as HTMLInputElement).value).toBe(
+    expect((within(dialog).getByLabelText("Indexer address") as HTMLInputElement).value).toBe(
       "https://api.nzbdemo.test",
     );
     expect((within(dialog).getByLabelText("Indexer API key") as HTMLInputElement).value).toBe("");
+  });
+
+  it("asks for plain HTTP to be allowed, and warns once it is", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "POST /prowlarr/inventory": {
+        status: 200,
+        body: { portable: 0, blocked: 0, items: [] },
+      },
+    });
+    renderPage(<ImportPage />);
+    fireEvent.change(screen.getByLabelText("Prowlarr address"), {
+      target: { value: "http://prowlarr:9696" },
+    });
+    fireEvent.change(screen.getByLabelText("Prowlarr API key"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "List Prowlarr's indexers" }));
+    expect(await screen.findByText(/Plain HTTP needs/)).toBeTruthy();
+    expect(api.find("POST", "/prowlarr/inventory")).toHaveLength(0);
+
+    fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
+    expect(screen.getByText(/sends Prowlarr's API key unencrypted/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List Prowlarr's indexers" }));
+    expect(await screen.findByText("Prowlarr has no indexers")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Indexers in Prowlarr" })).toBeNull();
   });
 
   it("explains a refusal", async () => {
@@ -2092,13 +2161,13 @@ describe("whole numbers", () => {
     });
     renderPage(<IndexerForm indexer={null} open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NZBs" } });
-    fireEvent.change(screen.getByLabelText("Indexer URL"), {
+    fireEvent.change(screen.getByLabelText("Indexer address"), {
       target: { value: "https://nzbs.example.com" },
     });
     fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
     fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "2.5" } });
     fireEvent.change(screen.getByLabelText("Timeout (seconds)"), { target: { value: "10.5" } });
-    fireEvent.change(screen.getByLabelText("Least time between requests (ms)"), {
+    fireEvent.change(screen.getByLabelText("Minimum time between requests (ms)"), {
       target: { value: "" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -2110,7 +2179,7 @@ describe("whole numbers", () => {
 
     fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "3" } });
     fireEvent.change(screen.getByLabelText("Timeout (seconds)"), { target: { value: "10" } });
-    fireEvent.change(screen.getByLabelText("Least time between requests (ms)"), {
+    fireEvent.change(screen.getByLabelText("Minimum time between requests (ms)"), {
       target: { value: "0" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

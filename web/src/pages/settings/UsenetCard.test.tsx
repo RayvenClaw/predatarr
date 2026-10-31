@@ -164,7 +164,7 @@ describe("Usenet providers card", () => {
     expect(within(rows[1] as HTMLElement).getByText("news.example.com:563")).toBeTruthy();
     expect(within(rows[1] as HTMLElement).getByText("Primary")).toBeTruthy();
     expect(within(rows[2] as HTMLElement).getAllByText("Backup")).toHaveLength(2); // its name and its role
-    expect(within(rows[2] as HTMLElement).getByText("Disabled")).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getByText("Off")).toBeTruthy();
     // The password is not part of anything shown.
     expect(document.body.textContent).not.toMatch(/password":/);
 

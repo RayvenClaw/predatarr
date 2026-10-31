@@ -146,7 +146,7 @@ function InstanceFilter({ inst, days }: { inst: Instance; days: number }) {
               />
             ) : (
               <EmptyState title="Nothing judged in this period">
-                Releases are judged when Radarr or Sonarr search through predatarr's indexers.
+                Releases are judged when Radarr or Sonarr search through predatarr's entries.
               </EmptyState>
             )}
             <Recent report={r} name={inst.name} />
@@ -195,7 +195,11 @@ function Recent({ report, name }: { report: Report; name: string }) {
 function Engine({ report }: { report: Report }) {
   const e = report.engine;
   if (!e) {
-    return <p className={cx(ui.hint, ui.flush)}>The filter is being built after the change.</p>;
+    return (
+      <p className={cx(ui.hint, ui.flush)}>
+        The filter is being rebuilt after a change. This takes a moment.
+      </p>
+    );
   }
   const unknown = e.unsupported.reduce((n, u) => n + u.count, 0);
   return (

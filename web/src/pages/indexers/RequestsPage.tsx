@@ -22,7 +22,7 @@ import {
 } from "../../components/ui";
 import { SearchBox } from "../../components/SearchBox";
 import { formatCount, formatDateTime, formatMs } from "../../lib/format";
-import { INDEXER_ERROR, useIndexers } from "./queries";
+import { INDEXER_ERROR, ORIGIN_TEXT, useIndexers } from "./queries";
 import s from "./Requests.module.css";
 
 export type LoggedRequest = Schemas["RequestOut"];
@@ -38,13 +38,7 @@ const KINDS = [
   { value: "caps", label: "Capabilities" },
 ] as const;
 
-const ORIGINS = [
-  { value: "hit", label: "From the cache" },
-  { value: "miss", label: "From the indexer" },
-  { value: "coalesced", label: "Shared a call" },
-  { value: "stale", label: "Older copy" },
-  { value: "error", label: "Failed" },
-] as const;
+const ORIGINS = Object.entries(ORIGIN_TEXT).map(([value, label]) => ({ value, label }));
 
 const SOURCES = [
   { value: "arr", label: "Radarr and Sonarr" },
@@ -202,7 +196,7 @@ function RequestRow({ r }: { r: LoggedRequest }) {
         </span>
       </div>
       <div className={s.what}>
-        {r.source === "manual" ? "Not logged" : (r.title ?? describeQuery(r.query))}
+        {r.source === "manual" ? "Search text not logged" : (r.title ?? describeQuery(r.query))}
       </div>
       <dl className={s.facts}>
         <div>
@@ -310,7 +304,7 @@ export function RequestsPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Request log"
-        description="Every search, RSS poll and download Radarr and Sonarr sent through predatarr, and every RSS prefetch, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
+        description="Every request that reached an indexer through predatarr, from Radarr and Sonarr, the RSS prefetch and manual search, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SearchBox
@@ -373,8 +367,8 @@ export function RequestsPage() {
             </NoMatches>
           ) : (
             <EmptyState title="No requests yet">
-              Requests appear here once an instance searches through predatarr. Index sync puts
-              predatarr's indexers into your instances.
+              Requests appear here once an instance searches through predatarr. Index sync adds
+              predatarr's entries to your instances.
             </EmptyState>
           )}
         </Card>

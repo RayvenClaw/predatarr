@@ -18,6 +18,7 @@ import {
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
 import { formatBytes, formatDateTime } from "../../lib/format";
+import { wholeText } from "../indexers/queries";
 import { offsetText, parseOffset } from "../instances/settingsSpec";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
@@ -36,7 +37,7 @@ export const PRESETS: { cron: string; label: string }[] = [
   { cron: "17 3 * * *", label: "Every night at 03:17" },
   { cron: "30 4 * * 0", label: "Sundays at 04:30" },
   { cron: "0 */6 * * *", label: "Every 6 hours" },
-  { cron: "0 4 1 * *", label: "Monthly, on the 1st" },
+  { cron: "0 4 1 * *", label: "Monthly, on the 1st at 04:00" },
 ];
 
 type Draft = {
@@ -72,10 +73,10 @@ export function draftErrors(d: Draft): Partial<Record<keyof Draft, string>> {
     errors.offset = "Enter an offset like +02:00.";
   }
   if (d.keepCount.trim() !== "" && !whole(d.keepCount, 1, 1000)) {
-    errors.keepCount = "Use 1–1000, or leave empty.";
+    errors.keepCount = `${wholeText(1, 1000)} Or leave it empty.`;
   }
   if (d.keepDays.trim() !== "" && !whole(d.keepDays, 1, 3650)) {
-    errors.keepDays = "Use 1–3650 days, or leave empty.";
+    errors.keepDays = `${wholeText(1, 3650)} Or leave it empty.`;
   }
   if (d.keepCount.trim() === "" && d.keepDays.trim() === "") {
     errors.keepCount = "Keep a number of snapshots, an age, or both.";
@@ -131,7 +132,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
       <div className={s.scheduleFields}>
         <Field
           label="When (cron)"
-          hint="minute hour day month weekday, in your time zone; @daily and @weekly work too. At most once an hour."
+          hint="minute hour day month weekday, at the offset beside this; @daily and @weekly work too. At most once an hour."
           error={touched ? errors.cron : undefined}
         >
           {(p) => (
@@ -147,7 +148,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
           )}
         </Field>
         <Field
-          label="Your time zone"
+          label="UTC offset"
           hint={
             here === draft.offset.trim()
               ? "UTC±HH:MM. Daylight saving time needs a change by hand."

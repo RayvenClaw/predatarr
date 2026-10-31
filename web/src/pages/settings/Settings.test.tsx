@@ -557,7 +557,11 @@ describe("settings page", () => {
     // Out of range: nothing is sent, and the field says why.
     fireEvent.change(hunts, { target: { value: "5" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save retention" }));
-    expect(await within(form).findByText("Use 30–3650 days, or leave empty.")).toBeTruthy();
+    expect(
+      await within(form).findByText(
+        "A whole number from 30 to 3,650. Or leave it empty to keep them forever.",
+      ),
+    ).toBeTruthy();
     expect(api.find("PUT", "/retention")).toHaveLength(0);
 
     fireEvent.change(hunts, { target: { value: "90" } });
@@ -586,15 +590,13 @@ describe("settings page", () => {
     const form = await screen.findByRole("form", { name: "Snapshot schedule" });
     const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
     expect(cron.value).toBe("17 3 * * *");
-    expect((within(form).getByLabelText("Your time zone") as HTMLInputElement).value).toBe(
-      "UTC+00:00",
-    );
+    expect((within(form).getByLabelText("UTC offset") as HTMLInputElement).value).toBe("UTC+00:00");
     const count = within(form).getByLabelText("Keep at most (snapshots)") as HTMLInputElement;
     expect(count.value).toBe("7");
 
     // Keeping everything forever is refused before anything is sent.
     fireEvent.change(count, { target: { value: "" } });
-    fireEvent.change(within(form).getByLabelText("Your time zone"), { target: { value: "+25" } });
+    fireEvent.change(within(form).getByLabelText("UTC offset"), { target: { value: "+25" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save schedule" }));
     expect(
       await within(form).findByText("Keep a number of snapshots, an age, or both."),
@@ -607,7 +609,7 @@ describe("settings page", () => {
     expect(
       within(form).getByRole("button", { name: "Sundays at 04:30" }).getAttribute("aria-pressed"),
     ).toBe("true");
-    fireEvent.change(within(form).getByLabelText("Your time zone"), {
+    fireEvent.change(within(form).getByLabelText("UTC offset"), {
       target: { value: "+02:00" },
     });
     fireEvent.change(within(form).getByLabelText("Delete after (days)"), {
@@ -710,7 +712,7 @@ describe("settings page", () => {
     const card = screen.getByRole("region", { name: "Audit log" });
     expect(await within(card).findByText("Request ID: req-7")).toBeTruthy();
     expect(within(card).queryByText("Could not load the audit log")).toBeNull();
-    expect(within(card).getAllByText("target_created")).toHaveLength(50);
+    expect(within(card).getAllByText("Target created")).toHaveLength(50);
     // The error sits after the button, where the eye already is.
     const button = within(card).getByRole("button", { name: "Load more" });
     const alert = within(card).getByRole("alert");
@@ -718,7 +720,7 @@ describe("settings page", () => {
 
     fail = false;
     fireEvent.click(button);
-    expect(await within(card).findByText("login")).toBeTruthy();
+    expect(await within(card).findByText("Login")).toBeTruthy();
     expect(within(card).queryByRole("alert")).toBeNull();
     expect(api.find("GET", "/audit")).toHaveLength(3);
   });

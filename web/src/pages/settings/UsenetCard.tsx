@@ -18,6 +18,7 @@ import {
   ui,
 } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { wholeText } from "../indexers/queries";
 import { AUDIT } from "./queries";
 import s from "./Usenet.module.css";
 
@@ -93,7 +94,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
       !host || /[\s/@]|:\/\//.test(host) || (host.includes(":") && !host.includes("::"))
         ? "Use a host name or an IP address, without https://, a port or a path."
         : undefined,
-    port: intIn(d.port, 1, 65535) === undefined ? "Use a port from 1 to 65535." : undefined,
+    port: intIn(d.port, 1, 65535) === undefined ? wholeText(1, 65535) : undefined,
     username:
       !d.username || d.username.length > CRED_MAX ? `Use 1–${CRED_MAX} characters.` : undefined,
     password:
@@ -104,8 +105,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
           : moved && !d.password
             ? "Enter the password again: the server or user name changed."
             : undefined,
-    connections:
-      intIn(d.connections, 1, 100) === undefined ? "Use a number from 1 to 100." : undefined,
+    connections: intIn(d.connections, 1, 100) === undefined ? wholeText(1, 100) : undefined,
   };
 }
 
@@ -204,9 +204,14 @@ function ProviderModal({
       dirty={dirty}
       busy={save.isPending}
       footer={
-        <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
-          {editing ? "Save" : "Add provider"}
-        </Button>
+        <>
+          <Button disabled={save.isPending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
+            {editing ? "Save" : "Add provider"}
+          </Button>
+        </>
       }
     >
       <form id={formId} className={s.form} onSubmit={submit} noValidate>
@@ -287,7 +292,7 @@ function ProviderModal({
         <div className={s.pair}>
           <Field
             label="Connections"
-            hint="Count the ones SABnzbd uses on the same account."
+            hint="Your provider's limit, minus what SABnzbd or other apps use on this account."
             error={show("connections")}
           >
             {(p) => (
@@ -300,7 +305,10 @@ function ProviderModal({
               />
             )}
           </Field>
-          <Field label="Requests in flight" hint="Per connection.">
+          <Field
+            label="Requests per connection"
+            hint="Sent at once without waiting for an answer. Lower it if the provider drops connections."
+          >
             {(p) => (
               <Select {...p} value={draft.depth} onChange={(ev) => set({ depth: ev.target.value })}>
                 {[1, 2, 3, 4].map((n) => (
@@ -387,7 +395,7 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
         <Chip tone={p.priority === 0 ? "neutral" : "info"}>
           {p.priority === 0 ? "Primary" : "Backup"}
         </Chip>{" "}
-        {!p.enabled && <Chip tone="warn">Disabled</Chip>}
+        {!p.enabled && <Chip tone="warn">Off</Chip>}
       </td>
       <td>
         <div className={s.testResult} aria-live="polite">
@@ -453,7 +461,7 @@ function Guide() {
         </h3>
         <p className={ui.hint}>
           A stream reads ahead faster than it plays, so each one needs several connections at once:
-          1.5 × its bit rate ÷ the speed of one connection, plus 2 spare.
+          1.5 × its bit rate ÷ the speed of one connection (Mbit/s ÷ 8 = MB/s), plus 2 spare.
         </p>
       </div>
       <div className={s.speed}>
@@ -613,7 +621,7 @@ export function UsenetCard() {
                 <th scope="col">Server</th>
                 <th scope="col">Connections</th>
                 <th scope="col">Role</th>
-                <th scope="col">Last test</th>
+                <th scope="col">Test result</th>
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>

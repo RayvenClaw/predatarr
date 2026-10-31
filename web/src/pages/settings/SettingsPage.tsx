@@ -26,6 +26,7 @@ import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { UsenetCard } from "./UsenetCard";
+import { auditAction, auditField, auditTarget } from "./audit";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
@@ -588,12 +589,15 @@ function KeysCard({ kind }: { kind: KeyKind }) {
 
 function Detail({ value }: { value: Schemas["AuditEntry"]["detail"] }) {
   const entries = Object.entries(value ?? {});
-  if (entries.length === 0) return <span className={ui.muted}>—</span>;
+  if (entries.length === 0) return <span className={ui.muted}>{NO_VALUE}</span>;
   return (
     <span className={s.detail}>
       {entries.map(([k, v]) => (
         <span key={k}>
-          <span className={ui.muted}>{k}:</span> {typeof v === "string" ? v : JSON.stringify(v)}
+          <span className={ui.muted} title={k}>
+            {auditField(k)}:
+          </span>{" "}
+          {typeof v === "string" ? v : JSON.stringify(v)}
         </span>
       ))}
     </span>
@@ -649,10 +653,10 @@ function AuditCard() {
                 <tr key={r.id}>
                   <td className={s.nowrap}>{formatDateTime(r.at)}</td>
                   <td>{r.actor}</td>
-                  <td>
-                    <code>{r.action}</code>
+                  <td title={r.action}>{auditAction(r.action)}</td>
+                  <td title={r.target ?? undefined}>
+                    {r.target ? auditTarget(r.target) : NO_VALUE}
                   </td>
-                  <td>{r.target ?? NO_VALUE}</td>
                   <td>
                     <Detail value={r.detail} />
                   </td>
@@ -674,7 +678,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Your account, sessions, the app on your devices, API and AI keys, Usenet providers, backups and audit log."
+        description="Your account, sessions, the app on your devices, API and AI keys, Usenet providers, backups, data retention and audit log."
       />
       <div className={s.grid}>
         {isUser ? (

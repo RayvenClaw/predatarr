@@ -43,7 +43,7 @@ export const TEXT_MAX = 256;
 /** The multi-select filters: the facet that lists them, the query parameter, the heading. */
 export const LIST_FILTERS = [
   { key: "indexer", facet: "indexers", label: "Indexer" },
-  { key: "protocol", facet: "protocols", label: "Type" },
+  { key: "protocol", facet: "protocols", label: "Protocol" },
   { key: "resolution", facet: "resolutions", label: "Resolution" },
   { key: "source", facet: "sources", label: "Source" },
   { key: "codec", facet: "codecs", label: "Codec" },
@@ -242,7 +242,7 @@ export function filterChips(v: View, facets: Facets | undefined): FilterChip[] {
   if (amount(f.minGrabs) !== null) {
     chips.push({
       id: "minGrabs",
-      label: `Grabs ≥ ${f.minGrabs.trim()}`,
+      label: `Downloads ≥ ${f.minGrabs.trim()}`,
       remove: (x) => withFilters(x, { minGrabs: "" }),
     });
   }

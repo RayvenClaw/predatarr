@@ -168,7 +168,7 @@ function LinkForm({
         )}
         <Field
           label="Priority in this instance"
-          hint="Empty: the indexer's own priority."
+          hint="Counts toward the shared entry's priority. Empty: the indexer's own priority."
           error={priorityError}
         >
           {(p) => (
@@ -186,7 +186,7 @@ function LinkForm({
       </div>
       <Field
         label="Tags"
-        hint="Put these tags on the entry in the instance (created there if missing). Lowercase letters, digits and hyphens, separated by commas. Empty leaves the entry's own tags alone."
+        hint="Put these tags on the entry in the instance (created there if missing). Lowercase letters, digits and hyphens, separated by commas. The shared entry carries them only if every linked indexer of this protocol has tags, and at Add and remove only when it is created. Empty leaves the entry's own tags alone."
         error={tagsBad ? "Up to 10 tags of lowercase letters, digits and hyphens." : undefined}
       >
         {(p) => (
@@ -238,7 +238,7 @@ function LinkForm({
           <Confirm
             trigger={<Button variant="danger">Remove from {inst.name}</Button>}
             title={`Remove ${indexer.name} from ${inst.name}?`}
-            description={`Its settings for ${inst.name} are lost, and the next sync deletes its entry in ${inst.name}.`}
+            description={`Its settings for ${inst.name} are lost, and predatarr stops asking it for ${inst.name}. The shared entry stays while another indexer of this protocol is linked.`}
             confirmLabel="Remove"
             onConfirm={() => unlink.mutateAsync()}
           />
@@ -306,7 +306,7 @@ export function LinkDialog({
                     <Chip tone="outline">{i.kind === "radarr" ? "Radarr" : "Sonarr"}</Chip>
                     {link ? (
                       <Chip tone={link.enabled ? "ok" : "neutral"} icon={link.enabled ? "✓" : "–"}>
-                        {link.enabled ? "Linked" : "Linked, switched off"}
+                        {link.enabled ? "Linked" : "Linked, off"}
                       </Chip>
                     ) : (
                       <Chip tone="neutral">Not linked</Chip>

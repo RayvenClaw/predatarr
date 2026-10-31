@@ -49,6 +49,15 @@ function headline(status: SearchStatus): string {
   return `${total} from ${plural(asked, "indexer")}`;
 }
 
+/**
+ * Why an indexer that found more stopped: Stop leaves it done with `cancelled`. A failed one says
+ * why on its chip.
+ */
+export function stoppedNote(ix: Pick<IndexerProgress, "state" | "error" | "more">): string | null {
+  if (!ix.more || ix.state === "failed") return null;
+  return ix.error === "cancelled" ? "stopped by you" : "stopped at the search's limit; it has more";
+}
+
 /** One chip per indexer with its pages and releases while the search runs, and Stop. */
 export function ProgressStrip({
   status,
@@ -78,15 +87,7 @@ export function ProgressStrip({
             <Chip tone={tone(ix)}>
               {ix.name}: {progressText(ix)}
             </Chip>
-            {ix.more && (
-              <span
-                className={ui.hint}
-                title="The search stops at its page limit; the indexer has more."
-              >
-                {" "}
-                stopped at the limit
-              </span>
-            )}
+            {stoppedNote(ix) && <span className={ui.hint}> {stoppedNote(ix)}</span>}
             {ix.state === "done" && !ix.more && (
               <span className={ui.hint}> {ix.origin === "hit" ? "cached" : formatMs(ix.ms)}</span>
             )}

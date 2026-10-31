@@ -331,6 +331,12 @@ describe("logs page", () => {
     await waitFor(() => expect(currentLocation()).toBe("/logs?level=error&q=auth"));
   });
 
+  it("says where debug lines come from", async () => {
+    mockApi({ "GET /logs": serve([line(1)]) });
+    renderLogs("/logs?level=debug");
+    expect(await screen.findByText(/only when it runs with PREDATARR_LOG/)).toBeTruthy();
+  });
+
   it("keeps the poll the only source in debug mode, so no debug line is skipped", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     installEventSource();

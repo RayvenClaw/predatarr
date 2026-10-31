@@ -113,7 +113,7 @@ function Comparison({
     <>
       <Tiles label="Indexer totals">
         <Tile
-          label="Upstream searches"
+          label="Searches sent to indexers"
           value={formatCount(t.searches)}
           note={
             t.failed > 0
@@ -233,7 +233,13 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
           <h2 className={cx(ui.cardTitle, ui.flush)}>{i.name}</h2>
           <HealthChip ix={i} />
           <span className={ui.muted}>
-            Last answer <RelTime at={i.last_ok_at} />
+            {i.last_ok_at ? (
+              <>
+                Last answer <RelTime at={i.last_ok_at} />
+              </>
+            ) : (
+              "No answer yet"
+            )}
           </span>
           {/* The statistics do not know the backoff, so no retry time is given. */}
           {i.state !== "ok" && <HealthProblem ix={i} retry={false} />}
@@ -253,7 +259,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         <Tile
           label="Searches that worked"
           value={formatShare(i.searches_ok, searches)}
-          note={`${formatCount(i.searches_ok)} of ${formatCount(searches)} upstream searches.`}
+          note={`${formatCount(i.searches_ok)} of ${formatCount(searches)} searches sent to the indexer.`}
         />
         <Tile
           label="Answered from the cache"
@@ -349,7 +355,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
       {failed && (
         <ChartBox
           title={`Failures per ${unit}`}
-          description="Upstream searches that failed. Each failure backs the indexer off for a while."
+          description="Searches sent to the indexer that failed. Each failure backs the indexer off for a while."
         >
           <TimeChart
             days={i.days}
@@ -364,11 +370,11 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>By kind of call</h2>
           {kinds.length === 0 ? (
-            <EmptyState title="No upstream calls in this period" />
+            <EmptyState title="No calls to this indexer in this period" />
           ) : (
             <div className={ui.tableWrap}>
               <table className={ui.table}>
-                <caption className="visually-hidden">Upstream calls by kind</caption>
+                <caption className="visually-hidden">Calls to the indexer by kind</caption>
                 <thead>
                   <tr>
                     <th scope="col">Kind</th>

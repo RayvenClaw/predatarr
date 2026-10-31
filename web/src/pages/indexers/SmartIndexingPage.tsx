@@ -1,10 +1,9 @@
 import { Link } from "react-router";
-import { Card, Chip, PageHeader } from "../../components/ui";
+import { Card, PageHeader } from "../../components/ui";
 import s from "./Indexers.module.css";
 
 interface Stage {
   title: string;
-  built: boolean;
   what: string;
   details: string[];
   to?: { path: string; label: string };
@@ -14,7 +13,6 @@ interface Stage {
 const STAGES: Stage[] = [
   {
     title: "1. Request from Radarr or Sonarr",
-    built: true,
     what: "Each instance talks to predatarr as if it were an indexer, on its own proxy address and key.",
     details: [
       "Only known operations and parameters get through; everything else is refused, never forwarded.",
@@ -24,7 +22,6 @@ const STAGES: Stage[] = [
   },
   {
     title: "2. Cache",
-    built: true,
     what: "An equal request is answered from the cache, so the indexer is not asked twice.",
     details: [
       "Identical requests arriving together share one call to the indexer.",
@@ -35,7 +32,6 @@ const STAGES: Stage[] = [
   },
   {
     title: "3. Indexer call, limits and health",
-    built: true,
     what: "A miss goes to the indexer within its daily budget, spacing and concurrency limits.",
     details: [
       "Failures back an indexer off inside predatarr. The *arr never sees an indexer fail, so it never benches one, and hunts wait while no linked indexer can search.",
@@ -45,7 +41,6 @@ const STAGES: Stage[] = [
   },
   {
     title: "4. Enrich with language titles",
-    built: true,
     what: "Your library's titles in the languages you pick widen what is searched and recognised.",
     details: [
       "A search by id can add text searches under the other titles of the item.",
@@ -56,7 +51,6 @@ const STAGES: Stage[] = [
   },
   {
     title: "5. Filter per instance",
-    built: true,
     what: "Releases the instance would reject anyway are removed before they reach it.",
     details: [
       "Each release is judged against the instance's quality profile and custom formats, and if you chose so, against the item's file: no upgrade, no release.",
@@ -67,8 +61,7 @@ const STAGES: Stage[] = [
   },
   {
     title: "6. Answer",
-    built: true,
-    what: "The result goes back to the instance, marked as a cache hit, miss or older copy.",
+    what: "The result goes back to the instance, marked as from the cache, from the indexer or an older copy.",
     details: [
       "Downloads are passed on to the indexer's download link.",
       "Every answer is counted per hour: where it came from and how long predatarr took.",
@@ -88,10 +81,7 @@ export function SmartIndexingPage() {
         {STAGES.map((st) => (
           <li key={st.title}>
             <Card className={s.stage}>
-              <h2 className={s.stageTitle}>
-                {st.title}{" "}
-                <Chip tone={st.built ? "ok" : "outline"}>{st.built ? "Working" : "Planned"}</Chip>
-              </h2>
+              <h2 className={s.stageTitle}>{st.title}</h2>
               <p>{st.what}</p>
               <ul>
                 {st.details.map((d) => (

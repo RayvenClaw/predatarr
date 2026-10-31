@@ -17,15 +17,9 @@ import {
   ui,
 } from "../../components/ui";
 import { formatCount, formatMs, formatShare } from "../../lib/format";
+import { ANSWER_RANGES, fromIndexer, parseAnswers, rangeLabel, writeAnswers } from "./answers";
 import {
-  ANSWER_RANGES,
-  fromIndexer,
   ORIGIN_TEXT,
-  parseAnswers,
-  rangeLabel,
-  writeAnswers,
-} from "./answers";
-import {
   useIndexerAnswers,
   useIndexers,
   type AnswerGroup,
@@ -108,7 +102,7 @@ function Figures({ a, hours }: { a: Answers; hours: number }) {
         note={`Median ${formatMs(t.latency.p50_ms)} · 95th percentile ${formatMs(t.latency.p95_ms)}`}
       />
       <Tile
-        label="From the cache in"
+        label="Cache answer time"
         value={formatMs(t.cached_latency.avg_ms)}
         note={
           indexer > 0

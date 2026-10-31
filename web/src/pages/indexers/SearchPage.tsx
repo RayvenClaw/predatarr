@@ -15,6 +15,7 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
+import { formatCount } from "../../lib/format";
 import { FilterPanel } from "./FilterPanel";
 import { Pager } from "./Pager";
 import { ProgressStrip } from "./ProgressStrip";
@@ -240,7 +241,7 @@ export function SearchPage() {
           </div>
           <div className={ui.toolbar}>
             <label className={ui.inline}>
-              <span>Kind</span>
+              <span>Search as</span>
               <Select value={kind} onChange={(e) => setKind(e.target.value as SearchIn["kind"])}>
                 {KINDS.map((k) => (
                   <option key={k.value} value={k.value}>
@@ -263,7 +264,7 @@ export function SearchPage() {
                   />
                 </label>
                 <label className={ui.inline}>
-                  <span>Episode</span>
+                  <span>Episode{season === "" && " (season first)"}</span>
                   <input
                     className={`${ui.input} ${s.short}`}
                     inputMode="numeric"
@@ -321,6 +322,7 @@ export function SearchPage() {
             view={view}
             facets={results?.facets}
             open={filtersOpen}
+            noSeeders={noTorrents}
             onToggle={() => setFiltersOpen((o) => !o)}
             onChange={setView}
           />
@@ -380,8 +382,10 @@ export function SearchPage() {
             ) : results.matched === 0 ? (
               <Card>
                 <NoMatches onClear={() => setView((v) => cleared(v))}>
-                  {results.total === 1 ? "The one release" : `All ${results.total} releases`} of
-                  this search are filtered out.
+                  {results.total === 1
+                    ? "The one release"
+                    : `All ${formatCount(results.total)} releases`}{" "}
+                  of this search are filtered out.
                 </NoMatches>
               </Card>
             ) : (

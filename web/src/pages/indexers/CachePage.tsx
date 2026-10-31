@@ -33,7 +33,7 @@ const KINDS = [
 
 /** Maximum ages offered, in minutes ("" = no maximum). */
 const AGES = [
-  { value: "", label: "No maximum (each kind's own freshness)" },
+  { value: "", label: "No maximum (usual lifetimes)" },
   ...[15, 30, 60, 3 * 60, 6 * 60, 12 * 60, 24 * 60, 3 * 1440, 7 * 1440, 30 * 1440].map((m) => ({
     value: String(m),
     label: formatDuration(m * 60),
@@ -237,7 +237,7 @@ export function CachePage() {
                       <Progress
                         value={i.queries_today}
                         max={i.queries_per_day}
-                        label={`${i.name}: queries used today`}
+                        label={`${i.name}: searches used today`}
                       />
                     ) : null}
                     <span>{usageText(i)}</span>

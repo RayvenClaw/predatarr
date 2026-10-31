@@ -26,7 +26,7 @@ export const COLUMNS: readonly Column[] = [
   { key: "audio", label: "Audio", sort: "audio", first: "asc", shown: false },
   { key: "group", label: "Group", sort: "group", first: "asc", shown: true },
   { key: "category", label: "Category", sort: "category", first: "asc", shown: false },
-  { key: "grabs", label: "Grabs", sort: "grabs", first: "desc", shown: true, numeric: true },
+  { key: "grabs", label: "Downloads", sort: "grabs", first: "desc", shown: true, numeric: true },
   {
     key: "peers",
     label: "Seeders / peers",

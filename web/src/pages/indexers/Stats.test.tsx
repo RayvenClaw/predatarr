@@ -344,13 +344,13 @@ describe("indexer statistics page", () => {
     const row = within(table).getByRole("rowheader", { name: "Old" }).closest("tr");
     if (!row) throw new Error("missing row");
     // Switched off keeps its "ok" state; it must not read as working.
-    expect(within(row).getByText("Switched off")).toBeTruthy();
+    expect(within(row).getByText("Off")).toBeTruthy();
     expect(within(row).queryByText("Working")).toBeNull();
     page.unmount();
 
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=3" });
     const status = await screen.findByRole("region", { name: "Indexer status" });
-    const chip = within(status).getByText("Switched off");
+    const chip = within(status).getByText("Off");
     expect(chip.querySelector("[aria-hidden='true']")?.textContent).toBe("–");
   });
 
@@ -391,7 +391,7 @@ describe("indexer statistics page", () => {
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=2" });
     expect(await screen.findByText("No searches reached this indexer in this period")).toBeTruthy();
-    expect(screen.getByText("No upstream calls in this period")).toBeTruthy();
+    expect(screen.getByText("No calls to this indexer in this period")).toBeTruthy();
     expect(screen.getByText("No failed calls in this period")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Failures per day" })).toBeNull();
     expect(screen.getByText("predatarr could not reach the indexer.")).toBeTruthy();

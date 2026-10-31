@@ -2,7 +2,8 @@
 
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const relFmt = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+// English like every sentence these sit in; "just now" and "never" are too.
+const relFmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const countFmt = new Intl.NumberFormat();
 
 /** The latest second a JavaScript `Date` holds; `Intl` throws on anything past it. */
@@ -270,7 +271,7 @@ export const QUEUE_RESULT_LABEL: Record<string, string> = {
   no_longer_unimportable: "It became importable",
   gone_from_queue: "It left the queue",
   no_download_id: "The *arr gave no download id",
-  instance_unreachable: "The instance could not be reached",
+  instance_unreachable: "Could not reach the instance",
   instance_error: "The instance answered with an error",
   instance_invalid_response: "The import did not change the library",
   instance_auth_failed: "The instance rejected the API key",
@@ -324,7 +325,7 @@ export const SYNC_ERROR_LABEL: Record<string, string> = {
   unsupported_version: "Unsupported version (Radarr 5+ or Sonarr 4+ required).",
   api_key_unreadable: "The stored API key cannot be decrypted. Enter it again.",
   invalid_base_url: "The stored URL is invalid. Edit the instance.",
-  internal: "An internal error stopped the sync. See the server logs.",
+  internal: "An internal error stopped this. See the Logs page.",
 };
 
 export function syncErrorText(code: string | null | undefined): string {
@@ -384,4 +385,9 @@ export const HUNT_NOTE_LABEL: Record<string, string> = {
   bazarr_no_subtitle: "Bazarr found no subtitle.",
   bazarr_not_visible:
     "Bazarr downloaded a subtitle, but the *arr does not list it. For Radarr, turn on Import Extra Files in Media Management.",
+  bazarr_auth_failed: "Bazarr rejected the API key.",
+  bazarr_redirected: "Bazarr answered with a redirect. Use the final URL.",
+  bazarr_error: "Bazarr answered with an error.",
+  bazarr_response_too_large: "Bazarr sent a response that is too large.",
+  bazarr_invalid_response: "Bazarr sent a response predatarr does not understand.",
 };

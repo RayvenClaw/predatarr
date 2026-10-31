@@ -24,7 +24,7 @@ import {
   ui,
   cx,
 } from "../../components/ui";
-import { formatCount } from "../../lib/format";
+import { formatCount, SYNC_ERROR_LABEL } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
 import {
   indexerKeys,
@@ -45,7 +45,7 @@ type Level = SyncSettings["level"];
 
 function syncMessage(e: unknown): string | null {
   if (!(e instanceof ApiError)) return null;
-  return SYNC_ERROR[e.code] ?? e.message;
+  return SYNC_ERROR[e.code] ?? SYNC_ERROR_LABEL[e.code] ?? e.message;
 }
 
 function Settings({
@@ -250,7 +250,14 @@ function Plan({ preview }: { preview: SyncPreview }) {
 const ENTRY_NOTE: Record<string, string> = {
   kept_until_replaced:
     "Kept until the shared entry is saved, so the instance does not lose its indexers meanwhile.",
+  arr_schema_missing: "The instance offers no Newznab or Torznab indexer type.",
+  arr_entry_missing: "The entry is gone from the instance.",
 };
+
+/** What a stored sync failure means. Anything else is the *arr's own words, and stays. */
+function syncFailure(error: string): string {
+  return ENTRY_NOTE[error] ?? SYNC_ERROR[error] ?? SYNC_ERROR_LABEL[error] ?? error;
+}
 
 function Result({ result }: { result: SyncResult }) {
   const failed = result.entries.filter((e) => !e.ok);
@@ -264,7 +271,7 @@ function Result({ result }: { result: SyncResult }) {
       {failed.map((e) => (
         <Alert key={`${e.action}-${e.name}`} tone="danger" icon="✕">
           <strong>{e.name}</strong>
-          <span>{(e.error && ENTRY_NOTE[e.error]) ?? e.error}</span>
+          <span>{e.error && syncFailure(e.error)}</span>
         </Alert>
       ))}
     </div>
@@ -279,15 +286,15 @@ function Result({ result }: { result: SyncResult }) {
 function rotation(level: Level | undefined, name: string) {
   if (level === undefined) {
     return {
-      before: `The old key stops working at once. Unless index sync is Full, enter the new key in ${name} by hand, or its predatarr indexers stop working.`,
-      after: `Unless index sync is Full, enter this key in ${name}'s predatarr indexers by hand now.`,
+      before: `The old key stops working at once. Unless index sync is Full, enter the new key in ${name} by hand, or its predatarr entries stop working.`,
+      after: `Unless index sync is Full, enter this key in ${name}'s predatarr entries by hand now.`,
     };
   }
   if (level === "full") {
     return {
       before: `The old key stops working at once. The next sync, in a few seconds, puts the new one into ${name}.`,
       after:
-        "The next sync puts it into the instance. Copy it only if you set the indexer up by hand.",
+        "The next sync puts it into the instance. Copy it only if you set the entry up by hand.",
     };
   }
   const why =
@@ -295,8 +302,8 @@ function rotation(level: Level | undefined, name: string) {
       ? "Index sync is off"
       : "Index sync does not update existing entries at this level";
   return {
-    before: `The old key stops working at once. ${why}, so enter the new key in ${name} by hand, or its predatarr indexers stop working.`,
-    after: `${why}: enter this key in ${name}'s predatarr indexers by hand now.`,
+    before: `The old key stops working at once. ${why}, so enter the new key in ${name} by hand, or its predatarr entries stop working.`,
+    after: `${why}: enter this key in ${name}'s predatarr entries by hand now.`,
   };
 }
 
@@ -307,20 +314,19 @@ function rotation(level: Level | undefined, name: string) {
 function creation(level: Level | undefined, name: string) {
   if (level === undefined) {
     return {
-      before: `The key is shown once. Unless index sync is on, enter it in ${name}'s predatarr indexers by hand.`,
-      after: `Unless index sync is on, enter this key in ${name}'s predatarr indexers by hand now.`,
+      before: `The key is shown once. Unless index sync is on, enter it in ${name}'s predatarr entries by hand.`,
+      after: `Unless index sync is on, enter this key in ${name}'s predatarr entries by hand now.`,
     };
   }
   if (level === "off") {
     return {
-      before: `The key is shown once. Index sync is off, so enter it in ${name}'s predatarr indexers by hand.`,
-      after: `Index sync is off: enter this key in ${name}'s predatarr indexers by hand now.`,
+      before: `The key is shown once. Index sync is off, so enter it in ${name}'s predatarr entries by hand.`,
+      after: `Index sync is off: enter this key in ${name}'s predatarr entries by hand now.`,
     };
   }
   return {
     before: `The key is shown once. The next sync, in a few seconds, puts it into ${name}.`,
-    after:
-      "The next sync puts it into the instance. Copy it only if you set the indexer up by hand.",
+    after: "The next sync puts it into the instance. Copy it only if you set the entry up by hand.",
   };
 }
 
@@ -507,20 +513,19 @@ function InstanceSync({
     // confirmation is (ensure_proxy_key in src/indexers/syncer.rs), so also after an error.
     onSettled: () => void qc.invalidateQueries({ queryKey: indexerKeys.proxyKey(inst.id) }),
   });
-  const sync = (confirm: boolean) =>
-    run.mutate(confirm, {
-      onSuccess: (r) => {
-        setResult(r);
-        setPreview(null);
-        setNeedsConfirm(false);
-      },
-      onError: (e) => {
-        const needs = e instanceof ApiError && e.code === "sync_confirm_required";
-        setNeedsConfirm(needs);
-        // Confirming is only offered next to the deletions it confirms.
-        if (needs) showPlan();
-      },
-    });
+  const answered = {
+    onSuccess: (r: SyncResult) => {
+      setResult(r);
+      setPreview(null);
+      setNeedsConfirm(false);
+    },
+    onError: (e: unknown) => {
+      const needs = e instanceof ApiError && e.code === "sync_confirm_required";
+      setNeedsConfirm(needs);
+      // Confirming is only offered next to the deletions it confirms.
+      if (needs) showPlan();
+    },
+  };
 
   // The settings form starts over whenever the saved settings change.
   const formKey = settings.data
@@ -588,7 +593,7 @@ function InstanceSync({
               <Button
                 disabled={unsaved || off}
                 busy={run.isPending}
-                onClick={() => sync(false)}
+                onClick={() => run.mutate(false, answered)}
                 aria-label={`Sync now for ${inst.name}`}
               >
                 Sync now
@@ -621,14 +626,17 @@ function InstanceSync({
             {/* Only next to the plan the latest preview answered, never an older one. */}
             {needsConfirm && plan.isSuccess && preview && (
               <div className={s.actions}>
-                <Button
-                  variant="danger"
-                  disabled={unsaved}
-                  busy={run.isPending}
-                  onClick={() => sync(true)}
-                >
-                  Confirm and remove
-                </Button>
+                <Confirm
+                  trigger={
+                    <Button variant="danger" disabled={unsaved} busy={run.isPending}>
+                      Remove these entries
+                    </Button>
+                  }
+                  title={`Remove these entries from ${inst.name}?`}
+                  description="The planned changes above are made in the instance. predatarr can add the entries again, but not any edits made to them there."
+                  confirmLabel="Confirm and remove"
+                  onConfirm={() => run.mutateAsync(true, answered)}
+                />
               </div>
             )}
             {result && <Result result={result} />}
@@ -672,14 +680,14 @@ function InstanceSync({
                   <td>{ix.name}</td>
                   <td>
                     {!l.enabled
-                      ? "Switched off"
+                      ? "Off"
                       : l.arr_indexer_id
                         ? `Entry #${l.arr_indexer_id}`
                         : "Not added yet"}
                   </td>
                   <td>
                     {l.last_sync_error ? (
-                      <span role="status">{l.last_sync_error}</span>
+                      <span role="status">{syncFailure(l.last_sync_error)}</span>
                     ) : (
                       <RelTime at={l.last_synced_at} empty="Never" />
                     )}
@@ -689,7 +697,7 @@ function InstanceSync({
             </tbody>
           </table>
         )}
-        <h3 className={cx(ui.eyebrow, s.section)}>Key</h3>
+        <h3 className={cx(ui.eyebrow, s.section)}>predatarr's key for this instance</h3>
         <ProxyKey inst={inst} level={settings.data?.level} />
       </div>
     </Card>

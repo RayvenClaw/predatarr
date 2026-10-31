@@ -46,13 +46,13 @@ export function HealthProblem({
   );
 }
 
-/** "Today: 12 of 100 queries · 3 downloads": what the indexer's daily limits have spent. */
+/** "Today: 12 of 100 searches · 3 downloads": what the indexer's daily limits have spent. */
 export function usageText(
   ix: Pick<Indexer, "queries_today" | "queries_per_day" | "grabs_today" | "grabs_per_day">,
 ): string {
   const of = (limit: number | null | undefined) => (limit ? ` of ${formatCount(limit)}` : "");
   return (
-    `Today: ${formatCount(ix.queries_today)}${of(ix.queries_per_day)} queries · ` +
+    `Today: ${formatCount(ix.queries_today)}${of(ix.queries_per_day)} searches · ` +
     `${formatCount(ix.grabs_today)}${of(ix.grabs_per_day)} downloads`
   );
 }

@@ -154,7 +154,7 @@ export function wholeError(text: string, min: number, max: number): string | und
 export const STATE_TEXT: Record<string, string> = {
   ok: "Working",
   degraded: "Backing off",
-  disabled: "Disabled",
+  disabled: "Key refused",
 };
 
 const STATE_TONE: Record<string, Tone> = { ok: "ok", degraded: "warn", disabled: "danger" };
@@ -162,14 +162,14 @@ const STATE_ICON: Record<string, string> = { ok: "✓", degraded: "!", disabled:
 
 /**
  * An indexer's status chip. Switching it off leaves its health state as it was (only a call
- * changes that), so "Switched off" comes first.
+ * changes that), so "Off" comes first.
  */
 export function indexerStatus(ix: Pick<Indexer, "enabled" | "state">): {
   tone: Tone;
   text: string;
   icon: string;
 } {
-  if (!ix.enabled) return { tone: "neutral", text: "Switched off", icon: "–" };
+  if (!ix.enabled) return { tone: "neutral", text: "Off", icon: "–" };
   return {
     tone: STATE_TONE[ix.state] ?? "neutral",
     text: STATE_TEXT[ix.state] ?? ix.state,
@@ -186,6 +186,28 @@ export const INDEXER_ERROR: Record<string, string> = {
   indexer_invalid_response: "The answer was not a Newznab/Torznab document.",
   indexer_link_refused: "predatarr refused the indexer's download link; the log says why.",
 };
+
+/** Where an answer came from, the same on the request log, its reports and the statistics. */
+export const ORIGIN_TEXT: Record<string, string> = {
+  hit: "From the cache",
+  miss: "From the indexer",
+  coalesced: "Shared an indexer call",
+  stale: "Older copy, indexer failed",
+  error: "Failed",
+};
+
+/** The search functions an indexer announces (its caps), named as a sentence reads them. */
+const SEARCH_MODE: Record<string, string> = {
+  search: "text",
+  "tv-search": "TV",
+  "movie-search": "movie",
+};
+
+/** "text, TV and movie search"; a function this page does not know reads out as it is. */
+export function searchModes(modes: readonly string[]): string {
+  const names = modes.map((m) => SEARCH_MODE[m] ?? m.replace(/-search$/, "").replace(/-/g, " "));
+  return `${new Intl.ListFormat("en").format(names)} search`;
+}
 
 /** The release filter's rules (docs/specs/release-filter.md §5). */
 export const RULES = {
@@ -225,12 +247,12 @@ export const SYNC_LEVELS = [
   {
     value: "add_remove",
     label: "Add and remove",
-    hint: "Creates missing entries and deletes the ones predatarr made and no longer wants.",
+    hint: "Creates missing entries and deletes the ones predatarr made and no longer wants. Existing entries are not updated.",
   },
   {
     value: "full",
     label: "Full",
-    hint: "Also repairs entries that were changed in the instance.",
+    hint: "Also keeps existing entries up to date (tags, categories, address and key) and repairs entries changed in the instance.",
   },
 ] as const;
 
@@ -238,6 +260,4 @@ export const SYNC_ERROR: Record<string, string> = {
   proxy_url_required: "Enter the address the instance reaches predatarr at.",
   sync_off: "Index sync is off for this instance.",
   sync_confirm_required: "This sync would delete most of the entries predatarr made.",
-  instance_unreachable: "predatarr could not reach the instance.",
-  instance_auth_failed: "The instance refused predatarr's API key.",
 };

@@ -99,7 +99,7 @@ describe("answer statistics page", () => {
     const rows = within(origins).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getByRole("rowheader").textContent)).toEqual([
       "From the cache",
-      "Error",
+      "Failed",
     ]);
     expect(
       within(rows[0] as HTMLElement)

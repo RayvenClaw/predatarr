@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, unwrap, type Schemas } from "../../api/client";
+import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import {
   Card,
   Chip,
@@ -17,7 +17,7 @@ import {
   type Tone,
 } from "../../components/ui";
 import { formatBytes, formatCount, formatDateTime, formatMs, NO_VALUE } from "../../lib/format";
-import { ruleText } from "./queries";
+import { ORIGIN_TEXT, ruleText } from "./queries";
 import s from "./Requests.module.css";
 import { describeQuery, errorText } from "./RequestsPage";
 
@@ -48,19 +48,11 @@ const DECISION: Record<string, [Tone, string, string]> = {
 };
 
 const NOTE_TEXT: Record<string, string> = {
-  would_filter: "The filter only logs; it would have removed this.",
+  would_filter: "The filter is only recording; it would have removed this.",
   kept_guard:
     "The filter would remove it, but RSS always keeps a release so the feed is never empty.",
   unsure: "The filter could not decide every rule, so it kept it.",
   filter_failed: "The filter could not judge this page, so it was sent unjudged.",
-};
-
-const ORIGIN_TEXT: Record<string, string> = {
-  hit: "From the cache",
-  miss: "From the indexer",
-  coalesced: "Shared a call",
-  stale: "Older copy",
-  error: "Failed",
 };
 
 const SHOWS = [
@@ -206,11 +198,13 @@ export function ArrRequestPage() {
     { label: "Indexers", to: "/indexers" },
     { label: "Request log", to: "/indexers/requests" },
   ];
+  // Expired from the log, or an id that never was: asking again cannot bring it back.
+  const gone = !valid || (detail.error instanceof ApiError && detail.error.status === 404);
   if (!valid || (detail.isError && !d)) {
     return (
       <>
         <PageHeader crumbs={crumbs} title="Request" />
-        {valid ? (
+        {!gone ? (
           <ErrorState
             title="Could not load this request"
             error={detail.error}
@@ -219,8 +213,8 @@ export function ArrRequestPage() {
         ) : (
           <Card>
             <EmptyState title="No such request">
-              It may have been removed: predatarr keeps the newest 3 000 requests of the last 7
-              days.
+              It may have been removed: predatarr keeps at most 3,000 of these, for as long as Data
+              retention in Settings says.
             </EmptyState>
           </Card>
         )}
@@ -270,7 +264,7 @@ export function ArrRequestPage() {
             <dd>{formatCount(d.renamed)}</dd>
           </div>
           <div>
-            <dt>Dropped</dt>
+            <dt>Too few seeders or no link</dt>
             <dd>{formatCount(d.dropped)}</dd>
           </div>
           <div>

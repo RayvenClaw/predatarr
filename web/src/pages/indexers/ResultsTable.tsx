@@ -24,6 +24,15 @@ const CODEC: Record<string, string> = {
   h265: "H.265",
   xvid: "XviD",
   mpeg2: "MPEG-2",
+  vc1: "VC-1",
+};
+
+/** The names the filter panel gives the audio formats (`audio_label` on the server). */
+const AUDIO: Record<string, string> = {
+  atmos: "Atmos",
+  truehd: "TrueHD",
+  ddp: "DD+",
+  opus: "Opus",
 };
 
 /** The names the filter panel gives the sources (`source_label` on the server). */
@@ -235,7 +244,7 @@ function Cell({ column, r }: { column: Column; r: FoundRelease }) {
     case "codec":
       return <td className={s.nowrap}>{p.codec ? (CODEC[p.codec] ?? upper(p.codec)) : dash}</td>;
     case "audio":
-      return <td className={s.nowrap}>{upper(p.audio)}</td>;
+      return <td className={s.nowrap}>{p.audio ? (AUDIO[p.audio] ?? upper(p.audio)) : dash}</td>;
     case "group":
       return (
         <td className={s.clip} title={p.group ?? undefined}>

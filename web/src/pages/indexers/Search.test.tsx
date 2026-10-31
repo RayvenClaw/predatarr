@@ -97,6 +97,9 @@ function status(over: Partial<SearchStatus> = {}): SearchStatus {
   };
 }
 
+/** A search with an indexer that has seeders. */
+const withTorrents = () => status({ indexers: [progress({ protocol: "torrent" })] });
+
 const facet = (value: string, label: string, count: number) => ({ value, label, count });
 
 function facets(over: Partial<Facets> = {}): Facets {
@@ -313,7 +316,7 @@ describe("starting a search", () => {
     const button = within(form()).getByRole("button", { name: "Search" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "show" } });
-    fireEvent.change(within(form()).getByRole("combobox", { name: "Kind" }), {
+    fireEvent.change(within(form()).getByRole("combobox", { name: "Search as" }), {
       target: { value: "tv" },
     });
     fireEvent.change(within(form()).getByRole("textbox", { name: "Season" }), {
@@ -448,7 +451,23 @@ describe("while the search runs", () => {
     ).toBeTruthy();
     expect(within(asked).getByText(/Plain: Cannot search this way/)).toBeTruthy();
     expect(within(asked).getByText(/Big: 20,000 releases · 40 pages/)).toBeTruthy();
-    expect(within(asked).getAllByText("stopped at the limit")).toHaveLength(2);
+    expect(within(asked).getAllByText("stopped at the search's limit; it has more")).toHaveLength(
+      1,
+    );
+  });
+
+  it("does not blame a limit when the user stopped the search", async () => {
+    serve({
+      status: () =>
+        status({
+          state: "cancelled",
+          indexers: [progress({ state: "done", error: "cancelled", more: true })],
+        }),
+    });
+    await startSearch();
+    const asked = await screen.findByRole("list", { name: "Indexers asked" });
+    expect(within(asked).getByText("stopped by you")).toBeTruthy();
+    expect(within(asked).queryByText(/limit/)).toBeNull();
   });
 
   it("stops the search on the server and keeps what it found", async () => {
@@ -628,8 +647,14 @@ describe("searching and filtering the results", () => {
     expect(panel.getByRole("checkbox", { name: /Group12/ })).toBeTruthy();
   });
 
+  it("offers the seeders box only when an indexer of the search has seeders", async () => {
+    serve();
+    await startSearch();
+    expect(within(filtersPanel()).queryByRole("textbox", { name: "Seeders at least" })).toBeNull();
+  });
+
   it("sends size, age, seeders, grabs, password and playable filters", async () => {
-    const { api } = serve();
+    const { api } = serve({ status: withTorrents });
     await startSearch();
     const panel = within(filtersPanel());
     fireEvent.change(panel.getByRole("textbox", { name: "Size from" }), {
@@ -660,7 +685,7 @@ describe("searching and filtering the results", () => {
     fireEvent.change(panel.getByRole("textbox", { name: "Seeders at least" }), {
       target: { value: "5" },
     });
-    fireEvent.change(panel.getByRole("textbox", { name: "Grabs at least" }), {
+    fireEvent.change(panel.getByRole("textbox", { name: "Downloads at least" }), {
       target: { value: "2" },
     });
     fireEvent.change(panel.getByRole("combobox", { name: "Password protected" }), {
@@ -682,7 +707,7 @@ describe("searching and filtering the results", () => {
       "Size up to 2 MB",
       "Last 7 days",
       "Seeders ≥ 5",
-      "Grabs ≥ 2",
+      "Downloads ≥ 2",
       "Not password protected",
       "Playable only",
     ]) {
@@ -852,7 +877,7 @@ describe("the columns", () => {
       "Source",
       "Codec",
       "Group",
-      "Grabs",
+      "Downloads",
       "Seeders / peers",
       "Actions",
     ]);
@@ -1214,10 +1239,10 @@ describe("coming back to the search", () => {
 
 describe("accessibility", () => {
   it("labels the controls, announces progress politely and keeps the filters reachable", async () => {
-    serve();
+    serve({ status: withTorrents });
     await startSearch();
     const panel = within(filtersPanel());
-    for (const name of ["Size from", "Size up to", "Seeders at least", "Grabs at least"]) {
+    for (const name of ["Size from", "Size up to", "Seeders at least", "Downloads at least"]) {
       expect(panel.getByRole("textbox", { name })).toBeTruthy();
     }
     for (const name of ["Age", "Password protected", "Size unit"]) {

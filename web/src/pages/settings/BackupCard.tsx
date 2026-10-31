@@ -152,7 +152,12 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   named(left, "Instances not set up here", r.instances_skipped, addThem);
   named(left, "Indexers not set up here", r.indexers_skipped, addThem);
   counted(left, "Indexer links to instances not set up here", r.links_skipped);
-  named(left, "Index sync left off on", r.indexer_sync_left_off, "; switch it on there when ready");
+  named(
+    left,
+    "Index sync stays off for",
+    r.indexer_sync_left_off,
+    "; switch it on there when ready",
+  );
   named(left, "Subtitles set to report, as Bazarr is not connected", r.bazarr_not_connected);
   counted(left, "Discovery rules, which a restore leaves alone", r.discovery_rules_ignored);
   // A dry run looks up no title: what it leaves out are the aliases of missing instances.
@@ -368,9 +373,9 @@ export function BackupCard() {
           <div>
             <h3 className={s.subTitle}>Database snapshot</h3>
             <p className={ui.hint}>
-              Everything predatarr stores except sessions, its own API keys and the indexer cache.
-              The *arr API keys in it are encrypted with the secret key file: back that file up as
-              well, a restore needs both.
+              Everything predatarr stores except sessions, API and AI keys and caches. The *arr and
+              indexer API keys and Usenet passwords in it are encrypted with the secret key file:
+              back that file up as well, a restore needs both.
             </p>
           </div>
           {button("database", "Download database snapshot")}

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { Button, Card, Chip, ErrorState, ErrorText, Field, Loading, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { wholeText } from "../indexers/queries";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
@@ -22,7 +23,7 @@ const FIELDS: { key: Key; label: string; hint: string; min: number; max: number 
   },
   {
     key: "arr_request_days",
-    label: "What *arr requests got",
+    label: "Release details of requests",
     hint: "At most 3,000 requests, whatever their age.",
     min: 1,
     max: 90,
@@ -30,7 +31,7 @@ const FIELDS: { key: Key; label: string; hint: string; min: number; max: number 
   {
     key: "indexer_stats_days",
     label: "Indexer statistics",
-    hint: "Daily queries, calls and grabs.",
+    hint: "Daily searches, calls and downloads.",
     min: 30,
     max: 3650,
   },
@@ -91,7 +92,7 @@ function fieldError(value: string, min: number, max: number): string | undefined
   const n = Number(value);
   return Number.isInteger(n) && n >= min && n <= max
     ? undefined
-    : `Use ${min}–${max} days, or leave empty.`;
+    : `${wholeText(min, max)} Or leave it empty to keep them forever.`;
 }
 
 function RetentionForm({ current }: { current: Retention }) {

@@ -362,7 +362,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("ui indexer");
   await dialog.getByLabel("Protocol").selectOption("torrent");
-  await dialog.getByLabel("Indexer URL").fill("http://indexer:8080/ok");
+  await dialog.getByLabel("Indexer address").fill("http://indexer:8080/ok");
   await dialog.getByLabel("Allow plain HTTP").check();
   await dialog.getByLabel("Indexer API key").fill("UPSTREAMKEY-ui");
   await expect(dialog.getByLabel("Indexer API key")).toHaveAttribute("type", "password");

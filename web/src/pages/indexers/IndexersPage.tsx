@@ -92,7 +92,7 @@ function IndexerRow({
                 </Button>
               }
               title={`Delete ${ix.name}?`}
-              description="Its cached answers and links are removed. predatarr removes its entries from the instances on the next sync."
+              description="Its cached answers and links are removed. An instance's shared entry goes on the next sync only if no other indexer of this protocol stays linked."
               confirmLabel="Delete indexer"
               onConfirm={() => remove.mutateAsync()}
             />

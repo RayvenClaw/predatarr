@@ -166,7 +166,7 @@ describe("request log page", () => {
     renderRequests();
     const list = await screen.findByRole("list", { name: "Requests" });
     expect(within(list).getByText(/Manual search/)).toBeTruthy();
-    expect(within(list).getByText("Not logged")).toBeTruthy();
+    expect(within(list).getByText("Search text not logged")).toBeTruthy();
   });
 
   it("finds the answers that brought a release by its title", async () => {

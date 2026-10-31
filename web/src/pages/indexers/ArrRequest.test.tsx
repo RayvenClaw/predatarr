@@ -126,7 +126,9 @@ describe("why a release went or did not", () => {
           profile_id: 1,
         }),
       ),
-    ).toBe("The filter only logs; it would have removed this. Custom-format score too low (Any)");
+    ).toBe(
+      "The filter is only recording; it would have removed this. Custom-format score too low (Any)",
+    );
     expect(why(release({ title_ambiguous: true }))).toMatch(/several library items/);
     expect(why(release())).toBe("");
   });
@@ -190,7 +192,20 @@ describe("what one *arr request got", () => {
       },
     });
     renderDetail("9");
+    expect(await screen.findByText("No such request")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("offers a retry when the request could not be loaded", async () => {
+    mockApi({
+      "GET /indexers/requests/arr/{id}": {
+        status: 500,
+        body: { error: { code: "internal_error", message: "Something went wrong." } },
+      },
+    });
+    renderDetail("9");
     expect(await screen.findByText("Could not load this request")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("does not ask for an id that cannot be one", () => {

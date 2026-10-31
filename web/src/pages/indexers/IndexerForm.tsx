@@ -14,7 +14,14 @@ import {
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
-import { indexerKeys, INDEXER_ERROR, wholeError, wholeIn, type Indexer } from "./queries";
+import {
+  indexerKeys,
+  INDEXER_ERROR,
+  searchModes,
+  wholeError,
+  wholeIn,
+  type Indexer,
+} from "./queries";
 import s from "./Indexers.module.css";
 
 const NAME_MAX = 64;
@@ -146,7 +153,7 @@ export function IndexerForm({
         ? `At most ${KEY_MAX} characters.`
         : !key && (!indexer || moved)
           ? indexer
-            ? "Changing the URL, API path or protocol needs the API key again."
+            ? "Changing the address, API path or protocol needs the API key again."
             : "Enter the indexer's API key."
           : undefined,
     priority: wholeError(draft.priority, 1, 50),
@@ -251,6 +258,9 @@ export function IndexerForm({
       wide
       footer={
         <>
+          <Button disabled={save.isPending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
           <Button busy={test.isPending} onClick={runTest}>
             Test indexer
           </Button>
@@ -288,7 +298,7 @@ export function IndexerForm({
             )}
           </Field>
         </div>
-        <Field label="Indexer URL" error={showForTest(errors.url)}>
+        <Field label="Indexer address" error={showForTest(errors.url)}>
           {(p) => (
             <input
               {...p}
@@ -342,7 +352,11 @@ export function IndexerForm({
           </Field>
         </div>
         <div className={s.two}>
-          <Field label="Priority" hint="Lower is preferred." error={show(errors.priority)}>
+          <Field
+            label="Priority"
+            hint="The instance's shared entry takes the lowest number of its linked indexers. predatarr asks all of them either way."
+            error={show(errors.priority)}
+          >
             {(p) => (
               <input
                 {...p}
@@ -376,7 +390,11 @@ export function IndexerForm({
             stops asking when a limit is spent; cached answers keep being served.
           </p>
           <div className={s.limits}>
-            <Field label="Queries per day" hint="Empty: no limit." error={show(errors.queries)}>
+            <Field
+              label="Searches per day"
+              hint="RSS polls count too. Empty: no limit."
+              error={show(errors.queries)}
+            >
               {(p) => (
                 <input
                   {...p}
@@ -398,7 +416,7 @@ export function IndexerForm({
                 />
               )}
             </Field>
-            <Field label="Least time between requests (ms)" error={show(errors.interval)}>
+            <Field label="Minimum time between requests (ms)" error={show(errors.interval)}>
               {(p) => (
                 <input
                   {...p}
@@ -427,7 +445,7 @@ export function IndexerForm({
           <p className={ui.hint}>
             predatarr fetches the RSS feeds your instances poll on its own timer, so their polls are
             answered from the cache and the indexer sees one fetch per feed, however many instances
-            poll it. It stops while less than a fifth of the day's queries is left.
+            poll it. It stops while less than a fifth of the day's searches is left.
           </p>
           <Field
             label="Fetch RSS every (minutes)"
@@ -449,11 +467,11 @@ export function IndexerForm({
           <legend>Cache</legend>
           <p className={ui.hint}>
             Search and RSS answers are cached for a while, so the indexer is not asked the same
-            thing again. Set an age to serve a cached answer only while it is younger than that; an
-            older one is replaced by asking the indexer and sending you its answer.
+            thing again. A lifetime replaces the usual ones, up or down: answers are kept for
+            exactly this long, and nothing older is served, even when the indexer fails.
           </p>
           <Field
-            label="Maximum cache age (minutes)"
+            label="Cache lifetime (minutes)"
             hint={`Empty: the usual (an hour for searches, minutes for RSS). ${CACHE_AGE_MIN}–${formatCount(CACHE_AGE_MAX)}.`}
             error={show(errors.cacheAge)}
           >
@@ -525,7 +543,7 @@ export function IndexerForm({
       <div aria-live="polite">
         {test.data?.ok && (
           <Chip tone="ok" icon="✓">
-            Works · {test.data.caps?.modes.join(", ")} ·{" "}
+            Works · {searchModes(test.data.caps?.modes ?? [])} ·{" "}
             {plural(test.data.caps?.categories.length ?? 0, "category", "categories")}
           </Chip>
         )}

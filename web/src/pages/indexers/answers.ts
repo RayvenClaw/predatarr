@@ -40,14 +40,6 @@ export function rangeLabel(hours: number): string {
   return hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
 }
 
-export const ORIGIN_TEXT: Record<string, string> = {
-  hit: "From the cache",
-  miss: "From the indexer",
-  coalesced: "Shared indexer call",
-  stale: "Older copy, indexer failed",
-  error: "Error",
-};
-
 /** Answers that waited for the indexer: its own and those that shared another request's call. */
 export const fromIndexer = (c: Pick<AnswerCounts, "misses" | "coalesced">) =>
   c.misses + c.coalesced;

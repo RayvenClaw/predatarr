@@ -7,6 +7,7 @@ import {
   Card,
   Checkbox,
   Chip,
+  EmptyState,
   ErrorText,
   Field,
   PageHeader,
@@ -36,7 +37,9 @@ export function ImportPage() {
   const [adding, setAdding] = useState<Prefill | null>(null);
   const urlError = !/^https?:\/\/[^\s/?#]+/i.test(url.trim())
     ? "Enter Prowlarr's address, e.g. http://prowlarr:9696."
-    : undefined;
+    : /^http:/i.test(url.trim()) && !http
+      ? "Plain HTTP needs “Allow plain HTTP” below."
+      : undefined;
   const keyError = !key.trim() ? "Enter Prowlarr's API key (Settings → General)." : undefined;
 
   const list = useMutation({
@@ -104,6 +107,13 @@ export function ImportPage() {
             </Field>
           </div>
           <Checkbox label="Allow plain HTTP" checked={http} onChange={setHttp} />
+          {http && (
+            <Alert tone="warn" icon="⚠">
+              <span>
+                Plain HTTP sends Prowlarr's API key unencrypted. Use it only on a trusted network.
+              </span>
+            </Alert>
+          )}
           <ErrorText error={list.error} />
           <div className={s.actions}>
             <Button type="submit" variant="primary" busy={list.isPending}>
@@ -125,75 +135,74 @@ export function ImportPage() {
                 ? ` ${formatCount(data.blocked)} cannot: keep Prowlarr for those, or find a Torznab source for them.`
                 : ""}
             </p>
-            {data.items.length === 0 && (
-              <Alert tone="info" icon="i">
-                <span>Prowlarr has no indexers.</span>
-              </Alert>
-            )}
-            <div className={ui.tableWrap}>
-              <table className={ui.table} aria-label="Indexers in Prowlarr">
-                <thead>
-                  <tr>
-                    <th scope="col">Indexer</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Can move?</th>
-                    <th scope="col">
-                      <span className="visually-hidden">Action</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((i: Item) => {
-                    const added = i.already_added || taken.has(i.name.toLowerCase());
-                    return (
-                      <tr key={`${i.implementation}-${i.name}`}>
-                        <td>
-                          {i.name}
-                          {!i.enabled && (
-                            <>
-                              {" "}
-                              <Chip tone="neutral">Off in Prowlarr</Chip>
-                            </>
-                          )}
-                        </td>
-                        <td>{i.protocol === "usenet" ? "Usenet" : "Torrent"}</td>
-                        <td>
-                          {i.portable ? (
-                            <Chip tone="ok" icon="✓">
-                              Yes
-                            </Chip>
-                          ) : (
-                            <span>
-                              <Chip tone="warn">No</Chip> {REASON[i.reason ?? "native"]}
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          {i.portable &&
-                            (added ? (
-                              <Chip tone="neutral">Already added</Chip>
+            {data.items.length === 0 ? (
+              <EmptyState title="Prowlarr has no indexers" />
+            ) : (
+              <div className={ui.tableWrap}>
+                <table className={ui.table} aria-label="Indexers in Prowlarr">
+                  <thead>
+                    <tr>
+                      <th scope="col">Indexer</th>
+                      <th scope="col">Protocol</th>
+                      <th scope="col">Can move?</th>
+                      <th scope="col">
+                        <span className="visually-hidden">Action</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((i: Item) => {
+                      const added = i.already_added || taken.has(i.name.toLowerCase());
+                      return (
+                        <tr key={`${i.implementation}-${i.name}`}>
+                          <td>
+                            {i.name}
+                            {!i.enabled && (
+                              <>
+                                {" "}
+                                <Chip tone="neutral">Off in Prowlarr</Chip>
+                              </>
+                            )}
+                          </td>
+                          <td>{i.protocol === "usenet" ? "Usenet" : "Torrent"}</td>
+                          <td>
+                            {i.portable ? (
+                              <Chip tone="ok" icon="✓">
+                                Yes
+                              </Chip>
                             ) : (
-                              <Button
-                                aria-label={`Add ${i.name}`}
-                                onClick={() =>
-                                  setAdding({
-                                    name: i.name,
-                                    protocol: i.protocol === "usenet" ? "usenet" : "torrent",
-                                    url: i.base_url ?? "",
-                                    apiPath: i.api_path ?? "/api",
-                                  })
-                                }
-                              >
-                                Add
-                              </Button>
-                            ))}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              <span>
+                                <Chip tone="warn">No</Chip> {REASON[i.reason ?? "native"]}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {i.portable &&
+                              (added ? (
+                                <Chip tone="neutral">Already added</Chip>
+                              ) : (
+                                <Button
+                                  aria-label={`Add ${i.name}`}
+                                  onClick={() =>
+                                    setAdding({
+                                      name: i.name,
+                                      protocol: i.protocol === "usenet" ? "usenet" : "torrent",
+                                      url: i.base_url ?? "",
+                                      apiPath: i.api_path ?? "/api",
+                                    })
+                                  }
+                                >
+                                  Add
+                                </Button>
+                              ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </Card>
       )}

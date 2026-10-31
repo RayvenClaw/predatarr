@@ -27,7 +27,7 @@ import {
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
 import { onLiveLog, useLiveStatus } from "../../lib/events";
-import { formatCount, levelAtLeast, LOG_LEVELS, plural } from "../../lib/format";
+import { formatCount, levelAtLeast, LOG_LEVELS, NO_VALUE, plural } from "../../lib/format";
 import s from "./Logs.module.css";
 
 /** Lines kept in the browser; older ones drop off the top. */
@@ -246,7 +246,7 @@ const LogLine = memo(function LogLine({ e, today }: { e: LogEntry; today: string
             : `${dayFmt.format(at)} ${timeFmt.format(at)}`}
         </time>
       ) : (
-        <span className={s.time}>—</span>
+        <span className={s.time}>{NO_VALUE}</span>
       )}
       <Chip tone={tone} icon={icon}>
         {e.level.toUpperCase()}
@@ -450,7 +450,7 @@ export function LogsPage() {
         <SearchBox
           id="log-search"
           label="Search logs"
-          placeholder="Search messages…"
+          placeholder="Search messages, targets and fields…"
           value={q}
           onChange={(v) => setParam("q", v.trim(), "")}
         />
@@ -476,6 +476,12 @@ export function LogsPage() {
           </Button>
         </div>
       </div>
+
+      {level === "debug" && (
+        <p className={ui.hint}>
+          The server records debug lines only when it runs with PREDATARR_LOG set to debug.
+        </p>
+      )}
 
       {/* In place before any notice, so the notice is announced; empty, it takes no room. */}
       <div role="status" className={t.gap ? undefined : "visually-hidden"}>

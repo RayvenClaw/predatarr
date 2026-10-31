@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Badge, Button, Select, cx, ui } from "../../components/ui";
+import { Badge, Button, Checkbox, Select, cx, ui } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
 import { formatCount } from "../../lib/format";
 import {
@@ -122,12 +122,15 @@ export function FilterPanel({
   view,
   facets,
   open,
+  noSeeders,
   onToggle,
   onChange,
 }: {
   view: View;
   facets: Facets | undefined;
   open: boolean;
+  /** No indexer of this search has seeders: the box could only hide everything. */
+  noSeeders: boolean;
   onToggle: () => void;
   /** Gets the new view; the page goes back to the first row. */
   onChange: (next: (view: View) => View) => void;
@@ -179,17 +182,24 @@ export function FilterPanel({
           </Select>
         </label>
         <div className={s.rangeRow}>
+          {!noSeeders && (
+            <TypedField
+              label="Seeders at least"
+              value={f.minSeeders}
+              onChange={(v) => set({ minSeeders: v })}
+            />
+          )}
           <TypedField
-            label="Seeders at least"
-            value={f.minSeeders}
-            onChange={(v) => set({ minSeeders: v })}
-          />
-          <TypedField
-            label="Grabs at least"
+            label="Downloads at least"
             value={f.minGrabs}
             onChange={(v) => set({ minGrabs: v })}
           />
         </div>
+        {!noSeeders && (
+          <p className={ui.hint}>
+            Seeders hides releases with no seeder count, such as Usenet ones.
+          </p>
+        )}
         <label className={s.selectField}>
           <span>Password protected</span>
           <Select
@@ -201,14 +211,11 @@ export function FilterPanel({
             <option value="yes">Protected</option>
           </Select>
         </label>
-        <label className={ui.check}>
-          <input
-            type="checkbox"
-            checked={f.playable}
-            onChange={(e) => set({ playable: e.target.checked })}
-          />
-          <span>Playable only (Usenet, with a Play button)</span>
-        </label>
+        <Checkbox
+          label="Playable only (Usenet, with a Play button)"
+          checked={f.playable}
+          onChange={(playable) => set({ playable })}
+        />
         {LIST_FILTERS.map(({ key, facet, label }) => (
           <FacetGroup
             key={key}
