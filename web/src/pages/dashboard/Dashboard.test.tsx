@@ -444,7 +444,7 @@ describe("getting started", () => {
         status: 200,
         body: [{ instance_id: 3, statuses: { violation: 2, missing: 1 }, kinds: {}, blocked: 0 }],
       },
-      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
     });
     renderPage(<DashboardPage />);
     const waiting = await screen.findByRole("link", { name: /^3 below target or without a file/ });

@@ -5977,6 +5977,26 @@
         }
       }
     },
+    "/api/v1/queue/pending": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "The navigation's badge, on every page: the number alone, however many are open.",
+        "operationId": "pending",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/quality-claims": {
       "get": {
         "tags": [
@@ -16034,6 +16054,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "PendingOut": {
+        "type": "object",
+        "description": "How many proposals wait for a decision.",
+        "required": [
+          "proposed"
+        ],
+        "properties": {
+          "proposed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Placement": {
         "type": "string",

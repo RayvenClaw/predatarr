@@ -251,6 +251,23 @@ describe("request log page", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
+  it("does not poll a release search, which reads every release in the log", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = mockApi({
+        "GET /indexers": { status: 200, body: [] },
+        "GET /instances": { status: 200, body: [] },
+        "GET /indexers/requests": page([request(1)]),
+      });
+      renderRequests("/indexers/requests?release=dune");
+      await waitFor(() => expect(api.find("GET", "/indexers/requests")).toHaveLength(1));
+      await act(() => vi.advanceTimersByTimeAsync(90_000));
+      expect(api.find("GET", "/indexers/requests")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls the newest requests, and holds still once older ones are loaded", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

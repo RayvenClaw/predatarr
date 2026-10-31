@@ -17,8 +17,8 @@ export interface NavCounts {
 }
 
 /**
- * What waits for the user, for the badges in the navigation and the dashboard. Each query shares its cache key
- * with the page that shows the same data, so opening that page costs nothing extra.
+ * What waits for the user, for the badges in the navigation and the dashboard. The server counts;
+ * the stats and discovery queries share their cache key with the pages that show the same data.
  */
 export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {}): NavCounts {
   // Read while rendering, so a dropped stream starts the polling at once.
@@ -31,17 +31,8 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
     enabled: fetchStats,
   });
   const proposed = useQuery({
-    queryKey: [...keys.queue, "proposed", {}],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/api/v1/queue/actions", {
-          params: { query: { state: "proposed", limit: 200 } },
-          signal,
-        }),
-      ),
-    // Only the number: the shell and the navigation re-render when it changes, not with every
-    // queue scan that answers the same proposals.
-    select: (actions) => actions.length,
+    queryKey: [...keys.queue, "pending"],
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/queue/pending", { signal })),
     refetchInterval: interval,
   });
   const discovery = useDiscoveryStatus();
@@ -50,7 +41,7 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
       (n, s) => n + (s.statuses.violation ?? 0) + (s.statuses.missing ?? 0),
       0,
     ),
-    downloads: proposed.data,
+    downloads: proposed.data?.proposed,
     upcoming: discovery.data?.counts.proposed,
   };
 }

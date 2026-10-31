@@ -249,11 +249,15 @@ fn counted(map: HashMap<String, i64>) -> Vec<FacetCount> {
     get, path = "/api/v1/library/facets", tag = "library",
     responses((status = 200, body = LibraryFacets)),
 )]
-pub async fn library_facets(State(st): State<AppState>, _: Principal) -> Result<Json<LibraryFacets>, ApiError> {
+pub async fn library_facets(State(st): State<AppState>, _: Principal) -> Result<Response, ApiError> {
+    Ok(Json(st.counts.library(count_facets(&st)).await?.as_ref()).into_response())
+}
+
+async fn count_facets(st: &AppState) -> Result<LibraryFacets, ApiError> {
     let rows = db::facet_rows(&st.db).await?;
     let instances = lib::list_instances(&st.db).await?;
     let mut f = LibraryFacets {
-        total: rows.len() as i64,
+        total: rows.iter().map(|r| r.titles).sum(),
         movies: 0,
         series: 0,
         monitored: 0,
@@ -267,27 +271,27 @@ pub async fn library_facets(State(st): State<AppState>, _: Principal) -> Result<
     let mut statuses: HashMap<String, i64> = HashMap::new();
     let mut genres: HashMap<String, i64> = HashMap::new();
     let mut profiles: HashMap<(i64, i64), i64> = HashMap::new();
-    for (instance, kind, status, genre_col, profile, monitored, files, wanted) in rows {
-        *per_instance.entry(instance).or_default() += 1;
-        if kind == "movie" {
-            f.movies += 1;
+    for r in rows {
+        *per_instance.entry(r.instance_id).or_default() += r.titles;
+        if r.kind == "movie" {
+            f.movies += r.titles;
         } else {
-            f.series += 1;
+            f.series += r.titles;
         }
-        if monitored {
-            f.monitored += 1;
-            if files < wanted {
-                f.missing += 1;
+        if r.monitored {
+            f.monitored += r.titles;
+            if r.missing {
+                f.missing += r.titles;
             }
         }
-        if let Some(s) = status {
-            *statuses.entry(s).or_default() += 1;
+        if let Some(s) = r.status {
+            *statuses.entry(s).or_default() += r.titles;
         }
-        for g in genre_col.split(',').filter(|g| !g.is_empty()) {
-            *genres.entry(g.to_owned()).or_default() += 1;
+        for g in r.genres.split(',').filter(|g| !g.is_empty()) {
+            *genres.entry(g.to_owned()).or_default() += r.titles;
         }
-        if let Some(p) = profile {
-            *profiles.entry((instance, p)).or_default() += 1;
+        if let Some(p) = r.quality_profile_id {
+            *profiles.entry((r.instance_id, p)).or_default() += r.titles;
         }
     }
     for inst in &instances {
@@ -314,7 +318,7 @@ pub async fn library_facets(State(st): State<AppState>, _: Principal) -> Result<
     }
     f.statuses = counted(statuses);
     f.genres = counted(genres);
-    Ok(Json(f))
+    Ok(f)
 }
 
 /// An episode of a series, as the hunt last read it.

@@ -10,7 +10,8 @@ export const libraryKeys = {
   all: ["library"] as const,
   list: (f: Filters) => ["library", "list", apiQuery(f)] as const,
   facets: ["library", "facets"] as const,
-  title: (id: number) => ["library", "title", id] as const,
+  // A family of its own: item events refresh it, not the grid.
+  title: (id: number) => ["library-title", id] as const,
 };
 
 export function useLibrary(f: Filters) {
@@ -30,6 +31,8 @@ export function useLibrary(f: Filters) {
     },
     // A new filter keeps the old grid up until its first page is there.
     placeholderData: keepPreviousData,
+    // library.updated marks it stale when the titles change: Back from a title asks for nothing.
+    staleTime: 5 * 60_000,
   });
 }
 

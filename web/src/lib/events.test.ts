@@ -61,7 +61,8 @@ describe("SSE events", () => {
       "instances",
       "item",
       "items",
-      "library",
+      "library-title",
+      "preflight",
       "stats",
     ]);
   });
@@ -69,7 +70,7 @@ describe("SSE events", () => {
   it("leaves the library counts alone on the run-state heartbeat", async () => {
     const { es, invalidate } = setup();
     es.emit("instance.status", { instance_id: 1 });
-    await waitFor(() => expect(families(invalidate)).toEqual(["instances", "preflight"]));
+    await waitFor(() => expect(families(invalidate)).toEqual(["instances"]));
   });
 
   it("leaves the library counts alone on a hunt event", () => {
@@ -101,7 +102,7 @@ describe("SSE events", () => {
     vi.advanceTimersByTime(1_000);
     MockEventSource.latest().open();
     vi.advanceTimersByTime(10);
-    expect(families(invalidate)).toEqual(["discovery", "instances", "item", "queue"]);
+    expect(families(invalidate)).toEqual(["discovery", "item", "queue"]);
     // The costly ones were refreshed a second ago, at the first open: they wait out their window.
     vi.advanceTimersByTime(5_000);
     expect(families(invalidate)).toEqual([
@@ -112,6 +113,7 @@ describe("SSE events", () => {
       "item",
       "items",
       "library",
+      "library-title",
       "preflight",
       "queue",
       "stats",
@@ -153,17 +155,81 @@ describe("SSE events", () => {
     expect(count(invalidate, "items")).toBe(3);
   });
 
-  it("follows worker ticks every batch, but an instance's preflight once per window", () => {
+  it("reads the instances once per window while a hunt reports, and nothing else", () => {
     vi.useFakeTimers();
     const { es, invalidate } = setup();
     for (let i = 0; i < 8; i++) {
       es.emit("instance.status", { instance_id: 1 });
       vi.advanceTimersByTime(500);
     }
-    expect(count(invalidate, "instances")).toBe(8);
-    expect(count(invalidate, "preflight")).toBe(1);
-    vi.advanceTimersByTime(1_010);
-    expect(count(invalidate, "preflight")).toBe(2);
+    expect(families(invalidate)).toEqual(["instances"]);
+    vi.advanceTimersByTime(5_000);
+    expect(families(invalidate)).toEqual(["instances", "instances"]);
+  });
+
+  it("refreshes the Library's grid for library changes, a title's page for item changes too", () => {
+    vi.useFakeTimers();
+    const { es, invalidate } = setup();
+    es.emit("item.updated", { instance_id: 1 });
+    vi.advanceTimersByTime(10);
+    expect(count(invalidate, "library-title")).toBe(1);
+    expect(count(invalidate, "library")).toBe(0);
+    vi.advanceTimersByTime(5_000);
+    es.emit("library.updated", { instance_id: 1 });
+    vi.advanceTimersByTime(10);
+    expect(count(invalidate, "library-title")).toBe(2);
+    expect(count(invalidate, "library")).toBe(1);
+  });
+
+  it("marks a list scrolled deep stale without fetching all its pages again", async () => {
+    vi.useFakeTimers();
+    const { es, qc } = setup();
+    const fetchPage = vi.fn(() => Promise.resolve("page"));
+    const observed = (key: string, pages: number) => {
+      qc.setQueryData([key, "list"], { pages: Array(pages).fill("page"), pageParams: [] });
+      const o = new InfiniteQueryObserver(qc, {
+        queryKey: [key, "list"],
+        queryFn: fetchPage,
+        initialPageParam: 0,
+        getNextPageParam: () => undefined,
+        staleTime: Infinity,
+      });
+      return o.subscribe(() => {});
+    };
+    const off = observed("items", 40);
+    vi.advanceTimersByTime(10_000);
+    es.emit("item.updated", { instance_id: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(qc.getQueryState(["items", "list"])?.isInvalidated).toBe(true);
+    off();
+    qc.clear();
+    const shallow = observed("items", 3);
+    await vi.advanceTimersByTimeAsync(6_000);
+    es.emit("item.updated", { instance_id: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fetchPage).toHaveBeenCalled();
+    shallow();
+  });
+
+  it("does not fetch again what a page fetched just before the first open", async () => {
+    vi.useFakeTimers();
+    const { es, qc } = setup();
+    const fetchIt = vi.fn(() => Promise.resolve([]));
+    qc.setQueryData(["instances"], []);
+    const off = new QueryObserver(qc, {
+      queryKey: ["instances"],
+      queryFn: fetchIt,
+      staleTime: Infinity,
+    }).subscribe(() => {});
+    es.open();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fetchIt).not.toHaveBeenCalled();
+    // A real event after it does refresh.
+    es.emit("instance.status", { instance_id: 1 });
+    await vi.advanceTimersByTimeAsync(5_020);
+    expect(fetchIt).toHaveBeenCalledTimes(1);
+    off();
   });
 
   it("keeps the throttle window when the wall clock is set back", () => {
@@ -208,15 +274,15 @@ describe("SSE events", () => {
     const qc = new QueryClient();
     stop = connectEvents(qc, { batchMs: 10 });
     const es = MockEventSource.latest();
-    // Findings scrolled to 10 pages at 700 ms a page: a refetch takes 7 s.
-    const { state, observer, off } = slowList(qc, "items", 700, 10);
+    // Findings scrolled to 5 pages at 1.4 s a page: a refetch takes 7 s.
+    const { state, observer, off } = slowList(qc, "items", 1_400, 5);
     try {
-      await vi.advanceTimersByTimeAsync(700);
-      for (let i = 1; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(1_400);
+      for (let i = 1; i < 5; i++) {
         void observer.fetchNextPage();
-        await vi.advanceTimersByTimeAsync(700);
+        await vi.advanceTimersByTimeAsync(1_400);
       }
-      expect(observer.getCurrentResult().data?.pages).toHaveLength(10);
+      expect(observer.getCurrentResult().data?.pages).toHaveLength(5);
       state.version = 1;
       // A hunt sends item.updated every second for a minute.
       for (let s = 0; s < 60; s++) {
@@ -224,7 +290,7 @@ describe("SSE events", () => {
         await vi.advanceTimersByTimeAsync(1_000);
       }
       const pages = observer.getCurrentResult().data?.pages ?? [];
-      expect(pages.map((p) => p.v)).toEqual(Array(10).fill(1));
+      expect(pages.map((p) => p.v)).toEqual(Array(5).fill(1));
     } finally {
       off();
     }

@@ -783,11 +783,34 @@ describe("the pager", () => {
     expect(loadPrefs().limit).toBe(250);
   });
 
+  it("reads the rows again only when the running search has more of them", async () => {
+    let total = 3;
+    const { api } = serve({
+      status: () =>
+        status({
+          state: "running",
+          finished: null,
+          total,
+          indexers: [progress({ state: "running" })],
+        }),
+    });
+    await startSearch();
+    await waitFor(() => expect(api.find("GET", "/search/ab12").length).toBeGreaterThan(3));
+    expect(api.find("GET", "/search/ab12/releases")).toHaveLength(1);
+    total = 4;
+    await waitFor(() => expect(api.find("GET", "/search/ab12/releases")).toHaveLength(2));
+  });
+
   it("moves back to the last page that has rows when the result set shrinks", async () => {
     let matched = 125;
     const { api } = serve({
       status: () =>
-        status({ state: "running", finished: null, indexers: [progress({ state: "running" })] }),
+        status({
+          state: "running",
+          finished: null,
+          total: matched,
+          indexers: [progress({ state: "running" })],
+        }),
       page: (p) =>
         results({
           matched,

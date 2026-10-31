@@ -20,7 +20,7 @@ import {
   ui,
 } from "../../components/ui";
 import { SearchBox } from "../../components/SearchBox";
-import { useLiveStatus } from "../../lib/events";
+import { deepList, useLiveStatus } from "../../lib/events";
 import {
   formatCount,
   label,
@@ -264,7 +264,7 @@ export function DownloadsPage() {
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]?.id : undefined),
     placeholderData: keepPreviousData,
-    refetchInterval: poll,
+    refetchInterval: (q) => (deepList(q) ? false : poll),
   });
 
   // The card leaves with the button that opened its dialog: focus goes to the proposals'

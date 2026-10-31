@@ -72,18 +72,21 @@ export function useSearch({
     // The rows of the last view stay until the new ones come, but never those of another search.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === id ? keepPreviousData(previous) : undefined,
-    refetchInterval: running ? POLL_MS : false,
   });
 
-  // The search finished: read the rows once more, the last pages came after the last poll.
-  const lastState = useRef<string | undefined>(undefined);
+  // The status poll says when rows came: reading them on every tick would filter and sort all of
+  // them again while a slow indexer keeps the search running with nothing new.
+  const lastSeen = useRef<{ id: string | null; state?: string; total?: number }>({ id: null });
+  const total = status.data?.total;
+  const state = status.data?.state;
   useEffect(() => {
-    const state = status.data?.state;
-    if (state === "done" && lastState.current !== "done") {
+    const seen = lastSeen.current;
+    const grew = seen.total !== undefined && seen.total !== total;
+    const finished = state === "done" && seen.state !== "done";
+    if (seen.id === id && (grew || finished))
       void qc.invalidateQueries({ queryKey: ["manual-search", id, "releases"] });
-    }
-    lastState.current = state;
-  }, [status.data?.state, id, qc]);
+    lastSeen.current = { id, state, total };
+  }, [total, state, id, qc]);
 
   useEffect(() => {
     if (status.isSuccess) rerunsLeft.current = 1;

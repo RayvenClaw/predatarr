@@ -154,13 +154,15 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
     },
     [activeIndex],
   );
+  // A new function makes the virtualizer measure every row again, on each scrolled frame.
+  const getItemKey = useCallback((i: number) => (entries[i] ? entryKey(entries[i]) : i), [entries]);
   // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => (narrow ? 112 : 48),
-    getItemKey: (i) => (entries[i] ? entryKey(entries[i]) : i),
+    getItemKey,
     overscan: 12,
     rangeExtractor,
     initialRect: { width: 1024, height: 800 },

@@ -85,6 +85,22 @@ async fn names(st: &AppState) -> Result<HashMap<i64, String>, ApiError> {
     Ok(lib::list_instances(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect())
 }
 
+/// How many proposals wait for a decision.
+#[derive(Serialize, ToSchema)]
+pub struct PendingOut {
+    pub proposed: i64,
+}
+
+/// The navigation's badge, on every page: the number alone, however many are open.
+#[utoipa::path(
+    get, path = "/api/v1/queue/pending", tag = "queue",
+    responses((status = 200, body = PendingOut)),
+)]
+pub async fn pending(State(st): State<AppState>, _: Principal) -> Result<Json<PendingOut>, ApiError> {
+    let proposed = qdb::pending_counts(&st.db).await?.into_iter().map(|(_, n)| n).sum();
+    Ok(Json(PendingOut { proposed }))
+}
+
 /// Imports and removals, newest first.
 #[utoipa::path(
     get, path = "/api/v1/queue/actions", tag = "queue", params(ActionQuery),

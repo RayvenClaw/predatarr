@@ -1,11 +1,25 @@
 //! The library browser's tables (`library_title`, `library_file`; docs/specs/library-browser.md).
 
 use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 use super::Bulk;
 use crate::media::{CoverRef, FileDetail, FileRecord, LibraryInfo, TitleRecord};
+
+/// Instances whose rows changed since the worker last looked ([`take_changed`]). Single titles
+/// are stored deep inside a tracking pass, far from the event channel.
+static CHANGED: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(Mutex::default);
+
+fn changed(instance_id: i64) {
+    CHANGED.lock().unwrap_or_else(|e| e.into_inner()).insert(instance_id);
+}
+
+/// Whether the instance's rows changed since the last call.
+pub fn take_changed(instance_id: i64) -> bool {
+    CHANGED.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance_id)
+}
 
 fn json<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".into())
@@ -113,19 +127,19 @@ pub async fn replace(
             .bind(instance_id)
             .fetch_all(db)
             .await?;
-    let mut changed = 0;
+    let mut changed_rows = 0;
     let mut bulk = Bulk::new(db);
     for t in titles {
-        changed += usize::from(upsert_title(bulk.conn().await?, instance_id, t, now, false).await?);
+        changed_rows += usize::from(upsert_title(bulk.conn().await?, instance_id, t, now, false).await?);
     }
     for f in files {
-        changed += usize::from(upsert_file(bulk.conn().await?, instance_id, f, now).await?);
+        changed_rows += usize::from(upsert_file(bulk.conn().await?, instance_id, f, now).await?);
     }
     let seen: HashSet<(&str, i64)> = titles.iter().map(|t| (t.kind, t.arr_id)).collect();
     for (id, kind, arr_id) in stored_titles {
         if !seen.contains(&(kind.as_str(), arr_id)) {
             sqlx::query("DELETE FROM library_title WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
-            changed += 1;
+            changed_rows += 1;
         }
     }
     let seen: HashSet<(&str, i64)> = files.iter().map(|f| (f.kind, f.detail.id)).collect();
@@ -135,10 +149,13 @@ pub async fn replace(
             continue;
         }
         sqlx::query("DELETE FROM library_file WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
-        changed += 1;
+        changed_rows += 1;
     }
     bulk.commit().await?;
-    Ok(changed)
+    if changed_rows > 0 {
+        changed(instance_id);
+    }
+    Ok(changed_rows)
 }
 
 /// Store one title read on its own, with all its files: the others it had are gone.
@@ -166,7 +183,9 @@ pub async fn put_title(
         sep.push_unseparated(")");
     }
     q.build().execute(&mut *tx).await?;
-    tx.commit().await
+    tx.commit().await?;
+    changed(instance_id);
+    Ok(())
 }
 
 /// Forget a title the *arr no longer has, with its files.
@@ -181,7 +200,24 @@ pub async fn delete_title(db: &SqlitePool, instance_id: i64, kind: &str, arr_id:
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    changed(instance_id);
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_title_order_walks_its_index() {
+    let db = crate::db::open_memory().await.unwrap();
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+        "EXPLAIN QUERY PLAN SELECT {COLUMNS} FROM library_title t JOIN instance i ON i.id = t.instance_id
+         WHERE 1 = 1 ORDER BY t.sort_title ASC, t.id ASC LIMIT 120 OFFSET 0"
+    ))
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(plan.iter().any(|r| r.3.contains("library_title_sort")), "{plan:?}");
+    assert!(!plan.iter().any(|r| r.3.contains("TEMP B-TREE")), "{plan:?}");
 }
 
 /// `files` filter of the list.
@@ -342,19 +378,38 @@ pub async fn list(
     q.push(" JOIN instance i ON i.id = t.instance_id");
     push_where(&mut q, f);
     let dir = if descending { "DESC" } else { "ASC" };
-    // Titles without the value sort last either way; ties go by title.
-    q.push(format!(" ORDER BY {col} IS NULL, {col} {dir}, t.sort_title ASC, t.id ASC", col = sort.column()));
+    // Titles without the value sort last either way; ties go by title. Every title has a sort
+    // title, and leaving the rest out lets SQLite walk its index instead of sorting every match.
+    if sort == Sort::Title {
+        q.push(format!(" ORDER BY t.sort_title {dir}, t.id {dir}"));
+    } else {
+        q.push(format!(" ORDER BY {col} IS NULL, {col} {dir}, t.sort_title ASC, t.id ASC", col = sort.column()));
+    }
     q.push(" LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(offset);
     Ok((q.build_query_as().fetch_all(db).await?, total))
 }
 
-/// The grid's filter choices: every title's instance, kind, status, genres and profile.
-pub async fn facet_rows(
-    db: &SqlitePool,
-) -> Result<Vec<(i64, String, Option<String>, String, Option<i64>, bool, i64, i64)>, sqlx::Error> {
+/// One combination of what the grid's filters offer, and how many titles have it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FacetRow {
+    pub instance_id: i64,
+    pub kind: String,
+    pub status: Option<String>,
+    pub genres: String,
+    pub quality_profile_id: Option<i64>,
+    pub monitored: bool,
+    pub missing: bool,
+    pub titles: i64,
+}
+
+/// The grid's filter choices. Grouped here: a library repeats few combinations, so the rows that
+/// reach Rust are far fewer than its titles.
+pub async fn facet_rows(db: &SqlitePool) -> Result<Vec<FacetRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT instance_id, kind, status, genres, quality_profile_id, monitored, file_count, wanted_count
-         FROM library_title",
+        "SELECT instance_id, kind, status, genres, quality_profile_id, monitored,
+                file_count < wanted_count AS missing, count(*) AS titles
+         FROM library_title
+         GROUP BY instance_id, kind, status, genres, quality_profile_id, monitored, missing",
     )
     .fetch_all(db)
     .await

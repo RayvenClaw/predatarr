@@ -6,7 +6,7 @@ import { connectEvents } from "../lib/events";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { mockApi } from "../test/mockApi";
 import { renderPage } from "../test/render";
-import { useInstances, useLanguages, useTargets } from "./queries";
+import { syncAwareInterval, useInstances, useLanguages, useTargets } from "./queries";
 
 function Readers() {
   useInstances();
@@ -24,7 +24,7 @@ describe("shared queries", () => {
       return new Promise<Response>(() => {});
     });
     const view = renderPage(<Readers />);
-    const paths = ["/instances", "/targets", "/languages", "/stats", "/queue/actions"];
+    const paths = ["/instances", "/targets", "/languages", "/stats", "/queue/pending"];
     const requests = () =>
       paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
     await waitFor(() => expect(requests().every(Boolean)).toBe(true));
@@ -52,5 +52,15 @@ describe("shared queries", () => {
     await act(() => vi.advanceTimersByTimeAsync(11_000));
     expect(api.find("GET", "/instances").length).toBeGreaterThan(1);
     stop();
+  });
+});
+
+describe("the instance list's poll", () => {
+  it("leaves a sync to the live events, and speeds up only without them", () => {
+    const syncing = [{ run: { syncing: true } }] as Parameters<typeof syncAwareInterval>[0];
+    expect(syncAwareInterval(syncing, true)).toBe(60_000);
+    expect(syncAwareInterval([], true)).toBe(60_000);
+    expect(syncAwareInterval(syncing, false)).toBe(1_000);
+    expect(syncAwareInterval([], false)).toBe(10_000);
   });
 });

@@ -223,6 +223,20 @@ pub async fn open_hunts(db: &SqlitePool, instance_id: i64) -> Result<Vec<HuntRow
     .await
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn open_hunts_read_the_partial_index() {
+    let db = crate::db::open_memory().await.unwrap();
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT id FROM hunt
+         WHERE instance_id = 1 AND state IN ('dispatching', 'dispatched') ORDER BY id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(plan.iter().any(|r| r.3.contains("hunt_open")), "{plan:?}");
+}
+
 pub async fn get_hunt(db: &SqlitePool, id: i64) -> Result<Option<HuntRow>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {HUNT_COLS} FROM hunt WHERE id = ?")).bind(id).fetch_optional(db).await
 }
@@ -242,6 +256,8 @@ pub async fn list_hunts(
         q.push(" AND instance_id = ").push_bind(i);
     }
     if let Some(item) = item {
+        // The text search only skips most rows without parsing their JSON; EXISTS decides.
+        q.push(" AND instr(item_ids_json, ").push_bind(item.to_string()).push(") > 0");
         q.push(" AND EXISTS (SELECT 1 FROM json_each(item_ids_json) WHERE value = ").push_bind(item).push(")");
     }
     if !states.is_empty() {

@@ -25,6 +25,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
+  /* Up to 250 cards per load: the ones off screen skip layout and paint. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 9rem;
 }
 
 .head {

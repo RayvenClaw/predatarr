@@ -43,10 +43,11 @@ const anySyncing = (list: Instance[] | undefined) => !!list?.some((i) => i.run.s
 
 /**
  * Without live events: every 10 s, every second while a sync runs. With the SSE stream
- * connected the events drive updates, so polling is only a slow safety net.
+ * connected the events drive updates (sync.progress patches the cached list every second), so
+ * polling is only a slow safety net.
  */
 export function syncAwareInterval(list: Instance[] | undefined, live = liveConnected()) {
-  if (live) return anySyncing(list) ? 5_000 : 60_000;
+  if (live) return 60_000;
   return anySyncing(list) ? 1_000 : 10_000;
 }
 
@@ -56,6 +57,8 @@ export function useInstances({ poll = false }: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: keys.instances,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/instances", { signal })),
+    // Most pages use it, and events keep it current: a navigation need not ask again.
+    staleTime: 30_000,
     refetchInterval: poll ? (q) => syncAwareInterval(q.state.data, live) : false,
   });
 }

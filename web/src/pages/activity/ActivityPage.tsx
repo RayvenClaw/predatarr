@@ -20,7 +20,7 @@ import {
   Skeletons,
   ui,
 } from "../../components/ui";
-import { useLiveStatus } from "../../lib/events";
+import { deepList, useLiveStatus } from "../../lib/events";
 import {
   COMMAND_LABEL,
   formatCount,
@@ -145,7 +145,7 @@ export function ActivityPage() {
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]?.id : undefined),
     placeholderData: keepPreviousData,
-    refetchInterval: live ? false : POLL_MS,
+    refetchInterval: (q) => (live || deepList(q) ? false : POLL_MS),
   });
   const rows = hunts.data?.pages.flat() ?? [];
 

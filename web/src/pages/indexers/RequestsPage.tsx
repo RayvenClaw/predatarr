@@ -275,8 +275,10 @@ export function RequestsPage() {
     getNextPageParam: (last) => last.next_before ?? undefined,
     placeholderData: keepPreviousData,
     // A poll refetches every loaded page in turn: up to 30 requests and 3,000 rows each time.
-    // Once more pages are loaded the reader is looking back, and the list holds still.
-    refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > 1 ? false : POLL_MS),
+    // Once more pages are loaded the reader is looking back, and the list holds still. So does a
+    // release search: it reads every release in the log, which a person can wait for once.
+    refetchInterval: (q) =>
+      (q.state.data?.pages.length ?? 0) > 1 || filters.release ? false : POLL_MS,
   });
   const rows = log.data?.pages.flatMap((p) => p.requests) ?? [];
 

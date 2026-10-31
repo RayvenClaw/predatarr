@@ -265,6 +265,21 @@ describe("title page", () => {
     expect(api.calls.some((c) => c.method === "POST")).toBe(false);
   });
 
+  it("builds a closed season's rows only once it is opened", async () => {
+    const d = detail();
+    const newer = { ...d.episodes[0], arr_id: 901, season: 2, episode: 1, title: "Return" };
+    mockApi({
+      "GET /library/2": { status: 200, body: { ...d, episodes: [newer, ...d.episodes] } },
+    });
+    renderTitle();
+    const closed = (await screen.findByText("Season 1")).closest("details") as HTMLDetailsElement;
+    expect(closed.open).toBe(false);
+    expect(within(closed).queryByRole("table")).toBeNull();
+    closed.open = true;
+    fireEvent(closed, new Event("toggle"));
+    expect(await within(closed).findByRole("table")).toBeTruthy();
+  });
+
   it("reads an old page again from the *arr once", async () => {
     const api = mockApi({
       "GET /library/2": { status: 200, body: detail({ fresh_at: now - 3600 }) },

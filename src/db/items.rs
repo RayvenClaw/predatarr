@@ -512,6 +512,68 @@ mod tests {
         (instance, status.to_owned(), kinds, blocked, n)
     }
 
+    /// A season and episode of NULL must keep sorting as the cursor's -1 in both directions, or a
+    /// page boundary would skip or repeat rows.
+    #[tokio::test]
+    async fn pages_walk_every_item_once_in_the_order_of_their_keys() {
+        use crate::db::library::{self as lib, ItemRecord, NewInstance};
+        let db = crate::db::open_memory().await.unwrap();
+        let new = NewInstance {
+            kind: "sonarr",
+            name: "t",
+            base_url: "http://127.0.0.1:1",
+            allow_http: true,
+            enabled: false,
+            settings_json: "{}",
+        };
+        let id = lib::insert_instance(&db, &new, |_| vec![0], 1).await.unwrap().unwrap();
+        let mut records = Vec::new();
+        for (n, (title, season, episode)) in [
+            ("a", None, None),
+            ("a", Some(0), Some(0)),
+            ("a", Some(1), None),
+            ("a", Some(1), Some(2)),
+            ("b", None, Some(4)),
+            ("b", Some(2), Some(1)),
+            ("c", None, None),
+            ("c", None, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            records.push(ItemRecord {
+                kind: if season.is_some() { "episode" } else { "movie" },
+                arr_id: n as i64 + 1,
+                series_arr_id: season.map(|_| 1),
+                season,
+                episode,
+                title: title.to_owned(),
+                sort_title: title.to_owned(),
+                ..ItemRecord::default()
+            });
+        }
+        lib::replace_items(&db, id, &records, &[], 1).await.unwrap();
+        for sort in [Sort::Title, Sort::TitleDesc] {
+            let mut seen: Vec<(String, Option<i64>, Option<i64>, i64)> = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = list(&db, &ItemFilter::default(), sort, cursor.as_ref(), 3, 0).await.unwrap();
+                seen.extend(page.rows.iter().map(|r| (r.sort_title.clone(), r.season, r.episode, r.id)));
+                cursor = page.next;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            let mut sorted = seen.clone();
+            sorted.sort_by_key(|r| (r.0.clone(), r.1.unwrap_or(-1), r.2.unwrap_or(-1), r.3));
+            if sort == Sort::TitleDesc {
+                sorted.reverse();
+            }
+            assert_eq!(seen, sorted, "{sort:?}");
+            assert_eq!(seen.len(), 8, "{sort:?}");
+        }
+    }
+
     #[tokio::test]
     async fn profile_counts_read_an_index_not_the_items() {
         let db = crate::db::open_memory().await.unwrap();

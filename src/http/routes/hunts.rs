@@ -196,6 +196,7 @@ fn sse_event(e: &Event) -> SseEvent {
             serde_json::json!({ "instance_id": instance_id, "phase": phase, "done": done, "total": total }),
         ),
         Event::ItemsUpdated { instance_id } => ("item.updated", serde_json::json!({ "instance_id": instance_id })),
+        Event::LibraryUpdated { instance_id } => ("library.updated", serde_json::json!({ "instance_id": instance_id })),
         Event::HuntUpdated { instance_id, hunt_id } => {
             ("hunt.updated", serde_json::json!({ "instance_id": instance_id, "hunt_id": hunt_id }))
         }

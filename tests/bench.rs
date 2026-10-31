@@ -143,7 +143,7 @@ async fn items_api_meets_the_latency_budget_at_200k_items() {
         format!("/api/v1/items/{item_id}"),
         format!("/api/v1/instances/{id}/preflight"),
         "/api/v1/hunts?limit=50".to_owned(),
-        "/api/v1/queue/actions?state=proposed&limit=200".to_owned(),
+        "/api/v1/queue/pending".to_owned(),
         "/api/v1/stats/history?days=30".to_owned(),
         "/api/v1/stats/outcomes?days=30".to_owned(),
     ];

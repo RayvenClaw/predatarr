@@ -213,6 +213,10 @@ pub enum Event {
     ItemsUpdated {
         instance_id: i64,
     },
+    /// The library browser's titles or files changed.
+    LibraryUpdated {
+        instance_id: i64,
+    },
     HuntUpdated {
         instance_id: i64,
         hunt_id: i64,
@@ -323,6 +327,13 @@ impl Supervisor {
 
     fn emit(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+
+    /// Tell the GUI if the instance's library browser rows changed since the last call.
+    fn announce_library(&self, instance_id: i64) {
+        if crate::db::media::take_changed(instance_id) {
+            self.emit(Event::LibraryUpdated { instance_id });
+        }
     }
 
     fn shared_for(&self, id: i64) -> Arc<Shared> {
@@ -581,6 +592,7 @@ impl Supervisor {
         // flag stayed set, and the ticker ran, until the next sync.
         let _done = SyncDone { sup: self, shared: &shared, id: inst.id, ticker };
         let result = sync::full(&self.deps, inst, &shared.progress).await;
+        self.announce_library(inst.id);
         match result {
             Ok(report) => {
                 let json = serde_json::to_string(&report).unwrap_or_default();
@@ -680,10 +692,12 @@ impl Supervisor {
                 tracing::warn!(instance = inst.id, error = %e, "recording the history snapshot failed");
             }
         }
-        match cycle::dispatch_next(&self.deps, inst, &client, settings, plan, now, &self.events).await? {
-            Some(Err(gate)) => tracing::debug!(instance = inst.id, ?gate, "dispatch held back"),
-            Some(Ok(_)) => self.emit(Event::ItemsUpdated { instance_id: inst.id }),
-            None => {}
+        // A dispatch announces itself as `hunt.updated`. It changes no finding, so `item.updated`
+        // here would only recount the library and warm the image cache for nothing.
+        if let Some(Err(gate)) =
+            cycle::dispatch_next(&self.deps, inst, &client, settings, plan, now, &self.events).await?
+        {
+            tracing::debug!(instance = inst.id, ?gate, "dispatch held back");
         }
         // Subtitles Bazarr can fetch (docs/specs/bazarr.md); sends nothing to the *arr.
         crate::bazarr::engine::dispatch(&self.deps, inst, settings, cycle_due, crate::now(), &self.events).await?;
@@ -721,6 +735,7 @@ impl Supervisor {
         let mut recheck_ignores = true;
         let mut forced_nudge = false;
         let mut last_nudge: Option<tokio::time::Instant> = None;
+        let mut beat = StatusBeat::default();
         'run: loop {
             let now = crate::now();
             let inst = match db::get_instance(&self.deps.db, id).await {
@@ -797,18 +812,29 @@ impl Supervisor {
             } else {
                 plan.clear();
             }
-            self.emit(Event::InstanceStatus { instance_id: id });
 
             let now = crate::now();
-            let next_cycle = hunts::hunt_checkpoint(&self.deps.db, id)
-                .await
-                .ok()
-                .and_then(|c| c.last_cycle_at)
-                .map_or(now, |t| t + cycle_secs)
-                .max(retry_at);
+            let checkpoint = hunts::hunt_checkpoint(&self.deps.db, id).await.unwrap_or_default();
+            let next_cycle = checkpoint.last_cycle_at.map_or(now, |t| t + cycle_secs).max(retry_at);
             shared.next_sync_at.store(if active { sync_due } else { 0 }, Ordering::Relaxed);
             shared.next_cycle_at.store(if active { next_cycle } else { 0 }, Ordering::Relaxed);
             shared.planned.store(plan.len(), Ordering::Relaxed);
+            // After the stores above: a client that refetches on this reads the new values.
+            let status = TickStatus {
+                active,
+                planned: plan.len(),
+                next_sync: sync_due,
+                next_cycle,
+                queue_total: checkpoint.queue_total,
+                last_cycle_at: checkpoint.last_cycle_at,
+                failures: checkpoint.consecutive_failures,
+                error: checkpoint.last_cycle_error,
+            };
+            if beat.due(status, now) {
+                self.emit(Event::InstanceStatus { instance_id: id });
+            }
+            self.announce_library(id);
+
             let wait = if !active {
                 3600
             } else if busy {
@@ -864,10 +890,69 @@ impl Supervisor {
 
 /// How often a busy worker (command outstanding or planned) checks back.
 const POLL_SECS: i64 = 5;
+/// `instance.status` at least this often while ticks change nothing: `/instances` also shows when
+/// the queue was last checked, which moves with every tick.
+const STATUS_BEAT_SECS: i64 = 60;
+
+/// What a worker's tick can change in `/instances` without an event of its own.
+#[derive(PartialEq, Eq)]
+struct TickStatus {
+    active: bool,
+    planned: usize,
+    next_sync: i64,
+    next_cycle: i64,
+    queue_total: Option<i64>,
+    last_cycle_at: Option<i64>,
+    failures: i64,
+    error: Option<String>,
+}
+
+/// Decides which ticks tell the GUI. `/instances` costs about a dozen queries per instance and
+/// every page reads it, and a busy worker ticks every [`POLL_SECS`].
+#[derive(Default)]
+struct StatusBeat {
+    last: Option<TickStatus>,
+    sent_at: i64,
+}
+
+impl StatusBeat {
+    fn due(&mut self, status: TickStatus, now: i64) -> bool {
+        let due = self.last.as_ref() != Some(&status) || now - self.sent_at >= STATUS_BEAT_SECS;
+        if due {
+            self.sent_at = now;
+        }
+        self.last = Some(status);
+        due
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tick(planned: usize) -> TickStatus {
+        TickStatus {
+            active: true,
+            planned,
+            next_sync: 0,
+            next_cycle: 0,
+            queue_total: None,
+            last_cycle_at: None,
+            failures: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_tick_that_changes_nothing_stays_quiet_but_for_the_slow_beat() {
+        let mut beat = StatusBeat::default();
+        assert!(beat.due(tick(3), 1000), "the first tick always tells");
+        assert!(!beat.due(tick(3), 1005));
+        assert!(!beat.due(tick(3), 1059));
+        assert!(beat.due(tick(2), 1060), "a change tells at once");
+        assert!(!beat.due(tick(2), 1119));
+        assert!(beat.due(tick(2), 1120), "and a minute of quiet tells too");
+    }
 
     fn def(name: &str) -> Arc<TargetDef> {
         Arc::new(

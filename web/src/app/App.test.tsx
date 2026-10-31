@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MutationObserver } from "@tanstack/react-query";
+import { MutationObserver, QueryObserver } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -266,7 +266,7 @@ describe("shell", () => {
       "GET /auth/me": { status: 200, body: ME },
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [statuses(3, 1), { ...statuses(2, 0), instance_id: 2 }] },
-      "GET /queue/actions": { status: 200, body: [{ id: 1 }, { id: 2 }] },
+      "GET /queue/pending": { status: 200, body: { proposed: 2 } },
       "GET /discovery/status": { status: 200, body: { counts: { proposed: 0, added: 4 } } },
     });
     renderApp();
@@ -290,7 +290,7 @@ describe("shell", () => {
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [] },
       "GET /targets": { status: 200, body: [] },
-      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
       "GET /discovery/status": { status: 200, body: { counts: {}, running: false } },
     });
     renderApp("/targets");
@@ -299,7 +299,7 @@ describe("shell", () => {
     act(() => es.open());
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     const polled = () =>
-      ["/stats", "/queue/actions", "/discovery/status"].map((p) => api.find("GET", p).length);
+      ["/stats", "/queue/pending", "/discovery/status"].map((p) => api.find("GET", p).length);
     const live = polled();
     // 90 s of a healthy stream (pinged every 30 s): nothing polls.
     for (let i = 0; i < 3; i++) {
@@ -593,5 +593,24 @@ describe("breadcrumbs", () => {
     renderApp("/targets");
     expect(await screen.findByRole("heading", { level: 1, name: "Targets" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+  });
+});
+
+describe("coming back to an infinite list", () => {
+  const list = (pages: number) => ({ pages: Array(pages).fill([]), pageParams: [] });
+  const mounts = async (pages: number, marked: boolean) => {
+    const qc = makeQueryClient();
+    qc.setQueryData(["items"], list(pages), { updatedAt: 1 });
+    if (marked) await qc.invalidateQueries({ queryKey: ["items"], refetchType: "none" });
+    const queryFn = vi.fn(() => Promise.resolve(list(pages)));
+    const off = new QueryObserver(qc, { queryKey: ["items"], queryFn }).subscribe(() => {});
+    off();
+    return queryFn.mock.calls.length;
+  };
+
+  it("leaves one scrolled deep alone, unless a live event marked it stale", async () => {
+    expect(await mounts(6, false)).toBe(0);
+    expect(await mounts(6, true)).toBe(1);
+    expect(await mounts(2, false)).toBe(1);
   });
 });

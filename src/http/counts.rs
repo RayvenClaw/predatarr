@@ -1,13 +1,14 @@
-//! The library counts behind `/stats` (the navigation's badges, on every page) and
-//! `/items/facets`, kept until the library changes. Each is a pass over every item with two joins:
+//! The library counts behind `/stats` (the navigation's badges, on every page), `/items/facets`
+//! and `/library/facets`, kept until what they count changes. Each is a pass over a whole table:
 //! about 270 ms at 200 000 items, asked again by every tab, every page that shows them and every
 //! filter toggled back.
 //!
-//! A change is any `item.updated` or `hunt.updated` event: the cache reads them from its own
-//! receiver of the event channel, drained at every lookup, so an event sent before a request is
-//! always seen by it. A receiver that fell behind counts as a change too. Entries also expire
-//! after [`MAX_AGE`]: an ignore that runs out changes a status with no event, as can a write that
-//! announces nothing.
+//! The cache reads the event channel from its own receiver, drained at every lookup, so an event
+//! sent before a request is always seen by it. `item.updated` changes all the item counts;
+//! `hunt.updated` only the facets, as the statuses `/stats` counts come from findings and ignores,
+//! which announce themselves as `item.updated`. `library.updated` changes the library facets. A
+//! receiver that fell behind counts as every change. Entries also expire after [`MAX_AGE`]: an
+//! ignore that runs out changes a status with no event, as can a write that announces nothing.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast::{self, error::TryRecvError};
 
 use crate::db::items::Facets;
+use crate::http::routes::library::LibraryFacets;
 use crate::hunt::Event;
 
 /// The longest an entry is used.
@@ -39,11 +41,20 @@ impl<T> Entry<T> {
     }
 }
 
+/// One counter per kind of change: an entry is stale once the counter it was stored under moved.
+#[derive(Clone, Copy, Default)]
+struct Generations {
+    stats: u64,
+    facets: u64,
+    library: u64,
+}
+
 struct Inner {
     events: broadcast::Receiver<Event>,
-    generation: u64,
+    generations: Generations,
     stats: Option<Entry<StatsRows>>,
     facets: HashMap<String, Entry<Facets>>,
+    library: Option<Entry<LibraryFacets>>,
 }
 
 pub struct Counts {
@@ -52,18 +63,35 @@ pub struct Counts {
 
 impl Counts {
     pub fn new(events: broadcast::Receiver<Event>) -> Self {
-        Self { inner: Mutex::new(Inner { events, generation: 0, stats: None, facets: HashMap::new() }) }
+        Self {
+            inner: Mutex::new(Inner {
+                events,
+                generations: Generations::default(),
+                stats: None,
+                facets: HashMap::new(),
+                library: None,
+            }),
+        }
     }
 
-    /// The current generation, after taking in every event sent so far.
-    fn generation(inner: &mut Inner) -> u64 {
+    /// The current generations, after taking in every event sent so far.
+    fn generations(inner: &mut Inner) -> Generations {
         loop {
+            let g = &mut inner.generations;
             match inner.events.try_recv() {
-                Ok(Event::ItemsUpdated { .. } | Event::HuntUpdated { .. }) | Err(TryRecvError::Lagged(_)) => {
-                    inner.generation += 1;
+                Ok(Event::ItemsUpdated { .. }) => {
+                    g.stats += 1;
+                    g.facets += 1;
+                }
+                Ok(Event::HuntUpdated { .. }) => g.facets += 1,
+                Ok(Event::LibraryUpdated { .. }) => g.library += 1,
+                Err(TryRecvError::Lagged(_)) => {
+                    g.stats += 1;
+                    g.facets += 1;
+                    g.library += 1;
                 }
                 Ok(_) => {}
-                Err(TryRecvError::Empty | TryRecvError::Closed) => return inner.generation,
+                Err(TryRecvError::Empty | TryRecvError::Closed) => return *g,
             }
         }
     }
@@ -79,7 +107,7 @@ impl Counts {
     {
         let generation = {
             let mut inner = self.lock();
-            let generation = Self::generation(&mut inner);
+            let generation = Self::generations(&mut inner).stats;
             if let Some(v) = inner.stats.as_ref().and_then(|e| e.fresh(generation)) {
                 return Ok(v);
             }
@@ -99,7 +127,7 @@ impl Counts {
     {
         let generation = {
             let mut inner = self.lock();
-            let generation = Self::generation(&mut inner);
+            let generation = Self::generations(&mut inner).facets;
             if let Some(v) = inner.facets.get(&key).and_then(|e| e.fresh(generation)) {
                 return Ok(v);
             }
@@ -115,6 +143,25 @@ impl Counts {
         inner.facets.insert(key, Entry { generation, at: Instant::now(), value: value.clone() });
         Ok(value)
     }
+
+    /// The library browser's facets, from the cache or from `compute`.
+    pub async fn library<E, F>(&self, compute: F) -> Result<Arc<LibraryFacets>, E>
+    where
+        F: Future<Output = Result<LibraryFacets, E>>,
+    {
+        let generation = {
+            let mut inner = self.lock();
+            let generation = Self::generations(&mut inner).library;
+            if let Some(v) = inner.library.as_ref().and_then(|e| e.fresh(generation)) {
+                return Ok(v);
+            }
+            generation
+        };
+        let value = Arc::new(compute.await?);
+        let mut inner = self.lock();
+        inner.library = Some(Entry { generation, at: Instant::now(), value: value.clone() });
+        Ok(value)
+    }
 }
 
 #[cfg(test)]
@@ -126,7 +173,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn counts_are_kept_until_an_item_or_hunt_event() {
+    async fn counts_are_kept_until_what_they_count_changes() {
         let (tx, rx) = broadcast::channel(16);
         let counts = Counts::new(rx);
         let rows = |n| async move { Ok::<_, ()>(vec![(1, "ok".to_owned(), 0, 0, n)]) };
@@ -137,8 +184,9 @@ mod tests {
         assert_eq!(counts.stats(rows(3)).await.unwrap()[0].4, 1, "kept");
         tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
         assert_eq!(counts.stats(rows(4)).await.unwrap()[0].4, 4, "computed again");
+        // A hunt changes no status: only findings and ignores do, and those send item.updated.
         tx.send(Event::HuntUpdated { instance_id: 1, hunt_id: 2 }).unwrap();
-        assert_eq!(counts.stats(rows(5)).await.unwrap()[0].4, 5, "computed again");
+        assert_eq!(counts.stats(rows(5)).await.unwrap()[0].4, 4, "kept");
 
         let f = |n| async move { Ok::<_, ()>(facets(n)) };
         assert_eq!(counts.facets("a".into(), f(1)).await.unwrap().total, 1);
@@ -146,9 +194,36 @@ mod tests {
         assert_eq!(counts.facets("a".into(), f(3)).await.unwrap().total, 1, "kept");
         tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
         assert_eq!(counts.facets("a".into(), f(4)).await.unwrap().total, 4);
+        tx.send(Event::HuntUpdated { instance_id: 1, hunt_id: 2 }).unwrap();
+        assert_eq!(counts.facets("a".into(), f(6)).await.unwrap().total, 6, "a hunt shows in the item facets");
         // A failure is not kept.
         assert!(counts.facets("c".into(), async { Err::<Facets, _>(()) }).await.is_err());
         assert_eq!(counts.facets("c".into(), f(5)).await.unwrap().total, 5);
+    }
+
+    #[tokio::test]
+    async fn library_facets_follow_library_events_alone() {
+        let (tx, rx) = broadcast::channel(16);
+        let counts = Counts::new(rx);
+        let f = |n| async move {
+            Ok::<_, ()>(LibraryFacets {
+                total: n,
+                movies: 0,
+                series: 0,
+                monitored: 0,
+                missing: 0,
+                instances: vec![],
+                statuses: vec![],
+                genres: vec![],
+                profiles: vec![],
+            })
+        };
+        assert_eq!(counts.library(f(1)).await.unwrap().total, 1);
+        tx.send(Event::ItemsUpdated { instance_id: 1 }).unwrap();
+        tx.send(Event::HuntUpdated { instance_id: 1, hunt_id: 2 }).unwrap();
+        assert_eq!(counts.library(f(2)).await.unwrap().total, 1, "kept");
+        tx.send(Event::LibraryUpdated { instance_id: 1 }).unwrap();
+        assert_eq!(counts.library(f(3)).await.unwrap().total, 3, "computed again");
     }
 
     #[tokio::test]

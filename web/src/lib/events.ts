@@ -14,7 +14,7 @@
  * A hidden tab only marks queries stale; the query client's refetchOnWindowFocus fetches
  * the ones on screen when the tab is shown again (app/App.tsx).
  */
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { focusManager, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, unwrap, type Schemas } from "../api/client";
@@ -80,12 +80,15 @@ export function isLogEntry(
 
 /** Which query families each event makes stale. */
 const INVALIDATES: Record<string, readonly string[]> = {
-  "item.updated": ["items", "facets", "stats", "item", "library"],
-  // Not "stats": they count statuses and kinds, which a hunt does not change. When its search,
-  // grab or import changes an item, item.updated comes too.
+  // Also the items' preflight counts. Not the Library's grid: it shows the *arr's titles, which
+  // library.updated covers. A title's page lists its items' statuses, so that one follows items.
+  "item.updated": ["items", "facets", "stats", "item", "library-title", "preflight"],
+  "library.updated": ["library", "library-title"],
+  // Not "stats": they count statuses and kinds, which a hunt does not change. When its grab or
+  // import changes an item, item.updated comes too.
   "hunt.updated": ["hunts", "instances", "items", "item", "facets"],
-  // Sent on every worker tick. Item counts (stats) change only with item.updated.
-  "instance.status": ["instances", "preflight"],
+  // Sent when a worker's run state changed, and once a minute while it ticks.
+  "instance.status": ["instances"],
   "queue.updated": ["queue"],
   // Every discovery query key starts with "discovery" (pages/discovery/queries.ts), except the
   // two Sonarr answers, ["sonarr-options", instanceId] and ["tvdb-suggest", id, instanceId]:
@@ -94,16 +97,44 @@ const INVALIDATES: Record<string, readonly string[]> = {
   "discovery.updated": ["discovery"],
 };
 
+/** Whether a query is an infinite list scrolled past {@link LIVE_PAGES}. */
+export function deepList(q: { state: { data?: unknown } }): boolean {
+  const data = q.state.data as { pages?: unknown } | undefined;
+  return Array.isArray(data?.pages) && data.pages.length > LIVE_PAGES;
+}
+
+/** What the first open of the stream looks at again: what changes all the time. */
+const FIRST_OPEN = ["instances", "stats", "hunts", "discovery"];
+
 /** Events sent while the stream was down are lost, so a reconnect refreshes every family. */
 const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
 
 /**
  * Costly to refetch: the Findings and Activity lists reload every page they have loaded, facets
  * and stats (the navigation's badges, on every page) count the whole library, and an instance's
- * preflight counts its items' profiles and languages. A hunt cycle sends item and hunt events many
- * times a second, and instance.status comes with every worker tick.
+ * preflight counts its items' profiles and languages, and the instance list runs some dozen
+ * statements. A hunt cycle sends item and hunt events many times a second.
  */
-const THROTTLED = new Set(["items", "facets", "stats", "hunts", "preflight", "library"]);
+const THROTTLED = new Set([
+  "items",
+  "facets",
+  "stats",
+  "hunts",
+  "preflight",
+  "instances",
+  "library",
+  "library-title",
+]);
+
+/**
+ * A live event refetches an infinite list only up to this many pages. Each page is a request, in
+ * sequence, so a list scrolled 100 pages deep would ask 100 times per event. Deeper ones are marked
+ * stale instead: they come back with the next filter change or when the tab is shown again.
+ */
+const LIVE_PAGES = 5;
+
+/** The first open only catches up: what a page fetched this recently is left alone. */
+const FRESH_MS = 2_000;
 
 export interface ConnectOptions {
   url?: string;
@@ -143,6 +174,8 @@ export function connectEvents(
   // Set once a stream is lost: events sent until the next open never arrive.
   let missed = false;
   const pending = new Set<string>();
+  // Families the first open asked for. An event for one of them takes it out again.
+  const catchUp = new Set<string>();
 
   /** Flush in `ms`, unless a flush already comes sooner. */
   const schedule = (ms: number) => {
@@ -175,7 +208,25 @@ export function connectEvents(
     const refetchType = focusManager.isFocused() ? "active" : "none";
     for (const f of stale) {
       pending.delete(f);
-      void qc.invalidateQueries({ queryKey: [f], refetchType }, { cancelRefetch: false });
+      const older = catchUp.delete(f)
+        ? (q: Query) => Date.now() - q.state.dataUpdatedAt >= FRESH_MS
+        : () => true;
+      // Marked in one step and fetched in another, as the fetch leaves out what is scrolled deep.
+      void qc.invalidateQueries(
+        { queryKey: [f], refetchType: "none", predicate: older },
+        { cancelRefetch: false },
+      );
+      if (refetchType === "active") {
+        void qc.refetchQueries(
+          {
+            queryKey: [f],
+            type: "active",
+            stale: true,
+            predicate: (q) => older(q) && !deepList(q),
+          },
+          { cancelRefetch: false },
+        );
+      }
     }
     if (pending.size === 0) return;
     // A fetch in flight is looked at again after a batch; the rest wait for the throttle window.
@@ -183,7 +234,10 @@ export function connectEvents(
   }
 
   const invalidate = (families: readonly string[]) => {
-    for (const f of families) pending.add(f);
+    for (const f of families) {
+      pending.add(f);
+      catchUp.delete(f);
+    }
     schedule(batchMs);
   };
 
@@ -259,7 +313,8 @@ export function connectEvents(
       // Anything may have changed while we were away, also when the first attempts failed
       // (a query that failed meanwhile is fetched again too). An open without a loss before it
       // follows the pages' own first fetch, so it only catches up on what changes all the time.
-      invalidate(missed ? EVERY_FAMILY : ["instances", "stats", "hunts", "discovery"]);
+      invalidate(missed ? EVERY_FAMILY : FIRST_OPEN);
+      if (!missed) for (const f of FIRST_OPEN) catchUp.add(f);
     };
     es.onerror = () => lost(es);
     // Its only job is to be an event: `on` holds off the watchdog.
@@ -269,6 +324,7 @@ export function connectEvents(
     }
     on("sync.progress", onSyncProgress);
     on("log", (e) => {
+      if (logListeners.size === 0) return;
       const entry = parse(e.data);
       if (!isLogEntry(entry)) return;
       for (const l of logListeners) l(entry);

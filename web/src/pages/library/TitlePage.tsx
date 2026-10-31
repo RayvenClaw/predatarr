@@ -187,6 +187,31 @@ function EpisodeRow({
   );
 }
 
+/** A closed season holds no rows until it is opened: long series have thousands, rarely looked at. */
+function Season({
+  open,
+  summary,
+  children,
+}: {
+  open: boolean;
+  summary: ReactNode;
+  children: () => ReactNode;
+}) {
+  const [opened, setOpened] = useState(open);
+  return (
+    <details
+      className={s.season}
+      open={open}
+      onToggle={(e) => {
+        if (e.currentTarget.open) setOpened(true);
+      }}
+    >
+      <summary>{summary}</summary>
+      {opened && children()}
+    </details>
+  );
+}
+
 function Seasons({ d }: { d: LibraryDetail }) {
   const now = useClock() / 1000;
   const files = new Map(d.files.map((f) => [f.id, f]));
@@ -220,43 +245,50 @@ function Seasons({ d }: { d: LibraryDetail }) {
           monitored: info?.monitored ?? true,
         });
         return (
-          <details key={number} className={s.season} open={number === openSeason}>
-            <summary>
-              <span className={s.seasonTitle}>{title}</span>
-              <span className={s.seasonMeta}>
-                {have} of {episodes.length} on disk
-                {size > 0 && ` · ${formatBytes(size)}`}
-                {info && !info.monitored && " · unmonitored"}
-              </span>
-              <span className={cx(s.bar, s.seasonBar, s[`bar-${p.tone}`])} aria-hidden="true">
-                <span style={{ width: `${Math.round(p.share * 100)}%` }} />
-              </span>
-            </summary>
-            <div className={ui.tableWrap}>
-              <table className={cx(ui.table, s.episodes)} aria-label={title}>
-                <thead>
-                  <tr>
-                    <th scope="col">#</th>
-                    <th scope="col">Title</th>
-                    <th scope="col">Air date</th>
-                    <th scope="col">File</th>
-                    <th scope="col">Size</th>
-                    <th scope="col">Finding</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {episodes.map((e) => (
-                    <EpisodeRow
-                      key={e.arr_id}
-                      e={e}
-                      file={e.file_id != null ? files.get(e.file_id) : undefined}
-                      now={now}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+          <Season
+            key={number}
+            open={number === openSeason}
+            summary={
+              <>
+                <span className={s.seasonTitle}>{title}</span>
+                <span className={s.seasonMeta}>
+                  {have} of {episodes.length} on disk
+                  {size > 0 && ` · ${formatBytes(size)}`}
+                  {info && !info.monitored && " · unmonitored"}
+                </span>
+                <span className={cx(s.bar, s.seasonBar, s[`bar-${p.tone}`])} aria-hidden="true">
+                  <span style={{ width: `${Math.round(p.share * 100)}%` }} />
+                </span>
+              </>
+            }
+          >
+            {() => (
+              <div className={ui.tableWrap}>
+                <table className={cx(ui.table, s.episodes)} aria-label={title}>
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      <th scope="col">Title</th>
+                      <th scope="col">Air date</th>
+                      <th scope="col">File</th>
+                      <th scope="col">Size</th>
+                      <th scope="col">Finding</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {episodes.map((e) => (
+                      <EpisodeRow
+                        key={e.arr_id}
+                        e={e}
+                        file={e.file_id != null ? files.get(e.file_id) : undefined}
+                        now={now}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Season>
         );
       })}
     </section>

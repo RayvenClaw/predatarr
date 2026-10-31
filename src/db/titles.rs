@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
 use super::library::ItemChanges;
@@ -459,6 +459,10 @@ pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
     (shown.len() as i64, shown.first().map(|a| a.title.clone()))
 }
 
+/// Which items of the Titles page a list shows: `?1` the instance, `?2` a title or alias pattern.
+const SHOWN: &str = "(?1 IS NULL OR m.instance_id = ?1)
+    AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))";
+
 /// The items of the Titles page, each with its counts in the languages its instance asks for
 /// (`langs`; an instance missing there asks for all), so the list counts what an item's dialog
 /// shows and the index uses. `q` matches the title or any alias.
@@ -468,49 +472,53 @@ async fn shown_media(
     instance_id: Option<i64>,
     q: Option<&str>,
 ) -> Result<Vec<MediaListRow>, sqlx::Error> {
-    let filter = "(?1 IS NULL OR m.instance_id = ?1)
-        AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))";
     let pattern = q.map(like);
     let mut rows: Vec<MediaListRow> = sqlx::query_as(&format!(
-        "SELECT {MEDIA_COLS} FROM media_title m WHERE {filter} ORDER BY m.title COLLATE NOCASE, m.id"
+        "SELECT {MEDIA_COLS} FROM media_title m WHERE {SHOWN} ORDER BY m.title COLLATE NOCASE, m.id"
     ))
     .bind(instance_id)
     .bind(&pattern)
     .fetch_all(db)
     .await?;
-    let aliases: Vec<(i64, AliasRow)> = sqlx::query(&format!(
-        "SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN (SELECT m.id FROM media_title m WHERE {filter})"
+    let aliases = sqlx::query(&format!(
+        "SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN (SELECT m.id FROM media_title m WHERE {SHOWN})"
     ))
     .bind(instance_id)
     .bind(&pattern)
     .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(|r| {
-        (
-            r.get(0),
-            AliasRow {
-                id: r.get(1),
-                title: r.get(2),
-                source: r.get(3),
-                role: r.get(4),
-                region: r.get(5),
-                blocked: r.get(6),
-                lang: r.get(7),
-            },
-        )
-    })
-    .collect();
+    .await?;
+    summarize_aliases(&mut rows, aliases, langs);
+    Ok(rows)
+}
+
+/// Fill in each item's counts from `(media_id, ALIAS_COLS)` rows.
+fn summarize_aliases(rows: &mut [MediaListRow], aliases: Vec<sqlx::sqlite::SqliteRow>, langs: &HashMap<i64, Langs>) {
+    let aliases: Vec<(i64, AliasRow)> = aliases
+        .into_iter()
+        .map(|r| {
+            (
+                r.get(0),
+                AliasRow {
+                    id: r.get(1),
+                    title: r.get(2),
+                    source: r.get(3),
+                    role: r.get(4),
+                    region: r.get(5),
+                    blocked: r.get(6),
+                    lang: r.get(7),
+                },
+            )
+        })
+        .collect();
     let mut by_media: HashMap<i64, Vec<AliasRow>> = HashMap::new();
     for (media, a) in aliases {
         by_media.entry(media).or_default().push(a);
     }
-    for m in &mut rows {
+    for m in rows {
         let mut list = by_media.remove(&m.id).unwrap_or_default();
         lang::retain(langs.get(&m.instance_id).copied().unwrap_or(Langs::ALL), &mut list, judge);
         (m.alias_count, m.best) = summarize(&list);
     }
-    Ok(rows)
 }
 
 /// Items for the Titles page. `status` is `resolved` (has an alias) or `gap` (has none).
@@ -523,10 +531,39 @@ pub async fn list_media(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<MediaListRow>, i64), sqlx::Error> {
+    // Without a status the page is known before any alias is judged: this runs for every page of
+    // the list, and the language judge needs each item's aliases in Rust.
+    let Some(status) = status else {
+        let pattern = q.map(like);
+        let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM media_title m WHERE {SHOWN}"))
+            .bind(instance_id)
+            .bind(&pattern)
+            .fetch_one(db)
+            .await?;
+        let mut rows: Vec<MediaListRow> = sqlx::query_as(&format!(
+            "SELECT {MEDIA_COLS} FROM media_title m WHERE {SHOWN} ORDER BY m.title COLLATE NOCASE, m.id LIMIT ?3 OFFSET ?4"
+        ))
+        .bind(instance_id)
+        .bind(&pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(db)
+        .await?;
+        if !rows.is_empty() {
+            let mut query: QueryBuilder<Sqlite> =
+                QueryBuilder::new(format!("SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN ("));
+            let mut ids = query.separated(", ");
+            for m in &rows {
+                ids.push_bind(m.id);
+            }
+            ids.push_unseparated(")");
+            let aliases = query.build().fetch_all(db).await?;
+            summarize_aliases(&mut rows, aliases, langs);
+        }
+        return Ok((rows, total));
+    };
     let mut rows = shown_media(db, langs, instance_id, q).await?;
-    if let Some(status) = status {
-        rows.retain(|m| (status == "resolved") == (m.alias_count > 0));
-    }
+    rows.retain(|m| (status == "resolved") == (m.alias_count > 0));
     let total = rows.len() as i64;
     let skip = usize::try_from(offset).unwrap_or(usize::MAX);
     let take = usize::try_from(limit).unwrap_or(0);

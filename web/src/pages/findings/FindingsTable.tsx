@@ -420,13 +420,15 @@ export function FindingsTable({
   const count = entries.length + (hasMore ? 1 : 0);
   // Read once: the virtualizer takes both when it is made.
   const [saved] = useState(() => qc.getQueryData<SavedScroll>(scrollKey(restoreKey)));
+  // A new function makes the virtualizer measure every row again, on each scrolled frame.
+  const getItemKey = useCallback((i: number) => entries[i]?.key ?? "more", [entries]);
   // TanStack Virtual returns fresh functions each render; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => (entries[i]?.type === "item" ? (narrow ? 128 : 48) : 40),
-    getItemKey: (i) => entries[i]?.key ?? "more",
+    getItemKey,
     overscan: OVERSCAN,
     rangeExtractor,
     initialRect: { width: 1024, height: 800 },

@@ -19,7 +19,7 @@ use sqlx::SqlitePool;
 use tokio::sync::watch;
 use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
-use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::Instrument;
@@ -50,6 +50,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// A webhook call: a season pack's import lists every episode and file (arr-webhook.md §4).
 pub const HOOK_MAX_BYTES: usize = 1024 * 1024;
+/// Smaller answers fit one packet either way.
+const COMPRESS_FROM: u16 = 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A database snapshot copies and rewrites the whole file before its first byte goes out.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -379,6 +381,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::backup::take_snapshot))
         .routes(routes!(routes::backup::download_snapshot, routes::backup::delete_snapshot))
         .routes(routes!(routes::queue::list_actions))
+        .routes(routes!(routes::queue::pending))
         .routes(routes!(routes::queue::approve_action))
         .routes(routes!(routes::queue::dismiss_action))
         .routes(routes!(routes::queue::list_entries))
@@ -440,12 +443,15 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         // API responses are never cached, unless a handler says otherwise (posters).
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        // JSON lists shrink about tenfold, which phones on Wi-Fi or a VPN notice. The default
-        // predicate leaves out small bodies, images (posters) and the event stream, whose events
-        // must not wait in a compressor's buffer; a database download keeps its length.
+        // JSON lists shrink about tenfold, which phones on Wi-Fi or a VPN notice. Left out: small
+        // answers, which gain nothing, images (posters) and the event stream, whose events must
+        // not wait in a compressor's buffer; a database download keeps its length.
         .layer(
             CompressionLayer::new().compress_when(
-                DefaultPredicate::new()
+                SizeAbove::new(COMPRESS_FROM)
+                    .and(NotForContentType::GRPC)
+                    .and(NotForContentType::IMAGES)
+                    .and(NotForContentType::SSE)
                     .and(NotForContentType::const_new("application/octet-stream"))
                     // Media segments are already compressed; gzip would only cost CPU.
                     .and(NotForContentType::const_new("video/")),

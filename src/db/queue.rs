@@ -260,6 +260,19 @@ pub async fn auto_actions_since(db: &SqlitePool, instance_id: i64, since: i64) -
     .await
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn proposals_are_counted_from_an_index() {
+    let db = crate::db::open_memory().await.unwrap();
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT instance_id, COUNT(*) FROM queue_action WHERE state = 'proposed' GROUP BY instance_id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(plan.iter().any(|r| r.3.contains("queue_action_state")), "{plan:?}");
+}
+
 /// Open proposals per instance (for badges).
 pub async fn pending_counts(db: &SqlitePool) -> Result<Vec<(i64, i64)>, sqlx::Error> {
     sqlx::query_as("SELECT instance_id, COUNT(*) FROM queue_action WHERE state = 'proposed' GROUP BY instance_id")
