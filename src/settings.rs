@@ -58,6 +58,19 @@ pub enum TitleRewrite {
     On,
 }
 
+/// What predatarr does with audio upgrades nobody released (docs/specs/dub-availability.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DubMode {
+    /// Collect nothing, hunt everything.
+    Off,
+    /// Collect the evidence and warn on the item, hunt everything.
+    Log,
+    /// Leave out of the hunt what no release exists for.
+    #[default]
+    On,
+}
+
 /// What the proxy does with releases an instance would reject anyway
 /// (docs/specs/release-filter.md §7).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -129,6 +142,16 @@ pub struct InstanceSettings {
     pub loop_imports: u32,
     /// Seconds before an item in an upgrade loop is hunted again (0 = never).
     pub loop_retry_after: u32,
+    /// Whether an audio upgrade no release exists for stays out of the hunt.
+    pub dub_mode: DubMode,
+    /// Days with a working search that did not bring a language before it counts as none found
+    /// (1 – 30).
+    pub dub_search_days: u32,
+    /// Seconds a "none found" lasts after the last search that counted (0 = for ever).
+    pub dub_retry_after: u32,
+    /// Titles looked up per day that no hunt may ever search, unmonitored ones first (0 – 1 000;
+    /// 0 disables). Each one costs indexer queries.
+    pub dub_checks_per_day: u32,
     /// Seconds a grab may take to import before the hunt counts as stalled.
     pub import_timeout: u32,
     pub season_pack_threshold: f64,
@@ -258,6 +281,10 @@ impl Default for InstanceSettings {
             exhausted_retry_after: 30 * DAY,
             loop_imports: 3,
             loop_retry_after: 60 * DAY,
+            dub_mode: DubMode::On,
+            dub_search_days: 3,
+            dub_retry_after: 60 * DAY,
+            dub_checks_per_day: 48,
             import_timeout: 48 * HOUR,
             season_pack_threshold: 0.5,
             hunt_missing: true,
@@ -334,6 +361,9 @@ impl InstanceSettings {
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
         range(self.loop_imports, 0, 20, "loop_imports must be 0 – 20.")?;
         range(self.loop_retry_after, 0, 365 * DAY, "loop_retry_after must be 0 – 365 d.")?;
+        range(self.dub_search_days, 1, 30, "dub_search_days must be 1 – 30.")?;
+        range(self.dub_retry_after, 0, 365 * DAY, "dub_retry_after must be 0 – 365 d.")?;
+        range(self.dub_checks_per_day, 0, 1000, "dub_checks_per_day must be 0 – 1 000.")?;
         range(self.import_timeout, HOUR, 30 * DAY, "import_timeout must be 1 h – 30 d.")?;
         if !(0.1..=1.0).contains(&self.season_pack_threshold) {
             return Err("season_pack_threshold must be 0.1 – 1.0.");

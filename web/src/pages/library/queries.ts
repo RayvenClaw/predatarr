@@ -12,6 +12,7 @@ export const libraryKeys = {
   facets: ["library", "facets"] as const,
   // A family of its own: item events refresh it, not the grid.
   title: (id: number) => ["library-title", id] as const,
+  dubs: (id: number) => ["library-title", id, "dubs"] as const,
 };
 
 export function useLibrary(f: Filters) {

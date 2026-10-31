@@ -294,6 +294,8 @@ async fn serve() -> Result<()> {
     predatarr::db::start_maintenance(state.db.clone());
     state.titles.start();
     state.filter.start();
+    state.dubs.start(state.hunt.clone());
+    predatarr::http::dub_checks::start(state.clone());
     state.indexers.start_sync_loop();
     state.webhooks.start_loop();
     state.images.start(state.hunt.events.subscribe());

@@ -5342,6 +5342,119 @@
         }
       }
     },
+    "/api/v1/library/{id}/dubs": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "get_dubs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DubReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "put_dubs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DubMark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DubReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/library/{id}/images/{cover}": {
       "get": {
         "tags": [
@@ -10617,6 +10730,156 @@
           }
         }
       },
+      "DubLanguage": {
+        "type": "object",
+        "description": "One language in one scope.",
+        "required": [
+          "lang",
+          "name",
+          "state"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string",
+            "description": "ISO 639-2/T."
+          },
+          "name": {
+            "type": "string"
+          },
+          "release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A release in it, when one was seen for this scope."
+          },
+          "seen_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DubState"
+          }
+        }
+      },
+      "DubMark": {
+        "type": "object",
+        "required": [
+          "lang"
+        ],
+        "properties": {
+          "available": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true`: it exists. `false`: it does not. `null`: forget what was said."
+          },
+          "lang": {
+            "type": "string",
+            "description": "Any form of a known language."
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A season, or `null` for the whole title."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DubMode": {
+        "type": "string",
+        "description": "What predatarr does with audio upgrades nobody released (docs/specs/dub-availability.md).",
+        "enum": [
+          "off",
+          "log",
+          "on"
+        ]
+      },
+      "DubReport": {
+        "type": "object",
+        "required": [
+          "mode",
+          "search_days",
+          "retry_after",
+          "scopes"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/DubMode",
+            "description": "`off`, `log` or `on`: the instance's setting."
+          },
+          "retry_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds a \"none found\" lasts after the last search that counted (0 = for ever).",
+            "minimum": 0
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DubScope"
+            }
+          },
+          "search_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days of searches that make a language \"none found\".",
+            "minimum": 0
+          }
+        }
+      },
+      "DubScope": {
+        "type": "object",
+        "description": "One season, or the whole title (`season` -1: a movie, or what names no season).",
+        "required": [
+          "season",
+          "search_days",
+          "languages"
+        ],
+        "properties": {
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DubLanguage"
+            }
+          },
+          "last_search_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "search_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days with a search that worked."
+          },
+          "season": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DubState": {
+        "type": "string",
+        "description": "Where a language stands for a scope, first match wins (spec §3).",
+        "enum": [
+          "marked_available",
+          "marked_none",
+          "on_disk",
+          "seen",
+          "none_found",
+          "unknown"
+        ]
+      },
       "EntryOut": {
         "type": "object",
         "description": "A download in an *arr queue, as predatarr last saw it.",
@@ -13502,6 +13765,32 @@
             "$ref": "#/components/schemas/ArrWriteMode",
             "description": "Delay profiles (docs/specs/arr-delay-profiles.md). A restore keeps the local mode.",
             "default": "off"
+          },
+          "dub_checks_per_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Titles looked up per day that no hunt may ever search, unmonitored ones first (0 – 1 000;\n0 disables). Each one costs indexer queries.",
+            "default": 48,
+            "minimum": 0
+          },
+          "dub_mode": {
+            "$ref": "#/components/schemas/DubMode",
+            "description": "Whether an audio upgrade no release exists for stays out of the hunt.",
+            "default": "on"
+          },
+          "dub_retry_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds a \"none found\" lasts after the last search that counted (0 = for ever).",
+            "default": 5184000,
+            "minimum": 0
+          },
+          "dub_search_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days with a working search that did not bring a language before it counts as none found\n(1 – 30).",
+            "default": 3,
+            "minimum": 0
           },
           "exhausted_retry_after": {
             "type": "integer",

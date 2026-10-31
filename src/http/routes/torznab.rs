@@ -3,6 +3,7 @@
 //! proxy key, or the unguessable download token), XML errors, never a session or predatarr API key.
 
 use std::net::IpAddr;
+use std::sync::Mutex;
 
 use axum::Router;
 use axum::body::Body;
@@ -14,7 +15,9 @@ use axum::routing::get;
 use subtle::ConstantTimeEq;
 
 use crate::db::indexers::{self as db, ArrRequestAdd, IndexerRow, LinkRow, ReleaseAdd, RequestAdd};
-use crate::filter::service::{Feed, Mark};
+use crate::dub::WHOLE_TITLE;
+use crate::filter::language::Unsure;
+use crate::filter::service::{Feed, Inst, Mark};
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
@@ -234,10 +237,29 @@ struct Ctx<'a> {
     filter: Option<std::sync::Arc<crate::filter::service::Inst>>,
     /// The library item an id search is for: its releases of other titles are dropped (§5.7).
     expected: Option<Expected>,
+    /// What this request says about dubs (docs/specs/dub-availability.md).
+    heard: Mutex<Heard>,
+}
+
+/// What the answers to one *arr request said about dubs.
+#[derive(Default)]
+struct Heard {
+    /// (media, season, language, release) seen.
+    seen: Vec<(i64, i64, crate::lang::Lang, String)>,
+    /// A release of the searched scope whose languages could be told: the search works.
+    worked: bool,
+    /// A release of the searched scope may hold any language.
+    unsure: bool,
+    /// An indexer failed or answered from an old copy, or not every page was read.
+    partial: bool,
 }
 
 /// The item an *arr id search names: its ids and every name it is known by.
 struct Expected {
+    /// Its `media_title` id.
+    media_id: i64,
+    /// The season searched.
+    season: Option<i64>,
     tvdb: Option<i64>,
     tmdb: Option<i64>,
     imdb: Option<i64>,
@@ -261,8 +283,10 @@ impl Expected {
             .await
             .inspect_err(|e| tracing::warn!(error = %e, "reading the searched item's names failed"))
             .ok()?;
+        let (media_id, names) = names?;
         let names = ItemNames::new(&names);
-        (!names.is_empty()).then_some(Self { tvdb, tmdb, imdb, names })
+        let season = query.season.as_deref().and_then(|s| s.parse::<i64>().ok()).filter(|s| *s >= 0);
+        (!names.is_empty()).then_some(Self { media_id, season, tvdb, tmdb, imdb, names })
     }
 
     /// Whether the indexer says the release is the searched item, by an id it attaches.
@@ -384,6 +408,63 @@ impl Ctx<'_> {
         });
     }
 
+    fn heard(&self) -> std::sync::MutexGuard<'_, Heard> {
+        self.heard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Note what `page` says about dubs (docs/specs/dub-availability.md §3). Only a release that
+    /// surely is the item counts: `Unclear` is enough to stay on the page, not to prove anything.
+    fn listen(
+        &self,
+        f: &Inst,
+        indexer_id: i64,
+        torrent: bool,
+        page: &Page,
+        media_of: &mut dyn FnMut(&str) -> Option<i64>,
+    ) {
+        let mut sc = Scratch::default();
+        let mut heard = self.heard();
+        for r in &page.releases {
+            let media = match &self.expected {
+                Some(e) if e.id_matches(r) || e.names.judge(&r.title, &mut sc) == Belongs::Yes => Some(e.media_id),
+                Some(_) => None,
+                None => media_of(&r.title),
+            };
+            let Some(media) = media else { continue };
+            let Some(reading) = f.dub_reading(media, indexer_id, torrent, &r.title, &r.attrs) else { continue };
+            let searched = self.expected.as_ref().and_then(|e| e.season);
+            let season = reading.season.or(searched).unwrap_or(WHOLE_TITLE);
+            if season != WHOLE_TITLE && !f.has_season(media, season) {
+                continue;
+            }
+            let in_scope = self.expected.is_some() && (searched.is_none() || searched == Some(season));
+            match reading.langs {
+                Ok(langs) => {
+                    heard.worked |= in_scope;
+                    heard.seen.extend(langs.into_iter().map(|l| (media, season, l, r.title.clone())));
+                }
+                // The *arr cannot place this release either.
+                Err(Some(Unsure::NoText)) => {}
+                Err(_) => heard.unsure |= in_scope,
+            }
+        }
+    }
+
+    /// Hand what this request said on: a language seen always counts, a search only when it says
+    /// something about what it did not bring (docs/specs/dub-availability.md §3).
+    fn close_dubs(&self) {
+        let heard = std::mem::take(&mut *self.heard());
+        let now = crate::now();
+        for (media, season, lang, release) in &heard.seen {
+            self.st.dubs.note_seen(*media, *season, *lang, release, now);
+        }
+        let Some(e) = &self.expected else { return };
+        let expands = self.titles.instances.get(&self.instance_id).is_some_and(|i| i.expand && i.max_extra > 0);
+        if heard.worked && !heard.unsure && !heard.partial && expands {
+            self.st.dubs.note_search(e.media_id, e.season.unwrap_or(WHOLE_TITLE), now);
+        }
+    }
+
     fn base(&self, indexer_id: i64) -> String {
         format!("{}/torznab/{}/{indexer_id}", self.origin, self.instance_id)
     }
@@ -435,12 +516,16 @@ impl Ctx<'_> {
             Ok(p) => p,
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; it adds an empty page");
+                self.heard().partial = true;
                 let leg = finish(&answered(None, 0, 0, 0), &query, Some(&e));
                 return Some(OneAnswer { page: Page::default(), origin: None, leg, releases: Vec::new() });
             }
         };
         if walk {
             walk_pages(st, ix, &query, base_len, &mut page).await;
+        }
+        if origin == Origin::Stale {
+            self.heard().partial = true;
         }
         if local.is_some() {
             if ran > 0 {
@@ -474,6 +559,12 @@ impl Ctx<'_> {
                     _ => None,
                 }
             };
+            if f.dubs {
+                let read = |ctx: &mut dyn FnMut(&str) -> Option<i64>| self.listen(f, ix.id, torrent, &page, ctx);
+                if crate::panics::catch(|| read(&mut media_of)).is_none() {
+                    tracing::warn!(indexer = ix.id, "reading a page for dubs failed");
+                }
+            }
             // A release title the filter cannot cope with lets the page through unjudged: a 500 would
             // count against the indexer in the *arr (spec §5.5).
             let judged = crate::panics::catch(|| {
@@ -556,14 +647,45 @@ async fn api(
         titles: st.titles.snapshot(),
         filter: st.filter.instance(instance_id),
         expected,
+        heard: Mutex::default(),
     };
-    match entry {
+    let response = match entry {
         Entry::One(_) => {
             let (ix, link) = &links[0];
             one(&ctx, ix, link, query).await
         }
         Entry::Combined { torrent } => combined(&ctx, torrent, &links, query).await,
+    };
+    ctx.close_dubs();
+    response
+}
+
+/// Ask the instance's indexers about a title the way an *arr id search would, so that what they
+/// bring is evidence like any other (docs/specs/dub-availability.md §4). The answer goes nowhere.
+pub async fn look_up(st: &AppState, instance_id: i64, query: Query) {
+    let ctx = Ctx {
+        st,
+        instance_id,
+        started: std::time::Instant::now(),
+        origin: String::new(),
+        titles: st.titles.snapshot(),
+        filter: st.filter.instance(instance_id),
+        expected: Expected::of(st, instance_id, &query).await,
+        heard: Mutex::default(),
+    };
+    for torrent in [true, false] {
+        match st.indexers.proxy_auth_combined(instance_id, torrent).await {
+            Ok(Some(entry)) if !entry.pairs.is_empty() => {
+                combined(&ctx, torrent, &entry.pairs, query.clone()).await;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(instance = instance_id, error = %e, "reading the indexer links failed");
+                ctx.heard().partial = true;
+            }
+        }
     }
+    ctx.close_dubs();
 }
 
 /// One indexer's own entry.
@@ -602,6 +724,10 @@ async fn one(ctx: &Ctx<'_>, ix: &IndexerRow, link: &LinkRow, query: Query) -> Re
     // Release filter (docs/specs/release-filter.md §3.2): in `on` mode a search answers every page
     // at once, filtered, so the *arr's paging cannot stop early on a short page.
     let walk = ctx.filter.as_ref().is_some_and(|f| f.mode == FilterMode::On) && query.kind() == Kind::Search;
+    // Without the walk the answer is one page of many: it cannot say what is not out there.
+    if !walk {
+        ctx.heard().partial = true;
+    }
     if walk && query.offset > 0 {
         ctx.record(ix.id.to_string(), &query, Got { note: Some("later_page"), ..Got::default() });
         return empty_page(torrent);

@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use utoipa::ToSchema;
 
 use super::diag::{self, Diag, Scope};
-use super::facts::{EpisodeTitle, Facts, Source};
+use super::facts::{EpisodeTitle, Facts, Needs, Source};
 use super::formats::{Doubts, Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
@@ -98,6 +98,14 @@ struct Item<'a> {
     titles: Option<&'a HashMap<(u32, u32), String>>,
 }
 
+/// What a release says about dubs (docs/specs/dub-availability.md).
+pub struct DubReading {
+    /// The season the release names, if any.
+    pub season: Option<i64>,
+    /// Its languages, or why they cannot be told.
+    pub langs: Result<Vec<crate::lang::Lang>, Option<language::Unsure>>,
+}
+
 /// What the proxy knows of the feed it filters.
 pub struct Feed<'a> {
     /// The *arr reads the feed as Torznab (else Newznab).
@@ -112,6 +120,8 @@ pub struct Feed<'a> {
 pub struct Inst {
     pub kind: ArrKind,
     pub mode: FilterMode,
+    /// The proxy collects dub evidence for this instance (docs/specs/dub-availability.md).
+    pub dubs: bool,
     pub upgrades: bool,
     pub formats: Arc<Formats>,
     /// The *arr's custom formats as read, for their names and the rules view.
@@ -313,6 +323,7 @@ impl Inst {
         let mut inst = Self {
             kind,
             mode: s.filter_mode,
+            dubs: s.dub_mode != crate::settings::DubMode::Off,
             upgrades: s.filter_upgrades,
             formats: Arc::new(Formats::build(kind, &custom_formats)),
             custom_formats: custom_formats.into(),
@@ -499,6 +510,65 @@ impl Inst {
         let verdict = judge::judge(&subject, &self.formats, &release);
         let profiles = judge::each(&subject, &matches, &parsed);
         Explained { item: item.map(|i| i.media), file: subject.file, matches, doubts, profiles, verdict, parsed, facts }
+    }
+
+    /// The languages the *arr will read in a release of the library item `media_id`, and the
+    /// season it names. `None` when the item is not in the snapshot.
+    pub fn dub_reading(
+        &self,
+        media_id: i64,
+        indexer_id: i64,
+        torrent: bool,
+        title: &str,
+        attrs: &[(String, String)],
+    ) -> Option<DubReading> {
+        let item = self.item_by_media(media_id)?;
+        let parsed = quality::parse(title, self.kind);
+        let titles = item.titles;
+        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
+        let facts = super::facts::gather(
+            &Source {
+                kind: self.kind,
+                title,
+                parsed: &parsed,
+                attrs,
+                torrent,
+                media: Some(item.media),
+                episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+                multi: self.multi_of(indexer_id, torrent),
+            },
+            Needs { languages: true, ..Needs::default() },
+        );
+        let season = match self.kind {
+            ArrKind::Radarr => None,
+            ArrKind::Sonarr => super::facts::episodes(title).and_then(|e| e.season).map(i64::from),
+        };
+        let langs = match facts.languages {
+            Some(mut langs) => {
+                // The *arr's parser cannot see it: it reads the original, and the name says English.
+                let original = item.media.original;
+                if crate::dub::names_a_dub(title)
+                    && original != Some("English")
+                    && (langs.is_empty() || langs.iter().all(|l| Some(*l) == original))
+                {
+                    langs.push("English");
+                }
+                Ok(langs.into_iter().filter_map(crate::lang::Lang::parse).collect())
+            }
+            None => Err(facts.languages_unknown),
+        };
+        Some(DubReading { season, langs })
+    }
+
+    /// Whether the library has this season of the item: a feed cannot invent scopes.
+    pub fn has_season(&self, media_id: i64, season: i64) -> bool {
+        let Some(&at) = self.by_media.get(&media_id) else { return false };
+        match self.kind {
+            ArrKind::Radarr => false,
+            ArrKind::Sonarr => {
+                u32::try_from(season).is_ok_and(|s| self.series[at].episodes.keys().any(|(se, _)| *se == s))
+            }
+        }
     }
 
     /// The library item of a title-index media id.

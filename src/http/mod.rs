@@ -36,6 +36,7 @@ use crate::secrets::SecretKey;
 
 pub mod auth;
 pub mod counts;
+pub mod dub_checks;
 pub(crate) mod error;
 pub mod routes;
 pub mod search_store;
@@ -96,6 +97,8 @@ pub struct AppState {
     pub titles: Arc<crate::titles::Titles>,
     /// The release filter (docs/specs/release-filter.md).
     pub filter: Arc<crate::filter::Filter>,
+    /// What the proxy noticed about dubs (docs/specs/dub-availability.md).
+    pub dubs: Arc<crate::dub::Dubs>,
     /// The *arr's webhook (docs/specs/arr-webhook.md).
     pub webhooks: Arc<crate::webhook::Webhooks>,
     /// Cover images of the library browser (docs/specs/library-browser.md).
@@ -129,6 +132,7 @@ impl AppState {
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());
         let filter = crate::filter::Filter::new(db.clone());
+        let dubs = crate::dub::Dubs::new(db.clone());
         let webhooks = crate::webhook::Webhooks::new(db.clone(), key.clone(), http.clone());
         let counts = Arc::new(counts::Counts::new(hunt.events.subscribe()));
         Self {
@@ -142,6 +146,7 @@ impl AppState {
             counts,
             titles,
             filter,
+            dubs,
             webhooks,
             images,
             streams: crate::stream::hub::Hub::new(Default::default(), Default::default()),
@@ -197,6 +202,7 @@ impl AppState {
         self.indexers.flush().await;
         self.titles.flush().await;
         self.filter.flush().await;
+        self.dubs.flush().await;
         self.db.close().await;
     }
 
@@ -367,6 +373,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::items::release_check))
         .routes(routes!(routes::items::item_actions))
         .routes(routes!(routes::items::stats))
+        .routes(routes!(routes::dubs::get_dubs, routes::dubs::put_dubs))
         .routes(routes!(routes::library::list_library))
         .routes(routes!(routes::library::library_facets))
         .routes(routes!(routes::library::get_library_title))

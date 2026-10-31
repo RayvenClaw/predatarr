@@ -38,6 +38,7 @@ import {
   type LibraryEpisode,
   type LibraryFile,
 } from "./model";
+import { DubsPanel } from "./DubsPanel";
 import { libraryKeys, refreshTitle, useLibraryTitle } from "./queries";
 import s from "./Library.module.css";
 
@@ -601,6 +602,7 @@ export function TitlePage() {
       <div className={s.detailGrid}>
         <div className={s.detailMain}>
           {d.media === "movie" ? <MovieFile d={d} /> : <Seasons d={d} />}
+          <DubsPanel id={id} />
         </div>
         <Facts d={d} />
       </div>

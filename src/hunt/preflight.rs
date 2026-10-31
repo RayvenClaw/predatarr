@@ -17,6 +17,7 @@ pub const PROFILE_IGNORES_LANGUAGE: &str = "profile_ignores_language";
 pub const CUTOFF_BELOW_TARGET: &str = "cutoff_below_target";
 pub const EXTRAS_NOT_IMPORTED: &str = "extras_not_imported";
 pub const PROFILE_LANGUAGE_REJECTS: &str = "profile_language_rejects";
+pub const NO_DUB: &str = "no_dub";
 
 /// What to change in the *arr so a blocked finding becomes fixable.
 pub fn fix_text(reason: &str) -> &'static str {
@@ -29,6 +30,10 @@ pub fn fix_text(reason: &str) -> &'static str {
         CUTOFF_BELOW_TARGET => "Raise the quality profile's cutoff to at least the target's minimum resolution.",
         PROFILE_LANGUAGE_REJECTS => {
             "Set the quality profile's Language to Any: it rejects releases in the wanted language for this item."
+        }
+        NO_DUB => {
+            "No release in a language the target wants has turned up for this. A release in any feed ends this at \
+             once, and predatarr looks again later. If you know better, say so on the title's page."
         }
         EXTRAS_NOT_IMPORTED => {
             "Turn on \"Import Extra Files\" in Media Management and list your subtitle extensions (e.g. srt)."

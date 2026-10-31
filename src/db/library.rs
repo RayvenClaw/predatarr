@@ -496,6 +496,10 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct EvalRow {
     pub id: i64,
+    pub kind: String,
+    pub arr_id: i64,
+    pub series_arr_id: Option<i64>,
+    pub season: Option<i64>,
     pub monitored: bool,
     pub available: bool,
     pub quality_profile_id: Option<i64>,
@@ -507,7 +511,8 @@ pub struct EvalRow {
 
 pub async fn eval_rows(db: &SqlitePool, instance_id: i64) -> Result<Vec<EvalRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, series_type, file_json
+        "SELECT id, kind, arr_id, series_arr_id, season, monitored, available, quality_profile_id, original_lang,
+                tags_json, series_type, file_json
          FROM item WHERE instance_id = ?",
     )
     .bind(instance_id)
@@ -523,7 +528,8 @@ pub async fn eval_rows_for(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<Eval
     let mut out = Vec::with_capacity(item_ids.len());
     for chunk in item_ids.chunks(ID_CHUNK) {
         let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT id, monitored, available, quality_profile_id, original_lang, tags_json, series_type, file_json
+            "SELECT id, kind, arr_id, series_arr_id, season, monitored, available, quality_profile_id,
+                    original_lang, tags_json, series_type, file_json
              FROM item WHERE id IN (",
         );
         let mut sep = q.separated(", ");
@@ -810,4 +816,24 @@ pub async fn set_ignored(
     }
     tx.commit().await?;
     Ok(changed)
+}
+
+/// A movie's or series' tags, series type and original language, from one of its items.
+pub async fn title_tags(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: &str,
+    arr_id: i64,
+) -> Result<Option<(String, Option<String>, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT tags_json, series_type, original_lang FROM item
+         WHERE instance_id = ?1 AND ((?2 = 'movie' AND kind = 'movie' AND arr_id = ?3)
+                                  OR (?2 = 'series' AND kind = 'episode' AND series_arr_id = ?3))
+         LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(kind)
+    .bind(arr_id)
+    .fetch_optional(db)
+    .await
 }

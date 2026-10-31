@@ -9,6 +9,7 @@ pub mod codec;
 pub mod config;
 pub mod db;
 pub mod discover;
+pub mod dub;
 pub mod filter;
 pub mod hex;
 pub mod http;

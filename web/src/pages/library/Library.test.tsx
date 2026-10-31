@@ -369,3 +369,58 @@ describe("library model", () => {
     );
   });
 });
+
+describe("dubs", () => {
+  const report = (state: string) => ({
+    mode: "on",
+    search_days: 3,
+    retry_after: 5_184_000,
+    scopes: [
+      {
+        season: -1,
+        search_days: 0,
+        last_search_at: null,
+        languages: [
+          { lang: "deu", name: "German", state: "unknown", release: null, seen_at: null },
+        ],
+      },
+      {
+        season: 2,
+        search_days: 3,
+        last_search_at: now,
+        languages: [{ lang: "deu", name: "German", state, release: null, seen_at: null }],
+      },
+    ],
+  });
+
+  it("shows what is known per season and sends a person's say", async () => {
+    const api = mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "GET /library/2/dubs": { status: 200, body: report("none_found") },
+      "PUT /library/2/dubs": { status: 200, body: report("marked_available") },
+    });
+    renderTitle();
+    const panel = await screen.findByRole("region", { name: "Dubs" });
+    expect(within(panel).getByText("None found")).toBeTruthy();
+    expect(within(panel).getByText(/Searched on 3 days/)).toBeTruthy();
+    const select = within(panel).getByRole("combobox", { name: "German, Season 2" });
+    fireEvent.change(select, { target: { value: "yes" } });
+    await waitFor(() => expect(api.find("PUT", "/library/2/dubs")).toHaveLength(1));
+    expect(api.find("PUT", "/library/2/dubs")[0]?.body).toEqual({
+      season: 2,
+      lang: "deu",
+      available: true,
+    });
+    expect(await within(panel).findByText("Marked as dubbed")).toBeTruthy();
+  });
+
+  it("stays away when the instance does not use it", async () => {
+    mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "GET /library/2/dubs": { status: 200, body: { ...report("unknown"), mode: "off" } },
+    });
+    renderTitle();
+    expect(await screen.findByRole("heading", { level: 1, name: "The Show" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Dubs" })).toBeNull();
+  });
+});

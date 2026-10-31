@@ -5,6 +5,7 @@ pub mod backup;
 pub mod bazarr;
 pub mod delay;
 pub mod discover;
+pub mod dubs;
 pub mod extra_files;
 pub mod filter;
 pub mod formats;

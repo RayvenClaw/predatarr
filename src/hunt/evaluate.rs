@@ -1,14 +1,15 @@
 //! Re-evaluate every item of an instance and store the findings (SPEC §4.2, §6.2).
 
-use super::preflight::Preflight;
+use super::preflight::{NO_DUB, Preflight};
 use super::sync::Meta;
 use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::BoxError;
 use crate::db::library::{self as db, EvalRow, FindingRecord};
 use crate::db::outcomes::Cause;
+use crate::dub::{self, Knowledge, WHOLE_TITLE};
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Finding, Policy};
-use crate::settings::InstanceSettings;
+use crate::settings::{DubMode, InstanceSettings};
 
 /// Evaluate all items of `instance_id` after its library was read. Callers hold the instance's
 /// eval lock.
@@ -39,13 +40,15 @@ async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>, cause: Cause)
         None => db::eval_rows(&deps.db, instance_id).await?,
         Some(ids) => db::eval_rows_for(&deps.db, ids).await?,
     };
+    let now = crate::now();
+    let dubs = Dubs::load(deps, &settings, instance_id, scope.map(|_| rows.as_slice()), now).await?;
     let kind = inst.kind.clone();
     // CPU-bound; 200 000 items must stay well under a second (SPEC §7.7).
-    let findings =
-        tokio::task::spawn_blocking(move || compute(&rows, &resolver, &Preflight::new(&meta).for_kind(&kind), policy))
-            .await?;
+    let findings = tokio::task::spawn_blocking(move || {
+        compute(&rows, &resolver, &Preflight::new(&meta).for_kind(&kind), policy, &dubs)
+    })
+    .await?;
     let n = findings.len();
-    let now = crate::now();
     match scope {
         None => db::write_findings(&deps.db, instance_id, &findings, now, cause).await?,
         Some(ids) => db::write_findings_for(&deps.db, instance_id, ids, &findings, now).await?,
@@ -56,7 +59,51 @@ async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>, cause: Cause)
     Ok(n)
 }
 
-pub fn compute(rows: &[EvalRow], resolver: &Resolver, preflight: &Preflight, policy: Policy) -> Vec<FindingRecord> {
+/// What the evaluation knows of dubs, when the instance uses it (docs/specs/dub-availability.md).
+#[derive(Default)]
+pub struct Dubs {
+    pub knowledge: Knowledge,
+    pub rules: Option<dub::Rules>,
+}
+
+impl Dubs {
+    /// The evidence on the titles of `rows`, or on all of the instance's without them.
+    async fn load(
+        deps: &Deps,
+        settings: &InstanceSettings,
+        instance_id: i64,
+        rows: Option<&[EvalRow]>,
+        now: i64,
+    ) -> Result<Self, sqlx::Error> {
+        if settings.dub_mode == DubMode::Off {
+            return Ok(Self::default());
+        }
+        let titles: Option<Vec<i64>> = rows.map(|r| {
+            let mut t: Vec<i64> = r.iter().map(|i| dub_scope(i).0).collect();
+            t.sort_unstable();
+            t.dedup();
+            t
+        });
+        let knowledge = crate::db::dubs::knowledge(&deps.db, instance_id, titles.as_deref()).await?;
+        Ok(Self { knowledge, rules: Some(dub::Rules::new(settings, now)) })
+    }
+}
+
+/// The title and season an item's evidence is filed under.
+fn dub_scope(row: &EvalRow) -> (i64, i64) {
+    match row.kind.as_str() {
+        "episode" => (row.series_arr_id.unwrap_or(row.arr_id), row.season.unwrap_or(WHOLE_TITLE)),
+        _ => (row.arr_id, WHOLE_TITLE),
+    }
+}
+
+pub fn compute(
+    rows: &[EvalRow],
+    resolver: &Resolver,
+    preflight: &Preflight,
+    policy: Policy,
+    dubs: &Dubs,
+) -> Vec<FindingRecord> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let tags: Vec<i64> = serde_json::from_str(&row.tags_json).unwrap_or_default();
@@ -75,13 +122,26 @@ pub fn compute(rows: &[EvalRow], resolver: &Resolver, preflight: &Preflight, pol
             Resolved::Excluded => (None, rules::evaluate(None, &facts, policy), None),
             Resolved::Unassigned => (None, Finding::excluded("no_target"), None),
         };
-        let (blocked, warnings) = match target {
+        let (mut blocked, mut warnings) = match target {
             Some(t) => (
                 preflight.blocked(&finding, row.quality_profile_id, t, original, file.as_ref()),
                 preflight.warnings(t, finding.kinds),
             ),
             None => (None, vec![]),
         };
+        // Only audio stands between this file and its target, and nobody released that audio.
+        if let (Some(t), Some(dub_rules)) = (target, &dubs.rules)
+            && finding.status == rules::Status::Violation
+            && finding.kinds == rules::kinds::AUDIO
+            && blocked.is_none()
+            && dubs.knowledge.out_of_reach(t, original, file.as_ref(), dub_scope(row), dub_rules)
+        {
+            if dub_rules.mode == DubMode::On {
+                blocked = Some(NO_DUB);
+            } else {
+                warnings.push(NO_DUB);
+            }
+        }
         out.push(FindingRecord {
             item_id: row.id,
             target_id,
@@ -113,6 +173,10 @@ mod tests {
         (0..n)
             .map(|i| EvalRow {
                 id: i,
+                kind: "movie".into(),
+                arr_id: i,
+                series_arr_id: None,
+                season: None,
                 monitored: true,
                 available: true,
                 quality_profile_id: Some(1),
@@ -135,8 +199,13 @@ mod tests {
         let resolver = Resolver::single(1, target);
         let meta = Meta { languages: vec![], profiles: vec![], custom_formats: vec![], tags: vec![], media: None };
         let start = std::time::Instant::now();
-        let out =
-            compute(rows, &resolver, &Preflight::new(&meta), Policy { monitored_only: true, skip_unreleased: true });
+        let out = compute(
+            rows,
+            &resolver,
+            &Preflight::new(&meta),
+            Policy { monitored_only: true, skip_unreleased: true },
+            &Dubs::default(),
+        );
         let elapsed = start.elapsed();
         assert_eq!(out.len(), rows.len());
         assert_eq!(out[0].status, "violation");

@@ -303,9 +303,11 @@ export const BLOCKED_LABEL: Record<string, string> = {
   cutoff_below_target: "Profile cutoff below the target",
   extras_not_imported: "Extra files are not imported",
   profile_language_rejects: "Profile language rejects the wanted one",
+  no_dub: "No release in the wanted language exists",
 };
 
 export const WARNING_LABEL: Record<string, string> = {
+  no_dub: "No release in the wanted language exists; hunted anyway",
   extras_not_imported:
     'External subtitles are invisible: turn on "Import Extra Files" in Media Management and list your subtitle extensions (e.g. srt).',
   media_info_missing: "The file has no media info yet; a rescan in the *arr may fill it in.",

@@ -159,6 +159,30 @@ caps and runs only when you ask. Hunts use a recent result (default 3 days, per 
 where nothing usable was found are skipped, items with a grabbable fix are searched first
 (`use_release_checks`).
 
+## Dubs that do not exist
+
+A target can ask for a language a title never got, and searching for it again and again spends
+your indexers' budget on an upgrade that cannot happen. predatarr keeps such items out of the hunt
+(`dub_mode`, on by default, under Instance → Settings; it needs the release filter and language
+titles, which is where the evidence comes from).
+
+No public source can say that a dub was never made: AniList, Kitsu, IMDb, TMDB and TheTVDB were
+checked and none is good enough ([the numbers](docs/specs/dub-availability.md)).
+So predatarr works from what it sees itself, per season: audio tracks on disk, every release that
+passes through its indexer proxy, and searches that worked but did not bring a language. Unmonitored
+titles are never hunted, so it looks titles up itself, those first (`dub_checks_per_day`, default
+48; each costs queries on every indexer, and they keep to the hunt's schedule). All languages count,
+and for anime so do the words the *arr cannot read: `Eng Dub`, `Dual Audio`, `Multi-Audio`. After
+searches on `dub_search_days` separate days (default 3) with no release in any wanted language, the
+item shows **No release in the wanted language exists** and is skipped, unless a quality or
+subtitle problem still needs a search. So an anime with no German dub but an English one stays
+hunted for English.
+
+A single release in any feed ends this at once: new dubs need no search to be noticed. Otherwise
+predatarr looks again after `dub_retry_after` (default 60 days). A title's page in the Library shows
+what is known per season and lets you overrule it either way. "Not found" means not on your
+indexers: that is the question that matters for a hunt, though the dub may exist elsewhere.
+
 ## Upgrade loops
 
 Sometimes a release says "German" but brings only a commentary track, or the *arr misreads its

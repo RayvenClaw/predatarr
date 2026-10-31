@@ -263,6 +263,23 @@ impl TargetDef {
         self.accept.iter().filter_map(|a| a.subtitles.as_ref()).any(|s| s.source != SubSource::Embedded)
     }
 
+    /// Whether a preferred alternative can still be met when `possible` says which audio
+    /// languages can be had. The original language always can, and so can an alternative that asks
+    /// for no audio.
+    pub fn reachable(&self, original: Option<Lang>, possible: impl Fn(Lang) -> bool) -> bool {
+        let can = |r: &LangRef| match resolve(*r, original) {
+            Some(l) => matches!(r, LangRef::Original) || possible(l),
+            None => true,
+        };
+        self.preferred().iter().any(|alt| {
+            let Some(rule) = &alt.audio else { return true };
+            match lang_set(&rule.any_of, &rule.all_of) {
+                (Mode::Any, langs) => langs.iter().any(can),
+                (Mode::All, langs) => langs.iter().all(can),
+            }
+        })
+    }
+
     /// Audio languages any alternative asks for, `$original` resolved.
     pub fn audio_langs(&self, original: Option<Lang>) -> Vec<Lang> {
         audio_langs_of(&self.accept, original)

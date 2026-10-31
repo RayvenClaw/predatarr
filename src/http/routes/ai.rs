@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 
 use super::hunts::LogQuery;
 use super::{
-    backup, discover, history, hunts, indexers, instances, items, keys, library, outcomes, queue, retention, system,
-    targets, titles,
+    backup, discover, dubs, history, hunts, indexers, instances, items, keys, library, outcomes, queue, retention,
+    system, targets, titles,
 };
 use crate::config::{AuthMode, Config, LogFormat, SecretSource, TlsMode};
 use crate::http::auth::{Principal, require_ai_key};
@@ -204,6 +204,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "One library title: metadata, ids, path, profile, tags, seasons, episodes with file and quality, files, linked item.",
     ),
+    (
+        "/library/{id}/dubs",
+        "",
+        "Which audio languages the title can be had in, per season: on disk, seen in a release, none found by searches, marked by a person.",
+    ),
     ("/stats", "", "Findings per instance."),
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
@@ -332,6 +337,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/library"), get(library::list_library))
         .route(&format!("{BASE}/library/facets"), get(library::library_facets))
         .route(&format!("{BASE}/library/{{id}}"), get(library::get_library_title))
+        .route(&format!("{BASE}/library/{{id}}/dubs"), get(dubs::get_dubs))
         .route(&format!("{BASE}/items"), get(items::list_items))
         .route(&format!("{BASE}/items/facets"), get(items::item_facets))
         .route(&format!("{BASE}/items/{{id}}"), get(items::get_item))

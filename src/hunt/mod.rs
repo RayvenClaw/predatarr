@@ -539,6 +539,16 @@ impl Supervisor {
         Ok(n)
     }
 
+    /// Re-evaluate these movies and series (their *arr ids) after their dub evidence changed.
+    pub async fn evaluate_titles(&self, id: i64, movies: &[i64], series: &[i64]) -> Result<usize, BoxError> {
+        let lock = self.lock_for(id);
+        let _guard = lock.lock().await;
+        let items = crate::db::hunts::item_ids_of_arr(&self.deps.db, id, movies, series).await?;
+        let n = evaluate::items(&self.deps, id, &items).await?;
+        self.emit(Event::ItemsUpdated { instance_id: id });
+        Ok(n)
+    }
+
     /// Re-evaluate `ids` after a settings save, waiting at most [`EVALUATE_WAIT`] for it; past that
     /// it finishes in the background and reaches the GUI as `item.updated`. Awaited inline, a save
     /// waited for the instance lock a full sync holds for minutes, ran into the request timeout

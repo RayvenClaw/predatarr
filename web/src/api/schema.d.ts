@@ -1514,6 +1514,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/{id}/dubs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_dubs"];
+        put: operations["put_dubs"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/{id}/images/{cover}": {
         parameters: {
             query?: never;
@@ -3246,6 +3262,66 @@ export interface components {
             /** Format: int64 */
             writes_last_24h: number;
         };
+        /** @description One language in one scope. */
+        DubLanguage: {
+            /** @description ISO 639-2/T. */
+            lang: string;
+            name: string;
+            /** @description A release in it, when one was seen for this scope. */
+            release?: string | null;
+            /** Format: int64 */
+            seen_at?: number | null;
+            state: components["schemas"]["DubState"];
+        };
+        DubMark: {
+            /** @description `true`: it exists. `false`: it does not. `null`: forget what was said. */
+            available?: boolean | null;
+            /** @description Any form of a known language. */
+            lang: string;
+            /**
+             * Format: int64
+             * @description A season, or `null` for the whole title.
+             */
+            season?: number | null;
+        };
+        /**
+         * @description What predatarr does with audio upgrades nobody released (docs/specs/dub-availability.md).
+         * @enum {string}
+         */
+        DubMode: "off" | "log" | "on";
+        DubReport: {
+            /** @description `off`, `log` or `on`: the instance's setting. */
+            mode: components["schemas"]["DubMode"];
+            /**
+             * Format: int32
+             * @description Seconds a "none found" lasts after the last search that counted (0 = for ever).
+             */
+            retry_after: number;
+            scopes: components["schemas"]["DubScope"][];
+            /**
+             * Format: int32
+             * @description Days of searches that make a language "none found".
+             */
+            search_days: number;
+        };
+        /** @description One season, or the whole title (`season` -1: a movie, or what names no season). */
+        DubScope: {
+            languages: components["schemas"]["DubLanguage"][];
+            /** Format: int64 */
+            last_search_at?: number | null;
+            /**
+             * Format: int64
+             * @description Days with a search that worked.
+             */
+            search_days: number;
+            /** Format: int64 */
+            season: number;
+        };
+        /**
+         * @description Where a language stands for a scope, first match wins (spec §3).
+         * @enum {string}
+         */
+        DubState: "marked_available" | "marked_none" | "on_disk" | "seen" | "none_found" | "unknown";
         /** @description A download in an *arr queue, as predatarr last saw it. */
         EntryOut: {
             /**
@@ -4352,6 +4428,31 @@ export interface components {
              * @default off
              */
             delay_mode: components["schemas"]["ArrWriteMode"];
+            /**
+             * Format: int32
+             * @description Titles looked up per day that no hunt may ever search, unmonitored ones first (0 – 1 000;
+             *     0 disables). Each one costs indexer queries.
+             * @default 48
+             */
+            dub_checks_per_day: number;
+            /**
+             * @description Whether an audio upgrade no release exists for stays out of the hunt.
+             * @default on
+             */
+            dub_mode: components["schemas"]["DubMode"];
+            /**
+             * Format: int32
+             * @description Seconds a "none found" lasts after the last search that counted (0 = for ever).
+             * @default 5184000
+             */
+            dub_retry_after: number;
+            /**
+             * Format: int32
+             * @description Days with a working search that did not bring a language before it counts as none found
+             *     (1 – 30).
+             * @default 3
+             */
+            dub_search_days: number;
             /**
              * Format: int32
              * @description Seconds before an exhausted item is retried (0 = never).
@@ -11014,6 +11115,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_dubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DubReport"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_dubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DubMark"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DubReport"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
