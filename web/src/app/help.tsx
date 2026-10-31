@@ -27,14 +27,41 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
             ],
             ["Meets target", "Nothing to do."],
             ["Ignored", "You chose to leave it alone."],
-            ["Skipped", "Unmonitored, not released yet, or excluded by a tag."],
+            [
+              "Skipped",
+              "Unmonitored, not released yet, excluded by a tag, or no target picked for it.",
+            ],
           ]}
         />
         <p>
-          predatarr searches for fixes by itself, within the limits on the instance's Settings tab.
-          Open a row to see why it misses and what was tried; tick rows to search now or ignore
-          them.
+          <strong>Blocked</strong> on a row means a fix cannot work right now: a setting in the *arr
+          stops it, or no release in the wanted language exists. Open the row to see which; the
+          instance's Preflight tab lists the settings.
         </p>
+        <p>
+          predatarr hunts for fixes by itself, within the limits on the instance's Settings tab. One
+          search is one movie or episode, or one whole season; a rescan counts as none. Open a row
+          to see why it misses and what was tried; tick rows to hunt them now or ignore them.
+        </p>
+        <p>The Hunt column says how far the hunt for an item has come:</p>
+        <HelpTerms
+          terms={[
+            ["Idle", "No hunt is under way."],
+            ["Queued", "Waiting for its turn in a cycle."],
+            ["Search sent", "The *arr was asked to search."],
+            ["Searched", "The search ended; predatarr looks for a grab."],
+            ["Grabbed", "The *arr grabbed a release and is downloading it."],
+            ["Imported", "The release was imported and is being checked."],
+            ["Resolved", "It meets its target now."],
+            ["Cooldown", "Waiting before the next try."],
+            ["Stalled", "A grabbed release was not imported in time."],
+            ["Given up", "Too many tries. It is tried again after a while, or after Reset."],
+            [
+              "Upgrade loop",
+              "Imports keep leaving it below target, so it rests. Open the row to see why.",
+            ],
+          ]}
+        />
       </>
     ),
   },

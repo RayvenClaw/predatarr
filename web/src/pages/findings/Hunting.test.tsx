@@ -35,14 +35,14 @@ describe("bulk hunting actions", () => {
     renderFindings();
     fireEvent.click(await screen.findByLabelText("Select Movie 1 (2020)"));
     fireEvent.click(screen.getByLabelText("Select Movie 3 (2020)"));
-    expect(screen.getByText("Manual hunts still obey the search caps.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    expect(screen.getByText("Manual hunts still obey the search limits.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
     expect(api.find("POST", "/items/actions")[0]?.body).toEqual({
       action: "hunt",
       item_ids: [1, 3],
     });
-    expect(await screen.findByText("Queued a hunt for 2 items.")).toBeTruthy();
+    expect(await screen.findByText("Hunt queued for 2 items.")).toBeTruthy();
   });
 
   it("sends rescan and reset for the selection", async () => {
@@ -64,14 +64,14 @@ describe("bulk hunting actions", () => {
     ]);
   });
 
-  it("asks before hunting more than 50 items and mentions the caps", async () => {
+  it("asks before hunting more than 50 items and mentions the limits", async () => {
     const many = Array.from({ length: 60 }, (_, i) => item(i + 1));
     const api = server(many);
     renderFindings();
     fireEvent.click(await screen.findByLabelText("Select all loaded items"));
-    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
     const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
-    expect(within(dialog).getByText(/still obey the hourly and daily search caps/)).toBeTruthy();
+    expect(within(dialog).getByText(/still obey the hourly and daily search limits/)).toBeTruthy();
     expect(api.find("POST", "/items/actions")).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt 60 items" }));
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
@@ -96,7 +96,7 @@ describe("bulk hunting actions", () => {
     });
     renderFindings();
     fireEvent.click(await screen.findByLabelText("Select all loaded items"));
-    fireEvent.click(screen.getByRole("button", { name: "Hunt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
     const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt 60 items" }));
     await waitFor(() => expect(answer).toBeDefined());
@@ -104,7 +104,7 @@ describe("bulk hunting actions", () => {
     fireEvent(dialog, new Event("cancel", { cancelable: false }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     answer?.();
-    expect(await screen.findByText("Queued a hunt for 60 items.")).toBeTruthy();
+    expect(await screen.findByText("Hunt queued for 60 items.")).toBeTruthy();
     expect(screen.queryByText("60 selected")).toBeNull();
   });
 });
@@ -157,7 +157,7 @@ describe("focus after a bulk action", () => {
     const rescan = screen.getByRole("button", { name: "Rescan" });
     rescan.focus();
     fireEvent.click(rescan);
-    expect(await screen.findByText("Requested a rescan of 1 item.")).toBeTruthy();
+    expect(await screen.findByText("Rescan requested for 1 item.")).toBeTruthy();
     await waitFor(() => expect(onRow()).toBe(true));
   });
 
@@ -232,7 +232,7 @@ describe("item drawer hunting", () => {
     const timeline = await within(dialog).findByRole("list", { name: "Hunt timeline" });
     expect(within(timeline).getByText("Completed")).toBeTruthy();
     expect(within(timeline).getByText("Movie search")).toBeTruthy();
-    expect(within(timeline).getByText("3 items checked · 1 still below target")).toBeTruthy();
+    expect(within(timeline).getByText("3 items checked · 1 still needs fixing")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("item")).toBe("1");
     expect(within(dialog).getByText(/Cooldown until \w/)).toBeTruthy();
 
@@ -299,7 +299,7 @@ describe("item drawer release check", () => {
     });
     renderFindings("/findings?item=1");
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
-    expect(await within(dialog).findByText(/Counts as one search toward your caps/)).toBeTruthy();
+    expect(await within(dialog).findByText(/Counts as one search toward your limits/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Check for releases" }));
     await waitFor(() => expect(api.find("POST", "/items/1/release-check")).toHaveLength(1));
     expect(await within(dialog).findByText("A fix is out there.")).toBeTruthy();
@@ -360,7 +360,7 @@ describe("item drawer release check", () => {
         body: {
           error: {
             code: "search_cap_reached",
-            message: "The hourly or daily search cap is spent.",
+            message: "The hourly or daily search limit is used up.",
             request_id: "r1",
           },
         },
@@ -371,7 +371,7 @@ describe("item drawer release check", () => {
     expect(await within(dialog).findByText("Could not reach the instance.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Check for releases" }));
     expect(
-      await within(dialog).findByText(/The hourly or daily search cap is spent\./),
+      await within(dialog).findByText(/The hourly or daily search limit is used up\./),
     ).toBeTruthy();
   });
 

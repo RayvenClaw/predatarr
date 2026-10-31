@@ -1,4 +1,5 @@
 import {
+  formatCount,
   formatDateTime,
   HUNT_NOTE_LABEL,
   HUNT_RECORD_LABEL,
@@ -64,23 +65,35 @@ export function HuntRecordChip({ state }: { state: string }) {
   );
 }
 
-/** One line of text for a hunt's outcome object, e.g. "3 items · 1 still violating". */
-export function outcomeText(outcome: unknown): string {
+const RESCANS = ["RescanMovie", "RescanSeries"];
+
+/**
+ * One line of text for a hunt's outcome object, e.g. "3 items checked · 1 still needs fixing". A
+ * rescan searches nothing, so what it found out says nothing about a fix or a grab.
+ */
+export function outcomeText(outcome: unknown, command?: string): string {
   if (typeof outcome !== "object" || outcome === null) return "";
   const o = outcome as Record<string, unknown>;
   const parts: string[] = [];
-  if (typeof o.items === "number")
-    parts.push(`${o.items} ${o.items === 1 ? "item" : "items"} checked`);
-  if (typeof o.still_violating === "number")
-    parts.push(o.still_violating === 0 ? "all fixed" : `${o.still_violating} still below target`);
+  const rescan = RESCANS.includes(command ?? "");
+  if (typeof o.items === "number") parts.push(`${plural(o.items, "item")} checked`);
+  if (typeof o.still_violating === "number" && (!rescan || o.still_violating > 0))
+    parts.push(
+      o.still_violating === 0
+        ? "all fixed"
+        : `${formatCount(o.still_violating)} still ${o.still_violating === 1 ? "needs" : "need"} fixing`,
+    );
+  if (!rescan && typeof o.grabbed === "number") {
+    if (o.grabbed === 0) parts.push("nothing grabbed");
+    else {
+      parts.push(`${plural(o.grabbed, "release")} grabbed`);
+      if (typeof o.imported === "number")
+        parts.push(o.imported === 0 ? "none imported" : `${formatCount(o.imported)} imported`);
+    }
+  }
   if (typeof o.error === "string") {
     const text = SYNC_ERROR_LABEL[o.error] ?? HUNT_NOTE_LABEL[o.error];
     parts.push(text ? text.replace(/\.$/, "") : `error: ${o.error}`);
-  }
-  for (const [k, v] of Object.entries(o)) {
-    if (["items", "still_violating", "error"].includes(k)) continue;
-    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean")
-      parts.push(`${k.replace(/_/g, " ")}: ${String(v)}`);
   }
   return parts.join(" · ");
 }

@@ -30,7 +30,7 @@ export const STATUS_LABEL: Record<string, string> = {
   announced: "Announced",
   inCinemas: "In cinemas",
   released: "Released",
-  deleted: "Deleted on TMDb",
+  deleted: "Removed from the metadata source",
   continuing: "Continuing",
   ended: "Ended",
   upcoming: "Upcoming",

@@ -42,10 +42,25 @@ import s from "./Findings.module.css";
 type Tri = Schemas["Tri"];
 
 const TRI: Record<Tri, [string, string, "ok" | "danger" | "neutral"]> = {
-  pass: ["✓", "pass", "ok"],
-  fail: ["✕", "fail", "danger"],
-  unknown: ["?", "unknown", "neutral"],
+  pass: ["✓", "Pass", "ok"],
+  fail: ["✕", "Fail", "danger"],
+  unknown: ["?", "Can't tell", "neutral"],
 };
+
+/** Why an item is skipped (`Trace.excluded`), to end "Skipped because:". */
+const SKIP_REASON: Record<string, string> = {
+  tag: "a tag excludes it",
+  unmonitored: "it is unmonitored in the *arr",
+  unreleased: "it is not released yet",
+  no_target: "its instance has no target for it",
+};
+
+/** What a rule asked for (`deu`, `$original` or `$original=eng`), in words. */
+function wantedLanguage(langs: Schemas["LanguageOut"][] | undefined, want: string) {
+  const [code = want, original] = want.split("=");
+  if (code !== "$original" || !original) return languageName(langs, code);
+  return `${languageName(langs, code)} (${languageName(langs, original)})`;
+}
 
 function TriBadge({ value }: { value: Tri | null | undefined }) {
   if (!value) return <span className={s.none}>—</span>;
@@ -176,13 +191,19 @@ function TrackList({
   );
 }
 
-function Trace({ detail }: { detail: ItemDetail }) {
+function Trace({
+  detail,
+  langs,
+}: {
+  detail: ItemDetail;
+  langs: Schemas["LanguageOut"][] | undefined;
+}) {
   const { trace } = detail;
   return (
     <div className={s.trace}>
       {trace.excluded && (
         <p>
-          Excluded: <strong>{trace.excluded}</strong>
+          Skipped because: <strong>{label(SKIP_REASON, trace.excluded)}</strong>
         </p>
       )}
       {trace.media_info_missing && (
@@ -222,7 +243,7 @@ function Trace({ detail }: { detail: ItemDetail }) {
                     <ul className={s.langTrace}>
                       {c.langs.map((l, k) => (
                         <li key={k}>
-                          <code>{l.want}</code> <TriBadge value={l.result} />
+                          {wantedLanguage(langs, l.want)} <TriBadge value={l.result} />
                           {l.via && <span className={ui.muted}> ({l.via})</span>}
                         </li>
                       ))}
@@ -291,7 +312,7 @@ function Body({ detail }: { detail: ItemDetail }) {
               {detail.target ? (
                 <Link to={`/targets/${detail.target.id}`}>{detail.target.name}</Link>
               ) : (
-                "none (excluded)"
+                "none"
               )}
             </strong>
           </p>
@@ -318,8 +339,8 @@ function Body({ detail }: { detail: ItemDetail }) {
               variant="primary"
               busy={action.isPending && running === "hunt"}
               disabled={ignored || action.isPending}
-              title="Manual hunts still obey the search caps."
-              onClick={() => run("hunt", "Hunt queued. It still obeys the search caps.")}
+              title={ignored ? "Unignore it first." : "Manual hunts still obey the search limits."}
+              onClick={() => run("hunt", "Hunt queued. It still obeys the search limits.")}
             >
               Hunt now
             </Button>
@@ -335,8 +356,8 @@ function Body({ detail }: { detail: ItemDetail }) {
               size="sm"
               busy={action.isPending && running === "reset"}
               disabled={action.isPending}
-              title="Clears attempts, cooldown, exhausted state and an upgrade loop."
-              onClick={() => run("reset", "Hunt state reset.")}
+              title="Clears attempts, cooldown, Given up and an upgrade loop."
+              onClick={() => run("reset", "Item reset.")}
             >
               Reset
             </Button>
@@ -369,7 +390,7 @@ function Body({ detail }: { detail: ItemDetail }) {
       </div>
 
       {(item.blocked_reason || detail.fix || detail.warnings.length > 0) && (
-        <Section title="Fixability">
+        <Section title="Can it be fixed?">
           {item.blocked_reason && (
             <Alert tone="warn" icon="⛔">
               <strong>Blocked: {label(BLOCKED_LABEL, item.blocked_reason)}</strong>
@@ -401,8 +422,8 @@ function Body({ detail }: { detail: ItemDetail }) {
         </Section>
       )}
 
-      <Section title="Why: evaluation">
-        <Trace detail={detail} />
+      <Section title="Why this status">
+        <Trace detail={detail} langs={langs} />
       </Section>
 
       <Section title="File">
@@ -420,14 +441,14 @@ function Body({ detail }: { detail: ItemDetail }) {
               {file.quality.resolution > 0 && ` · ${file.quality.resolution}p`}
               {file.quality.source && ` · ${file.quality.source}`}
             </dd>
-            <dt>CF score</dt>
+            <dt>Custom format score</dt>
             <dd>
               {file.cf_score}
               {file.cutoff_not_met && (
                 <>
                   {" "}
                   <Chip tone="warn" icon="◇">
-                    cutoff not met
+                    Cutoff not met
                   </Chip>
                 </>
               )}
@@ -479,7 +500,7 @@ function Body({ detail }: { detail: ItemDetail }) {
                     {x.forced && (
                       <>
                         {" "}
-                        <Chip tone="outline">forced</Chip>
+                        <Chip tone="outline">Forced</Chip>
                       </>
                     )}
                     {x.sdh && (
@@ -616,6 +637,7 @@ export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => 
       {detail.isError && (
         <ErrorState
           stale={!!detail.data}
+          title="Could not load this item"
           error={detail.error}
           onRetry={() => void detail.refetch()}
         />

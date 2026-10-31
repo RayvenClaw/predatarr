@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { answerDiscard } from "../../test/discard";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -118,8 +119,8 @@ describe("language titles page", () => {
     const items = await screen.findByRole("list", { name: "Items" });
     expect(within(items).getByText("The Godfather (1972)")).toBeTruthy();
     expect(within(items).getByText("Der Pate")).toBeTruthy();
-    expect(within(items).getByText("1 alternative title")).toBeTruthy();
-    expect(within(items).getByText("No alternative title")).toBeTruthy();
+    expect(within(items).getByText("1 language title")).toBeTruthy();
+    expect(within(items).getByText("No language title")).toBeTruthy();
   });
 
   it("groups the digits of large counts", async () => {
@@ -458,7 +459,7 @@ describe("language titles page", () => {
     // Next to the button, not above the list, and the list stays.
     expect(more.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(region).getByText("Request ID: req-7")).toBeTruthy();
-    expect(within(region).queryByText("Could not load this")).toBeNull();
+    expect(within(region).queryByText("Could not load the titles")).toBeNull();
     expect(within(region).getAllByRole("button", { name: /^Titles of/ })).toHaveLength(2);
 
     fail = false;
@@ -502,6 +503,19 @@ describe("language titles page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add title" }));
     expect(await within(dialog).findByText("Yours")).toBeTruthy();
     expect(api.find("POST", "/titles/1/aliases")[0]?.body).toEqual({ title: "Pate, Der" });
+  });
+
+  it("asks before a stray close drops a title being typed", async () => {
+    mockApi(base());
+    renderPage(<TitlesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Titles of The Godfather" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Add a title"), {
+      target: { value: "Pate" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    answerDiscard("Keep editing");
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Add a title").value).toBe("Pate");
   });
 
   it("patches the item's row after an alias change instead of refetching every page", async () => {
@@ -552,7 +566,7 @@ describe("language titles page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add title" }));
     expect(await within(dialog).findByText("Yours")).toBeTruthy();
     const items = screen.getByRole("list", { name: "Items" });
-    expect(await within(items).findByText("2 alternative titles")).toBeTruthy();
+    expect(await within(items).findByText("2 language titles")).toBeTruthy();
     // Only the coverage is asked again.
     await waitFor(() => expect(count("/titles/sources")).toBeGreaterThan(1));
     expect({
@@ -674,7 +688,7 @@ describe("language titles page", () => {
     expect(await within(tester).findByText("Would be renamed.")).toBeTruthy();
     expect(within(tester).getByText("The.Godfather.1972.German.DL-GRP")).toBeTruthy();
     expect(
-      within(tester).getByText(/only recorded, this instance is in look-only mode/),
+      within(tester).getByText(/only recorded: this instance is set to only record/),
     ).toBeTruthy();
     expect(api.find("POST", "/titles/match")[0]?.body).toEqual({
       instance_id: 1,

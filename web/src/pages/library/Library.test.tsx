@@ -120,6 +120,18 @@ describe("library grid", () => {
     expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(2);
   });
 
+  it("offers to add an instance when there is nothing to sync from", async () => {
+    mockApi({
+      "GET /library": { status: 200, body: { items: [], total: 0, offset: 0 } },
+      "GET /library/facets": { status: 200, body: { ...FACETS, instances: [] } },
+      "GET /instances": { status: 200, body: [] },
+    });
+    renderGrid();
+    const add = await screen.findByRole("link", { name: "Add an instance" });
+    expect(add.getAttribute("href")).toBe("/instances?add=1");
+    expect(screen.queryByText("The library is empty")).toBeNull();
+  });
+
   it("asks once for a next page that failed, and offers it again by hand", async () => {
     const api = mockApi({
       "GET /library/facets": { status: 200, body: FACETS },
@@ -273,6 +285,8 @@ describe("title page", () => {
     const season = screen.getByText("Season 1").closest("details") as HTMLDetailsElement;
     expect(season.open).toBe(true);
     expect(within(season).getAllByText("Missing").length).toBeGreaterThan(0);
+    // As the bar and the title above count it: what is wanted, not every episode listed.
+    expect(within(season).getByText(/^1 of 3 on disk/)).toBeTruthy();
     expect(
       within(season)
         .getByRole("link", { name: "Meets target, open in Findings" })
@@ -329,7 +343,7 @@ describe("title page", () => {
     renderTitle(1);
     const file = await screen.findByRole("region", { name: "File" });
     expect(within(file).getByText("Season 01/The Show - S01E01.mkv")).toBeTruthy();
-    expect(within(file).getByText("Misses target")).toBeTruthy();
+    expect(within(file).getByText("Below target")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Open in/ })).toBeNull();
   });
 
@@ -342,6 +356,18 @@ describe("title page", () => {
     });
     renderTitle(9);
     expect(await screen.findByRole("heading", { level: 1, name: "Title not found" })).toBeTruthy();
+    expect(screen.getByText("No title has this address")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "All titles" }).getAttribute("href")).toBe("/library");
+  });
+
+  it("does not call a title missing when it just could not be loaded", async () => {
+    mockApi({
+      "GET /library/2": { status: 500, body: { error: { code: "internal", message: "Failed." } } },
+    });
+    renderTitle();
+    expect(await screen.findByRole("heading", { level: 1, name: "Library title" })).toBeTruthy();
+    expect(screen.getByText("Could not load this title")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });
 
@@ -412,6 +438,20 @@ describe("dubs", () => {
       available: true,
     });
     expect(await within(panel).findByText("Marked as dubbed")).toBeTruthy();
+  });
+
+  it("calls season 0 Specials, as the episode list does", async () => {
+    const scope = report("unknown").scopes[1];
+    mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "GET /library/2/dubs": {
+        status: 200,
+        body: { ...report("unknown"), scopes: [{ ...scope, season: 0 }] },
+      },
+    });
+    renderTitle();
+    const panel = await screen.findByRole("region", { name: "Dubs" });
+    expect(within(panel).getByRole("rowheader", { name: "Specials" })).toBeTruthy();
   });
 
   it("stays away when the instance does not use it", async () => {

@@ -206,7 +206,7 @@ const COLUMNS: { id: string; header: string; cell?: (item: ItemSummary) => React
     ),
   },
   { id: "audio", header: "Audio", cell: (item) => <Langs codes={item.audio} /> },
-  { id: "subs", header: "Subtitles (emb | ext)", cell: (item) => <Subs item={item} /> },
+  { id: "subs", header: "Subtitles (in file | external)", cell: (item) => <Subs item={item} /> },
   { id: "quality", header: "Quality", cell: (item) => <Quality item={item} /> },
   { id: "hunt", header: "Hunt", cell: (item) => <Hunt item={item} /> },
   {
@@ -312,7 +312,7 @@ const ItemCells = memo(function ItemCells({
         <dd>
           <Langs codes={item.audio} />
         </dd>
-        <dt>Subtitles</dt>
+        <dt>Subtitles (in file | external)</dt>
         <dd>
           <Subs item={item} />
         </dd>

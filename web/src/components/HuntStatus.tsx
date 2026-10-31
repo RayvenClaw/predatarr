@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import type { Hunt, Instance } from "../api/queries";
 import { useLiveStatus } from "../lib/events";
-import { COMMAND_LABEL, cycleErrorText, formatCount, label } from "../lib/format";
+import { COMMAND_LABEL, cycleErrorText, formatCount, label, plural } from "../lib/format";
 import { HuntRecordChip, outcomeText } from "./HuntChips";
 import s from "./HuntStatus.module.css";
 import { Alert, cx, ErrorText, RelTime, ui } from "./ui";
@@ -13,7 +13,7 @@ export function Meter({
   label: text,
   value,
   max,
-  unit = "search units",
+  unit = "searches",
   detail,
 }: {
   label: string;
@@ -31,7 +31,7 @@ export function Meter({
       <span className={s.meterValue}>
         {formatCount(value)} / {formatCount(max)}
         {detail && ` · ${detail}`}
-        {pct >= 100 && " · cap reached"}
+        {pct >= 100 && " · limit reached"}
       </span>
       <div
         className={s.track}
@@ -82,7 +82,7 @@ export function RecentHunts({ instanceId }: { instanceId: number }) {
             <span className={ui.hint}>
               {" "}
               · <RelTime at={h.finished_at ?? h.dispatched_at ?? h.created_at} />
-              {outcomeText(h.outcome) && ` · ${outcomeText(h.outcome)}`}
+              {outcomeText(h.outcome, h.command) && ` · ${outcomeText(h.outcome, h.command)}`}
             </span>
           </span>
         </li>
@@ -141,7 +141,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             ) : (
               "not scheduled"
             )}
-            {inst.run.planned > 0 && ` · ${formatCount(inst.run.planned)} planned`}
+            {inst.run.planned > 0 && ` · ${plural(inst.run.planned, "command")} planned`}
           </dd>
         </div>
         {!inst.settings.hunting_enabled && (
@@ -205,7 +205,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
           <h3 className={s.title}>
             Recent hunts{" "}
             <Link className={s.more} to={`/activity?instance=${inst.id}`}>
-              all activity <span aria-hidden="true">→</span>
+              All activity <span aria-hidden="true">→</span>
             </Link>
           </h3>
           <RecentHunts instanceId={inst.id} />

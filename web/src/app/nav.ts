@@ -181,7 +181,7 @@ export const NAV_GROUPS: NavGroup[] = [
         {
           to: "/smart-indexing",
           label: "Smart indexing flow",
-          hint: "How a search passes through predatarr: cache, extra titles, filter.",
+          hint: "How a search passes through predatarr: cache, language titles, filter.",
           icon: ICON.flow,
           end: true,
         },

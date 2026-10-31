@@ -30,15 +30,15 @@ export function HuntTimeline({ itemId }: { itemId: number }) {
   return (
     <ol className={s.timeline} aria-label="Hunt timeline">
       {q.data.map((h) => {
-        const outcome = outcomeText(h.outcome);
+        const outcome = outcomeText(h.outcome, h.command);
         return (
           <li key={h.id} className={s.event}>
             <span className={s.eventHead}>
               <HuntRecordChip state={h.state} />
               <strong>{label(COMMAND_LABEL, h.command)}</strong>
               <span className={ui.hint}>
-                {h.trigger === "manual" ? "manual" : "automatic"} · {h.search_units}{" "}
-                {h.search_units === 1 ? "unit" : "units"}
+                {h.trigger === "manual" ? "manual" : "automatic"} ·{" "}
+                {plural(h.search_units, "search", "searches")}
               </span>
             </span>
             <span className={ui.hint}>

@@ -1,15 +1,18 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useInstances } from "../../api/queries";
 import { SearchBox } from "../../components/SearchBox";
 import {
   Button,
+  buttonClass,
   EmptyState,
   NoMatches,
   ErrorState,
   PageHeader,
   Select,
   Skeleton,
+  Skeletons,
   cx,
   ui,
 } from "../../components/ui";
@@ -25,6 +28,7 @@ import {
   type LibraryEntry,
 } from "./model";
 import { loadMore } from "../../api/queries";
+import { formatCount, plural } from "../../lib/format";
 import { LoadMore } from "../../components/LoadMore";
 import { useLibrary, useLibraryFacets } from "./queries";
 import s from "./Library.module.css";
@@ -223,6 +227,7 @@ function FilterSelect({
 export function LibraryPage() {
   const [params, setParams] = useSearchParams();
   const f = readFilters(params);
+  const instances = useInstances();
   const facets = useLibraryFacets();
   const list = useLibrary(f);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
@@ -251,18 +256,24 @@ export function LibraryPage() {
   const fc = facets.data;
   const instanceOptions: [string, string][] = [
     ["", "All instances"],
-    ...(fc?.instances ?? []).map((i): [string, string] => [String(i.id), `${i.name} (${i.count})`]),
+    ...(fc?.instances ?? []).map((i): [string, string] => [
+      String(i.id),
+      `${i.name} (${formatCount(i.count)})`,
+    ]),
   ];
   const statusOptions: [string, string][] = [
-    ["", "Any status"],
+    ["", "Any release status"],
     ...(fc?.statuses ?? []).map((st): [string, string] => [
       st.value,
-      `${statusLabel(st.value)} (${st.count})`,
+      `${statusLabel(st.value)} (${formatCount(st.count)})`,
     ]),
   ];
   const genreOptions: [string, string][] = [
     ["", "All genres"],
-    ...(fc?.genres ?? []).map((g): [string, string] => [g.value, `${g.value} (${g.count})`]),
+    ...(fc?.genres ?? []).map((g): [string, string] => [
+      g.value,
+      `${g.value} (${formatCount(g.count)})`,
+    ]),
   ];
   const restoreKey = params.toString();
 
@@ -272,7 +283,7 @@ export function LibraryPage() {
         title="Library"
         description={
           fc
-            ? `${fc.movies} ${fc.movies === 1 ? "movie" : "movies"} and ${fc.series} series across ${fc.instances.length} ${fc.instances.length === 1 ? "instance" : "instances"}, as Radarr and Sonarr last reported them.`
+            ? `${plural(fc.movies, "movie")} and ${formatCount(fc.series)} series across ${plural(fc.instances.length, "instance")}, as Radarr and Sonarr last reported them.`
             : "Every movie and series of your Radarr and Sonarr instances."
         }
       />
@@ -305,8 +316,8 @@ export function LibraryPage() {
             onChange={(v) => set("media", v)}
             options={[
               ["", "Movies and series"],
-              ["movie", `Movies${fc ? ` (${fc.movies})` : ""}`],
-              ["series", `Series${fc ? ` (${fc.series})` : ""}`],
+              ["movie", `Movies${fc ? ` (${formatCount(fc.movies)})` : ""}`],
+              ["series", `Series${fc ? ` (${formatCount(fc.series)})` : ""}`],
             ]}
           />
           {instanceOptions.length > 2 && (
@@ -324,7 +335,7 @@ export function LibraryPage() {
             options={FILES}
           />
           <FilterSelect
-            label="Status"
+            label="Release status"
             value={f.status}
             onChange={(v) => set("status", v)}
             options={statusOptions}
@@ -352,7 +363,7 @@ export function LibraryPage() {
         <ErrorState stale error={facets.error} onRetry={() => void facets.refetch()} />
       )}
       <p className={s.count} aria-live="polite">
-        {total === undefined ? " " : `${total} ${total === 1 ? "title" : "titles"}`}
+        {total === undefined ? " " : plural(total, "title")}
       </p>
       {list.isError && !list.data ? (
         <ErrorState
@@ -361,14 +372,25 @@ export function LibraryPage() {
           onRetry={() => void list.refetch()}
         />
       ) : list.isPending ? (
-        <div className={s.skeletons} aria-busy="true" aria-label="Loading the library">
+        <Skeletons className={s.skeletons} label="Loading the library…">
           {Array.from({ length: 12 }, (_, i) => (
             <Skeleton key={i} height="16rem" />
           ))}
-        </div>
+        </Skeletons>
       ) : items.length === 0 ? (
         anyFilter(f) ? (
           <NoMatches onClear={clear} />
+        ) : instances.data?.length === 0 ? (
+          <EmptyState
+            title="No instances yet"
+            action={
+              <Link className={buttonClass("primary")} to="/instances?add=1">
+                Add an instance
+              </Link>
+            }
+          >
+            Connect a Radarr or Sonarr to see its library.
+          </EmptyState>
         ) : (
           <EmptyState title="The library is empty">
             It fills on the next sync of a Radarr or Sonarr instance.

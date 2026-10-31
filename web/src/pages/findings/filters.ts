@@ -7,10 +7,10 @@ import { HUNT_STATES, KINDS, STATUSES } from "../../lib/format";
 export const SORTS = ["title", "-title", "added", "-added"] as const;
 export type Sort = (typeof SORTS)[number];
 export const SORT_LABEL: Record<Sort, string> = {
-  title: "Title A→Z",
-  "-title": "Title Z→A",
+  title: "Title A–Z",
+  "-title": "Title Z–A",
   added: "Oldest added",
-  "-added": "Newest added",
+  "-added": "Recently added",
 };
 
 export const LANG_FILTERS = ["audio_has", "audio_lacks", "sub_has", "sub_lacks"] as const;
@@ -179,3 +179,7 @@ export function activeFilterCount(f: Filters): number {
     (f.q.trim() ? 1 : 0)
   );
 }
+
+/** Only the first quick view is on, the one the navigation opens: what is still to fix. */
+export const isNeedsFixing = (f: Filters) =>
+  f.status.join() === "violation,missing" && activeFilterCount(f) === 2;

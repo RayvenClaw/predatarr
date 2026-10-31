@@ -64,14 +64,14 @@ function itemLabel(i: Hunt["items"][number]) {
 }
 
 function HuntRow({ h }: { h: Hunt }) {
-  const outcome = outcomeText(h.outcome);
+  const outcome = outcomeText(h.outcome, h.command);
   return (
     <li className={s.row}>
       <div className={s.head}>
         <HuntRecordChip state={h.state} />
         <strong>
           {label(COMMAND_LABEL, h.command)}
-          {h.season != null && ` · season ${h.season}`}
+          {h.season != null && ` · ${h.season === 0 ? "specials" : `season ${h.season}`}`}
         </strong>
         <Chip tone="outline">{h.trigger === "manual" ? "Manual" : "Automatic"}</Chip>
         <Link className={ui.hint} to={`/instances/${h.instance_id}`}>
@@ -93,7 +93,7 @@ function HuntRow({ h }: { h: Hunt }) {
       </ul>
       <dl className={s.facts}>
         <div>
-          <dt>Search units</dt>
+          <dt>Searches</dt>
           <dd>{formatCount(h.search_units)}</dd>
         </div>
         <div>

@@ -164,7 +164,7 @@ describe("history page", () => {
     render();
     const tiles = await screen.findByRole("list", { name: "Summary" });
     // 10-0+2 = 12 at the start, 6+2 = 8 now.
-    expect(within(tiles).getByText("Needing attention").nextSibling?.textContent).toBe("8");
+    expect(within(tiles).getByText("Needs fixing").nextSibling?.textContent).toBe("8");
     // The counts start on Oct 1, so the change is told from there, not over the 30-day range.
     expect(within(tiles).getByText("Down 4 since Oct 1.")).toBeTruthy();
     expect(within(tiles).getByText("12")).toBeTruthy(); // searches
@@ -201,9 +201,7 @@ describe("history page", () => {
         api.find("GET", "/stats/history").some((c) => c.url.searchParams.get("hours") === "24"),
       ).toBe(true),
     );
-    expect(screen.getByRole("button", { name: "24 hours" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "1 day" }).getAttribute("aria-pressed")).toBe("true");
     expect(await screen.findByRole("heading", { name: "Searches per hour" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hourly" }).getAttribute("aria-pressed")).toBe(
       "true",
@@ -545,7 +543,7 @@ describe("outcomes", () => {
   it("lists time per kind, the costliest targets and the indexers", async () => {
     render();
     const kinds = await screen.findByRole("table", {
-      name: "Median time to fix by kind of finding",
+      name: "Median time to fix by problem",
     });
     expect(within(kinds).getByRole("row", { name: /Audio 6 1 day/ })).toBeTruthy();
     expect(within(kinds).getByRole("row", { name: /Subtitles 3 9 days/ })).toBeTruthy();

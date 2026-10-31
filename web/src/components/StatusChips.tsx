@@ -1,4 +1,4 @@
-import { KIND_LABEL, label, STATUS_LABEL } from "../lib/format";
+import { BLOCKED_LABEL, KIND_LABEL, label, STATUS_LABEL } from "../lib/format";
 import { Chip, type Tone } from "./ui";
 
 const STATUS_STYLE: Record<string, [Tone, string]> = {
@@ -21,7 +21,7 @@ export function StatusChip({ status }: { status: string }) {
 
 const KIND_ICON: Record<string, string> = { audio: "♪", subtitle: "≡", quality: "◇", missing: "∅" };
 
-/** One chip per violation kind; a missing item already says "Missing" in its status chip. */
+/** One chip per violation kind; an item with no file already says so in its status chip. */
 export function KindChips({ status, kinds }: { status: string; kinds: string[] }) {
   const shown = status === "missing" ? kinds.filter((k) => k !== "missing") : kinds;
   return (
@@ -51,7 +51,7 @@ export function StatusChips({
       <StatusChip status={status} />
       <KindChips status={status} kinds={kinds} />
       {blocked && (
-        <Chip tone="warn" icon="⛔" title={blocked.replace(/_/g, " ")}>
+        <Chip tone="warn" icon="⛔" title={label(BLOCKED_LABEL, blocked)}>
           Blocked
         </Chip>
       )}

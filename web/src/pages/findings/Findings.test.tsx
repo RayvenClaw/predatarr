@@ -158,7 +158,7 @@ describe("findings cards", () => {
     renderFindings();
     await grid();
     const card = rowFor("Movie 1 (2020)");
-    expect(within(card).getByText("Exhausted")).toBeTruthy();
+    expect(within(card).getByText("Given up")).toBeTruthy();
     expect(within(card).getByText("Hunt")).toBeTruthy();
     expect(within(card).getByText("2 days ago").getAttribute("title")).toBe(formatDateTime(at));
   });
@@ -272,7 +272,9 @@ describe("findings table actions", () => {
     expect(within(bar).getByRole("button", { name: "Ignore…" }).getAttribute("aria-busy")).toBe(
       "true",
     );
-    expect(within(bar).getByRole("button", { name: "Hunt" }).getAttribute("aria-busy")).toBeNull();
+    expect(
+      within(bar).getByRole("button", { name: "Hunt now" }).getAttribute("aria-busy"),
+    ).toBeNull();
     answer?.();
     expect(await screen.findByText("Ignored 1 item.")).toBeTruthy();
     expect(screen.queryByText("1 selected")).toBeNull();
@@ -404,11 +406,11 @@ describe("findings table actions", () => {
     fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
     fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
     const bar = screen.getByRole("region", { name: "Bulk actions" });
-    fireEvent.click(within(bar).getByRole("button", { name: "Hunt" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Hunt now" }));
     // While it runs, no other action can start.
     expect(within(bar).getByRole("button", { name: "Reset" })).toHaveProperty("disabled", true);
     const note = await screen.findByText(
-      "Queued a hunt for 1 item. 1 item skipped: ignored, or a search for it is still running.",
+      "Hunt queued for 1 item. 1 item skipped: ignored, or a search for it is still running.",
     );
     expect(note.closest(".visually-hidden")).toBeNull();
     expect(note.getAttribute("role")).toBe("status");
@@ -420,10 +422,10 @@ describe("findings table actions", () => {
     await grid();
     fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
     fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
-    expect(await screen.findByText("Requested a rescan of 1 item.")).toBeTruthy();
+    expect(await screen.findByText("Rescan requested for 1 item.")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-    expect(screen.queryByText("Requested a rescan of 1 item.")).toBeNull();
+    expect(screen.queryByText("Rescan requested for 1 item.")).toBeNull();
   });
 
   it("shows the server's error and request id when an action fails", async () => {
@@ -1010,11 +1012,14 @@ describe("item drawer", () => {
     renderFindings("/findings?item=1");
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     expect(await within(dialog).findByText("Alternative 2:")).toBeTruthy();
-    expect(within(dialog).getByText("$original=eng")).toBeTruthy();
+    expect(within(dialog).getByText("Original language (eng)", { exact: false })).toBeTruthy();
     expect(within(dialog).getByText("(track eng)", { exact: false })).toBeTruthy();
     expect(within(dialog).getByText("undetermined")).toBeTruthy();
-    expect(within(dialog).getByText("forced")).toBeTruthy();
+    expect(within(dialog).getByText("Forced")).toBeTruthy();
     expect(within(dialog).getByText("Turn on Import Extra Files.")).toBeTruthy();
+    expect(within(dialog).getByText("Blocked").getAttribute("title")).toBe(
+      "Extra files are not imported",
+    );
     // Where the item lives and what it is judged against are one click away.
     const target = within(dialog).getByRole("link", { name: "German household" });
     expect(target.getAttribute("href")).toBe("/targets/1");
@@ -1152,7 +1157,57 @@ describe("item drawer", () => {
         "1 item had nothing to reset or is being searched right now.",
       ),
     ).toBeTruthy();
-    expect(within(dialog).queryByText("Hunt state reset.")).toBeNull();
+    expect(within(dialog).queryByText("Item reset.")).toBeNull();
+  });
+
+  it("says in words why an item is skipped and which languages a rule wants", async () => {
+    server({
+      "GET /languages": {
+        status: 200,
+        body: [
+          { code: "deu", name: "German" },
+          { code: "eng", name: "English" },
+        ],
+      },
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          ...DETAIL,
+          target: null,
+          trace: {
+            excluded: "no_target",
+            alternatives: [
+              {
+                result: "pass",
+                clauses: [
+                  {
+                    clause: "audio",
+                    mode: "any_of",
+                    result: "pass",
+                    langs: [
+                      { want: "deu", result: "fail" },
+                      { want: "$original=eng", result: "pass" },
+                      { want: "$original", result: "unknown" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const reason = await within(dialog).findByText("its instance has no target for it");
+    expect(reason.parentElement?.textContent).toBe(
+      "Skipped because: its instance has no target for it",
+    );
+    expect(within(dialog).queryByText("no_target")).toBeNull();
+    const alternative = within(dialog).getByText("Alternative 1:").closest("li");
+    await waitFor(() => expect(alternative?.textContent).toContain("Original language (English)"));
+    expect(alternative?.textContent).toContain("German");
+    expect(alternative?.textContent).not.toContain("$original");
   });
 
   it("shows an item ignored forever as such instead of crashing", async () => {
@@ -1178,6 +1233,9 @@ describe("item drawer", () => {
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     const until = await within(dialog).findByText("Ignored until");
     expect(until.nextElementSibling?.textContent).toBe("forever");
+    const hunt = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Hunt now" });
+    expect(hunt.disabled).toBe(true);
+    expect(hunt.title).toBe("Unignore it first.");
   });
   it("explains a file kept on a fallback alternative while the hunt continues", async () => {
     server({
@@ -1200,7 +1258,7 @@ describe("item drawer", () => {
     renderFindings("/findings?item=1");
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     const line = await within(dialog).findByText(/Hunting until alternative 1/);
-    expect(line.textContent).toMatch(/passes:.*fail/);
+    expect(line.textContent).toMatch(/passes:.*Fail/);
   });
 
   it("says why an upgrade loop is no longer searched, and when it is again", async () => {
@@ -1281,7 +1339,7 @@ describe("findings filters", () => {
     });
     const [facets] = api.find("GET", "/items/facets");
     expect(facets?.url.searchParams.get("sort")).toBeNull();
-    expect(screen.getByRole("button", { name: "Remove filter Kind: Subtitles" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove filter Problem: Subtitles" })).toBeTruthy();
   });
 
   it("filters by hunt state, e.g. only the exhausted items", async () => {
@@ -1289,7 +1347,7 @@ describe("findings filters", () => {
     renderFindings();
     await grid();
     fireEvent.click(screen.getByRole("button", { name: "Hunt state" }), { detail: 1 });
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Exhausted" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Given up" }));
     await waitFor(() =>
       expect(api.find("GET", "/items").at(-1)?.url.searchParams.get("hunt_state")).toBe(
         "exhausted",
@@ -1300,7 +1358,7 @@ describe("findings filters", () => {
     );
     expect(currentLocation()).toBe("/findings?hunt_state=exhausted");
     expect(screen.getByRole("button", { name: "Hunt state, 1 selected" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Hunt state: Exhausted" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Hunt state: Given up" }));
     await waitFor(() => expect(currentLocation()).toBe("/findings"));
   });
 
@@ -1309,7 +1367,7 @@ describe("findings filters", () => {
     renderFindings("/findings?status=violation,ok&media=movie&audio_lacks=deu");
     await grid();
     expect(screen.getByRole("button", { name: "Status, 2 selected" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Kind" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Problem" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More filters, 2 active" })).toBeTruthy();
   });
 
@@ -1351,7 +1409,7 @@ describe("findings filters", () => {
     expect(await screen.findByText("4 items match")).toBeTruthy();
     const card = g.closest("section");
     expect(card?.getAttribute("aria-busy")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Kind: Audio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Problem: Audio" }));
     await waitFor(() => expect(card?.getAttribute("aria-busy")).toBe("true"));
     expect(screen.getByText("Counting…")).toBeTruthy();
     release();
@@ -1365,15 +1423,52 @@ describe("findings filters", () => {
       "GET /instances": { status: 200, body: [instance()] },
     });
     renderFindings("/findings?kind=audio&sort=-title&group=series");
-    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    // The chips' button and the empty state's, which does the same.
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(2),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[1] as HTMLElement);
     await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title&group=series"));
+  });
+
+  it("says nothing needs fixing rather than that no filter matches", async () => {
+    server({
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /items/facets": { status: 200, body: { ...FACETS, total: 0, status: { ok: 4 } } },
+      "GET /instances": { status: 200, body: [instance()] },
+    });
+    renderFindings("/findings?status=violation,missing");
+    expect(await screen.findByText("Nothing needs fixing")).toBeTruthy();
+    expect(screen.queryByText("Nothing matches")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+  });
+
+  it("does not call a library nobody synced yet free of problems", async () => {
+    server({
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /items/facets": { status: 200, body: { ...FACETS, total: 0, status: {} } },
+      "GET /instances": { status: 200, body: [instance()] },
+    });
+    renderFindings("/findings?status=violation,missing");
+    expect(await screen.findByText("No findings yet")).toBeTruthy();
+  });
+
+  it("keeps saying nothing matches when another filter narrows that view", async () => {
+    server({
+      "GET /items": { status: 200, body: { items: [], next_cursor: null } },
+      "GET /items/facets": { status: 200, body: { ...FACETS, total: 0, status: { ok: 4 } } },
+      "GET /instances": { status: 200, body: [instance()] },
+    });
+    renderFindings("/findings?status=violation,missing&q=matrix");
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
   });
 
   it("writes filter changes back into the URL", async () => {
     server();
     renderFindings("/findings?kind=audio");
     await grid();
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Kind: Audio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Problem: Audio" }));
     await waitFor(() => expect(currentLocation()).toBe("/findings"));
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "-title" } });
     await waitFor(() => expect(currentLocation()).toBe("/findings?sort=-title"));

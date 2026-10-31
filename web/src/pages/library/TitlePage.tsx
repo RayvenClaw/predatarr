@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { ApiError } from "../../api/client";
 import {
   Button,
   buttonClass,
   Card,
-  Chip,
+  EmptyState,
   ErrorState,
   ErrorText,
   PageHeader,
@@ -21,8 +22,11 @@ import {
   formatDate,
   NO_VALUE,
   formatEpisode,
+  label,
   plural,
+  STATUS_LABEL,
 } from "../../lib/format";
+import { StatusChip } from "../../components/StatusChips";
 import { useClock } from "../../lib/clock";
 import {
   RATING_LABEL,
@@ -47,15 +51,6 @@ const STALE_AFTER = 600;
 
 const CRUMBS = [{ label: "Library", to: "/library" }];
 
-const FINDING: Record<string, ["ok" | "warn" | "danger" | "neutral" | "info", string]> = {
-  ok: ["ok", "Meets target"],
-  violation: ["warn", "Misses target"],
-  missing: ["danger", "Missing"],
-  unknown: ["neutral", "Unknown"],
-  ignored: ["neutral", "Ignored"],
-  excluded: ["neutral", "Excluded"],
-};
-
 /** A card with a heading and, beside it, its actions. */
 function Panel({
   title,
@@ -79,14 +74,13 @@ function Panel({
 
 function FindingChip({ status, itemId }: { status: string | null | undefined; itemId: number }) {
   if (!status) return null;
-  const [tone, text] = FINDING[status] ?? ["neutral", status];
   return (
     <Link
       to={`/findings?item=${itemId}`}
       className={s.findingLink}
-      aria-label={`${text}, open in Findings`}
+      aria-label={`${label(STATUS_LABEL, status)}, open in Findings`}
     >
-      <Chip tone={tone}>{text}</Chip>
+      <StatusChip status={status} />
     </Link>
   );
 }
@@ -250,7 +244,8 @@ function Seasons({ d }: { d: LibraryDetail }) {
         const p = progress({
           file_count: have,
           wanted_count: wanted,
-          monitored: info?.monitored ?? true,
+          // Said once, below, whatever the count.
+          monitored: true,
         });
         return (
           <Season
@@ -260,7 +255,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
               <>
                 <span className={s.seasonTitle}>{title}</span>
                 <span className={s.seasonMeta}>
-                  {have} of {episodes.length} on disk
+                  {p.text}
                   {size > 0 && ` · ${formatBytes(size)}`}
                   {info && !info.monitored && " · unmonitored"}
                 </span>
@@ -549,11 +544,34 @@ export function TitlePage() {
       .catch(() => {});
   }, [stale, id, qc]);
 
-  if (!valid || (q.isError && !d)) {
+  if (!valid || (q.error instanceof ApiError && q.error.status === 404 && !d)) {
     return (
       <>
         <PageHeader title="Title not found" crumbs={CRUMBS} />
-        {valid && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}
+        <Card>
+          <EmptyState
+            title="No title has this address"
+            action={
+              <Link className={buttonClass()} to="/library">
+                All titles
+              </Link>
+            }
+          >
+            It may have left the library.
+          </EmptyState>
+        </Card>
+      </>
+    );
+  }
+  if (q.isError && !d) {
+    return (
+      <>
+        <PageHeader title="Library title" crumbs={CRUMBS} />
+        <ErrorState
+          title="Could not load this title"
+          error={q.error}
+          onRetry={() => void q.refetch()}
+        />
       </>
     );
   }

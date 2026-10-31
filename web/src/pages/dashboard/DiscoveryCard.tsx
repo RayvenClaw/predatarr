@@ -101,8 +101,8 @@ export function DiscoveryCard({ className }: { className?: string }) {
         <div className={s.body}>
           {noRules ? (
             <p className={ui.hint}>
-              No discovery rules yet. A rule picks which announced shows you want and whether they
-              go to Sonarr automatically or wait for you here.
+              No discovery rules yet. A rule picks which announced anime you want and whether it
+              goes to Sonarr or Radarr automatically or waits for you here.
             </p>
           ) : (
             <ul className={s.counts}>
@@ -122,8 +122,8 @@ export function DiscoveryCard({ className }: { className?: string }) {
             </Alert>
           )}
           <span className={ui.hint}>
-            {formatCount(st.writes_last_24h)} / {formatCount(st.max_adds_per_day)} Sonarr and Radarr
-            changes in the last 24 h
+            {formatCount(st.writes_last_24h)} of {formatCount(st.max_adds_per_day)} Sonarr and
+            Radarr changes in the last 24 hours
           </span>
         </div>
 

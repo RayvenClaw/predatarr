@@ -119,7 +119,7 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
                   ))}
             </Fact>
             <Fact label="Segments">
-              {formatCount(r.segments)} in the film, {formatCount(p.segments_built)} built so far
+              {formatCount(r.segments)} in the video, {formatCount(p.segments_built)} built so far
               {p.segments_failed > 0 && `, ${formatCount(p.segments_failed)} failed`}
               {p.last_build_ms > 0 && `, the last in ${formatMs(p.last_build_ms)}`}
             </Fact>

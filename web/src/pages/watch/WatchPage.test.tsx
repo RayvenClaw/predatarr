@@ -339,6 +339,22 @@ describe("preparing and failing", () => {
     renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
     expect(await screen.findByText("This stream has ended")).toBeTruthy();
   });
+
+  it("names the NZB library, not the Library page, as the way back", async () => {
+    mockApi({
+      "GET /stream/{id}": {
+        status: 404,
+        body: { error: { code: "not_found", message: "Not found.", request_id: "r" } },
+      },
+    });
+    renderPage(<WatchPage supported={yes} />, {
+      path: "/watch/s1?from=library",
+      route: "/watch/:id",
+    });
+    const back = await screen.findByRole("link", { name: "Back to the NZB library" });
+    expect(back.getAttribute("href")).toBe("/nzb-library");
+    expect(screen.getByText(/Start it again from the NZB library/)).toBeTruthy();
+  });
 });
 
 describe("the codec check", () => {
@@ -350,7 +366,7 @@ describe("the codec check", () => {
     expect(
       await screen.findByRole("heading", { name: "This browser cannot play this video" }),
     ).toBeTruthy();
-    expect(screen.getByText(/The film is HEVC \(H\.265\)/)).toBeTruthy();
+    expect(screen.getByText(/The video is HEVC \(H\.265\)/)).toBeTruthy();
     expect(screen.getByText(/usually plays in Safari/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
   });
@@ -444,7 +460,7 @@ describe("banners and live counters", () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        /download at 1\.5 MB\/s but this film needs about 3\.2 MB\/s; expect stalls/,
+        /download at 1\.5 MB\/s but this video needs about 3\.2 MB\/s; expect stalls/,
       ),
     ).toBeTruthy();
   });

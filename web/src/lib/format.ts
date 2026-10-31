@@ -146,14 +146,14 @@ export const HUNT_STATES = [
 export const HUNT_STATE_LABEL: Record<string, string> = {
   idle: "Idle",
   queued: "Queued",
-  dispatched: "Dispatched",
+  dispatched: "Search sent",
   searched: "Searched",
   grabbed: "Grabbed",
   imported: "Imported",
   resolved: "Resolved",
   cooldown: "Cooldown",
   stalled: "Stalled",
-  exhausted: "Exhausted",
+  exhausted: "Given up",
   looping: "Upgrade loop",
 };
 

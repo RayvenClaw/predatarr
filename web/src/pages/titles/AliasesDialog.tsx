@@ -24,7 +24,7 @@ import {
 } from "./queries";
 import s from "./Titles.module.css";
 
-/** One item's alternative titles: what the sources found, and the user's own and blocks. */
+/** One title's language titles: what the sources found, and the user's own and blocks. */
 export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () => void }) {
   const qc = useQueryClient();
   const detail = useTitle(item.id);
@@ -90,11 +90,18 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Titles of ${item.title}`}
-      description="Releases named by any of these are matched to this item. Remove one that matches wrongly: it is blocked, so a refresh does not bring it back."
+      description="Releases named by any of these are matched to this title. Block one that matches wrongly, so the next update does not bring it back."
+      dirty={text !== ""}
     >
       {detail.isPending && <Loading />}
-      {detail.isError && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
-      {detail.data?.aliases.length === 0 && <EmptyState title="No alternative titles yet" />}
+      {detail.isError && (
+        <ErrorState
+          title="Could not load the titles"
+          error={detail.error}
+          onRetry={() => void detail.refetch()}
+        />
+      )}
+      {detail.data?.aliases.length === 0 && <EmptyState title="No language titles yet" />}
       {!!detail.data?.aliases.length && (
         <ul className={cx(ui.list, ui.divided)} aria-label="Titles">
           {detail.data.aliases.map((a) => (
@@ -129,7 +136,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
                     ? "The title is used again."
                     : a.source === "manual"
                       ? "It is no longer used."
-                      : "No release is matched by it for this item, whichever source has it."
+                      : "No release is matched by it for this title, whichever source has it."
                 }
                 confirmLabel={a.blocked ? "Lift block" : a.source === "manual" ? "Delete" : "Block"}
                 // Lifting a block destroys nothing; it undoes one.

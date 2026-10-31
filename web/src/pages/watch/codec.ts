@@ -33,7 +33,7 @@ export function videoFamily(codec: string): VideoFamily {
     if (rare) {
       return {
         name: rare,
-        who: "Chrome or Edge on a computer; Firefox refuses it, and an ordinary 8-bit release of the same film plays in every current browser",
+        who: "Chrome or Edge on a computer; Firefox refuses it, and an ordinary 8-bit release of the same video plays in every current browser",
       };
     }
     return { name: "H.264", who: "every current browser" };

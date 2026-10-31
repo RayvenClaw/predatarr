@@ -45,7 +45,7 @@ function useOrigin() {
   const [params] = useSearchParams();
   const library = params.get("from") === "library";
   return library
-    ? { library, to: "/nzb-library", name: "library" }
+    ? { library, to: "/nzb-library", name: "NZB library" }
     : { library, to: "/indexers/search", name: "search" };
 }
 
@@ -151,7 +151,7 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
       )}
       {h.slow && (
         <p role="status" className={s.banner}>
-          Your providers download at {h.mbps.toFixed(1)} MB/s but this film needs about{" "}
+          Your providers download at {h.mbps.toFixed(1)} MB/s but this video needs about{" "}
           {h.bitrate_mbps.toFixed(1)} MB/s; expect stalls.
         </p>
       )}
@@ -215,7 +215,7 @@ function Playable({
         <Card>
           <h2>This browser cannot play this video</h2>
           <p>
-            The film is {play.family.name} ({play.codec}). It is sent as it is, without converting
+            The video is {play.family.name} ({play.codec}). It is sent as it is, without converting
             it, and this browser has no decoder for it. {play.family.name} usually plays in{" "}
             {play.family.who}.
           </p>
@@ -259,7 +259,7 @@ function Playable({
       <Banners info={info} ready={ready} />
       {ready.video_converted && (
         <p role="status" className={s.banner}>
-          This film is converted for your browser on the server. It uses CPU, so starting and
+          This video is converted for your browser on the server. It uses CPU, so starting and
           seeking can take a moment.
         </p>
       )}

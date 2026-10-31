@@ -42,6 +42,9 @@ const RESOLUTIONS = [
   { value: "hourly", label: "Hourly" },
 ] as const;
 
+/** The hourly view's ranges: "168 hours" is a week, and says so. */
+const HOUR_OPTIONS = HOUR_RANGES.map((r) => ({ value: r, label: plural(r / 24, "day") }));
+
 const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
@@ -88,7 +91,7 @@ function SummaryTiles({ sum }: { sum: Summary }) {
   return (
     <Tiles label="Summary">
       <Tile
-        label="Needing attention"
+        label="Needs fixing"
         value={sum.attentionNow === null ? NO_VALUE : formatCount(sum.attentionNow)}
         note={change(sum)}
       />
@@ -262,10 +265,10 @@ export function HistoryPage() {
         {f.hours === null ? (
           <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
         ) : (
-          <RangePicker
-            ranges={HOUR_RANGES}
+          <Segmented
+            label="Range"
+            options={HOUR_OPTIONS}
             value={f.hours}
-            unit="hours"
             onChange={(hours) => set({ hours })}
           />
         )}
@@ -315,7 +318,7 @@ export function HistoryPage() {
                     unit={unit}
                     series={FINDINGS}
                     kind="line"
-                    label={`Items below target, with no file or that predatarr can't tell per ${unit}, now ${formatCount(sum.attentionNow ?? 0)} needing attention`}
+                    label={`Items below target, with no file or that predatarr can't tell per ${unit}, now ${formatCount(sum.attentionNow ?? 0)} needing a fix`}
                   />
                 ) : (
                   <EmptyState title="No counts yet">
@@ -325,7 +328,7 @@ export function HistoryPage() {
               </ChartCard>
               <ChartCard
                 title={`Searches per ${unit}`}
-                description={`Search units asked of the *arr, by the ${unit} the hunt started. The hourly and daily caps apply to this number.`}
+                description={`Searches asked of the *arr, by the ${unit} the hunt started. The hourly and daily limits apply to this number.`}
               >
                 {sum.searches > 0 ? (
                   <TimeChart
@@ -341,7 +344,7 @@ export function HistoryPage() {
               </ChartCard>
               <ChartCard
                 title="Hunt results"
-                description="Of the items a hunt covered, how many no longer violated their target when it finished."
+                description="Of the items a hunt covered, how many were no longer below target when it finished."
               >
                 {sum.checked > 0 ? (
                   <TimeChart

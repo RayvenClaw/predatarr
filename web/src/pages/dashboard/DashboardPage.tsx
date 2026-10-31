@@ -25,7 +25,7 @@ import {
   ui,
 } from "../../components/ui";
 import { useLiveStatus } from "../../lib/events";
-import { formatCount, KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from "../../lib/format";
+import { formatCount, KIND_LABEL, KINDS, plural, STATUS_LABEL, STATUSES } from "../../lib/format";
 import { ArrangeHint, useArrange } from "./Arrange";
 import s from "./Dashboard.module.css";
 import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
@@ -88,7 +88,7 @@ function InstanceCard({
             </h2>
             <span className={ui.hint}>
               {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
-              {inst.version && ` ${inst.version}`} · {formatCount(inst.items)} items
+              {inst.version && ` ${inst.version}`} · {plural(inst.items, "item")}
             </span>
           </div>
           <InstanceState inst={inst} />
@@ -245,6 +245,7 @@ export function DashboardPage() {
       {instances.isError && (
         <ErrorState
           stale={!!instances.data}
+          title="Could not load the instances"
           error={instances.error}
           onRetry={() => void instances.refetch()}
         />

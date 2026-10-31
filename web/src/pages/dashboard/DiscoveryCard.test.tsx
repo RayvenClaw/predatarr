@@ -56,7 +56,7 @@ describe("dashboard discovery card", () => {
     expect(
       screen.getByText("ARM failed on the last attempt. See Discovery for details."),
     ).toBeTruthy();
-    expect(screen.getByText("3 / 25 Sonarr and Radarr changes in the last 24 h")).toBeTruthy();
+    expect(screen.getByText("3 of 25 Sonarr and Radarr changes in the last 24 hours")).toBeTruthy();
     // The last and next check, each with its exact time.
     const when = screen.getByText(/^Checked/);
     expect([...when.querySelectorAll("time")].map((t) => t.getAttribute("datetime"))).toEqual([

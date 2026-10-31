@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import type { components } from "../../api/schema";
-import { Card, Chip, ErrorText, RelTime, ui } from "../../components/ui";
+import { Card, Chip, ErrorText, RelTime, Select, ui } from "../../components/ui";
 import { libraryKeys } from "./queries";
 import s from "./Library.module.css";
 
@@ -31,7 +31,8 @@ function ScopeRow({
   onMark: (lang: string, available: boolean | null) => void;
   busy: boolean;
 }) {
-  const label = scope.season < 0 ? "Whole title" : `Season ${scope.season}`;
+  const label =
+    scope.season < 0 ? "Whole title" : scope.season === 0 ? "Specials" : `Season ${scope.season}`;
   return (
     <tr>
       <th scope="row">{label}</th>
@@ -41,8 +42,7 @@ function ScopeRow({
             <li key={l.lang} title={l.release ?? undefined}>
               <span>{l.name}</span>
               <Chip tone={STATE[l.state][0]}>{STATE[l.state][1]}</Chip>
-              <select
-                className={ui.select}
+              <Select
                 aria-label={`${l.name}, ${label}`}
                 value={mark(l.state)}
                 disabled={busy}
@@ -51,7 +51,7 @@ function ScopeRow({
                 <option value="auto">Go by what is found</option>
                 <option value="yes">It has a dub</option>
                 <option value="no">It has no dub</option>
-              </select>
+              </Select>
             </li>
           ))}
         </ul>

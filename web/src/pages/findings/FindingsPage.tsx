@@ -39,6 +39,7 @@ import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } fr
 import {
   activeFilterCount,
   clearFilters,
+  isNeedsFixing,
   LANG_FILTER_LABEL,
   LANG_FILTERS,
   parseFilters,
@@ -143,7 +144,7 @@ function MoreFilters({
               </Select>
             )}
           </Field>
-          <Field label="Fixability">
+          <Field label="Blocked">
             {(p) => (
               <Select
                 {...p}
@@ -192,7 +193,7 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
   for (const k of filters.kind)
     chips.push({
       key: `kind-${k}`,
-      text: `Kind: ${KIND_LABEL[k] ?? k}`,
+      text: `Problem: ${KIND_LABEL[k] ?? k}`,
       clear: { ...filters, kind: filters.kind.filter((x) => x !== k) },
     });
   for (const h of filters.hunt_state)
@@ -250,7 +251,7 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
       ))}
       <li>
         <Button size="sm" variant="ghost" onClick={() => onChange(clearFilters(filters))}>
-          Clear all
+          Clear filters
         </Button>
       </li>
     </ul>
@@ -280,7 +281,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
     setNote("");
     action.mutate({ action: name, ids }, { onSuccess: done(name, verb) });
   };
-  const hunt = () => run("hunt", "Queued a hunt for");
+  const hunt = () => run("hunt", "Hunt queued for");
   // Closing a dialog drops the error it showed. Not a running action: the browser can close the
   // dialog regardless (Chrome, on a second Escape), and a reset then would detach the action's
   // own done(), so its items would change while the selection stayed and no note told of it.
@@ -298,16 +299,16 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               variant="primary"
               busy={action.isPending && running === "hunt" && !confirmHunt}
               disabled={action.isPending}
-              title="Manual hunts still obey the search caps."
+              title="Manual hunts still obey the search limits."
               onClick={() => (ids.length > HUNT_CONFIRM_OVER ? setConfirmHunt(true) : hunt())}
             >
-              Hunt
+              Hunt now
             </Button>
             <Button
               size="sm"
               busy={action.isPending && running === "rescan"}
               disabled={action.isPending}
-              onClick={() => run("rescan", "Requested a rescan of")}
+              onClick={() => run("rescan", "Rescan requested for")}
             >
               Rescan
             </Button>
@@ -317,13 +318,13 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
                   size="sm"
                   busy={action.isPending && running === "reset"}
                   disabled={action.isPending}
-                  title="Clears attempts, cooldown, exhausted state and an upgrade loop."
+                  title="Clears attempts, cooldown, Given up and an upgrade loop."
                 >
                   Reset
                 </Button>
               }
               title={`Reset ${plural(ids.length, "item")}?`}
-              description="Clears their attempts, cooldown, exhausted state and any upgrade loop, so they can be hunted again."
+              description="Clears their attempts, cooldown, Given up and any upgrade loop, so they can be hunted again."
               confirmLabel="Reset"
               onConfirm={() => {
                 setRunning("reset");
@@ -355,7 +356,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               Clear selection
             </Button>
           </div>
-          <span className={ui.hint}>Manual hunts still obey the search caps.</span>
+          <span className={ui.hint}>Manual hunts still obey the search limits.</span>
           {!ignoring && !confirmHunt && <ErrorText error={action.error} />}
         </div>
       )}
@@ -371,7 +372,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             closed(o);
           }}
           title={`Hunt ${formatCount(ids.length)} items?`}
-          description="They are queued ahead of the regular cycle. Manual hunts still obey the hourly and daily search caps, so a large batch is sent over several cycles."
+          description="They are queued ahead of the regular cycle. Manual hunts still obey the hourly and daily search limits, so a large batch is sent over several cycles."
           busy={action.isPending}
           footer={
             <>
@@ -612,8 +613,12 @@ export function FindingsPage() {
   const dimmed = items.isFetching && items.isPlaceholderData;
   const noInstances = instances.data?.length === 0;
 
+  // The status facet leaves the status filter out: it says whether anything was checked at all.
+  const needsFixing = isNeedsFixing(filters);
+  const anyChecked = Object.values(facets.data?.status ?? {}).some((n) => n > 0);
+
   let content: ReactNode;
-  if (items.isPending) {
+  if (items.isPending || (needsFixing && rows.length === 0 && facets.isPending)) {
     content = (
       <Skeletons className={s.skeletons} label="Loading findings…">
         {Array.from({ length: 8 }, (_, i) => (
@@ -624,7 +629,13 @@ export function FindingsPage() {
   } else if (items.isError && !items.data) {
     // Only a first load that failed has nothing to show; a failed refresh or next page keeps
     // the rows loaded so far (see below and the table's last row).
-    content = <ErrorState error={items.error} onRetry={() => void items.refetch()} />;
+    content = (
+      <ErrorState
+        title="Could not load the findings"
+        error={items.error}
+        onRetry={() => void items.refetch()}
+      />
+    );
   } else if (rows.length === 0) {
     content = noInstances ? (
       <EmptyState
@@ -637,7 +648,14 @@ export function FindingsPage() {
       >
         Connect a Radarr or Sonarr to see its findings.
       </EmptyState>
-    ) : activeFilterCount(filters) ? (
+    ) : needsFixing && anyChecked ? (
+      <EmptyState
+        title="Nothing needs fixing"
+        action={<Button onClick={() => update({ ...filters, status: [] })}>Show everything</Button>}
+      >
+        No movie or episode is below target or without a file.
+      </EmptyState>
+    ) : activeFilterCount(filters) && !(needsFixing && facets.data) ? (
       <NoMatches onClear={() => update(clearFilters(filters))} />
     ) : (
       <EmptyState title="No findings yet">Findings appear after a sync.</EmptyState>
@@ -709,7 +727,7 @@ export function FindingsPage() {
           onChange={(status) => update({ ...filters, status })}
         />
         <CheckMenu
-          label="Kind"
+          label="Problem"
           options={KINDS}
           labels={KIND_LABEL}
           value={filters.kind}

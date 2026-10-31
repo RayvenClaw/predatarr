@@ -56,7 +56,7 @@ function OutcomeTiles({ o }: { o: Outcomes }) {
       <Tile
         label="Still open"
         value={n(sum.open_now)}
-        note="Findings still below target right now."
+        note="Findings still below target or without a file."
       />
     </Tiles>
   );
@@ -69,10 +69,10 @@ function ByKind({ o }: { o: Outcomes }) {
   return (
     <div className={ui.tableWrap}>
       <table className={ui.table}>
-        <caption className="visually-hidden">Median time to fix by kind of finding</caption>
+        <caption className="visually-hidden">Median time to fix by problem</caption>
         <thead>
           <tr>
-            <th scope="col">Kind</th>
+            <th scope="col">Problem</th>
             <th scope="col" className={ui.num}>
               Fixes
             </th>
@@ -239,7 +239,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
         <h2 id="outcomes-title">Outcomes</h2>
         <p className={ui.hint}>
           What the hunts achieved. Time to fix runs from when predatarr first saw a finding to the
-          first evaluation that found it fine
+          first check that found it fine
           {q.data?.recorded_since ? `; recording began ${formatDate(q.data.recorded_since)}` : ""}.
         </p>
       </div>
@@ -262,7 +262,7 @@ export function OutcomesSection({ days, instance }: { days: number; instance: nu
           <ChartCard
             level={3}
             title="Time to fix"
-            description="Median per kind of finding. An item with several problems counts under each."
+            description="Median per problem. An item with several problems counts under each."
           >
             <ByKind o={q.data} />
           </ChartCard>

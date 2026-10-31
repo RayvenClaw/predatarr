@@ -115,8 +115,8 @@ export const MATCH_TEXT: Record<string, string> = {
 };
 
 export const SKIP_REASON: Record<string, string> = {
-  ambiguous: "two library items share this title and the year does not decide",
-  other_item: "it belongs to another library item than the one searched",
-  year_mismatch: "the year is not the item's year",
-  year_missing: "the release lacks the year that tells this item from a namesake",
+  ambiguous: "two library titles share this name and the year does not decide",
+  other_item: "it belongs to another library title than the one searched",
+  year_mismatch: "the year is not this title's year",
+  year_missing: "the release lacks the year that tells this title from a namesake",
 };

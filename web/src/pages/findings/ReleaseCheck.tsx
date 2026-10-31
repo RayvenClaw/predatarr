@@ -10,7 +10,7 @@ type Last = NonNullable<Check["last"]>;
 
 const CHECK_ERROR: Record<string, string> = {
   ...SYNC_ERROR_LABEL,
-  search_cap_reached: "The hourly or daily search cap is spent.",
+  search_cap_reached: "The hourly or daily search limit is used up.",
   nothing_to_fix: "This item has nothing to fix.",
   no_target: "This item has no target.",
   internal: "The check failed. See the logs.",
@@ -128,7 +128,7 @@ export function ReleaseCheck({
         )}
       </div>
       <p className={ui.hint}>
-        Counts as one search toward your caps. Nothing is grabbed or downloaded.
+        Counts as one search toward your limits. Nothing is grabbed or downloaded.
       </p>
       <ErrorText error={start.error} />
       {!running && check.error && (

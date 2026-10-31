@@ -9,7 +9,7 @@ import { renderPage } from "../test/render";
 import { HuntStatusBlock, Meter, RecentHunts } from "./HuntStatus";
 
 describe("hunt status block", () => {
-  it("shows the caps as meters, queue, outstanding command, cycle error and recent hunts", async () => {
+  it("shows the limits as meters, queue, outstanding command, cycle error and recent hunts", async () => {
     const api = mockApi({
       "GET /hunts": {
         status: 200,
@@ -65,14 +65,14 @@ describe("hunt status block", () => {
     const hour = screen.getByRole("meter", { name: "Searches this hour" });
     expect(hour.getAttribute("aria-valuenow")).toBe("20");
     expect(hour.getAttribute("aria-valuemax")).toBe("20");
-    expect(screen.getByText("20 / 20 · cap reached")).toBeTruthy();
+    expect(screen.getByText("20 / 20 · limit reached")).toBeTruthy();
     expect(
       screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuenow"),
     ).toBe("57");
     const upgrades = screen.getByRole("meter", { name: "Upgrades today" });
     expect(upgrades.getAttribute("aria-valuetext")).toMatch(/ upgrades$/);
     expect(upgrades.getAttribute("aria-valuemax")).toBe("50");
-    expect(screen.getByText("50 / 50 · 4 still downloading · cap reached")).toBeTruthy();
+    expect(screen.getByText("50 / 50 · 4 still downloading · limit reached")).toBeTruthy();
     expect(screen.getByText(/12 in the \*arr queue · hunting waits for the queue/)).toBeTruthy();
     expect(screen.getByText(/Movie search: Heat/)).toBeTruthy();
     expect(screen.getByText("Last hunt cycle failed (3 times in a row)")).toBeTruthy();
@@ -81,7 +81,7 @@ describe("hunt status block", () => {
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("limit")).toBe("5");
     // The arrow is decoration, not part of the link's name.
-    expect(screen.getByRole("link", { name: "all activity" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       "/activity?instance=1",
     );
   });
@@ -149,6 +149,6 @@ describe("meter", () => {
     expect(screen.getByText("1,234 / 2,000")).toBeTruthy();
     expect(
       screen.getByRole("meter", { name: "Searches today" }).getAttribute("aria-valuetext"),
-    ).toBe("1,234 of 2,000 search units");
+    ).toBe("1,234 of 2,000 searches");
   });
 });

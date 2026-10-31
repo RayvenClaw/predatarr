@@ -70,6 +70,7 @@ function Sources() {
         {sources.isError && (
           <ErrorState
             stale={!!sources.data}
+            title="Could not load the sources"
             error={sources.error}
             onRetry={() => void sources.refetch()}
           />
@@ -77,8 +78,8 @@ function Sources() {
         {d && (
           <>
             <Tiles label="Title counts" flat>
-              <Tile label="Library items" value={formatCount(d.items)} />
-              <Tile label="With an alternative title" value={formatCount(d.resolved)} />
+              <Tile label="Library titles" value={formatCount(d.items)} />
+              <Tile label="With a language title" value={formatCount(d.resolved)} />
               <Tile label="Used for matching" value={formatCount(d.indexed)} />
             </Tiles>
             <ul className={cx(ui.list, ui.divided)} aria-label="Sources">
@@ -228,14 +229,14 @@ function Tester() {
         {r && (
           <Alert tone="info" icon="i" role="status">
             <p>{MATCH_TEXT[r.result] ?? r.result}</p>
-            {r.item_title && <p>Library item: {r.item_title}</p>}
+            {r.item_title && <p>Library title: {r.item_title}</p>}
             {r.renamed && (
               <p>
                 Becomes: <code>{r.renamed}</code>
                 {r.rewrite === "on"
                   ? ""
                   : r.rewrite === "log"
-                    ? " (only recorded, this instance is in look-only mode)"
+                    ? " (only recorded: this instance is set to only record)"
                     : " (this instance leaves names alone)"}
               </p>
             )}
@@ -322,7 +323,7 @@ function Items() {
             <span>Show</span>
             <Select value={status} onChange={(e) => setParam("status", e.target.value)}>
               <option value="">All</option>
-              <option value="resolved">With an alternative title</option>
+              <option value="resolved">With a language title</option>
               <option value="gap">Without one</option>
             </Select>
           </label>
@@ -339,14 +340,19 @@ function Items() {
         {list.isPending && <Loading />}
         {/* A failed "Load more" keeps what is loaded and says so at the button. */}
         {list.isError && !list.isFetchNextPageError && (
-          <ErrorState stale={!!list.data} error={list.error} onRetry={() => void list.refetch()} />
+          <ErrorState
+            stale={!!list.data}
+            title="Could not load the titles"
+            error={list.error}
+            onRetry={() => void list.refetch()}
+          />
         )}
         {list.data &&
           rows.length === 0 &&
           (instance || status || text ? (
             <NoMatches onClear={clearFilters} />
           ) : (
-            <EmptyState title="Nothing here">
+            <EmptyState title="No titles yet">
               Titles appear after an instance has synced its library.
             </EmptyState>
           ))}
@@ -366,8 +372,8 @@ function Items() {
                   <span className={ui.rowMeta}>
                     <Chip tone={it.status === "resolved" ? "ok" : "neutral"}>
                       {it.status === "resolved"
-                        ? plural(it.alias_count, "alternative title")
-                        : "No alternative title"}
+                        ? plural(it.alias_count, "language title")
+                        : "No language title"}
                     </Chip>
                     {it.best_title && <span>{it.best_title}</span>}
                     <InstanceLink id={it.instance_id} names={names} />
@@ -396,13 +402,14 @@ function Report() {
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>Recent renames</h2>
         <p className={ui.hint}>
-          The last releases a German title matched. “Would rename” is what an instance in look-only
-          mode recorded; nothing was changed.
+          The last releases a language title matched. “Would rename” is what an instance set to only
+          record noted; nothing was changed.
         </p>
         {renames.isPending && <Loading />}
         {renames.isError && (
           <ErrorState
             stale={!!renames.data}
+            title="Could not load the renames"
             error={renames.error}
             onRetry={() => void renames.refetch()}
           />

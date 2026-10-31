@@ -61,9 +61,9 @@ test("the real server's history renders, filters and shows a table", async ({ pa
   await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
   // The e2e stack has synced and hunted today: counts exist and so do searches.
   const tiles = page.getByRole("list", { name: "Summary" });
-  await expect(tiles).toContainText("Needing attention");
+  await expect(tiles).toContainText("Needs fixing");
   await expect(
-    tiles.getByText("Needing attention").locator("xpath=following-sibling::*[1]"),
+    tiles.getByText("Needs fixing").locator("xpath=following-sibling::*[1]"),
   ).not.toHaveText("—");
   await expect(page.getByRole("group", { name: /Items below target, with no file/ })).toBeVisible();
 

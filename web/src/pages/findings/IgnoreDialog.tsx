@@ -43,7 +43,7 @@ export function IgnoreDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Ignore ${plural(count, "item")}`}
-      description="Ignored items stay visible under the Ignored status but are never hunted."
+      description="Ignored items stay visible under the Ignored status and are not hunted while ignored."
       dirty={reason !== "" || !forever}
       busy={busy}
       footer={
@@ -77,7 +77,7 @@ export function IgnoreDialog({
           )}
         </Field>
         <fieldset className={s.untilSet}>
-          <legend className={ui.label}>Ignore for</legend>
+          <legend className={ui.label}>How long</legend>
           <label className={ui.check}>
             <input
               type="radio"
@@ -97,7 +97,7 @@ export function IgnoreDialog({
             Until a date
           </label>
           {!forever && (
-            <Field label="Until" error={dateError}>
+            <Field label="End date" error={dateError}>
               {(p) => (
                 <input
                   {...p}

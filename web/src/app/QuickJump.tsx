@@ -23,6 +23,24 @@ const ACTIONS: Jump[] = [
   { key: "a:target", label: "New target", kind: "Action", to: "/targets/new" },
 ];
 
+/** Pages reached from the indexer list, with no item of their own in the navigation. */
+const LINKED_PAGES: Jump[] = [
+  {
+    key: "p:/indexers/requests",
+    label: "Request log",
+    kind: "Indexers",
+    to: "/indexers/requests",
+    hint: "Every search, RSS poll and download Radarr and Sonarr sent through predatarr.",
+  },
+  {
+    key: "p:/indexers/import",
+    label: "Prowlarr import",
+    kind: "Indexers",
+    to: "/indexers/import",
+    hint: "See which of Prowlarr's indexers predatarr can take over.",
+  },
+];
+
 /**
  * What the palette offers for `query`. With nothing typed: every page and action. Otherwise names
  * (pages, actions, instances, targets) that start with it, then a title search in Findings, then
@@ -30,13 +48,14 @@ const ACTIONS: Jump[] = [
  */
 export function jumpsFor(query: string, named: Jump[]): Jump[] {
   const q = query.trim().toLowerCase();
-  const pages: Jump[] = NAV_PAGES.map((n) => ({
+  const nav: Jump[] = NAV_PAGES.map((n) => ({
     key: `p:${n.to}`,
     label: n.label,
     kind: n.group,
     to: n.to + (n.search ?? ""),
     hint: n.hint,
   }));
+  const pages = [...nav, ...LINKED_PAGES];
   if (!q) return [...pages, ...ACTIONS];
   const all = [...pages, ...ACTIONS, ...named];
   const starts = all.filter((j) => j.label.toLowerCase().startsWith(q));
