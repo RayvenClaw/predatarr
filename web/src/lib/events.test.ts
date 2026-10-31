@@ -82,13 +82,32 @@ describe("SSE events", () => {
     expect(families(invalidate)).toEqual(["facets", "hunts", "instances", "item", "items"]);
   });
 
-  it("refreshes every discovery query on discovery.updated and on reconnect", async () => {
+  it("refreshes every discovery query on discovery.updated and on reconnect", () => {
+    vi.useFakeTimers();
     const { es, invalidate } = setup();
     es.emit("discovery.updated", { phase: "run_finished", outcome: "ok" });
-    await waitFor(() => expect(families(invalidate)).toEqual(["discovery"]));
+    vi.advanceTimersByTime(300);
+    expect(families(invalidate)).toEqual(["discovery"]);
     invalidate.mockClear();
     es.open();
-    await waitFor(() => expect(families(invalidate)).toContain("discovery"));
+    vi.advanceTimersByTime(5_000);
+    expect(families(invalidate)).toContain("discovery");
+  });
+
+  it("paces what a burst of events reloads, and still shows a lone event at once", () => {
+    vi.useFakeTimers();
+    const { es, invalidate } = setup();
+    // An item open in the drawer during a hunt, and the candidates while a run writes to Sonarr.
+    for (let i = 0; i < 25; i++) {
+      es.emit("item.updated", { instance_id: 1 });
+      es.emit("discovery.updated", { phase: "decisions", outcome: null });
+      vi.advanceTimersByTime(200);
+    }
+    expect(count(invalidate, "item")).toBe(1);
+    expect(count(invalidate, "discovery")).toBe(1);
+    vi.advanceTimersByTime(100);
+    expect(count(invalidate, "item")).toBe(2);
+    expect(count(invalidate, "discovery")).toBe(2);
   });
 
   it("refreshes every family after a reconnect, but not the lists on the first open", () => {
@@ -102,7 +121,7 @@ describe("SSE events", () => {
     vi.advanceTimersByTime(1_000);
     MockEventSource.latest().open();
     vi.advanceTimersByTime(10);
-    expect(families(invalidate)).toEqual(["discovery", "item", "queue"]);
+    expect(families(invalidate)).toEqual(["queue"]);
     // The costly ones were refreshed a second ago, at the first open: they wait out their window.
     vi.advanceTimersByTime(5_000);
     expect(families(invalidate)).toEqual([
@@ -143,7 +162,7 @@ describe("SSE events", () => {
     expect(count(invalidate, "items")).toBe(1);
     expect(count(invalidate, "facets")).toBe(1);
     expect(count(invalidate, "stats")).toBe(1);
-    expect(count(invalidate, "item")).toBe(10);
+    expect(count(invalidate, "item")).toBe(1);
     vi.advanceTimersByTime(1_010);
     expect(count(invalidate, "items")).toBe(2);
     expect(count(invalidate, "facets")).toBe(2);

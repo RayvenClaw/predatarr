@@ -113,9 +113,14 @@ const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
  * Costly to refetch: the Findings and Activity lists reload every page they have loaded, facets
  * and stats (the navigation's badges, on every page) count the whole library, and an instance's
  * preflight counts its items' profiles and languages, and the instance list runs some dozen
- * statements. A hunt cycle sends item and hunt events many times a second.
+ * statements. A hunt cycle sends item and hunt events many times a second, each of which would
+ * otherwise read an open item again in full (some ten statements), and a discovery run sends one
+ * event per write to Sonarr, each reloading up to LIVE_PAGES pages of candidates. A lone event
+ * still goes out within the batch: the window only paces what follows it.
  */
 const THROTTLED = new Set([
+  "item",
+  "discovery",
   "items",
   "facets",
   "stats",

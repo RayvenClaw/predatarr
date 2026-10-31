@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { LoadMore } from "../../components/LoadMore";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { SearchBox } from "../../components/SearchBox";
@@ -117,7 +117,8 @@ function StatusBar() {
   );
 }
 
-function Row({
+/** Memoized: ticking one row of a long list must not render every other row again. */
+const Row = memo(function Row({
   c,
   selected,
   onToggle,
@@ -125,8 +126,8 @@ function Row({
 }: {
   c: Candidate;
   selected: boolean;
-  onToggle: () => void;
-  onOpen: () => void;
+  onToggle: (id: number) => void;
+  onOpen: (id: number) => void;
 }) {
   const d = c.decision;
   const reason = reasonText(d?.reason);
@@ -137,11 +138,11 @@ function Row({
         className={s.rowCheck}
         aria-label={`Select ${c.title}`}
         checked={selected}
-        onChange={onToggle}
+        onChange={() => onToggle(c.anilist_id)}
       />
       <Cover id={c.anilist_id} has={c.has_cover} title={c.title} small />
       <div className={s.rowMain}>
-        <button type="button" className={s.rowTitle} onClick={onOpen}>
+        <button type="button" className={s.rowTitle} onClick={() => onOpen(c.anilist_id)}>
           {c.title}
         </button>
         <span className={ui.hint}>
@@ -171,7 +172,7 @@ function Row({
       </div>
     </li>
   );
-}
+});
 
 export function UpcomingPage() {
   const [params, setParams] = useSearchParams();
@@ -435,8 +436,8 @@ export function UpcomingPage() {
                 key={c.anilist_id}
                 c={c}
                 selected={selected.has(c.anilist_id)}
-                onToggle={() => toggle(c.anilist_id)}
-                onOpen={() => openDrawer(c.anilist_id)}
+                onToggle={toggle}
+                onOpen={openDrawer}
               />
             ))}
           </ul>
