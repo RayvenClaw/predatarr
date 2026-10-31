@@ -351,7 +351,12 @@ pub async fn title_sources(State(st): State<AppState>, _: Principal) -> Result<J
             rows_kept: s.rows_kept,
         });
     }
-    let (items, resolved) = db::coverage(&st.db, &instance_langs(&st).await?, None).await?;
+    let langs = instance_langs(&st).await?;
+    let mut asked: Vec<(i64, Langs)> = langs.iter().map(|(id, l)| (*id, *l)).collect();
+    asked.sort_by_key(|(id, _)| *id);
+    let key = (db::coverage_version(&st.db).await?, asked);
+    let passing = sources.iter().any(|s| s.running);
+    let (items, resolved) = st.counts.coverage(key, passing, db::coverage(&st.db, &langs, None)).await?;
     Ok(Json(SourcesOut { sources, items, resolved, indexed: st.titles.snapshot().index.len() as i64 }))
 }
 

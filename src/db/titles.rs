@@ -444,11 +444,17 @@ fn judge(a: &AliasRow) -> lang::Judged<'_> {
     lang::Judged { title: &a.title, source: &a.source, role: &a.role, lang: &a.lang }
 }
 
-/// How many alternative titles an item shows (the original-language title and blocks are not
-/// counted) and the best of them: the user's own, else an official German one. `aliases` are
-/// what [`aliases_of`] returns, already reduced to the instance's languages.
+/// How many alternative titles an item shows (the original-language title, blocks and whatever a
+/// block suppresses are not counted) and the best of them: the user's own, else an official German
+/// one. `aliases` are what [`aliases_of`] returns, already reduced to the instance's languages.
 pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
-    let mut shown: Vec<&AliasRow> = aliases.iter().filter(|a| !a.blocked && a.role != "original").collect();
+    // A block keeps a title of any source from matching (`title_alias`, 0015), so it must not count
+    // here either, or the list calls an item resolved by a title it will never use.
+    let blocked: HashSet<String> = aliases.iter().filter(|a| a.blocked).map(|a| a.title.to_lowercase()).collect();
+    let mut shown: Vec<&AliasRow> = aliases
+        .iter()
+        .filter(|a| !a.blocked && a.role != "original" && !blocked.contains(&a.title.to_lowercase()))
+        .collect();
     let region = |a: &AliasRow| match a.region.as_deref() {
         Some("DE") => 0,
         Some("AT") => 1,
@@ -760,6 +766,21 @@ pub async fn rename_log(db: &SqlitePool, instance_id: Option<i64>, limit: i64) -
     .bind(instance_id)
     .bind(limit)
     .fetch_all(db)
+    .await
+}
+
+/// Moves whenever a row [`coverage`] reads changes: any write adds or removes an id or stamps
+/// `fetched_at`, and a block flips `blocked`. Read from one pass over the alias table, so asking is
+/// far cheaper than the count itself, and no writer can forget to announce a change.
+pub type CoverageVersion = (i64, i64, i64, i64, i64, i64);
+
+pub async fn coverage_version(db: &SqlitePool) -> Result<CoverageVersion, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM media_title), (SELECT COALESCE(MAX(id), 0) FROM media_title),
+                COUNT(*), COALESCE(MAX(id), 0), COALESCE(MAX(fetched_at), 0), COALESCE(SUM(blocked), 0)
+         FROM title_alias",
+    )
+    .fetch_one(db)
     .await
 }
 

@@ -76,6 +76,11 @@ impl Fx {
         self.app.send(post(path, body).cookie(&self.cookie)).await
     }
 
+    /// The coverage tile, which is cached.
+    async fn resolved(&self) -> i64 {
+        self.get("/api/v1/titles/sources").await.body["resolved"].as_i64().unwrap()
+    }
+
     async fn matches(&self, release: &str) -> Resp {
         self.post("/api/v1/titles/match", json!({ "instance_id": self.instance, "release_title": release })).await
     }
@@ -189,10 +194,13 @@ async fn an_item_lists_its_aliases_with_their_source() {
 async fn the_user_adds_an_alias_and_it_renames_at_once() {
     let f = fx(true).await;
     assert_eq!(f.matches("Matrix.Reloaded.Deutsch.1999.German.DL.1080p-GRP").await.body["result"], "none");
+    let resolved = f.resolved().await;
     let added =
         f.post(&format!("/api/v1/titles/{}/aliases", f.matrix), json!({ "title": "Matrix Reloaded Deutsch" })).await;
     assert_eq!(added.status, StatusCode::OK, "{}", added.raw);
     assert_eq!(added.body["aliases"][0]["source"], "manual");
+    // The coverage tiles are cached: a user's alias must count on the very next read.
+    assert_eq!(f.resolved().await, resolved + 1);
     f.app.state.titles.rebuild().await.unwrap();
     let m = f.matches("Matrix.Reloaded.Deutsch.1999.German.DL.1080p-GRP").await;
     assert_eq!(m.body["result"], "rename", "{}", m.raw);
@@ -210,6 +218,7 @@ async fn removing_a_fetched_alias_blocks_it_and_removing_a_manual_one_deletes_it
     let f = fx(true).await;
     let d = f.get(&format!("/api/v1/titles/{}", f.godfather)).await;
     let alias_id = d.body["aliases"][0]["id"].as_i64().unwrap();
+    let resolved = f.resolved().await;
     let r = f
         .app
         .send(req(Method::DELETE, &format!("/api/v1/titles/{}/aliases/{alias_id}", f.godfather)).cookie(&f.cookie))
@@ -217,6 +226,7 @@ async fn removing_a_fetched_alias_blocks_it_and_removing_a_manual_one_deletes_it
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     let blocked = r.body["aliases"].as_array().unwrap().iter().find(|a| a["blocked"] == true).unwrap().clone();
     assert_eq!((blocked["source"].as_str(), blocked["title"].as_str()), (Some("manual"), Some("Der Pate")));
+    assert_eq!(f.resolved().await, resolved - 1, "a block counts on the next read too");
     f.app.state.titles.rebuild().await.unwrap();
     assert_eq!(f.matches("Der.Pate.1972.German.DL.1080p-GRP").await.body["result"], "none");
 

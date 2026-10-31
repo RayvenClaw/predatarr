@@ -372,3 +372,56 @@ fn release_filter_judges_a_page_within_budget() {
         "warm {warm_one:?} {warm_all:?}"
     );
 }
+
+/// `/titles/sources` at the size of a large library (5 000 titles, 50 000 aliases). The Titles
+/// page asks every 2 s while a source pass runs.
+#[tokio::test]
+#[ignore = "needs a release build"]
+async fn title_sources_at_large_library_size() {
+    let app = app_with_user(&[]).await;
+    let st = &app.state;
+    let settings = serde_json::to_string(&predatarr::settings::InstanceSettings::default()).unwrap();
+    let new = NewInstance {
+        kind: "radarr",
+        name: "bench",
+        base_url: "http://127.0.0.1:1",
+        allow_http: true,
+        enabled: false,
+        settings_json: &settings,
+    };
+    let key = st.key.clone();
+    let id =
+        lib::insert_instance(&st.db, &new, |id| key.encrypt(b"k", &lib::api_key_aad(id)), 1).await.unwrap().unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+         INSERT INTO media_title (instance_id, kind, arr_id, title, synced_at) SELECT ?, 'movie', i, 'Title ' || i, 1 FROM n",
+    )
+    .bind(id)
+    .execute(&st.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+         INSERT INTO title_alias (media_id, title, source, role, lang, fetched_at)
+         SELECT 1 + i % 5000, 'Alias ' || i, 'imdb', 'official', CASE i % 3 WHEN 0 THEN 'de' WHEN 1 THEN 'en' ELSE 'fr' END, 1
+         FROM n",
+    )
+    .execute(&st.db)
+    .await
+    .unwrap();
+    let cookie = app.login().await;
+    let mut times = Vec::new();
+    for _ in 0..RUNS {
+        let t = Instant::now();
+        let r = app.send(get("/api/v1/titles/sources").cookie(&cookie)).await;
+        times.push(t.elapsed());
+        assert_eq!(r.body["items"], 5000, "{}", r.raw);
+    }
+    let first = times[0];
+    let mid = {
+        let mut sorted = times.clone();
+        sorted.sort();
+        sorted[RUNS / 2]
+    };
+    println!("bench: /titles/sources first {first:?}, p50 {mid:?}, p95 {:?}", p95(times));
+}

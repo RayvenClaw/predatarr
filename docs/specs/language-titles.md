@@ -294,7 +294,7 @@ changes invalidate it for free.
 | `GET /titles/{media_id}` | One item with all aliases (source, region, role, blocked) |
 | `POST /titles/{media_id}/aliases`, `PATCH/DELETE …/aliases/{id}` | Manual alias, block or unblock (§5.5) |
 | `POST /titles/match` `{instance_id, release_title, [media_id]}` | **Dry run**: which item matches, the key, the rewritten name, or why it was skipped. Powers the GUI tester and the corpus tests |
-| `GET /titles/sources` | State per source: last pass, rows kept, ETag age, last error, gap count |
+| `GET /titles/sources` | State per source: last pass, rows kept, ETag age, last error, gap count. The item and resolved counts are kept until a fingerprint of `title_alias` or an instance's languages change, and while a pass runs for at most 10 s (`http::counts`) |
 | `POST /titles/refresh?source=imdb\|wikidata` | Start a pass now (rate limited to one running pass) |
 | `GET/PUT /instances/{id}/titles` | The settings of §4 |
 | `GET /titles/stats?days=` | `title_stat` per instance and indexer: expansions, extra queries, renames, would-renames, ambiguous |
