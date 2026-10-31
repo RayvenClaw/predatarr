@@ -485,7 +485,7 @@ row and nothing navigates.
 
 ### 12.1 States
 
-1. **Preparing** (`fetching_nzb → probing → checking → opening`): one line per phase, the current one
+1. **Preparing** (`fetching_nzb → probing → checking → opening`, §19 for what each line shows): one line per phase, the current one
    marked, the finished ones ticked. The page polls `GET /api/v1/stream/{id}` every 500 ms.
 2. **Failed**: the server's `failure.message` (a fixed text, never internals) and a link back to the
    search. 404 on the poll (the session was reaped or stopped) reads "This stream has ended".
@@ -1296,3 +1296,73 @@ was available. A RAR 5 archive without a password check value and with plain hea
 file-type test only (no fixture: `rar` always writes the value); the same path is exercised for RAR 4.
 Solid encrypted archives stay refused ("solid archive"). RAR 3/4 derivations cost up to some hundred
 milliseconds in an unoptimised build; a split RAR 4 set derives once per salt (the fixtures share one).
+
+## 19. Showing where a stream is (written before the code)
+
+The watch page told the phase name and nothing else: a stream that sat on "Looking at the files on
+Usenet" for a minute could be working through 200 RAR volumes or be waiting for a provider that
+stopped answering, and what the file is only showed up once it could play. The viewer should see where
+a stream is stuck and what the file is, from the first second.
+
+**One list of steps, from the click to the first picture.** The four server phases, then the browser
+check, the first segment and the first picture. It stays up on failure with the step that failed
+marked, so "cannot be streamed" says where it stopped. Once the film can play it folds away under
+"How the stream started".
+
+**`StreamInfo.progress`, on every answer of `GET /stream/{id}`:**
+
+- `elapsed_ms` and `timeline`: how long each step took and how long the current one has been running.
+- `work`: what the current step is doing, `{what, done, total}`. `what` is `files` (first article of
+  each file), `volumes` (RAR headers, one read per volume), `password` (a key derivation or a trial,
+  no count), `contents` (first bytes of each member of an archive), `articles` (the `STAT` sample),
+  `speed` (the test download, no count), `index` (the container's index, counted in `bytes_read`).
+- `bytes_read`: bytes taken from the media file, so "Reading the video" visibly moves or does not.
+- `quiet_ms`: since anything moved. This is the figure that tells slow from stuck.
+- `nzb`, `file`, `checked`: what is known so far, each set when its step ends, also on a stream that
+  later fails.
+- `segments_built`, `segments_failed`, `segments_building`, `last_build_ms`: the first segment is
+  where a stream that passed everything can still hang.
+- `providers`: per provider the connections in use against the cap and the breaker state. A pool's
+  last error text stays out (users get no error details); the AI API has it.
+
+`file` is `{container, packing, compressed, encrypted, size, posted_files}`: `container` is the kind
+the first bytes showed (`ebml`, `mp4`, `ts`, `avi`, `flv`), `packing` is `file`, `split`, `rar` or
+`7z`. A compressed archive is decoded in sequence, so it is the reason seeking is slow; that is why it
+is shown.
+
+**Names.** `StreamInfo.file_name` carries the name of the media file as soon as it is known, for the
+owner. `progress` itself holds no name, which keeps §13 simple: the AI API takes `work`, `quiet_ms`
+and `bytes_read` from it, and the packing fields in its release summary. The internal failure
+`detail` stays out of the normal API, as before; the page shows the fixed code.
+
+**Polling.** Every 500 ms while preparing, 1 s until the film can play, then 5 s. The answer costs a
+few locks and the provider snapshot, which is what the AI API already reads.
+
+**Rejected.** A server-sent stream of events: polling already runs for the idle reaper, and one more
+answer field is cheaper than a second channel. Counting per-article progress in the fetcher: it is
+shared by all sessions, so its counters cannot say which stream they belong to; only
+`articles_in_flight` comes from there, labelled as the server's. Reading hls.js events: the engine is
+private to the Video.js adapter, and the server's segment counters and the store's `canPlay` tell the
+same story without reaching into it.
+
+### 19.1 As built (2026-10-31)
+
+Verified with `docs/specs/streaming-probe/steps.cjs` in real Chromium against the demo server: all
+seven steps appear, the real player reaches the first picture, the steps fold away and every one reads
+done, the container, codecs and tracks show, a 390 px page does not scroll sideways, no Content
+Security Policy violation.
+
+That run found what the mocked tests could not: the first picture arrives between two polls, so the
+page still said "0 built" with the first-segment step running. A picture now counts as proof of a
+segment, and the page asks the server again the moment the film can play.
+
+`Session::diag` holds the guards of `timeline` and the summaries until its struct literal ends, so
+`info()`, which now takes those locks, must run before that literal; inside it, it deadlocks.
+
+`bytes_read` counts what the demuxer and the segmenter asked of the file, so re-reads count twice: it
+shows movement, not the size of what was downloaded. `segments_built` counts each segment per audio
+track, so it can exceed the film's segment count.
+
+Not verified: a real provider with a real RAR set (volumes, compressed and encrypted flags are tested
+on fixtures and the mock server only), and the stuck note in a browser against a really dead provider
+(tested on the model and the page with mocked answers).

@@ -7,6 +7,7 @@ use std::time::Instant;
 use futures_util::future::join_all;
 
 use super::layout::FileLayout;
+use super::progress::{Progress, Stage};
 use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::pool::{Dialer, Priority};
 
@@ -65,18 +66,29 @@ pub fn sample_parts(parts: u32) -> Vec<u32> {
 }
 
 /// Whether the providers have the article: `(has it, why not if they could not be asked)`.
-async fn ask<D: Dialer>(fetcher: &Arc<Fetcher<D>>, id: Option<&str>) -> (bool, Option<FetchError>) {
-    match id {
+async fn ask<D: Dialer>(
+    fetcher: &Arc<Fetcher<D>>,
+    id: Option<&str>,
+    progress: &Progress,
+) -> (bool, Option<FetchError>) {
+    let answer = match id {
         None => (false, None),
         Some(id) => match fetcher.stat(id).await {
             Ok(has) => (has, None),
             Err(e) => (false, Some(e)),
         },
-    }
+    };
+    progress.advance();
+    answer
 }
 
 /// Checks `targets` against the providers behind `fetcher`.
 pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>]) -> Health {
+    check_with(fetcher, targets, &Progress::default()).await
+}
+
+/// [`check`], reporting how far it has come.
+pub async fn check_with<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>], progress: &Progress) -> Health {
     let mut reasons = Vec::new();
     let mut critical = false;
     // (file number, part, id or None for a part the NZB lacks, is_end)
@@ -88,13 +100,14 @@ pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>])
         }
     }
     let sampled = questions.len();
+    progress.enter(Stage::Articles, sampled);
 
     // In chunks, not a buffered stream: a closure over borrowed items makes the future unusable in a
     // spawned task ("FnOnce is not general enough").
     let ids: Vec<Option<&str>> = questions.iter().map(|q| q.2).collect();
     let mut answers: Vec<(bool, Option<FetchError>)> = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(PARALLEL) {
-        answers.extend(join_all(chunk.iter().map(|id| ask(fetcher, *id))).await);
+        answers.extend(join_all(chunk.iter().map(|id| ask(fetcher, *id, progress))).await);
     }
 
     let mut missing = 0usize;
@@ -129,6 +142,7 @@ pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>])
         reasons.push(format!("{missing} of {sampled} sampled articles are missing"));
     }
 
+    progress.enter(Stage::Speed, 0);
     let mbps = probe(fetcher, targets).await;
     let mut probe_failed = false;
     if mbps <= 0.0 && !targets.is_empty() {
@@ -221,9 +235,11 @@ mod tests {
         let s = MockServer::new();
         let (_file, layout) = posted(&s, "a-", 60);
         let (f, _) = fetcher(&s);
-        let h = check(&f, &[Target { layout: &layout }]).await;
+        let seen = Progress::default();
+        let h = check_with(&f, &[Target { layout: &layout }], &seen).await;
         assert_eq!(h.verdict, Verdict::Ok, "{:?}", h.reasons);
         assert_eq!((h.missing, h.sampled), (0, sample_parts(60).len()));
+        assert_eq!(seen.work().map(|w| w.what), Some("speed"), "the test download comes last");
         assert!(h.mbps > 0.0 && h.reasons.is_empty());
         assert_eq!(s.stats.bodies.load(std::sync::atomic::Ordering::SeqCst), 4, "only the probe downloads");
     }

@@ -12,6 +12,7 @@ pub mod filters;
 pub mod health;
 pub mod layout;
 pub mod lzma;
+pub mod progress;
 pub mod rar;
 pub mod rarcrypt;
 #[cfg(test)]

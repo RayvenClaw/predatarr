@@ -342,6 +342,16 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     let ok_id = ok.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&ok_id).await["phase"], "ready");
     r.get(&format!("/api/v1/stream/{ok_id}/seg/0.m4s?audio=0")).await;
+    // The owner sees how it went, and the providers without their error text.
+    let seen = r.get(&format!("/api/v1/stream/{ok_id}")).await;
+    assert!(seen.body["file_name"].as_str().unwrap().contains("Film.A"), "{}", seen.raw);
+    let progress = &seen.body["progress"];
+    assert_eq!(progress["file"]["container"], "ebml");
+    assert_eq!(progress["file"]["packing"], "file");
+    assert_eq!(progress["segments_built"], 1);
+    assert_eq!(progress["providers"][0]["name"], "local");
+    assert_eq!(progress["providers"][0]["breaker"], "closed");
+    assert!(progress["providers"][0].get("last_error").is_none(), "{}", seen.raw);
     let live = ai(&r, &key, "/streams").await;
     assert_eq!((live.body["built"].as_bool(), live.body["providers"][0].as_str()), (Some(true), Some("local")));
     let s = &live.body["sessions"][0];

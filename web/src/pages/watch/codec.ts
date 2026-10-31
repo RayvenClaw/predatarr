@@ -65,6 +65,13 @@ export function audioName(codec: string): string {
   return codec;
 }
 
+/** One audio track as the menu and the details list it. */
+export function audioLabel(a: Audio): string {
+  const lang = a.language && a.language !== "und" ? a.language.toUpperCase() : "Unknown language";
+  const ch = a.channels === 1 ? "mono" : a.channels === 2 ? "stereo" : `${a.channels} channels`;
+  return `${a.name || lang} · ${audioName(a.codec)} · ${ch}`;
+}
+
 export type Playability =
   | {
       kind: "video";

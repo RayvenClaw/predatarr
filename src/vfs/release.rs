@@ -9,6 +9,7 @@ use futures_util::future::join_all;
 use super::article_file::{ArticleFile, Gaps};
 use super::detect::{self, Kind};
 use super::layout::FileLayout;
+use super::progress::{Progress, Stage};
 use super::rar::{self, RarError, Volume};
 use super::rarcrypt::KeyRing;
 use super::read::{Composite, ReadAt};
@@ -68,10 +69,46 @@ pub struct FileInfo {
     pub kind: Kind,
 }
 
+/// How the media file is posted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Packing {
+    File,
+    Split,
+    Rar,
+    SevenZip,
+}
+
+impl Packing {
+    pub fn name(self) -> &'static str {
+        match self {
+            Packing::File => "file",
+            Packing::Split => "split",
+            Packing::Rar => "rar",
+            Packing::SevenZip => "7z",
+        }
+    }
+}
+
+/// How the media file gets from the posted files to the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packed {
+    pub packing: Packing,
+    /// Unpacked in sequence, so a seek has to read its way there.
+    pub compressed: bool,
+    pub encrypted: bool,
+}
+
+impl Packed {
+    const fn plain(packing: Packing) -> Self {
+        Packed { packing, compressed: false, encrypted: false }
+    }
+}
+
 /// The playable media file of a release.
 pub struct Release {
     pub name: String,
     pub kind: Kind,
+    pub packed: Packed,
     pub media: Arc<dyn ReadAt>,
     /// What could not be delivered, per posted file.
     pub gaps: Vec<Arc<Gaps>>,
@@ -91,6 +128,9 @@ pub struct MediaFile {
 
 /// An archive source and the posted files it is made of.
 type ArchiveSet<'a, D> = (Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
+
+/// The best media member of an archive so far.
+type Member = (u64, String, Kind, Arc<dyn ReadAt>, Packed);
 
 /// A split file: its name without the number, and its pieces by number.
 type SplitSet<'a, D> = (String, Vec<(u64, &'a Probed<D>)>);
@@ -112,6 +152,18 @@ impl<D: Dialer> Probed<D> {
     fn rank(&self) -> Option<u64> {
         self.names.iter().find_map(|n| detect::rar_volume_rank(n))
     }
+}
+
+async fn probe_counted<D: Dialer>(
+    fetcher: &Arc<Fetcher<D>>,
+    index: usize,
+    file: &NzbFile,
+    readahead: u32,
+    progress: &Progress,
+) -> Option<Probed<D>> {
+    let probed = probe(fetcher, index, file, readahead).await;
+    progress.advance();
+    probed
 }
 
 async fn probe<D: Dialer>(
@@ -163,15 +215,26 @@ pub async fn assemble<D: Dialer>(
     fetcher: &Arc<Fetcher<D>>,
     readahead: u32,
 ) -> Result<Release, ReleaseError> {
+    assemble_with(nzb, fetcher, readahead, &Progress::default()).await
+}
+
+/// [`assemble`], reporting how far it has come.
+pub async fn assemble_with<D: Dialer>(
+    nzb: &Nzb,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+    progress: &Progress,
+) -> Result<Release, ReleaseError> {
     let (wanted, skipped): (Vec<_>, Vec<_>) = nzb.files.iter().enumerate().partition(|(_, f)| !skipped_by_name(f));
     let skipped_names: Vec<String> =
         skipped.iter().filter_map(|(_, f)| f.name_from_subject().map(str::to_owned)).collect();
     if wanted.len() > MAX_PROBED_FILES {
         return Err(ReleaseError::Unsupported(format!("the release has more than {MAX_PROBED_FILES} files")));
     }
+    progress.enter(Stage::Files, wanted.len());
     let mut probed: Vec<Probed<D>> = Vec::new();
     for chunk in wanted.chunks(PROBE_PARALLEL) {
-        let results = join_all(chunk.iter().map(|(i, f)| probe(fetcher, *i, f, readahead))).await;
+        let results = join_all(chunk.iter().map(|(i, f)| probe_counted(fetcher, *i, f, readahead, progress))).await;
         probed.extend(results.into_iter().flatten());
     }
     if probed.is_empty() && !skipped_names.is_empty() && wanted.is_empty() {
@@ -183,13 +246,8 @@ pub async fn assemble<D: Dialer>(
     let files: Vec<FileInfo> =
         probed.iter().map(|p| FileInfo { name: p.name().to_owned(), size: p.size, kind: p.kind }).collect();
     let gaps: Vec<Arc<Gaps>> = probed.iter().map(|p| Arc::clone(&p.file.gaps)).collect();
-    let done = |name: String, kind: Kind, media: Arc<dyn ReadAt>, media_files: Vec<MediaFile>| Release {
-        name,
-        kind,
-        media,
-        gaps: gaps.clone(),
-        files: files.clone(),
-        media_files,
+    let done = |name: String, kind: Kind, packed: Packed, media: Arc<dyn ReadAt>, media_files: Vec<MediaFile>| {
+        Release { name, kind, packed, media, gaps: gaps.clone(), files: files.clone(), media_files }
     };
     let media_file = |p: &Probed<D>| MediaFile { name: p.name().to_owned(), layout: p.file.layout().clone() };
 
@@ -198,10 +256,10 @@ pub async fn assemble<D: Dialer>(
     // A RAR set holds the film; a plain media file next to it is a sample.
     let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
     if !rars.is_empty() {
-        match from_rar(&rars, &nzb.passwords).await? {
-            Ok((name, kind, media, volumes)) => {
+        match from_rar(&rars, &nzb.passwords, progress).await? {
+            Ok(((_, name, kind, media, packed), volumes)) => {
                 let media_files = volumes.iter().map(|p| media_file(p)).collect();
-                return Ok(done(name, kind, media, media_files));
+                return Ok(done(name, kind, packed, media, media_files));
             }
             Err(inner) => found.extend(inner),
         }
@@ -234,10 +292,10 @@ pub async fn assemble<D: Dialer>(
         }
     }
     for (source, volumes) in &archives {
-        match from_sevenz(source, &nzb.passwords).await? {
-            Ok((name, kind, media)) => {
+        match from_sevenz(source, &nzb.passwords, progress).await? {
+            Ok((_, name, kind, media, packed)) => {
                 let media_files = volumes.iter().map(|p| media_file(p)).collect();
-                return Ok(done(name, kind, media, media_files));
+                return Ok(done(name, kind, packed, media, media_files));
             }
             Err(inner) => found.extend(inner),
         }
@@ -254,7 +312,7 @@ pub async fn assemble<D: Dialer>(
             let size = joined.len();
             if best.as_ref().is_none_or(|(s, _)| size > *s) {
                 let media_files = pieces.iter().map(|(_, p)| media_file(p)).collect();
-                best = Some((size, done(stem, kind, Arc::new(joined), media_files)));
+                best = Some((size, done(stem, kind, Packed::plain(Packing::Split), Arc::new(joined), media_files)));
             }
         }
     }
@@ -264,7 +322,13 @@ pub async fn assemble<D: Dialer>(
         if best.as_ref().is_none_or(|(s, _)| p.size > *s) {
             best = Some((
                 p.size,
-                done(p.name().to_owned(), p.kind, Arc::clone(&p.file) as Arc<dyn ReadAt>, vec![media_file(p)]),
+                done(
+                    p.name().to_owned(),
+                    p.kind,
+                    Packed::plain(Packing::File),
+                    Arc::clone(&p.file) as Arc<dyn ReadAt>,
+                    vec![media_file(p)],
+                ),
             ));
         }
     }
@@ -285,10 +349,13 @@ pub async fn assemble<D: Dialer>(
 async fn from_sevenz(
     source: &Arc<dyn ReadAt>,
     passwords: &[Password],
-) -> Result<Result<(String, Kind, Arc<dyn ReadAt>), Vec<String>>, ReleaseError> {
+    progress: &Progress,
+) -> Result<Result<Member, Vec<String>>, ReleaseError> {
+    progress.enter(Stage::Password, 0);
     let archive = sevenz::read_archive(source.as_ref(), passwords).await.map_err(seven_error)?;
+    progress.enter(Stage::Contents, archive.entries.iter().filter(|e| !e.is_dir).take(MAX_7Z_PROBED).count());
     let mut names = Vec::new();
-    let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
+    let mut best: Option<Member> = None;
     let mut refusal: Option<ReleaseError> = None;
     // The password that worked so far (the one that opened an encrypted header, else the first to
     // open a file): tried first on the next encrypted file.
@@ -297,6 +364,7 @@ async fn from_sevenz(
     let mut unconfirmed = false;
     // Each opened entry may cost a packed read: look at a bounded number only.
     for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).take(MAX_7Z_PROBED) {
+        progress.advance();
         names.push(e.name.clone());
         let opened = if let Some(aes) = archive.aes_of(i) {
             if passwords.is_empty() {
@@ -328,11 +396,16 @@ async fn from_sevenz(
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let kind = detect::sniff(head.get(..got).unwrap_or_default());
         if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| e.size > *s) {
-            best = Some((e.size, e.name.clone(), kind, opened));
+            let packed = Packed {
+                packing: Packing::SevenZip,
+                compressed: archive.is_compressed(i),
+                encrypted: archive.aes_of(i).is_some(),
+            };
+            best = Some((e.size, e.name.clone(), kind, opened, packed));
         }
     }
     match (best, refusal) {
-        (Some((_, name, kind, media)), _) => Ok(Ok((name, kind, media))),
+        (Some(member), _) => Ok(Ok(member)),
         (None, Some(r)) => Err(r),
         (None, None) if unconfirmed => Err(ReleaseError::WrongPassword),
         (None, None) => Ok(Err(names)),
@@ -380,7 +453,7 @@ async fn open_encrypted(
 /// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
 /// archive holds when none of it is playable.
 /// The volumes are returned too: they are the posted files the media comes from.
-type RarMedia<'a, D> = (String, Kind, Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
+type RarMedia<'a, D> = (Member, Vec<&'a Probed<D>>);
 
 /// What a RAR failure means for the release: the password outcomes are the player's own messages.
 fn rar_error(e: RarError) -> ReleaseError {
@@ -396,9 +469,11 @@ fn rar_error(e: RarError) -> ReleaseError {
 async fn from_rar<'a, D: Dialer>(
     rars: &[&'a Probed<D>],
     passwords: &[Password],
+    progress: &Progress,
 ) -> Result<Result<RarMedia<'a, D>, Vec<String>>, ReleaseError> {
     let mut ordered: Vec<&Probed<D>> = rars.to_vec();
     ordered.sort_by_key(|p| (p.rank().unwrap_or(u64::MAX), p.nzb_index));
+    progress.enter(Stage::Volumes, ordered.len());
 
     // The indexer's passwords, the one that fits is found once and used for every volume.
     let ring = KeyRing::new(passwords);
@@ -411,6 +486,7 @@ async fn from_rar<'a, D: Dialer>(
             }
             Err(e) => return Err(ReleaseError::Incomplete(format!("a RAR volume cannot be read ({e})"))),
         }
+        progress.advance();
     }
     // RAR5 records volume numbers (the first volume has none): they beat any naming.
     if volumes.iter().any(|(_, v)| v.number.is_some()) {
@@ -421,21 +497,29 @@ async fn from_rar<'a, D: Dialer>(
 
     let sources: Vec<Arc<dyn ReadAt>> = volumes.iter().map(|(p, _)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
     // Encrypted files: settle which password opens them before anything is read.
+    progress.enter(Stage::Password, 0);
     rar::choose_password(&inner, &sources, &ring).await.map_err(rar_error)?;
+    progress.enter(Stage::Contents, inner.len());
     let mut names = Vec::new();
-    let mut best: Option<(u64, String, Kind, Arc<dyn ReadAt>)> = None;
+    let mut best: Option<Member> = None;
     for file in inner {
+        progress.advance();
         names.push(file.name.clone());
         let opened = file.open(&sources, &ring).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let mut head = [0u8; HEAD_LEN];
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let kind = detect::sniff(head.get(..got).unwrap_or_default());
         if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| file.size > *s) {
-            best = Some((file.size, file.name.clone(), kind, opened));
+            let packed = Packed {
+                packing: Packing::Rar,
+                compressed: file.comp.is_some(),
+                encrypted: file.pieces.iter().any(|p| p.crypt.is_some()),
+            };
+            best = Some((file.size, file.name.clone(), kind, opened, packed));
         }
     }
     Ok(match best {
-        Some((_, name, kind, media)) => Ok((name, kind, media, volumes.iter().map(|(p, _)| *p).collect())),
+        Some(member) => Ok((member, volumes.iter().map(|(p, _)| *p).collect())),
         None => Err(names),
     })
 }
@@ -531,8 +615,12 @@ mod tests {
         let s = MockServer::new();
         let film = fake_mkv(6000);
         let nzb = nzb(rar_release(&s, &film, &["Film.part1.rar", "Film.part2.rar", "Film.part3.rar"], 700));
-        let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+        let seen = Progress::default();
+        let r = assemble_with(&nzb, &fetcher(&s), 2, &seen).await.unwrap();
         assert_eq!((r.name.as_str(), r.kind), ("Film.2020.mkv", Kind::Ebml));
+        assert_eq!(r.packed, Packed { packing: Packing::Rar, compressed: false, encrypted: false });
+        let last = seen.work().unwrap();
+        assert_eq!((last.what, last.done, last.total), ("contents", 1, 1), "volumes, then what they hold");
         assert_eq!(read_all(&r).await, film);
         // And at random offsets.
         let mut b = vec![0u8; 900];
@@ -720,7 +808,7 @@ mod tests {
     #[tokio::test]
     async fn a_film_in_a_7z_archive_plays_stored_or_compressed() {
         let film = fixture("in/film.mkv");
-        for archive in ["film_copy.7z", "film_lzma2.7z"] {
+        for (archive, compressed) in [("film_copy.7z", false), ("film_lzma2.7z", true)] {
             let s = MockServer::new();
             let nzb = nzb(vec![
                 post_file(&s, "n-", "movie.nfo", b"just text", 700),
@@ -728,6 +816,7 @@ mod tests {
             ]);
             let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
             assert_eq!((r.name.as_str(), r.kind), ("film.mkv", Kind::Ebml), "{archive}");
+            assert_eq!(r.packed, Packed { packing: Packing::SevenZip, compressed, encrypted: false }, "{archive}");
             assert_eq!(read_all(&r).await, film, "{archive}");
             assert_eq!(r.media_files.len(), 1);
         }

@@ -33,6 +33,9 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     track kept), the Content Security Policy, a phone-sized touch session. Exit code 1 on a failed check.
 #     Same docker run as 3a with `node /e2e/player.cjs`; /tmp/nm needs the web node_modules (pnpm install).
 
+# 3d. The steps and the details on the watch page (spec 19), with screenshots in /tmp/shots.
+#     Same docker run as 3c with `node /e2e/steps.cjs`. Restart the demo first: one stream per user.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

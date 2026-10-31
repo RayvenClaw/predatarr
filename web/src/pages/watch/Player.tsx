@@ -22,6 +22,7 @@ export function Player({
   initialAudio,
   startAt,
   trying = false,
+  onCanPlay,
 }: {
   id: string;
   ready: Ready;
@@ -29,6 +30,7 @@ export function Player({
   startAt: number;
   /** The film plays under another name ("Try anyway"): hls.js must not re-check the real one. */
   trying?: boolean;
+  onCanPlay?: () => void;
 }) {
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
@@ -61,7 +63,12 @@ export function Player({
             playsInline
             aria-label={ready.release_name}
           />
-          <PlayerExtras ready={ready} audio={plan.audio} onSwitchAudio={switchAudio} />
+          <PlayerExtras
+            ready={ready}
+            audio={plan.audio}
+            onSwitchAudio={switchAudio}
+            onCanPlay={onCanPlay}
+          />
         </VideoSkin>
       </VideoPlayer>
     </div>

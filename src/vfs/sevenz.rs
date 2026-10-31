@@ -521,6 +521,15 @@ impl Archive {
         self.folders.get(fi)?.aes()
     }
 
+    /// Whether file `index` is unpacked rather than stored (encryption alone does not count).
+    pub fn is_compressed(&self, index: usize) -> bool {
+        self.entries
+            .get(index)
+            .and_then(|e| e.place)
+            .and_then(|(fi, _)| self.folders.get(fi))
+            .is_some_and(|f| f.coders.iter().any(|c| !matches!(c, Coder::Copy | Coder::Aes(_))))
+    }
+
     /// The number of the offered password that opened the (encrypted) header, if there was one.
     pub fn header_password(&self) -> Option<usize> {
         self.header_password

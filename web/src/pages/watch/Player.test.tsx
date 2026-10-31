@@ -71,8 +71,24 @@ function ready(over: Partial<Ready> = {}): Ready {
     height: 1080,
     video_range: "SDR",
     audio: [
-      { index: 0, codec: "mp4a.40.2", language: "eng", name: "", channels: 6, default: true },
-      { index: 1, codec: "ac-3", language: "deu", name: "Deutsch", channels: 2, default: false },
+      {
+        index: 0,
+        codec: "mp4a.40.2",
+        language: "eng",
+        name: "",
+        channels: 6,
+        sample_rate: 48_000,
+        default: true,
+      },
+      {
+        index: 1,
+        codec: "ac-3",
+        language: "deu",
+        name: "Deutsch",
+        channels: 2,
+        sample_rate: 48_000,
+        default: false,
+      },
     ],
     subtitles: [],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
@@ -135,6 +151,15 @@ describe("the media", () => {
     const g = given();
     expect(g.src).toMatch(/master\.m3u8$/);
     expect(g.hls.startPosition).toBe(-1);
+  });
+
+  it("tells the page when the film can play", () => {
+    player.reset(freshState({ source: { canPlay: false, currentSrc: "" } }));
+    const onCanPlay = vi.fn();
+    render(<Player id="s1" ready={ready()} initialAudio={0} startAt={0} onCanPlay={onCanPlay} />);
+    expect(onCanPlay).not.toHaveBeenCalled();
+    act(() => player.set({ source: { canPlay: true, currentSrc: old } }));
+    expect(onCanPlay).toHaveBeenCalled();
   });
 
   it("keeps hls.js off workers (the policy has no worker-src) and titles the player", () => {

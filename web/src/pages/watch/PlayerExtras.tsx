@@ -13,7 +13,7 @@ import {
   usePlayer,
 } from "@videojs/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { audioName, type Audio, type Ready } from "./codec";
+import { audioLabel, type Ready } from "./codec";
 import { savePosition } from "./resume";
 import s from "./Watch.module.css";
 
@@ -23,12 +23,6 @@ const SAVE_EVERY = 5;
 export type Resume = { time: number; paused: boolean };
 
 type Caption = { language: string; label: string };
-
-function audioLabel(a: Audio): string {
-  const lang = a.language && a.language !== "und" ? a.language.toUpperCase() : "Unknown language";
-  const ch = a.channels === 1 ? "mono" : a.channels === 2 ? "stereo" : `${a.channels} channels`;
-  return `${a.name || lang} · ${audioName(a.codec)} · ${ch}`;
-}
 
 /** The track of the new source that is the one the viewer had (same language and name). */
 export function sameCaption<T extends Caption & { id: string }>(
@@ -138,10 +132,13 @@ export function PlayerExtras({
   ready,
   audio,
   onSwitchAudio,
+  onCanPlay,
 }: {
   ready: Ready;
   audio: number | null;
   onSwitchAudio: (audio: number, resume: Resume) => void;
+  /** Enough of the film arrived to show a picture. */
+  onCanPlay?: () => void;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -183,6 +180,9 @@ export function PlayerExtras({
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
+  useEffect(() => {
+    if (canPlay) onCanPlay?.();
+  }, [canPlay, onCanPlay]);
   const current = source?.currentSrc ?? "";
   const setRate = rate?.setPlaybackRate;
   const select = tracks?.selectSubtitlesTrack;

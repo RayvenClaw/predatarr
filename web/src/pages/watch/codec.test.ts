@@ -21,8 +21,24 @@ function ready(over: Partial<Ready> = {}): Ready {
     video_range: "SDR",
     video_converted: false,
     audio: [
-      { index: 0, codec: "ac-3", language: "eng", name: "", channels: 6, default: true },
-      { index: 1, codec: "mp4a.40.2", language: "deu", name: "", channels: 2, default: false },
+      {
+        index: 0,
+        codec: "ac-3",
+        language: "eng",
+        name: "",
+        channels: 6,
+        sample_rate: 48_000,
+        default: true,
+      },
+      {
+        index: 1,
+        codec: "mp4a.40.2",
+        language: "deu",
+        name: "",
+        channels: 2,
+        sample_rate: 48_000,
+        default: false,
+      },
     ],
     subtitles: [],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
@@ -106,8 +122,24 @@ describe("checkPlayability", () => {
   it("tries the default track first whatever the file order", async () => {
     const r = ready({
       audio: [
-        { index: 0, codec: "mp4a.40.2", language: "eng", name: "", channels: 2, default: false },
-        { index: 1, codec: "opus", language: "deu", name: "", channels: 2, default: true },
+        {
+          index: 0,
+          codec: "mp4a.40.2",
+          language: "eng",
+          name: "",
+          channels: 2,
+          sample_rate: 48_000,
+          default: false,
+        },
+        {
+          index: 1,
+          codec: "opus",
+          language: "deu",
+          name: "",
+          channels: 2,
+          sample_rate: 48_000,
+          default: true,
+        },
       ],
     });
     const p = await checkPlayability(r, async () => true);

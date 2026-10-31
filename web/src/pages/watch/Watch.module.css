@@ -7,6 +7,13 @@
   color: var(--text-muted);
 }
 
+.phases li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: var(--sp-1);
+  align-items: baseline;
+}
+
 .phases li[data-state="now"] {
   color: var(--text);
   font-weight: 600;
@@ -14,6 +21,66 @@
 
 .phases li[data-state="done"] {
   color: var(--text-muted);
+}
+
+.phases li[data-state="failed"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* What a step is doing or found, on its own line under the step. */
+.stepDetail {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.stepTime {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  margin-top: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.panel[open] summary {
+  margin-bottom: var(--sp-2);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.facts dt {
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.factLine {
+  display: block;
 }
 
 .actions {

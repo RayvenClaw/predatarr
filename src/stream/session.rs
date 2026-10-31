@@ -26,6 +26,8 @@ use crate::usenet::fetch::{FetchSnapshot, Fetcher};
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
 use crate::vfs::health::{self, Health, Target, Verdict};
+use crate::vfs::progress::{Counted, Progress, Stage, Work};
+use crate::vfs::read::ReadAt;
 use crate::vfs::release::{self, ReleaseError};
 
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
@@ -222,6 +224,10 @@ pub struct Session {
     health_summary: Mutex<Option<HealthSummary>>,
     /// The NZB as it arrived, for saving it to the library.
     source: Mutex<Option<Arc<NzbSource>>>,
+    progress: Arc<Progress>,
+    /// The media file, once the release is assembled.
+    file: Mutex<Option<(String, StreamFile)>>,
+    last_build_ms: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -235,6 +241,8 @@ pub struct StreamAudio {
     pub language: String,
     pub name: String,
     pub channels: u32,
+    /// Samples per second; 0 when the file does not say.
+    pub sample_rate: u32,
     pub default: bool,
 }
 
@@ -278,6 +286,8 @@ pub struct StreamReady {
     pub video_codec: String,
     pub width: u32,
     pub height: u32,
+    /// Frames per second, when the file states it.
+    pub frame_rate: Option<f64>,
     pub video_range: &'static str,
     pub audio: Vec<StreamAudio>,
     pub missing_articles: u64,
@@ -295,12 +305,93 @@ impl StreamReady {
     }
 }
 
+/// When a step began, in milliseconds since the stream was started.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamStep {
+    pub phase: &'static str,
+    pub at_ms: u64,
+}
+
+/// What the NZB lists.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamNzb {
+    pub files: usize,
+    pub articles: usize,
+    pub encoded_bytes: u64,
+}
+
+/// What the media file is and how it is posted; known before it can play.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamFile {
+    /// What its first bytes showed: `ebml`, `mp4`, `ts`, `avi` or `flv`.
+    pub container: String,
+    /// `file`, `split`, `rar` or `7z`.
+    pub packing: &'static str,
+    /// Unpacked in sequence, so a seek reads its way there.
+    pub compressed: bool,
+    pub encrypted: bool,
+    pub size: u64,
+    /// The posted files it is read from (every RAR volume, every split piece).
+    pub posted_files: usize,
+}
+
+/// What the check of the articles found, also on a stream it stopped.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamChecked {
+    /// `ok`, `degraded` or `failed`.
+    pub verdict: &'static str,
+    pub missing: usize,
+    pub sampled: usize,
+    pub mbps: f64,
+}
+
+/// A provider as the stream sees it. Its last error stays with the AI API.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamProvider {
+    pub name: String,
+    pub in_use: usize,
+    pub max_connections: usize,
+    /// `closed` (working), `open` (not asked for now) or `half_open` (trying again).
+    pub breaker: &'static str,
+    /// While open: milliseconds until it is tried again.
+    pub retry_in_ms: Option<u64>,
+    pub dials_failed: u64,
+}
+
+/// How far a stream has come, on every answer (docs/specs/streaming.md §19). It names nothing.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamProgress {
+    pub elapsed_ms: u64,
+    /// When each step began; the last one is running unless the stream failed.
+    pub timeline: Vec<StreamStep>,
+    /// What the current step is doing.
+    pub work: Option<Work>,
+    /// Milliseconds since anything moved.
+    pub quiet_ms: u64,
+    /// Bytes taken from the media file so far.
+    pub bytes_read: u64,
+    pub nzb: Option<StreamNzb>,
+    pub file: Option<StreamFile>,
+    pub checked: Option<StreamChecked>,
+    pub segments_built: u64,
+    pub segments_failed: u64,
+    pub segments_building: usize,
+    /// How long the last segment took, queueing included; 0 before the first.
+    pub last_build_ms: u64,
+    pub providers: Vec<StreamProvider>,
+    /// Articles the server is fetching right now, for every stream together.
+    pub articles_in_flight: usize,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StreamInfo {
     pub id: String,
     pub phase: &'static str,
     pub failure: Option<StreamFailure>,
     pub ready: Option<StreamReady>,
+    /// The media file's name, once it is known.
+    pub file_name: Option<String>,
+    pub progress: StreamProgress,
     /// The NZB arrived, so it can be saved to the NZB Library.
     pub saveable: bool,
     /// The NZB Library entry holding this NZB, if it is saved.
@@ -334,6 +425,8 @@ impl Session {
             }
             other => (None, other.name(), None),
         };
+        // Outside the literal below: its lock guards live until it ends, and `info` takes the same locks.
+        let ready = self.info().ready.map(StreamReady::without_names);
         let d = SessionDiag {
             id: self.id.clone(),
             owner: self.owner.clone(),
@@ -345,19 +438,52 @@ impl Session {
             phase,
             failure,
             timeline: lock(&self.timeline).clone(),
+            work: self.progress.work(),
+            bytes_read: self.progress.bytes_read(),
+            quiet_ms: self.progress.quiet_ms(),
             nzb: lock(&self.nzb_summary).clone(),
             release: lock(&self.release_summary).clone(),
             health: lock(&self.health_summary).clone(),
-            ready: self.info().ready.map(StreamReady::without_names),
+            ready,
             plan_ms,
             counters: Counters {
                 segments_served: self.served.load(Ordering::Relaxed),
                 build_failures: self.build_failures.load(Ordering::Relaxed),
                 segment_cache_bytes: self.cache.bytes(),
                 segment_cache_entries: self.cache.len(),
+                segments_building: lock(&self.building).len(),
+                last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
             },
         };
         if full { d } else { d.trimmed() }
+    }
+
+    fn progress(&self) -> StreamProgress {
+        StreamProgress {
+            elapsed_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            timeline: lock(&self.timeline).iter().map(|t| StreamStep { phase: t.phase, at_ms: t.at_ms }).collect(),
+            work: self.progress.work(),
+            quiet_ms: self.progress.quiet_ms(),
+            bytes_read: self.progress.bytes_read(),
+            nzb: lock(&self.nzb_summary).as_ref().map(|n| StreamNzb {
+                files: n.files,
+                articles: n.segments,
+                encoded_bytes: n.encoded_bytes,
+            }),
+            file: lock(&self.file).as_ref().map(|(_, f)| f.clone()),
+            checked: lock(&self.health_summary).as_ref().map(|h| StreamChecked {
+                verdict: h.verdict,
+                missing: h.missing,
+                sampled: h.sampled,
+                mbps: h.mbps,
+            }),
+            segments_built: self.served.load(Ordering::Relaxed),
+            segments_failed: self.build_failures.load(Ordering::Relaxed),
+            segments_building: lock(&self.building).len(),
+            last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
+            providers: Vec::new(),
+            articles_in_flight: 0,
+        }
     }
 
     pub fn touch(&self) {
@@ -371,12 +497,16 @@ impl Session {
 
     pub fn info(&self) -> StreamInfo {
         let saveable = lock(&self.source).is_some();
+        let file_name = lock(&self.file).as_ref().map(|(name, _)| name.clone());
+        let progress = self.progress();
         let phase = lock(&self.phase);
         let mut info = StreamInfo {
             id: self.id.clone(),
             phase: phase.name(),
             failure: None,
             ready: None,
+            file_name,
+            progress,
             saveable,
             library_id: None,
         };
@@ -404,6 +534,12 @@ impl Session {
                     video_converted: r.stream.converted(),
                     width: v.map_or(0, |v| v.width),
                     height: v.map_or(0, |v| v.height),
+                    frame_rate: r
+                        .stream
+                        .video()
+                        .default_duration_ns
+                        .filter(|ns| *ns > 0)
+                        .map(|ns| 1_000_000_000.0 / ns as f64),
                     video_range: playlist::video_range(v.and_then(|v| v.colour.transfer)),
                     audio: r
                         .stream
@@ -416,6 +552,7 @@ impl Session {
                             language: a.track.language.clone(),
                             name: a.track.name.clone(),
                             channels: a.track.audio.as_ref().map_or(0, |x| x.channels),
+                            sample_rate: a.track.audio.as_ref().map_or(0, |x| x.sample_rate as u32),
                             default: a.track.default,
                         })
                         .collect(),
@@ -510,12 +647,15 @@ impl Session {
         let cell = Arc::clone(lock(&self.building).entry(key.clone()).or_default());
         let built = cell
             .get_or_init(|| async {
+                let began = Instant::now();
                 let Ok(_permit) = BUILDS.acquire().await else { return Err(()) };
                 match r.stream.segment(n, audio).await {
                     Ok(bytes) => {
                         let bytes = Arc::new(bytes);
                         self.cache.insert(&key, Arc::clone(&bytes), bytes.len());
                         self.served.fetch_add(1, Ordering::Relaxed);
+                        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        self.last_build_ms.store(ms, Ordering::Relaxed);
                         Ok(bytes)
                     }
                     Err(e) => {
@@ -643,6 +783,9 @@ impl<D: Dialer> Sessions<D> {
             release_summary: Mutex::new(None),
             health_summary: Mutex::new(None),
             source: Mutex::new(None),
+            progress: Arc::new(Progress::default()),
+            file: Mutex::new(None),
+            last_build_ms: AtomicU64::new(0),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -765,17 +908,27 @@ async fn prepare<D: Dialer, F, T>(
     *lock(&s.source) = source;
     *lock(&s.nzb_summary) = Some(NzbSummary::of(&nzb));
     s.set(Phase::Probing);
-    let release = match release::assemble(&nzb, fetcher, readahead).await {
+    let release = match release::assemble_with(&nzb, fetcher, readahead, &s.progress).await {
         Ok(r) => r,
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "release cannot be streamed");
             return s.set(Phase::Failed((&e).into()));
         }
     };
-    *lock(&s.release_summary) = Some(ReleaseSummary::of(&release));
+    let summary = ReleaseSummary::of(&release);
+    let file = StreamFile {
+        container: summary.kind.clone(),
+        packing: summary.packing,
+        compressed: summary.compressed,
+        encrypted: summary.encrypted,
+        size: release.media.len(),
+        posted_files: release.media_files.len(),
+    };
+    *lock(&s.file) = Some((release.name.clone(), file));
+    *lock(&s.release_summary) = Some(summary);
     s.set(Phase::Checking);
     let targets: Vec<Target<'_>> = release.media_files.iter().map(|m| Target { layout: &m.layout }).collect();
-    let health = health::check(fetcher, &targets).await;
+    let health = health::check_with(fetcher, &targets, &s.progress).await;
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
@@ -788,12 +941,15 @@ async fn prepare<D: Dialer, F, T>(
         )
         .with_detail(health.reasons.join("; "))));
     }
+    s.progress.enter(Stage::Index, 0);
     s.set(Phase::Opening);
     let file_bytes = release.media.len();
-    match Stream::open_with(Arc::clone(&release.media), &opts).await {
+    let media: Arc<dyn ReadAt> = Arc::new(Counted::new(Arc::clone(&release.media), Arc::clone(&s.progress)));
+    match Stream::open_with(media, &opts).await {
         Ok(stream) => {
             let subs = stream.subtitle_tracks();
             let vtt = subs.iter().map(|_| OnceCell::new()).collect();
+            s.progress.enter(Stage::Idle, 0);
             s.set(Phase::Ready(Arc::new(Ready {
                 stream: Arc::new(stream),
                 release_name: release.name,
@@ -1060,6 +1216,56 @@ mod tests {
         assert_eq!(f.code, "incomplete");
         assert!(f.message.contains("checked articles are missing"), "{}", f.message);
         assert!(s.master_playlist(None).is_none() && s.segment(0, None).await.is_none());
+        // What it had found stays, so the page can say where it stopped.
+        let p = i.progress;
+        let phases: Vec<&str> = p.timeline.iter().map(|t| t.phase).collect();
+        assert_eq!(phases, ["fetching_nzb", "probing", "checking", "failed"]);
+        assert_eq!(p.checked.as_ref().map(|c| (c.verdict, c.missing)), Some(("failed", 3)));
+        assert_eq!(p.file.as_ref().map(|f| f.container.as_str()), Some("ebml"));
+        assert_eq!(p.work.map(|w| w.what), Some("speed"));
+    }
+
+    #[tokio::test]
+    async fn progress_says_what_a_stream_is_and_how_far_it_has_come() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let (articles, size) = (nzb.files[0].segments.len(), H264.len() as u64);
+        let (release, wait) = tokio::sync::oneshot::channel::<Nzb>();
+        let s = sessions.create("alice", 1, "k", async move { Ok(wait.await.unwrap()) }).unwrap();
+
+        // Waiting for the indexer: nothing known yet, and the time keeps running.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let i = s.info();
+        assert_eq!((i.phase, i.file_name.as_deref()), ("fetching_nzb", None));
+        assert!(i.progress.quiet_ms >= 15 && i.progress.elapsed_ms >= i.progress.quiet_ms, "{:?}", i.progress);
+        assert!(i.progress.nzb.is_none() && i.progress.file.is_none() && i.progress.work.is_none());
+
+        release.send(nzb).unwrap();
+        let i = wait_ready(&s).await;
+        assert_eq!(i.phase, "ready", "{:?}", i.failure);
+        assert_eq!(i.file_name.as_deref(), Some("Film.2020.mkv"));
+        let p = &i.progress;
+        let phases: Vec<&str> = p.timeline.iter().map(|t| t.phase).collect();
+        assert_eq!(phases, ["fetching_nzb", "probing", "checking", "opening", "ready"]);
+        assert!(p.timeline.windows(2).all(|w| w[0].at_ms <= w[1].at_ms));
+        assert!(p.work.is_none(), "nothing is being prepared any more");
+        assert!(p.bytes_read > 0, "reading the index counts");
+        assert_eq!(p.nzb.as_ref().map(|n| (n.files, n.articles)), Some((1, articles)));
+        let f = p.file.as_ref().unwrap();
+        assert_eq!((f.container.as_str(), f.packing, f.size, f.posted_files), ("ebml", "file", size, 1));
+        assert!(!f.compressed && !f.encrypted);
+        assert_eq!(p.checked.as_ref().map(|c| c.verdict), Some("ok"));
+        assert_eq!((p.segments_built, p.segments_failed, p.segments_building), (0, 0, 0));
+        let a = &i.ready.as_ref().unwrap().audio[0];
+        assert!(a.sample_rate > 0, "{a:?}");
+
+        s.segment(0, Some(0)).await.unwrap().unwrap();
+        let p = s.info().progress;
+        assert_eq!((p.segments_built, p.segments_building), (1, 0));
+        // The diagnostics show the same counts, and no name.
+        let d = s.diag(true);
+        assert_eq!(d.release.as_ref().map(|r| r.packing), Some("file"));
+        assert!(!serde_json::to_string(&d).unwrap().contains("Film.2020"));
     }
 
     #[tokio::test]

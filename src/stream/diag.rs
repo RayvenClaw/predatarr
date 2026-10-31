@@ -13,6 +13,7 @@ use serde::Serialize;
 use super::session::StreamReady;
 use crate::usenet::nzb::Nzb;
 use crate::vfs::health::{Health, Verdict};
+use crate::vfs::progress::Work;
 use crate::vfs::release::Release;
 
 /// Sessions kept in the history.
@@ -79,6 +80,10 @@ pub struct MediaFileSummary {
 pub struct ReleaseSummary {
     /// What the media file chosen is.
     pub kind: String,
+    /// How it is posted: `file`, `split`, `rar` or `7z`.
+    pub packing: &'static str,
+    pub compressed: bool,
+    pub encrypted: bool,
     /// Every NZB file that could be probed.
     pub files: Vec<ReleaseFileSummary>,
     /// The posted files the media is read from (the file, every RAR volume, every split piece).
@@ -89,6 +94,9 @@ impl ReleaseSummary {
     pub fn of(r: &Release) -> Self {
         ReleaseSummary {
             kind: format!("{:?}", r.kind).to_lowercase(),
+            packing: r.packed.packing.name(),
+            compressed: r.packed.compressed,
+            encrypted: r.packed.encrypted,
             files: r
                 .files
                 .iter()
@@ -152,6 +160,9 @@ pub struct Counters {
     pub build_failures: u64,
     pub segment_cache_bytes: usize,
     pub segment_cache_entries: usize,
+    pub segments_building: usize,
+    /// How long the last segment took, queueing included.
+    pub last_build_ms: u64,
 }
 
 /// One session as the AI API shows it. The list view leaves out the long lists.
@@ -168,6 +179,12 @@ pub struct SessionDiag {
     pub phase: &'static str,
     pub failure: Option<FailureDiag>,
     pub timeline: Vec<PhaseStamp>,
+    /// What the current step is doing; on a failed session, what it was doing when it stopped.
+    pub work: Option<Work>,
+    /// Bytes taken from the media file so far.
+    pub bytes_read: u64,
+    /// Milliseconds since anything moved.
+    pub quiet_ms: u64,
     pub nzb: Option<NzbSummary>,
     pub release: Option<ReleaseSummary>,
     pub health: Option<HealthSummary>,

@@ -25,7 +25,7 @@ use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::stats;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
-use crate::stream::session::{CreateError, SegmentError, Session, StreamFailure, StreamInfo};
+use crate::stream::session::{CreateError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider};
 use crate::stream::source::{Fetched, NzbSource};
 use crate::usenet::dialer::ProviderConfig;
 use crate::usenet::nzb;
@@ -154,6 +154,22 @@ where
 /// read on each answer rather than kept in the session.
 pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
     let mut info = s.info();
+    if let Some(sessions) = st.streams.current().await {
+        let fetch = sessions.fetch_snapshot();
+        info.progress.articles_in_flight = fetch.in_flight;
+        info.progress.providers = fetch
+            .providers
+            .into_iter()
+            .map(|p| StreamProvider {
+                name: p.name,
+                in_use: p.pool.in_use,
+                max_connections: p.pool.max_connections,
+                breaker: p.pool.breaker,
+                retry_in_ms: p.pool.breaker_retry_in_ms,
+                dials_failed: p.pool.dials_failed,
+            })
+            .collect();
+    }
     if let Some(ready) = &mut info.ready {
         ready.resume_key = st.key.tag("stream-resume", ready.release_name.as_bytes());
     }

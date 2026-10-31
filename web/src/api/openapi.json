@@ -19036,6 +19036,7 @@
           "language",
           "name",
           "channels",
+          "sample_rate",
           "default"
         ],
         "properties": {
@@ -19059,6 +19060,40 @@
           },
           "name": {
             "type": "string"
+          },
+          "sample_rate": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Samples per second; 0 when the file does not say.",
+            "minimum": 0
+          }
+        }
+      },
+      "StreamChecked": {
+        "type": "object",
+        "description": "What the check of the articles found, also on a stream it stopped.",
+        "required": [
+          "verdict",
+          "missing",
+          "sampled",
+          "mbps"
+        ],
+        "properties": {
+          "mbps": {
+            "type": "number",
+            "format": "double"
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`ok`, `degraded` or `failed`."
           }
         }
       },
@@ -19075,6 +19110,45 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "StreamFile": {
+        "type": "object",
+        "description": "What the media file is and how it is posted; known before it can play.",
+        "required": [
+          "container",
+          "packing",
+          "compressed",
+          "encrypted",
+          "size",
+          "posted_files"
+        ],
+        "properties": {
+          "compressed": {
+            "type": "boolean",
+            "description": "Unpacked in sequence, so a seek reads its way there."
+          },
+          "container": {
+            "type": "string",
+            "description": "What its first bytes showed: `ebml`, `mp4`, `ts`, `avi` or `flv`."
+          },
+          "encrypted": {
+            "type": "boolean"
+          },
+          "packing": {
+            "type": "string",
+            "description": "`file`, `split`, `rar` or `7z`."
+          },
+          "posted_files": {
+            "type": "integer",
+            "description": "The posted files it is read from (every RAR volume, every split piece).",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -19123,6 +19197,7 @@
         "required": [
           "id",
           "phase",
+          "progress",
           "saveable"
         ],
         "properties": {
@@ -19135,6 +19210,13 @@
                 "type": "null"
               }
             ]
+          },
+          "file_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media file's name, once it is known."
           },
           "id": {
             "type": "string"
@@ -19150,6 +19232,9 @@
           "phase": {
             "type": "string"
           },
+          "progress": {
+            "$ref": "#/components/schemas/StreamProgress"
+          },
           "ready": {
             "oneOf": [
               {
@@ -19163,6 +19248,186 @@
           "saveable": {
             "type": "boolean",
             "description": "The NZB arrived, so it can be saved to the NZB Library."
+          }
+        }
+      },
+      "StreamNzb": {
+        "type": "object",
+        "description": "What the NZB lists.",
+        "required": [
+          "files",
+          "articles",
+          "encoded_bytes"
+        ],
+        "properties": {
+          "articles": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "encoded_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "StreamProgress": {
+        "type": "object",
+        "description": "How far a stream has come, on every answer (docs/specs/streaming.md §19). It names nothing.",
+        "required": [
+          "elapsed_ms",
+          "timeline",
+          "quiet_ms",
+          "bytes_read",
+          "segments_built",
+          "segments_failed",
+          "segments_building",
+          "last_build_ms",
+          "providers",
+          "articles_in_flight"
+        ],
+        "properties": {
+          "articles_in_flight": {
+            "type": "integer",
+            "description": "Articles the server is fetching right now, for every stream together.",
+            "minimum": 0
+          },
+          "bytes_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes taken from the media file so far.",
+            "minimum": 0
+          },
+          "checked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamChecked"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_build_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the last segment took, queueing included; 0 before the first.",
+            "minimum": 0
+          },
+          "nzb": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamNzb"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamProvider"
+            }
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since anything moved.",
+            "minimum": 0
+          },
+          "segments_building": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segments_built": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "segments_failed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamStep"
+            },
+            "description": "When each step began; the last one is running unless the stream failed."
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamWork",
+                "description": "What the current step is doing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "StreamProvider": {
+        "type": "object",
+        "description": "A provider as the stream sees it. Its last error stays with the AI API.",
+        "required": [
+          "name",
+          "in_use",
+          "max_connections",
+          "breaker",
+          "dials_failed"
+        ],
+        "properties": {
+          "breaker": {
+            "type": "string",
+            "description": "`closed` (working), `open` (not asked for now) or `half_open` (trying again)."
+          },
+          "dials_failed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "in_use": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "retry_in_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While open: milliseconds until it is tried again.",
+            "minimum": 0
           }
         }
       },
@@ -19196,6 +19461,14 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "frame_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Frames per second, when the file states it."
           },
           "gap_bytes": {
             "type": "integer",
@@ -19279,6 +19552,24 @@
         },
         "additionalProperties": false
       },
+      "StreamStep": {
+        "type": "object",
+        "description": "When a step began, in milliseconds since the stream was started.",
+        "required": [
+          "phase",
+          "at_ms"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "phase": {
+            "type": "string"
+          }
+        }
+      },
       "StreamSubtitle": {
         "type": "object",
         "required": [
@@ -19304,6 +19595,31 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "StreamWork": {
+        "type": "object",
+        "description": "What a stage has got through; `total` is 0 when it cannot be counted.",
+        "required": [
+          "what",
+          "done",
+          "total"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "what": {
+            "type": "string",
+            "description": "`files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`."
           }
         }
       },

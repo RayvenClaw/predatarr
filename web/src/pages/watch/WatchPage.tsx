@@ -21,7 +21,6 @@ import { formatBytes } from "../../lib/format";
 import { NZB_LIBRARY_KEY } from "../nzb-library/model";
 import {
   acceptHigh10,
-  audioName,
   browserSupports,
   checkPlayability,
   type Playability,
@@ -29,6 +28,8 @@ import {
   type Supported,
 } from "./codec";
 import { clock, loadPosition } from "./resume";
+import type { Browser } from "./steps";
+import { StreamDetails, StreamSteps } from "./StreamSteps";
 import { streamGone, streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
@@ -38,13 +39,6 @@ import s from "./Watch.module.css";
 const loadPlayer = () => import("./Player").then((m) => ({ default: m.Player }));
 void loadPlayer();
 const Player = lazy(loadPlayer);
-
-const PHASES = [
-  ["fetching_nzb", "Getting the release file from the indexer"],
-  ["probing", "Looking at the files on Usenet"],
-  ["checking", "Checking that the articles are there"],
-  ["opening", "Reading the video"],
-] as const;
 
 /** Where the stream was started from: the library says so in the link it opens this page with. */
 function useOrigin() {
@@ -92,25 +86,54 @@ function SaveNzb({ info }: { info: StreamInfo }) {
   );
 }
 
-function Preparing({ phase }: { phase: string }) {
-  // A saved release needs nothing from the indexer.
-  const steps = useOrigin().library ? PHASES.slice(1) : PHASES;
-  const at = steps.findIndex(([p]) => p === phase);
+const NO_BROWSER = { checked: false, canPlay: false };
+
+function Preparing({ info }: { info: StreamInfo }) {
+  const { library } = useOrigin();
   return (
-    <Card>
-      <ol className={s.phases} aria-label="Getting the stream ready">
-        {steps.map(([p, text], i) => (
-          <li
-            key={p}
-            aria-current={i === at ? "step" : undefined}
-            data-state={i < at ? "done" : i === at ? "now" : "next"}
-          >
-            <span aria-hidden="true">{i < at ? "✓" : i === at ? "…" : "·"}</span> {text}
-          </li>
-        ))}
-      </ol>
-      <Loading label="Preparing the stream…" />
-    </Card>
+    <>
+      <Card>
+        <StreamSteps info={info} library={library} browser={NO_BROWSER} />
+        <Loading label="Preparing the stream…" />
+      </Card>
+      <StreamDetails info={info} />
+    </>
+  );
+}
+
+/** Why it failed, and the step it stopped in. The way back stays above the list. */
+function Failed({ info }: { info: StreamInfo }) {
+  const { library } = useOrigin();
+  return (
+    <>
+      <EmptyState title="This release cannot be streamed" action={<BackLink />}>
+        {info.failure?.message ?? "It could not be prepared."}
+      </EmptyState>
+      <Card>
+        <StreamSteps info={info} library={library} browser={NO_BROWSER} />
+        {info.failure && <p className={s.meta}>Error code: {info.failure.code}</p>}
+      </Card>
+      <StreamDetails info={info} />
+    </>
+  );
+}
+
+/** Below the player: the steps fold away once the film can play. */
+function Below({ info, browser }: { info: StreamInfo; browser: Browser }) {
+  const { library } = useOrigin();
+  const steps = <StreamSteps info={info} library={library} browser={browser} />;
+  return (
+    <>
+      {browser.canPlay ? (
+        <details className={s.panel}>
+          <summary>How the stream started</summary>
+          {steps}
+        </details>
+      ) : (
+        <Card>{steps}</Card>
+      )}
+      <StreamDetails info={info} />
+    </>
   );
 }
 
@@ -146,10 +169,14 @@ function Playable({
   info,
   ready,
   supported,
+  canPlay,
+  onCanPlay,
 }: {
   info: StreamInfo;
   ready: Ready;
   supported: Supported;
+  canPlay: boolean;
+  onCanPlay: () => void;
 }) {
   const [play, setPlay] = useState<Playability | null>(null);
   // Set by "Try anyway": the name this browser accepts for a film it refused (§12.2).
@@ -173,44 +200,58 @@ function Playable({
   // undefined: not asked yet; null: start over; number: resume there.
   const [choice, setChoice] = useState<number | null | undefined>(undefined);
 
-  if (!play) return <Loading label="Checking what this browser can play…" />;
+  const below = <Below info={info} browser={{ checked: play !== null, canPlay }} />;
+  if (!play) {
+    return (
+      <>
+        <Loading label="Checking what this browser can play…" />
+        {below}
+      </>
+    );
+  }
   if (play.kind === "video") {
     return (
-      <Card>
-        <h2>This browser cannot play this video</h2>
-        <p>
-          The film is {play.family.name} ({play.codec}). It is sent as it is, without converting it,
-          and this browser has no decoder for it. {play.family.name} usually plays in{" "}
-          {play.family.who}.
-        </p>
-        {play.tryAs !== null && (
+      <>
+        <Card>
+          <h2>This browser cannot play this video</h2>
           <p>
-            This browser may still manage it: it refuses the format by name, and its decoder can
-            often play it anyway. If the picture stays black, it cannot.
+            The film is {play.family.name} ({play.codec}). It is sent as it is, without converting
+            it, and this browser has no decoder for it. {play.family.name} usually plays in{" "}
+            {play.family.who}.
           </p>
-        )}
-        <div className={s.actions}>
           {play.tryAs !== null && (
-            <Button variant="primary" onClick={() => setTryAs(play.tryAs)}>
-              Try anyway
-            </Button>
+            <p>
+              This browser may still manage it: it refuses the format by name, and its decoder can
+              often play it anyway. If the picture stays black, it cannot.
+            </p>
           )}
-          <BackLink />
-        </div>
-      </Card>
+          <div className={s.actions}>
+            {play.tryAs !== null && (
+              <Button variant="primary" onClick={() => setTryAs(play.tryAs)}>
+                Try anyway
+              </Button>
+            )}
+            <BackLink />
+          </div>
+        </Card>
+        {below}
+      </>
     );
   }
   if (saved !== null && choice === undefined) {
     return (
-      <Card>
-        <h2>Continue where you stopped?</h2>
-        <div className={s.actions}>
-          <Button variant="primary" onClick={() => setChoice(saved)}>
-            Resume at {clock(saved)}
-          </Button>
-          <Button onClick={() => setChoice(null)}>Start over</Button>
-        </div>
-      </Card>
+      <>
+        <Card>
+          <h2>Continue where you stopped?</h2>
+          <div className={s.actions}>
+            <Button variant="primary" onClick={() => setChoice(saved)}>
+              Resume at {clock(saved)}
+            </Button>
+            <Button onClick={() => setChoice(null)}>Start over</Button>
+          </div>
+        </Card>
+        {below}
+      </>
     );
   }
   return (
@@ -240,25 +281,25 @@ function Playable({
           initialAudio={play.audio}
           startAt={choice ?? 0}
           trying={tryAs !== null}
+          onCanPlay={onCanPlay}
         />
       </Suspense>
-      <p className={s.meta}>
-        {ready.width}×{ready.height} · {ready.video_codec}
-        {ready.audio[0] && ` · ${audioName(ready.audio[0].codec)}`} · measured{" "}
-        {ready.health.mbps.toFixed(1)} MB/s
-      </p>
+      {below}
     </>
   );
 }
 
 export function WatchPage({ supported = browserSupports }: { supported?: Supported }) {
   const { id = "" } = useParams();
-  const q = useStream(id);
+  // The stream whose film could play: another id starts over.
+  const [playing, setPlaying] = useState<string | null>(null);
+  const canPlay = playing === id;
+  const q = useStream(id, canPlay);
   useStopOnLeave(id);
   const origin = useOrigin();
 
   const info = q.data;
-  const title = info?.ready?.release_name ?? "Watch";
+  const title = info?.ready?.release_name ?? info?.file_name ?? "Watch";
 
   let body;
   if (streamGone(q.error)) {
@@ -278,15 +319,24 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
   } else if (!info) {
     body = <Loading label="Opening the stream…" />;
   } else if (info.phase === "failed") {
-    body = (
-      <EmptyState title="This release cannot be streamed" action={<BackLink />}>
-        {info.failure?.message ?? "It could not be prepared."}
-      </EmptyState>
-    );
+    body = <Failed info={info} />;
   } else if (info.phase === "ready" && info.ready) {
-    body = <Playable info={info} ready={info.ready} supported={supported} />;
+    body = (
+      <Playable
+        info={info}
+        ready={info.ready}
+        supported={supported}
+        canPlay={canPlay}
+        onCanPlay={() => {
+          if (canPlay) return;
+          setPlaying(id);
+          // The next regular answer is seconds away; the first segment's numbers are there now.
+          void q.refetch();
+        }}
+      />
+    );
   } else {
-    body = <Preparing phase={info.phase} />;
+    body = <Preparing info={info} />;
   }
 
   return (

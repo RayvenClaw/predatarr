@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import { packingText, STUCK_MS, stepsOf, stuckNote, workText, type Browser } from "./steps";
+import { progress } from "./steps.fixture";
+import type { StreamInfo } from "./stream";
+
+type Progress = StreamInfo["progress"];
+
+const stream = (phase: string, p: Partial<Progress> = {}): StreamInfo => ({
+  id: "s1",
+  phase,
+  ready: null,
+  failure: null,
+  saveable: false,
+  library_id: null,
+  file_name: null,
+  progress: progress(p),
+});
+
+const nothing: Browser = { checked: false, canPlay: false };
+const states = (info: StreamInfo, browser = nothing, library = false) =>
+  stepsOf(info, { library, browser }).map((s) => `${s.key}:${s.state}`);
+
+const timeline = (...phases: [string, number][]) =>
+  phases.map(([phase, at_ms]) => ({ phase, at_ms }));
+
+describe("the steps", () => {
+  it("marks the running one and times it to now", () => {
+    const steps = stepsOf(
+      stream("probing", {
+        elapsed_ms: 2_500,
+        timeline: timeline(["fetching_nzb", 0], ["probing", 400]),
+        work: { what: "volumes", done: 3, total: 40 },
+      }),
+      { library: false, browser: nothing },
+    );
+    expect(steps.map((s) => s.state).slice(0, 3)).toEqual(["done", "now", "next"]);
+    expect(steps[0]?.ms).toBe(400);
+    expect(steps[1]).toMatchObject({ ms: 2_100, detail: "Reading RAR volume 3 of 40" });
+    expect(steps[2]).toMatchObject({ ms: null, detail: null });
+  });
+
+  it("leaves the indexer out for a saved release", () => {
+    expect(states(stream("checking"), nothing, true)[0]).toBe("probing:done");
+  });
+
+  it("marks the step a failed stream stopped in, keeping the ones behind it", () => {
+    const info = stream("failed", {
+      timeline: timeline(["fetching_nzb", 0], ["probing", 10], ["checking", 20], ["failed", 30]),
+      checked: { verdict: "failed", missing: 3, sampled: 20, mbps: 0 },
+    });
+    expect(states(info)).toEqual([
+      "fetching_nzb:done",
+      "probing:done",
+      "checking:failed",
+      "opening:next",
+      "browser:next",
+      "segment:next",
+      "picture:next",
+    ]);
+    expect(stepsOf(info, { library: false, browser: nothing })[2]?.detail).toBe(
+      "20 checked, 3 missing",
+    );
+  });
+
+  it("walks through the browser's part once the server is ready", () => {
+    const ready = (p: Partial<Progress> = {}) => stream("ready", p);
+    const tail = (info: StreamInfo, b: Browser) => states(info, b).slice(4);
+    expect(tail(ready(), nothing)).toEqual(["browser:now", "segment:next", "picture:next"]);
+    const checked = { checked: true, canPlay: false };
+    expect(tail(ready(), checked)).toEqual(["browser:done", "segment:now", "picture:next"]);
+    const built = ready({ segments_built: 1 });
+    expect(tail(built, checked)).toEqual(["browser:done", "segment:done", "picture:now"]);
+    expect(tail(built, { checked: true, canPlay: true })).toEqual([
+      "browser:done",
+      "segment:done",
+      "picture:done",
+    ]);
+    // The picture came between two answers from the server: it still had to have a segment.
+    expect(tail(ready(), { checked: true, canPlay: true })).toEqual([
+      "browser:done",
+      "segment:done",
+      "picture:done",
+    ]);
+  });
+
+  it("says what the first segment is up to", () => {
+    const detail = (p: Partial<Progress>) =>
+      stepsOf(stream("ready", p), { library: false, browser: nothing })[5]?.detail;
+    expect(detail({})).toBeNull();
+    expect(detail({ segments_building: 1 })).toBe("Building from Usenet");
+    expect(detail({ segments_building: 1, segments_failed: 2 })).toBe(
+      "Building from Usenet, 2 failed",
+    );
+    expect(detail({ segments_failed: 2 })).toBe("2 failed");
+    expect(detail({ segments_built: 1, last_build_ms: 800 })).toBe("Built in 800 ms");
+  });
+});
+
+describe("what a step is doing", () => {
+  it.each([
+    [{ what: "files", done: 2, total: 9 }, "File 2 of 9"],
+    [{ what: "contents", done: 1, total: 4 }, "Looking inside the archive: 1 of 4"],
+    [{ what: "articles", done: 16, total: 200 }, "16 of 200 articles checked"],
+    [{ what: "password", done: 0, total: 0 }, "Opening the archive"],
+    [{ what: "speed", done: 0, total: 0 }, "Measuring the download speed"],
+    [{ what: "index", done: 0, total: 0 }, "1.0 MB of the file read"],
+  ])("reads %j", (work, text) => {
+    expect(workText(progress({ work, bytes_read: 1_048_576 }))).toBe(text);
+  });
+
+  it("is nothing without work, and nothing for a kind it does not know", () => {
+    expect(workText(progress())).toBeNull();
+    expect(workText(progress({ work: { what: "new", done: 0, total: 0 } }))).toBeNull();
+  });
+});
+
+describe("how a file is posted", () => {
+  const file = (over: Partial<NonNullable<Progress["file"]>>) => ({
+    container: "ebml",
+    packing: "file",
+    compressed: false,
+    encrypted: false,
+    size: 1,
+    posted_files: 1,
+    ...over,
+  });
+
+  it.each([
+    [file({}), "plain file"],
+    [file({ packing: "split", posted_files: 3 }), "split into 3 pieces"],
+    [file({ packing: "rar", posted_files: 1 }), "RAR archive, 1 volume"],
+    [
+      file({ packing: "7z", posted_files: 2, compressed: true, encrypted: true }),
+      "7z archive, 2 volumes, compressed, encrypted",
+    ],
+  ])("%#", (f, text) => {
+    expect(packingText(f)).toBe(text);
+  });
+});
+
+describe("a stuck stream", () => {
+  const provider = (over: Partial<Progress["providers"][number]> = {}) => ({
+    name: "news",
+    in_use: 2,
+    max_connections: 20,
+    breaker: "closed",
+    retry_in_ms: null,
+    dials_failed: 0,
+    ...over,
+  });
+  const quiet = (p: Partial<Progress> = {}) => ({ quiet_ms: STUCK_MS, ...p });
+
+  it("says nothing while things move", () => {
+    expect(stuckNote(stream("probing", { quiet_ms: STUCK_MS - 1 }), false)).toBeNull();
+  });
+
+  it("blames the indexer while the release file is awaited", () => {
+    expect(stuckNote(stream("fetching_nzb", quiet()), false)).toBe(
+      "Nothing has moved for 10 s. Waiting for the indexer to answer.",
+    );
+  });
+
+  it("tells a dead provider from a busy one and from plain waiting", () => {
+    const open = provider({ breaker: "open", retry_in_ms: 12_000 });
+    expect(stuckNote(stream("probing", quiet({ providers: [open] })), false)).toContain(
+      "not answering. The next try is in 12 s.",
+    );
+    const full = provider({ in_use: 20 });
+    expect(stuckNote(stream("probing", quiet({ providers: [full] })), false)).toContain(
+      "All connections",
+    );
+    expect(stuckNote(stream("probing", quiet({ providers: [provider()] })), false)).toContain(
+      "Waiting for an answer from Usenet.",
+    );
+    // One provider still working: nothing is blamed on the other.
+    const both = [open, provider()];
+    expect(stuckNote(stream("probing", quiet({ providers: both })), false)).toContain(
+      "Waiting for an answer",
+    );
+  });
+
+  it("watches the first segment, and stops at the first picture or a failure", () => {
+    const building = quiet({ segments_building: 1 });
+    expect(stuckNote(stream("ready", building), false)).not.toBeNull();
+    expect(stuckNote(stream("ready", building), true)).toBeNull();
+    expect(stuckNote(stream("ready", quiet()), false)).toBeNull();
+    expect(stuckNote(stream("failed", quiet()), false)).toBeNull();
+  });
+});

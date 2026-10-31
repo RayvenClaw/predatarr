@@ -6576,11 +6576,39 @@ export interface components {
             index: number;
             language: string;
             name: string;
+            /**
+             * Format: int32
+             * @description Samples per second; 0 when the file does not say.
+             */
+            sample_rate: number;
+        };
+        /** @description What the check of the articles found, also on a stream it stopped. */
+        StreamChecked: {
+            /** Format: double */
+            mbps: number;
+            missing: number;
+            sampled: number;
+            /** @description `ok`, `degraded` or `failed`. */
+            verdict: string;
         };
         /** @description Why a session failed: a fixed code for programs and a text for people. */
         StreamFailure: {
             code: string;
             message: string;
+        };
+        /** @description What the media file is and how it is posted; known before it can play. */
+        StreamFile: {
+            /** @description Unpacked in sequence, so a seek reads its way there. */
+            compressed: boolean;
+            /** @description What its first bytes showed: `ebml`, `mp4`, `ts`, `avi` or `flv`. */
+            container: string;
+            encrypted: boolean;
+            /** @description `file`, `split`, `rar` or `7z`. */
+            packing: string;
+            /** @description The posted files it is read from (every RAR volume, every split piece). */
+            posted_files: number;
+            /** Format: int64 */
+            size: number;
         };
         /** @description What the pre-playback check found, for the player to show. */
         StreamHealth: {
@@ -6603,6 +6631,8 @@ export interface components {
         };
         StreamInfo: {
             failure?: components["schemas"]["StreamFailure"] | null;
+            /** @description The media file's name, once it is known. */
+            file_name?: string | null;
             id: string;
             /**
              * Format: int64
@@ -6610,14 +6640,76 @@ export interface components {
              */
             library_id?: number | null;
             phase: string;
+            progress: components["schemas"]["StreamProgress"];
             ready?: components["schemas"]["StreamReady"] | null;
             /** @description The NZB arrived, so it can be saved to the NZB Library. */
             saveable: boolean;
+        };
+        /** @description What the NZB lists. */
+        StreamNzb: {
+            articles: number;
+            /** Format: int64 */
+            encoded_bytes: number;
+            files: number;
+        };
+        /** @description How far a stream has come, on every answer (docs/specs/streaming.md §19). It names nothing. */
+        StreamProgress: {
+            /** @description Articles the server is fetching right now, for every stream together. */
+            articles_in_flight: number;
+            /**
+             * Format: int64
+             * @description Bytes taken from the media file so far.
+             */
+            bytes_read: number;
+            checked?: components["schemas"]["StreamChecked"] | null;
+            /** Format: int64 */
+            elapsed_ms: number;
+            file?: components["schemas"]["StreamFile"] | null;
+            /**
+             * Format: int64
+             * @description How long the last segment took, queueing included; 0 before the first.
+             */
+            last_build_ms: number;
+            nzb?: components["schemas"]["StreamNzb"] | null;
+            providers: components["schemas"]["StreamProvider"][];
+            /**
+             * Format: int64
+             * @description Milliseconds since anything moved.
+             */
+            quiet_ms: number;
+            segments_building: number;
+            /** Format: int64 */
+            segments_built: number;
+            /** Format: int64 */
+            segments_failed: number;
+            /** @description When each step began; the last one is running unless the stream failed. */
+            timeline: components["schemas"]["StreamStep"][];
+            work?: components["schemas"]["StreamWork"] | null;
+        };
+        /** @description A provider as the stream sees it. Its last error stays with the AI API. */
+        StreamProvider: {
+            /** @description `closed` (working), `open` (not asked for now) or `half_open` (trying again). */
+            breaker: string;
+            /** Format: int64 */
+            dials_failed: number;
+            in_use: number;
+            max_connections: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description While open: milliseconds until it is tried again.
+             */
+            retry_in_ms?: number | null;
         };
         StreamReady: {
             audio: components["schemas"]["StreamAudio"][];
             /** Format: int64 */
             duration_ms: number;
+            /**
+             * Format: double
+             * @description Frames per second, when the file states it.
+             */
+            frame_rate?: number | null;
             /** Format: int64 */
             gap_bytes: number;
             health: components["schemas"]["StreamHealth"];
@@ -6656,12 +6748,27 @@ export interface components {
         StreamSettingsPatch: {
             convert_video?: boolean | null;
         };
+        /** @description When a step began, in milliseconds since the stream was started. */
+        StreamStep: {
+            /** Format: int64 */
+            at_ms: number;
+            phase: string;
+        };
         StreamSubtitle: {
             default: boolean;
             forced: boolean;
             index: number;
             language: string;
             name: string;
+        };
+        /** @description What a stage has got through; `total` is 0 when it cannot be counted. */
+        StreamWork: {
+            /** Format: int64 */
+            done: number;
+            /** Format: int64 */
+            total: number;
+            /** @description `files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`. */
+            what: string;
         };
         SubCategoryOut: {
             /** Format: int32 */

@@ -5,20 +5,30 @@ import { mockApi, type Call } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import type { Ready, Supported } from "./codec";
 import { savePosition } from "./resume";
+import { progress } from "./steps.fixture";
 import type { StreamInfo } from "./stream";
 import { WatchPage } from "./WatchPage";
 
 // The page hands the playing part to the player (Player.test.tsx covers that one); here it is a
 // marker that shows what the page decided: which audio track and where to start.
 vi.mock("./Player", () => ({
-  Player: (p: { id: string; initialAudio: number | null; startAt: number }) => (
+  Player: (p: {
+    id: string;
+    initialAudio: number | null;
+    startAt: number;
+    onCanPlay?: () => void;
+  }) => (
     <div
       role="region"
       aria-label="Player"
       data-id={p.id}
       data-audio={String(p.initialAudio)}
       data-start={p.startAt}
-    />
+    >
+      <button type="button" onClick={p.onCanPlay}>
+        first picture
+      </button>
+    </div>
   ),
 }));
 
@@ -33,10 +43,27 @@ function ready(over: Partial<Ready> = {}): Ready {
     video_codec: "avc1.640028",
     width: 1920,
     height: 1080,
+    frame_rate: 23.976,
     video_range: "SDR",
     audio: [
-      { index: 0, codec: "mp4a.40.2", language: "eng", name: "", channels: 6, default: true },
-      { index: 1, codec: "ac-3", language: "deu", name: "Deutsch", channels: 2, default: false },
+      {
+        index: 0,
+        codec: "mp4a.40.2",
+        language: "eng",
+        name: "",
+        channels: 6,
+        sample_rate: 48_000,
+        default: true,
+      },
+      {
+        index: 1,
+        codec: "ac-3",
+        language: "deu",
+        name: "Deutsch",
+        channels: 2,
+        sample_rate: 44_100,
+        default: false,
+      },
     ],
     subtitles: [{ index: 0, language: "eng", name: "English", default: false, forced: false }],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
@@ -59,6 +86,8 @@ const info = (
   failure: failure ?? null,
   saveable: false,
   library_id: null,
+  file_name: null,
+  progress: progress(),
 });
 
 const yes: Supported = async () => true;
@@ -120,6 +149,101 @@ describe("preparing and failing", () => {
       "/indexers/search",
     );
     expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("shows where a failed stream stopped, what it found and the code", async () => {
+    setup({
+      ...info("failed", undefined, { code: "unsupported", message: "No." }),
+      file_name: "Film.mkv",
+      progress: progress({
+        timeline: [
+          { phase: "fetching_nzb", at_ms: 0 },
+          { phase: "probing", at_ms: 300 },
+          { phase: "checking", at_ms: 900 },
+          { phase: "opening", at_ms: 1_000 },
+          { phase: "failed", at_ms: 3_000 },
+        ],
+        work: { what: "index", done: 0, total: 0 },
+        bytes_read: 2_048,
+        file: {
+          container: "avi",
+          packing: "rar",
+          compressed: true,
+          encrypted: false,
+          size: 1_073_741_824,
+          posted_files: 40,
+        },
+      }),
+    });
+    const steps = await screen.findByRole("list", { name: "Getting the stream ready" });
+    const stopped = within(steps)
+      .getByText(/Reading the video/)
+      .closest("li");
+    expect(stopped?.getAttribute("data-state")).toBe("failed");
+    expect(stopped?.textContent).toContain("2.0 KB of the file read");
+    expect(stopped?.textContent).toContain("2 s");
+    expect(screen.getByText("Error code: unsupported")).toBeTruthy();
+    expect(screen.getByText("AVI")).toBeTruthy();
+    expect(screen.getAllByText(/RAR archive, 40 volumes, compressed/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Film.mkv").length).toBe(2);
+  });
+
+  it("says what a stuck stream is waiting for, and names the file before it plays", async () => {
+    setup({
+      ...info("probing"),
+      file_name: "Film.mkv",
+      progress: progress({
+        quiet_ms: 30_000,
+        work: { what: "files", done: 3, total: 12 },
+        providers: [
+          {
+            name: "news",
+            in_use: 0,
+            max_connections: 20,
+            breaker: "open",
+            retry_in_ms: 4_000,
+            dials_failed: 5,
+          },
+        ],
+      }),
+    });
+    expect(await screen.findByText(/File 3 of 12/)).toBeTruthy();
+    expect(screen.getByText(/Nothing has moved for 30 s/).textContent).toContain(
+      "providers are not answering",
+    );
+    expect(screen.getByText(/0 of 20 connections in use, not answering/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Film.mkv" })).toBeTruthy();
+  });
+
+  it("folds the steps away once the film can play, and tells the file's details", async () => {
+    const user = userEvent.setup();
+    setup({
+      ...info("ready", ready()),
+      progress: progress({
+        segments_built: 1,
+        last_build_ms: 1_500,
+        file: {
+          container: "ebml",
+          packing: "file",
+          compressed: false,
+          encrypted: false,
+          size: 1_048_576,
+          posted_files: 1,
+        },
+      }),
+    });
+    await player();
+    const steps = await screen.findByRole("list", { name: "Getting the stream ready" });
+    expect(within(steps).getByText(/Built in 1.5 s/)).toBeTruthy();
+    expect(steps.closest("details")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "first picture" }));
+    expect(screen.getByText("How the stream started").closest("details")?.open).toBe(false);
+    expect(screen.getByText("Matroska (MKV, WebM)")).toBeTruthy();
+    expect(screen.getByText(/H.264 \(avc1.640028\), 1920×1080, 23.98 fps, SDR/)).toBeTruthy();
+    expect(screen.getByText("As it is, not converted")).toBeTruthy();
+    expect(screen.getByText(/Deutsch · Dolby Digital \(AC-3\) · stereo · 44.1 kHz/)).toBeTruthy();
+    expect(screen.getByText("English · ENG")).toBeTruthy();
   });
 
   it("saves the NZB once it arrived, whatever became of the stream, and says so", async () => {
@@ -226,7 +350,7 @@ describe("the codec check", () => {
     expect(
       await screen.findByRole("heading", { name: "This browser cannot play this video" }),
     ).toBeTruthy();
-    expect(screen.getByText(/HEVC \(H\.265\)/)).toBeTruthy();
+    expect(screen.getByText(/The film is HEVC \(H\.265\)/)).toBeTruthy();
     expect(screen.getByText(/usually plays in Safari/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
   });
@@ -251,8 +375,24 @@ describe("the codec check", () => {
   it("picks another audio track when the default one cannot be decoded, and says so", async () => {
     const r = ready({
       audio: [
-        { index: 0, codec: "ac-3", language: "eng", name: "", channels: 6, default: true },
-        { index: 1, codec: "mp4a.40.2", language: "deu", name: "", channels: 2, default: false },
+        {
+          index: 0,
+          codec: "ac-3",
+          language: "eng",
+          name: "",
+          channels: 6,
+          sample_rate: 48_000,
+          default: true,
+        },
+        {
+          index: 1,
+          codec: "mp4a.40.2",
+          language: "deu",
+          name: "",
+          channels: 2,
+          sample_rate: 48_000,
+          default: false,
+        },
       ],
     });
     setup(info("ready", r), async (t) => !t.includes("ac-3"));

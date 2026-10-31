@@ -7,15 +7,19 @@ export type StreamInfo = Schemas["StreamInfo"];
 
 export const streamKey = (id: string) => ["stream", id] as const;
 
-/** While preparing every 500 ms; once ready every 5 s (which also keeps the server's idle reaper away). */
+/**
+ * While preparing every 500 ms, every second until the first picture so its steps move, then every
+ * 5 s (which also keeps the server's idle reaper away).
+ */
 export const PREPARING_MS = 500;
+export const STARTING_MS = 1_000;
 export const PLAYING_MS = 5_000;
 
 /** The stream no longer exists, or the session that owned it does not. */
 export const streamGone = (e: unknown) =>
   e instanceof ApiError && (e.status === 404 || e.status === 401);
 
-export function useStream(id: string) {
+export function useStream(id: string, playing = false) {
   return useQuery({
     queryKey: streamKey(id),
     queryFn: ({ signal }) =>
@@ -25,7 +29,9 @@ export function useStream(id: string) {
       // the reaper away from a film that is playing fine from its buffer.
       if (streamGone(q.state.error)) return false;
       const phase = q.state.data?.phase;
-      return phase === "failed" ? false : phase === "ready" ? PLAYING_MS : PREPARING_MS;
+      if (phase === "failed") return false;
+      if (phase !== "ready") return PREPARING_MS;
+      return playing ? PLAYING_MS : STARTING_MS;
     },
     // The reaper counts requests, not visibility: a film in a hidden tab or in picture in picture
     // must keep asking.
