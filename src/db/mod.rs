@@ -218,7 +218,7 @@ pub async fn reclaim(db: &SqlitePool) -> Result<i64, sqlx::Error> {
     while excess > 0 {
         let step = excess.min(RECLAIM_STEP_PAGES);
         // A pragma argument can't be a bound parameter; `step` is a number computed here.
-        sqlx::query(&format!("PRAGMA incremental_vacuum({step})")).execute(db).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA incremental_vacuum({step})"))).execute(db).await?;
         released += step;
         excess -= step;
         if excess > 0 {
@@ -288,7 +288,7 @@ const DELETE_BATCH: i64 = 200;
 pub async fn delete_batched<'q>(
     db: &SqlitePool,
     sql: &'q str,
-    bind: impl Fn(Query<'q, Sqlite, SqliteArguments<'q>>) -> Query<'q, Sqlite, SqliteArguments<'q>>,
+    bind: impl Fn(Query<'q, Sqlite, SqliteArguments>) -> Query<'q, Sqlite, SqliteArguments>,
 ) -> Result<u64, sqlx::Error> {
     delete_batched_by(db, sql, DELETE_BATCH, bind).await
 }
@@ -299,12 +299,13 @@ pub async fn delete_batched_by<'q>(
     db: &SqlitePool,
     sql: &'q str,
     batch: i64,
-    bind: impl Fn(Query<'q, Sqlite, SqliteArguments<'q>>) -> Query<'q, Sqlite, SqliteArguments<'q>>,
+    bind: impl Fn(Query<'q, Sqlite, SqliteArguments>) -> Query<'q, Sqlite, SqliteArguments>,
 ) -> Result<u64, sqlx::Error> {
     let mut bulk = Bulk::new(db);
     let mut deleted = 0;
     loop {
-        let n = bind(sqlx::query(sql)).bind(batch).execute(bulk.conn().await?).await?.rows_affected();
+        let n =
+            bind(sqlx::query(sqlx::AssertSqlSafe(sql))).bind(batch).execute(bulk.conn().await?).await?.rows_affected();
         deleted += n;
         if n < batch as u64 {
             break;

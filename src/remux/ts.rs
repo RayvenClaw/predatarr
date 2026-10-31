@@ -174,7 +174,7 @@ pub fn read_tables(data: &[u8], layout: Layout) -> Option<Tables> {
             // table_id 0, then 5 header bytes, then 4-byte entries: program number + PMT pid.
             let len = usize::from(u16::from_be_bytes([*section.get(1)? & 0x0F, *section.get(2)?]));
             let body = section.get(8..3usize.checked_add(len)?.checked_sub(4)?)?;
-            for e in body.chunks_exact(4) {
+            for e in body.as_chunks::<4>().0 {
                 let program = u16::from_be_bytes([*e.first()?, *e.get(1)?]);
                 if program != 0 {
                     pmt_pid = pid_of(e.get(2..4)?);

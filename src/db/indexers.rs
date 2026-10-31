@@ -54,11 +54,14 @@ const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_h
     grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM indexer ORDER BY name")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await
 }
 
 pub async fn get(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<IndexerRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM indexer WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
@@ -278,25 +281,31 @@ const LINK_COLS: &str =
     min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error, tags_json";
 
 pub async fn links_for_indexer(db: &SqlitePool, indexer_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? ORDER BY instance_id"))
-        .bind(indexer_id)
-        .fetch_all(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? ORDER BY instance_id"
+    )))
+    .bind(indexer_id)
+    .fetch_all(db)
+    .await
 }
 
 pub async fn links_for_instance(db: &SqlitePool, instance_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE instance_id = ? ORDER BY indexer_id"))
-        .bind(instance_id)
-        .fetch_all(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LINK_COLS} FROM indexer_link WHERE instance_id = ? ORDER BY indexer_id"
+    )))
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
 }
 
 pub async fn get_link(db: &SqlitePool, indexer_id: i64, instance_id: i64) -> Result<Option<LinkRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? AND instance_id = ?"))
-        .bind(indexer_id)
-        .bind(instance_id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LINK_COLS} FROM indexer_link WHERE indexer_id = ? AND instance_id = ?"
+    )))
+    .bind(indexer_id)
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// What a user can set on a link; sync state is written by `record_sync`.
@@ -515,17 +524,19 @@ pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) 
             .bind(day)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(&format!("UPDATE indexer_usage SET {col} = {col} + ? WHERE indexer_id = ? AND day = ?"))
-            .bind(n)
-            .bind(id)
-            .bind(day)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE indexer_usage SET {col} = {col} + ? WHERE indexer_id = ? AND day = ?"
+        )))
+        .bind(n)
+        .bind(id)
+        .bind(day)
+        .execute(&mut *tx)
+        .await?;
         if col != "errors" {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO indexer_usage_hour (indexer_id, hour, {col}) VALUES (?, ?, ?)
                  ON CONFLICT (indexer_id, hour) DO UPDATE SET {col} = {col} + excluded.{col}"
-            ))
+            )))
             .bind(id)
             .bind(hour)
             .bind(n)
@@ -744,14 +755,16 @@ const SYNC_COLS: &str =
     "instance_id, level, proxy_url, drift_check_hours, purge_before_hunt, last_run_at, last_result_json";
 
 pub async fn get_sync(db: impl SqliteExecutor<'_>, instance_id: i64) -> Result<Option<SyncRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {SYNC_COLS} FROM indexer_sync WHERE instance_id = ?"))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {SYNC_COLS} FROM indexer_sync WHERE instance_id = ?")))
         .bind(instance_id)
         .fetch_optional(db)
         .await
 }
 
 pub async fn list_sync(db: &SqlitePool) -> Result<Vec<SyncRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {SYNC_COLS} FROM indexer_sync ORDER BY instance_id")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {SYNC_COLS} FROM indexer_sync ORDER BY instance_id")))
+        .fetch_all(db)
+        .await
 }
 
 pub async fn put_sync(
@@ -841,10 +854,10 @@ async fn take(db: &SqlitePool, id: i64, day: i64, column: &str, limit: Option<i6
         "queries" | "grabs" => column,
         _ => return Ok(false),
     };
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO indexer_usage (indexer_id, day, {col}) SELECT ?1, ?2, 1 WHERE ?3 IS NULL OR ?3 > 0
          ON CONFLICT (indexer_id, day) DO UPDATE SET {col} = {col} + 1 WHERE ?3 IS NULL OR {col} < ?3"
-    ))
+    )))
     .bind(id)
     .bind(day)
     .bind(limit)
@@ -869,10 +882,10 @@ pub async fn bump(db: &SqlitePool, id: i64, day: i64, column: &str) -> Result<()
         "cache_hits" | "stale_served" | "errors" => column,
         _ => return Ok(()),
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO indexer_usage (indexer_id, day, {col}) VALUES (?, ?, 1)
          ON CONFLICT (indexer_id, day) DO UPDATE SET {col} = {col} + 1"
-    ))
+    )))
     .bind(id)
     .bind(day)
     .execute(db)
@@ -992,13 +1005,13 @@ pub async fn calls_add_many(db: &SqlitePool, adds: &[(CallKey, CallAdd)]) -> Res
     for ((id, hour, kind, outcome, bucket), a) in adds {
         for (table, period, at) in [("indexer_call", "day", hour.div_euclid(24)), ("indexer_call_hour", "hour", *hour)]
         {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO {table} (indexer_id, {period}, kind, outcome, bucket, calls, ms_sum, ms_max, results, empty)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT (indexer_id, {period}, kind, outcome, bucket) DO UPDATE SET calls = calls + excluded.calls,
                    ms_sum = ms_sum + excluded.ms_sum, ms_max = MAX(ms_max, excluded.ms_max),
                    results = results + excluded.results, empty = empty + excluded.empty"
-            ))
+            )))
             .bind(id)
             .bind(at)
             .bind(kind)
@@ -1419,7 +1432,7 @@ async fn ring_trim(
     since: i64,
 ) -> Result<u64, sqlx::Error> {
     let newest_gone: Option<i64> =
-        sqlx::query_scalar(&format!("SELECT id FROM {table} ORDER BY id DESC LIMIT 1 OFFSET ?"))
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table} ORDER BY id DESC LIMIT 1 OFFSET ?")))
             .bind(keep)
             .fetch_optional(db)
             .await?;
@@ -1652,7 +1665,7 @@ mod tests {
     async fn the_release_search_reads_the_releases_once() {
         let db = crate::db::open_memory().await.unwrap();
         let sql = format!("EXPLAIN QUERY PLAN {REQUESTS_LIST}");
-        let mut q = sqlx::query_as::<_, (i64, i64, i64, String)>(&sql);
+        let mut q = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(sql));
         for _ in 0..12 {
             q = q.bind(None::<i64>);
         }

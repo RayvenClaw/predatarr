@@ -96,19 +96,18 @@ impl ReadAt for CbcRead {
             let skip = usize::try_from(off % 16).map_err(|_| ReadError::Corrupt("offset"))?;
             let mut out = Vec::with_capacity(skip.saturating_add(n));
             let mut prev: [u8; BLOCK] = if first == 0 { self.iv } else { [0; BLOCK] };
-            let mut chunks = ct.chunks_exact(BLOCK);
+            let mut chunks = ct.as_chunks::<BLOCK>().0.iter();
             if first != 0 {
-                prev.copy_from_slice(chunks.next().ok_or(ReadError::Corrupt("ciphertext ends early"))?);
+                prev = *chunks.next().ok_or(ReadError::Corrupt("ciphertext ends early"))?;
             }
             for c in chunks {
-                let mut b = [0u8; BLOCK];
-                b.copy_from_slice(c);
+                let mut b = *c;
                 self.cipher.decrypt(&mut b);
                 for (x, p) in b.iter_mut().zip(prev.iter()) {
                     *x ^= *p;
                 }
                 out.extend_from_slice(&b);
-                prev.copy_from_slice(c);
+                prev = *c;
             }
             let plain = out.get(skip..skip.saturating_add(n)).ok_or(ReadError::Corrupt("range"))?;
             buf.get_mut(..n).ok_or(ReadError::Corrupt("range"))?.copy_from_slice(plain);

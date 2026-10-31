@@ -686,9 +686,9 @@ types are generated from `/openapi.json` by `openapi-typescript` into `web/src/a
 ## 10. Packaging
 
 - **Dockerfile**, multi-stage, every `FROM` pinned by tag + digest:
-  1. `node:24-alpine` builds `web/` with `pnpm install --frozen-lockfile && pnpm run build` (pnpm through corepack, pinned by hash in `web/package.json`).
+  1. `node:26-alpine` builds `web/` with `pnpm install --frozen-lockfile && pnpm run build` (pnpm through corepack, pinned by hash in `web/package.json`).
   2. `rust:<stable>-alpine` builds the static musl binary with `cargo build --release --locked`.
-  3. `gcr.io/distroless/static` (`nonroot`) holds `/predatarr`, `/web`, `USER 65532:65532`,
+  3. `gcr.io/distroless/static-debian13` (`nonroot`) holds `/predatarr`, `/web`, `USER 65532:65532`,
      `EXPOSE 9797`, `HEALTHCHECK CMD ["/predatarr","healthcheck"]`.
 - **Runtime:**
 

@@ -234,7 +234,12 @@ async fn database_snapshot_is_scrubbed_and_leaves_nothing_behind() {
     let db = sqlx::SqlitePool::connect_with(opts).await.unwrap();
     let count = |table: &'static str| {
         let db = db.clone();
-        async move { sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(&db).await.unwrap() }
+        async move {
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
     };
     assert_eq!(count("session").await, 0);
     assert_eq!(count("api_key").await, 0);

@@ -193,12 +193,14 @@ pub async fn delete_title(db: &SqlitePool, instance_id: i64, kind: &str, arr_id:
     let mut tx = super::begin_write(db).await?;
     for table in ["library_title", "library_file"] {
         let key = if table == "library_title" { "arr_id" } else { "title_arr_id" };
-        sqlx::query(&format!("DELETE FROM {table} WHERE instance_id = ? AND kind = ? AND {key} = ?"))
-            .bind(instance_id)
-            .bind(kind)
-            .bind(arr_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE instance_id = ? AND kind = ? AND {key} = ?"
+        )))
+        .bind(instance_id)
+        .bind(kind)
+        .bind(arr_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     changed(instance_id);
@@ -209,10 +211,10 @@ pub async fn delete_title(db: &SqlitePool, instance_id: i64, kind: &str, arr_id:
 #[tokio::test]
 async fn the_title_order_walks_its_index() {
     let db = crate::db::open_memory().await.unwrap();
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN SELECT {COLUMNS} FROM library_title t JOIN instance i ON i.id = t.instance_id
          WHERE 1 = 1 ORDER BY t.sort_title ASC, t.id ASC LIMIT 120 OFFSET 0"
-    ))
+    )))
     .fetch_all(&db)
     .await
     .unwrap();
@@ -315,7 +317,7 @@ fn like_escape(s: &str) -> String {
     out
 }
 
-fn push_where<'a>(q: &mut QueryBuilder<'a, Sqlite>, f: &'a Filter) {
+fn push_where(q: &mut QueryBuilder<Sqlite>, f: &Filter) {
     q.push(" WHERE 1 = 1");
     if let Some(id) = f.instance {
         q.push(" AND t.instance_id = ").push_bind(id);
@@ -424,9 +426,9 @@ pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<TitleFull>, sqlx::Er
     let row: Option<(String,)> =
         sqlx::query_as("SELECT detail_json FROM library_title WHERE id = ?").bind(id).fetch_optional(db).await?;
     let Some((detail_json,)) = row else { return Ok(None) };
-    let row: Option<TitleRow> = sqlx::query_as(&format!(
+    let row: Option<TitleRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM library_title t JOIN instance i ON i.id = t.instance_id WHERE t.id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(db)
     .await?;

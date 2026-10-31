@@ -25,8 +25,8 @@ pub fn decode_to_slice(s: &str, out: &mut [u8]) -> Option<()> {
     if s.len() != out.len() * 2 {
         return None;
     }
-    for (pair, byte) in s.as_bytes().chunks_exact(2).zip(out) {
-        *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    for ([high, low], byte) in s.as_bytes().as_chunks::<2>().0.iter().zip(out) {
+        *byte = (nibble(*high)? << 4) | nibble(*low)?;
     }
     Some(())
 }

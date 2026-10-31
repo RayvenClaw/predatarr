@@ -215,9 +215,9 @@ pub async fn set_outcome(db: &SqlitePool, hunt_id: i64, outcome: &serde_json::Va
 
 /// Hunts not yet finished (`dispatching` or `dispatched`), oldest first.
 pub async fn open_hunts(db: &SqlitePool, instance_id: i64) -> Result<Vec<HuntRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {HUNT_COLS} FROM hunt WHERE instance_id = ? AND state IN ('dispatching', 'dispatched') ORDER BY id"
-    ))
+    )))
     .bind(instance_id)
     .fetch_all(db)
     .await
@@ -238,7 +238,10 @@ async fn open_hunts_read_the_partial_index() {
 }
 
 pub async fn get_hunt(db: &SqlitePool, id: i64) -> Result<Option<HuntRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {HUNT_COLS} FROM hunt WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {HUNT_COLS} FROM hunt WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 /// Newest first, optionally filtered; `before` is an exclusive id cursor.
@@ -570,7 +573,7 @@ pub async fn revive_looping(db: &SqlitePool, instance_id: i64, retry_after: i64,
     Ok(res.rows_affected())
 }
 
-fn in_list<'a>(q: &mut QueryBuilder<'a, Sqlite>, ids: &'a [i64]) {
+fn in_list(q: &mut QueryBuilder<Sqlite>, ids: &[i64]) {
     q.push(" item_id IN (");
     let mut sep = q.separated(", ");
     for id in ids {

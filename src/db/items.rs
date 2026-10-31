@@ -131,7 +131,7 @@ pub struct ItemRow {
     pub looped_at: Option<i64>,
 }
 
-fn push_status(qb: &mut QueryBuilder<'_, Sqlite>, now: i64) {
+fn push_status(qb: &mut QueryBuilder<Sqlite>, now: i64) {
     qb.push(
         "(CASE WHEN f.status IS NULL THEN 'unknown' WHEN f.status = 'excluded' THEN 'excluded' \
          WHEN h.ignored_until > ",
@@ -169,7 +169,7 @@ fn like_lang(lang: Lang) -> String {
     format!("%,{lang},%")
 }
 
-fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ItemFilter, now: i64, skip: Skip) {
+fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, now: i64, skip: Skip) {
     if let (Some(id), false) = (f.instance, skip.skips(Skip::Instance)) {
         qb.push(" AND i.instance_id = ").push_bind(id);
     }
@@ -578,7 +578,11 @@ mod tests {
     async fn profile_counts_read_an_index_not_the_items() {
         let db = crate::db::open_memory().await.unwrap();
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {PROFILE_COUNTS}")).bind(1).fetch_all(&db).await.unwrap();
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {PROFILE_COUNTS}")))
+                .bind(1)
+                .fetch_all(&db)
+                .await
+                .unwrap();
         let plan: Vec<_> = plan.into_iter().map(|r| r.3).collect();
         assert!(plan.iter().any(|d| d.contains("COVERING INDEX item_instance_profile")), "{plan:?}");
     }

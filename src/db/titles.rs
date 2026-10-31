@@ -473,16 +473,16 @@ async fn shown_media(
     q: Option<&str>,
 ) -> Result<Vec<MediaListRow>, sqlx::Error> {
     let pattern = q.map(like);
-    let mut rows: Vec<MediaListRow> = sqlx::query_as(&format!(
+    let mut rows: Vec<MediaListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {MEDIA_COLS} FROM media_title m WHERE {SHOWN} ORDER BY m.title COLLATE NOCASE, m.id"
-    ))
+    )))
     .bind(instance_id)
     .bind(&pattern)
     .fetch_all(db)
     .await?;
-    let aliases = sqlx::query(&format!(
+    let aliases = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT media_id, {ALIAS_COLS} FROM title_alias WHERE media_id IN (SELECT m.id FROM media_title m WHERE {SHOWN})"
-    ))
+    )))
     .bind(instance_id)
     .bind(&pattern)
     .fetch_all(db)
@@ -535,14 +535,15 @@ pub async fn list_media(
     // the list, and the language judge needs each item's aliases in Rust.
     let Some(status) = status else {
         let pattern = q.map(like);
-        let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM media_title m WHERE {SHOWN}"))
-            .bind(instance_id)
-            .bind(&pattern)
-            .fetch_one(db)
-            .await?;
-        let mut rows: Vec<MediaListRow> = sqlx::query_as(&format!(
+        let total: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM media_title m WHERE {SHOWN}")))
+                .bind(instance_id)
+                .bind(&pattern)
+                .fetch_one(db)
+                .await?;
+        let mut rows: Vec<MediaListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {MEDIA_COLS} FROM media_title m WHERE {SHOWN} ORDER BY m.title COLLATE NOCASE, m.id LIMIT ?3 OFFSET ?4"
-        ))
+        )))
         .bind(instance_id)
         .bind(&pattern)
         .bind(limit)
@@ -583,15 +584,18 @@ pub struct AliasRow {
 
 /// One item, without its counts: [`summarize`] its [`aliases_of`] for them.
 pub async fn get_media(db: &SqlitePool, id: i64) -> Result<Option<MediaListRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {MEDIA_COLS} FROM media_title m WHERE m.id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {MEDIA_COLS} FROM media_title m WHERE m.id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 /// The aliases of an item that an instance asking for `langs` would use, and its blocks.
 pub async fn aliases_of(db: &SqlitePool, media_id: i64, langs: Langs) -> Result<Vec<AliasRow>, sqlx::Error> {
-    let mut rows: Vec<AliasRow> = sqlx::query_as(&format!(
+    let mut rows: Vec<AliasRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ALIAS_COLS} FROM title_alias WHERE media_id = ?
          ORDER BY blocked DESC, (source = 'manual') DESC, CASE role WHEN 'official' THEN 0 WHEN 'alternative' THEN 1 ELSE 2 END, id"
-    ))
+    )))
     .bind(media_id)
     .fetch_all(db)
     .await?;

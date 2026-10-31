@@ -3,19 +3,26 @@
 #   docker build -t predatarr:local .
 #   docker run --rm --network none predatarr:local gen-key > secrets/predatarr_key
 
-FROM node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS web
+FROM node:26-alpine3.24@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS web
 WORKDIR /web
 # pnpm comes through corepack at the version and integrity hash pinned in web/package.json
 # ("packageManager"); the install fails on any mismatch and on a lockfile that is out of date.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
+# Node 26 no longer ships corepack, so it comes as a tarball checked against its published hash.
+WORKDIR /tmp/corepack
+RUN npm pack --silent corepack@0.36.0 \
+ && echo "4a2889b01859a9d0623c74c497a393dec012ad1aca21c61340cb15197c7a104fe033c5853306237885fc4edf11894e08bf627a2db4fc2a919f08eb01a51581ff  corepack-0.36.0.tgz" | sha512sum -c - \
+ && npm install --global --ignore-scripts ./corepack-0.36.0.tgz \
+ && rm corepack-0.36.0.tgz \
+ && corepack enable
+WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 # Brotli and gzip copies next to each bundle file; the server sends them as they are.
 RUN pnpm run build && node scripts/precompress.mjs dist
 
-FROM rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa AS build
+FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -25,7 +32,7 @@ COPY src src
 RUN cargo build --release --locked \
  && mkdir /data
 
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
 COPY --from=build /src/target/release/predatarr /predatarr
 COPY --from=web /web/dist /web
 # An empty /data owned by the runtime user; named volumes inherit it.

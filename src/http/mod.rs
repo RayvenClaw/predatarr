@@ -51,7 +51,7 @@ pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// A webhook call: a season pack's import lists every episode and file (arr-webhook.md §4).
 pub const HOOK_MAX_BYTES: usize = 1024 * 1024;
 /// Smaller answers fit one packet either way.
-const COMPRESS_FROM: u16 = 1024;
+const COMPRESS_FROM: u64 = 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A database snapshot copies and rewrites the whole file before its first byte goes out.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);

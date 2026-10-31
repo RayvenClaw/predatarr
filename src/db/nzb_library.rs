@@ -50,11 +50,16 @@ pub enum Inserted {
 
 /// Newest first.
 pub async fn list(db: &SqlitePool) -> Result<Vec<EntryRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM nzb_library ORDER BY created_at DESC, id DESC")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM nzb_library ORDER BY created_at DESC, id DESC")))
+        .fetch_all(db)
+        .await
 }
 
 pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<EntryRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM nzb_library WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM nzb_library WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn sealed(db: &SqlitePool, id: i64) -> Result<Option<SealedRow>, sqlx::Error> {

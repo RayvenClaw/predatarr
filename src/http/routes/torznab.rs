@@ -146,16 +146,18 @@ async fn authorize(
     indexer_id: i64,
     presented: Option<&str>,
     ip: IpAddr,
-) -> Result<(IndexerRow, LinkRow), Response> {
+) -> Result<(IndexerRow, LinkRow), Box<Response>> {
     let entry = match st.indexers.proxy_auth(instance_id, indexer_id).await {
         Ok(e) => e,
-        Err(_) => return Err(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error")),
+        Err(_) => return Err(Box::new(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"))),
     };
     if let Some(refused) = refuse_key(st, instance_id, entry.as_deref(), presented, ip) {
-        return Err(refused);
+        return Err(Box::new(refused));
     }
-    let (ix, link) =
-        entry.and_then(|e| e.pair.clone()).filter(|(ix, link)| ix.enabled && link.enabled).ok_or_else(denied)?;
+    let (ix, link) = entry
+        .and_then(|e| e.pair.clone())
+        .filter(|(ix, link)| ix.enabled && link.enabled)
+        .ok_or_else(|| Box::new(denied()))?;
     st.indexers.touch_proxy_key(instance_id, crate::now());
     Ok((ix, link))
 }
@@ -167,13 +169,13 @@ async fn authorize_combined(
     torrent: bool,
     presented: Option<&str>,
     ip: IpAddr,
-) -> Result<Vec<(IndexerRow, LinkRow)>, Response> {
+) -> Result<Vec<(IndexerRow, LinkRow)>, Box<Response>> {
     let entry = match st.indexers.proxy_auth_combined(instance_id, torrent).await {
         Ok(e) => e,
-        Err(_) => return Err(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error")),
+        Err(_) => return Err(Box::new(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"))),
     };
     if let Some(refused) = refuse_key(st, instance_id, entry.as_deref(), presented, ip) {
-        return Err(refused);
+        return Err(Box::new(refused));
     }
     st.indexers.touch_proxy_key(instance_id, crate::now());
     Ok(entry.map(|e| e.pairs.clone()).unwrap_or_default())
@@ -531,11 +533,11 @@ async fn api(
     let links = match entry {
         Entry::One(indexer_id) => match authorize(&st, instance_id, indexer_id, presented, ip).await {
             Ok(p) => vec![p],
-            Err(resp) => return resp,
+            Err(resp) => return *resp,
         },
         Entry::Combined { torrent } => match authorize_combined(&st, instance_id, torrent, presented, ip).await {
             Ok(p) => p,
-            Err(resp) => return resp,
+            Err(resp) => return *resp,
         },
     };
     let query = match Query::parse(&pairs) {

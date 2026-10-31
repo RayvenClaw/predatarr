@@ -40,11 +40,16 @@ pub struct NewProvider<'a> {
 const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProviderRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")))
+        .fetch_all(db)
+        .await
 }
 
 pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<ProviderRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM usenet_provider WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM usenet_provider WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {

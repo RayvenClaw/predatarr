@@ -753,8 +753,7 @@ fn read_files(c: &mut Cur) -> Result<Vec<(String, bool, bool)>> {
                     return Err(SevenZipError::Unsupported("external file names"));
                 }
                 let rest = p.take(p.left())?;
-                let units: Vec<u16> =
-                    rest.chunks_exact(2).filter_map(|b| <[u8; 2]>::try_from(b).ok().map(u16::from_le_bytes)).collect();
+                let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
                 let mut it = units.split(|u| *u == 0);
                 for slot in &mut names {
                     *slot = String::from_utf16_lossy(it.next().ok_or(SevenZipError::Corrupt("file names"))?);

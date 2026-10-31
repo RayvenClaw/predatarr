@@ -32,14 +32,16 @@ pub fn pending_aad(instance_id: i64) -> Vec<u8> {
 }
 
 pub async fn get(db: impl SqliteExecutor<'_>, instance_id: i64) -> Result<Option<WebhookRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM arr_webhook WHERE instance_id = ?"))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM arr_webhook WHERE instance_id = ?")))
         .bind(instance_id)
         .fetch_optional(db)
         .await
 }
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<WebhookRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM arr_webhook ORDER BY instance_id")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM arr_webhook ORDER BY instance_id")))
+        .fetch_all(db)
+        .await
 }
 
 pub async fn set_level(

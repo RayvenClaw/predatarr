@@ -1,6 +1,6 @@
 # Toolchain image for building, linting and testing the Rust backend.
 # Used through `docker compose run --rm dev <cmd>`; never shipped.
-FROM rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa
+FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d
 
 RUN apk add --no-cache musl-dev git \
  && rustup component add rustfmt clippy \

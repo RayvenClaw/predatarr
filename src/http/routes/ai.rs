@@ -959,7 +959,7 @@ async fn database(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         // An identifier can't be a bound parameter; this one comes from the schema, not from the
         // request, and is quoted.
         let sql = format!("SELECT COUNT(*) FROM \"{}\"", name.replace('"', "\"\""));
-        let rows: i64 = sqlx::query_scalar(&sql).fetch_one(&st.db).await?;
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&st.db).await?;
         let (bytes, index_bytes) = sizes.get(&name).copied().unwrap_or_default();
         tables.push(TableCount { table: name, rows, bytes, index_bytes });
     }

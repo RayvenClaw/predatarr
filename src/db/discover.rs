@@ -344,21 +344,23 @@ const DECISION_COLS: &str = "anilist_id, rule_id, instance_id, state, reason, pl
 
 pub async fn decisions(db: &SqlitePool) -> Result<HashMap<i64, DecisionRow>, sqlx::Error> {
     let rows: Vec<DecisionRow> =
-        sqlx::query_as(&format!("SELECT {DECISION_COLS} FROM discovery_decision")).fetch_all(db).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {DECISION_COLS} FROM discovery_decision")))
+            .fetch_all(db)
+            .await?;
     Ok(rows.into_iter().map(|r| (r.anilist_id, r)).collect())
 }
 
 pub async fn get_decision(db: &SqlitePool, id: i64) -> Result<Option<DecisionRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {DECISION_COLS} FROM discovery_decision WHERE anilist_id = ?"))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {DECISION_COLS} FROM discovery_decision WHERE anilist_id = ?")))
         .bind(id)
         .fetch_optional(db)
         .await
 }
 
 pub async fn decisions_in_state(db: &SqlitePool, state: &str) -> Result<Vec<DecisionRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {DECISION_COLS} FROM discovery_decision WHERE state = ? ORDER BY updated_at, anilist_id"
-    ))
+    )))
     .bind(state)
     .fetch_all(db)
     .await
@@ -392,7 +394,7 @@ async fn upsert_decision(db: &SqlitePool, d: &DecisionRow, only_open: bool) -> R
            trace_json = excluded.trace_json, decided_by = excluded.decided_by, acted_at = excluded.acted_at,
            updated_at = excluded.updated_at{guard}"
     );
-    let res = sqlx::query(&sql)
+    let res = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(d.anilist_id)
         .bind(d.rule_id)
         .bind(d.instance_id)

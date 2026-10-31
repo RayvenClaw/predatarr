@@ -46,7 +46,7 @@ async fn open_with_instance(dir: &std::path::Path) -> (sqlx::SqlitePool, i64) {
 }
 
 async fn count(pool: &sqlx::SqlitePool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}"))).fetch_one(pool).await.unwrap()
 }
 
 /// The tests that write a library run one at a time: their disk writes slow each other's commits
@@ -62,7 +62,7 @@ async fn alongside<F>(pool: &sqlx::SqlitePool, id: i64, what: &str, progress: &s
 where
     F: Future<Output = Result<(), sqlx::Error>> + Send + 'static,
 {
-    let count = || sqlx::query_scalar::<_, i64>(progress).fetch_one(pool);
+    let count = || sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(progress)).fetch_one(pool);
     let first = count().await.unwrap();
     let started = Instant::now();
     let bulk = tokio::spawn(bulk);

@@ -9,7 +9,7 @@ use predatarr::db;
 use sqlx::{ConnectOptions, Connection, SqlitePool};
 
 async fn pragma(pool: &SqlitePool, name: &str) -> i64 {
-    sqlx::query_scalar(&format!("PRAGMA {name}")).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("PRAGMA {name}"))).fetch_one(pool).await.unwrap()
 }
 
 fn file_len(dir: &Path) -> u64 {

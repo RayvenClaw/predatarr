@@ -15,7 +15,7 @@ fn put(body: Value) -> Req {
 }
 
 async fn count(db: &SqlitePool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(db).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}"))).fetch_one(db).await.unwrap()
 }
 
 /// One old and one recent row in each table the settings cover, plus old rows that must stay

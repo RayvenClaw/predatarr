@@ -135,15 +135,18 @@ pub async fn insert_action(db: &SqlitePool, a: &NewAction<'_>, now: i64) -> Resu
 }
 
 pub async fn get_action(db: &SqlitePool, id: i64) -> Result<Option<ActionRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {ACTION_COLS} FROM queue_action WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {ACTION_COLS} FROM queue_action WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 /// Proposed, approved and executing actions of an instance, oldest first.
 pub async fn open_actions(db: &SqlitePool, instance_id: i64) -> Result<Vec<ActionRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ACTION_COLS} FROM queue_action
          WHERE instance_id = ? AND state IN ('proposed', 'approved', 'executing') ORDER BY id"
-    ))
+    )))
     .bind(instance_id)
     .fetch_all(db)
     .await

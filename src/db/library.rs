@@ -31,11 +31,16 @@ const INSTANCE_COLS: &str = "id, kind, name, base_url, api_key_enc, allow_http, 
                              paused_reason, version, created_at, updated_at";
 
 pub async fn list_instances(db: &SqlitePool) -> Result<Vec<InstanceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance ORDER BY name")).fetch_all(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {INSTANCE_COLS} FROM instance ORDER BY name")))
+        .fetch_all(db)
+        .await
 }
 
 pub async fn get_instance(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<InstanceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {INSTANCE_COLS} FROM instance WHERE id = ?")).bind(id).fetch_optional(db).await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {INSTANCE_COLS} FROM instance WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub struct NewInstance<'a> {
@@ -606,7 +611,12 @@ async fn write_findings_in(
     const COLS: &str = "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, \
                         f.warnings_json, f.media_info_missing FROM finding f JOIN item i ON i.id = f.item_id";
     let stored: Vec<StoredFinding> = match scope {
-        None => sqlx::query_as(&format!("{COLS} WHERE i.instance_id = ?")).bind(instance_id).fetch_all(db).await?,
+        None => {
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{COLS} WHERE i.instance_id = ?")))
+                .bind(instance_id)
+                .fetch_all(db)
+                .await?
+        }
         Some(ids) => {
             let mut all = Vec::new();
             for chunk in ids.chunks(ID_CHUNK) {

@@ -7,7 +7,7 @@ use predatarr::db::library as lib;
 use predatarr::db::titles as tdb;
 
 async fn count(db: &sqlx::SqlitePool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(db).await.unwrap()
 }
 
 #[tokio::test]

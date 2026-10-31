@@ -600,10 +600,14 @@ impl Filter {
             return Ok(None);
         }
         let cache = lib_db::get_cache(&self.db, row.id).await?.unwrap_or_default();
-        let items: Vec<ItemRow> =
-            sqlx::query_as(&format!("{ITEM_COLS} WHERE instance_id = ?")).bind(row.id).fetch_all(&self.db).await?;
-        let media: Vec<MediaRow> =
-            sqlx::query_as(&format!("{MEDIA_COLS} WHERE instance_id = ?")).bind(row.id).fetch_all(&self.db).await?;
+        let items: Vec<ItemRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{ITEM_COLS} WHERE instance_id = ?")))
+            .bind(row.id)
+            .fetch_all(&self.db)
+            .await?;
+        let media: Vec<MediaRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{MEDIA_COLS} WHERE instance_id = ?")))
+            .bind(row.id)
+            .fetch_all(&self.db)
+            .await?;
         let built = tokio::task::spawn_blocking(move || {
             let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
             let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
@@ -656,7 +660,7 @@ impl Filter {
         if movies.is_empty() && series.is_empty() {
             return Ok(());
         }
-        let ids = |q: &mut QueryBuilder<'_, Sqlite>, kind: &str, col: &str, set: &HashSet<i64>| {
+        let ids = |q: &mut QueryBuilder<Sqlite>, kind: &str, col: &str, set: &HashSet<i64>| {
             if set.is_empty() {
                 return;
             }

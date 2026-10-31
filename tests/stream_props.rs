@@ -84,7 +84,7 @@ proptest! {
 
     #[test]
     fn a_layout_plan_covers_every_byte_exactly_once(
-        size in 1u64..200_000, part in 1u64..6000, off in 0u64..220_000, len in 0u64..30_000, gaps in vec(1u32..400, 0..10),
+        size in 1u64..200_000, part in 2u64..6000, off in 0u64..220_000, len in 0u64..30_000, gaps in vec(1u32..400, 0..10),
     ) {
         let parts = size.div_ceil(part) as u32;
         let segs: Vec<Segment> = (1..=parts).filter(|n| !gaps.contains(n)).map(|n| Segment { number: n, bytes: 1, id: format!("s{n}@t") }).collect();

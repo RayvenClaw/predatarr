@@ -274,15 +274,15 @@ const LOOP_WHERE: &str = "FROM grab g
 
 /// How many imports count towards the item's upgrade loop.
 pub async fn loop_imports(db: &SqlitePool, item_id: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) {LOOP_WHERE}")).bind(item_id).fetch_one(db).await
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {LOOP_WHERE}"))).bind(item_id).fetch_one(db).await
 }
 
 /// The newest `limit` imports that count towards the item's upgrade loop.
 pub async fn loop_grabs(db: &SqlitePool, item_id: i64, limit: i64) -> Result<Vec<NoFix>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT g.release, g.release_group, g.indexer, g.grabbed_at, g.finished_at, g.kinds, g.audio {LOOP_WHERE}
          ORDER BY g.finished_at DESC, g.id DESC LIMIT ?"
-    ))
+    )))
     .bind(item_id)
     .bind(limit)
     .fetch_all(db)

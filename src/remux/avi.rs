@@ -306,7 +306,9 @@ async fn read_ix(src: &dyn ReadAt, off: u64, size: u32) -> Result<Vec<Chunk>, Av
 async fn idx1_base(src: &dyn ReadAt, idx: &[u8], movi_type_pos: u64) -> Result<Option<u64>, AviError> {
     // The first entries of the stream chunks must all be found where the base says.
     let probes: Vec<([u8; 4], u32)> = idx
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .filter_map(|e| Some((fourcc(e, 0)?, u32le(e, 8)?)))
         .filter(|(id, _)| stream_of(*id).is_some())
         .take(8)
@@ -331,7 +333,7 @@ async fn idx1_base(src: &dyn ReadAt, idx: &[u8], movi_type_pos: u64) -> Result<O
 }
 
 fn parse_idx1(idx: &[u8], base: u64, file_len: u64, tracks: &mut [AviTrack], total: &mut usize) {
-    for e in idx.chunks_exact(16) {
+    for e in idx.as_chunks::<16>().0 {
         let (Some(id), Some(flags), Some(off), Some(size)) = (fourcc(e, 0), u32le(e, 4), u32le(e, 8), u32le(e, 12))
         else {
             continue;

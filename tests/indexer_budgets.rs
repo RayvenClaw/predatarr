@@ -288,7 +288,7 @@ async fn an_indexer_can_be_reached_through_an_outbound_proxy() {
         .app
         .send(
             req(Method::PUT, &format!("/api/v1/indexers/{}", s.indexer))
-                .body(json!({ "name": "mock", "protocol": "torrent", "base_url": "http://indexer.invalid:8080", "allow_http": true, "api_key": UPSTREAM_KEY, "proxy_url": format!("{}", proxy.uri()) }).to_string())
+                .body(json!({ "name": "mock", "protocol": "torrent", "base_url": "http://indexer.invalid:8080", "allow_http": true, "api_key": UPSTREAM_KEY, "proxy_url": proxy.uri().to_string() }).to_string())
                 .cookie(&s.cookie),
         )
         .await;

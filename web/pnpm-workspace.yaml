@@ -22,6 +22,12 @@ peerDependencyRules:
   allowedVersions:
     "openapi-typescript>typescript": "6"
 
+# GHSA-g3hv-75wg-m249 (denial of service on crafted globs) is fixed from minimatch 11.0.1 on, but
+# @redocly/openapi-core 1.x, which openapi-typescript 7 needs, asks for ^5. It runs at build time only,
+# on our own API document, and `pnpm run gen:api` writes a byte-identical file with this version.
+overrides:
+  "@redocly/openapi-core>minimatch": "11.0.3"
+
 # Known false alarm, excluded by exact version: semver 6.3.1 (a dependency of Babel) is the last
 # release of the 6.x line, published in 2022 after 7.x existed, which the policy reads as a
 # trust downgrade. The lockfile pins its integrity hash.

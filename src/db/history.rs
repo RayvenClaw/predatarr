@@ -119,7 +119,7 @@ async fn write_snapshot(
     c: &Counts,
 ) -> Result<(), sqlx::Error> {
     let Snap { table, col } = snap;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {table} (instance_id, {col}, taken_at, total, violation, missing, unknown, ok, ignored,
                               excluded, audio, subtitle, quality, blocked)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -128,7 +128,7 @@ async fn write_snapshot(
            missing = excluded.missing, unknown = excluded.unknown, ok = excluded.ok, ignored = excluded.ignored,
            excluded = excluded.excluded, audio = excluded.audio, subtitle = excluded.subtitle,
            quality = excluded.quality, blocked = excluded.blocked"
-    ))
+    )))
     .bind(instance_id)
     .bind(bucket)
     .bind(now)
@@ -190,22 +190,22 @@ async fn bucket_counts(
     instance: Option<i64>,
 ) -> Result<BTreeMap<i64, Counts>, sqlx::Error> {
     let Snap { table, col } = snap;
-    let before: Vec<SnapRow> = sqlx::query_as(&format!(
+    let before: Vec<SnapRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SNAP_COLS} FROM (SELECT instance_id, {col} AS bucket, total, violation, missing, unknown, ok, ignored,
                                  excluded, audio, subtitle, quality, blocked FROM {table}) s
          JOIN (SELECT instance_id, MAX({col}) AS d FROM {table}
                WHERE {col} < ?1 AND (?2 IS NULL OR instance_id = ?2) GROUP BY instance_id) m
            ON m.instance_id = s.instance_id AND m.d = s.bucket"
-    ))
+    )))
     .bind(first)
     .bind(instance)
     .fetch_all(db)
     .await?;
-    let within: Vec<SnapRow> = sqlx::query_as(&format!(
+    let within: Vec<SnapRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SNAP_COLS} FROM (SELECT instance_id, {col} AS bucket, total, violation, missing, unknown, ok, ignored,
                                  excluded, audio, subtitle, quality, blocked FROM {table}) s
          WHERE s.bucket BETWEEN ?1 AND ?2 AND (?3 IS NULL OR s.instance_id = ?3) ORDER BY s.bucket"
-    ))
+    )))
     .bind(first)
     .bind(last)
     .bind(instance)

@@ -23,7 +23,7 @@ const COLS: &str =
     "instance_id, base_url, api_key_enc, allow_http, version, last_error, last_ok_at, created_at, updated_at";
 
 pub async fn get(db: &SqlitePool, instance_id: i64) -> Result<Option<BazarrRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM bazarr WHERE instance_id = ?"))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM bazarr WHERE instance_id = ?")))
         .bind(instance_id)
         .fetch_optional(db)
         .await

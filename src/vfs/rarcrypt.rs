@@ -108,7 +108,7 @@ pub fn derive4(password: &str, salt: &[u8; 8]) -> Key4 {
     }
     let d = h.finalize();
     let mut key: Zeroizing<[u8; 16]> = Zeroizing::new([0; 16]);
-    for (w, word) in d.chunks_exact(4).take(4).enumerate() {
+    for (w, word) in d.as_chunks::<4>().0.iter().take(4).enumerate() {
         for (j, b) in word.iter().rev().enumerate() {
             if let Some(k) = key.get_mut(w.saturating_mul(4).saturating_add(j)) {
                 *k = *b;
