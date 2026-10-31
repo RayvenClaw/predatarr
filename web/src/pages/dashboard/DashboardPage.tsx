@@ -156,10 +156,8 @@ function InstanceCard({
 
       <SyncSummary inst={inst} />
 
-      <section aria-labelledby={`hunt-${inst.id}`} className={s.hunting}>
-        <h3 id={`hunt-${inst.id}`} className={cx(ui.eyebrow, s.groupTitle)}>
-          Hunting
-        </h3>
+      <section aria-label={`Hunting on ${inst.name}`} className={s.hunting}>
+        <h3 className={cx(ui.eyebrow, s.groupTitle)}>Hunting</h3>
         <HuntStatusBlock inst={inst} />
       </section>
 

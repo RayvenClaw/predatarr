@@ -149,9 +149,9 @@ export function AlternativeEditor({
     <section className={s.alt} aria-labelledby={headingId}>
       <div className={s.altHead}>
         {/* Focusable from script: removing the alternative before it hands focus here. */}
-        <h3 id={headingId} tabIndex={-1} data-alt-heading className={s.altTitle}>
+        <h2 id={headingId} tabIndex={-1} data-alt-heading className={s.altTitle}>
           Alternative {n}
-        </h3>
+        </h2>
         {role === "preferred" && (
           <Chip tone="ok" title="A file that passes this alternative ends the hunt.">
             Goal

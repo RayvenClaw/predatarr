@@ -268,7 +268,7 @@ export function LogsPage() {
   const q = (params.get("q") ?? "").slice(0, 200);
   const live = useLiveStatus();
   const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
-  const listRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const setParam = (k: string, v: string, def: string) =>
     setParams(
@@ -418,7 +418,7 @@ export function LogsPage() {
   }, [t.shown, t.following]);
 
   // Scrolling up to read stops following; scrolling back to the bottom resumes it.
-  const onScroll = (e: UIEvent<HTMLOListElement>) => {
+  const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
     dispatch({ type: "follow", on: atBottom });
@@ -497,7 +497,7 @@ export function LogsPage() {
           </EmptyState>
         )}
         {initial.data && buffer.length > 0 && (
-          <ol
+          <div
             ref={listRef}
             className={s.list}
             role="log"
@@ -506,10 +506,12 @@ export function LogsPage() {
             tabIndex={0}
             onScroll={onScroll}
           >
-            {buffer.map((e) => (
-              <LogLine key={e.seq} e={e} today={today} />
-            ))}
-          </ol>
+            <ol className={s.lines}>
+              {buffer.map((e) => (
+                <LogLine key={e.seq} e={e} today={today} />
+              ))}
+            </ol>
+          </div>
         )}
       </Card>
     </div>

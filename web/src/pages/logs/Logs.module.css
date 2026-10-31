@@ -19,11 +19,15 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin: 0;
   padding: var(--sp-2) 0;
-  list-style: none;
   font-family: var(--mono);
   font-size: var(--fs-sm);
+}
+
+.lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 /* Inside the box: the card clips anything drawn around the list. */
