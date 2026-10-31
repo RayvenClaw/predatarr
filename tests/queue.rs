@@ -454,7 +454,7 @@ async fn what_the_arr_says_is_kept_and_a_download_it_calls_no_upgrade_is_removed
     let mut sample = saying(release(13, 9, "DL3", json!([]), 0), CF_NO_UPGRADE);
     sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
     // Matched by id only: the *arr wants a manual import, and the German file is better.
-    let by_id = saying(german_release(14, 8, "DL4"), BY_ID);
+    let by_id = named(saying(german_release(14, 8, "DL4"), BY_ID), "French.2021.German.1080p.BluRay.x264-GRP");
     // Another obstacle besides "no upgrade".
     let mut other = release(15, 1, "DL5", json!([]), 0);
     other.0["statusMessages"] =
@@ -489,7 +489,7 @@ async fn what_the_arr_says_is_kept_and_a_download_it_calls_no_upgrade_is_removed
         [
             ("Release.DL1".to_owned(), "not_upgrade".to_owned()),
             ("Release.DL2".to_owned(), "not_upgrade".to_owned()),
-            ("Release.DL4".to_owned(), "better_download".to_owned()),
+            ("French.2021.German.1080p.BluRay.x264-GRP".to_owned(), "better_download".to_owned()),
         ]
         .into(),
         "the sample and the download with another obstacle stay"
@@ -940,7 +940,10 @@ async fn a_judged_download_without_a_proposal_says_why_predatarr_holds_back() {
     let q = Q::on("radarr", low).await;
     let mut quiet = german_release(11, 2, "DL1");
     quiet.0["statusMessages"] = json!([]);
-    q.offer(vec![quiet, saying(german_release(12, 8, "DL2"), BY_ID)]);
+    q.offer(vec![
+        quiet,
+        named(saying(german_release(12, 8, "DL2"), BY_ID), "French.2021.German.1080p.BluRay.x264-GRP"),
+    ]);
     let s = on(json!({ "queue_remove_unimportable": true, "queue_import": false }));
     q.scan(s.clone(), 0).await;
     let r = q.scan(s, 2 * HOUR).await;
@@ -1199,4 +1202,17 @@ async fn every_listed_file_keeps_what_its_name_claimed() {
         qdb::list_claims(&q.app.state.db, &qdb::ClaimFilter { limit: 10, ..Default::default() }).await.unwrap().len(),
         1
     );
+}
+
+/// Sonarr may match "Fathom.2026.S01E0x" by id to "Nadia's Fathoming with Deep Waters". The name
+/// check is not only for the *arr's own upgrades: a better file must be named after its item too.
+#[tokio::test]
+async fn a_better_file_matched_by_id_is_imported_only_under_one_of_the_items_names() {
+    let q = Q::on("radarr", arr::radarr().await).await;
+    q.offer(vec![named(saying(german_release(11, 8, "DL1"), BY_ID), "Fathom.2026.German.1080p.BluRay.x264-GRP")]);
+    q.scan(on(json!({ "queue_mode": "auto" })), 0).await;
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (0, 0), "{r:?}");
+    assert!(q.arr.posts().is_empty(), "nothing imported");
+    assert_eq!(notes(&q).await[&11].as_deref(), Some("name_mismatch"));
 }

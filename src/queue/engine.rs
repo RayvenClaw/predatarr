@@ -347,22 +347,22 @@ async fn record_claims(
 }
 
 /// The *arr matched the download by id only (from its grab history), so before predatarr imports
-/// a file on the *arr's word alone (an `arr_upgrade`, no better for the target) the file name or
-/// the download's title must name the movie or series: one of its titles or aliases, after any
+/// a file on that match alone (one it calls better, or the *arr's own `arr_upgrade`) the file name
+/// or the download's title must name the movie or series: one of its titles or aliases, after any
 /// `[group]` tags. Otherwise the file is skipped as `name_mismatch` and left to a person.
 /// "Street.World.Moonverse.Returned.the.Anime" is no name of "Kingdom Street: Moonverse Returned",
-/// whatever the id says.
+/// nor "Fathom.2026.S01E0x" one of "Nadia's Fathoming with Deep Waters", whatever the id says.
 async fn check_names(deps: &Deps, inst: &InstanceRow, g: &Group, eval: &mut ImportEval) -> Result<(), SyncError> {
     let download = g.title();
     let mut known: HashMap<(i64, bool), Vec<String>> = HashMap::new();
     for fe in &mut eval.files {
-        let own_upgrade =
-            fe.skip.is_none() && fe.verdict.as_ref().is_some_and(|v| v.arr_upgrade && v.decision != Decision::Better);
+        let importable =
+            fe.skip.is_none() && fe.verdict.as_ref().is_some_and(|v| v.arr_upgrade || v.decision == Decision::Better);
         let target = match fe.kind {
             "movie" => fe.items.first().map(|i| (i.arr_id, true)),
             _ => fe.series_arr_id.map(|s| (s, false)),
         };
-        let (true, Some(key)) = (own_upgrade, target) else { continue };
+        let (true, Some(key)) = (importable, target) else { continue };
         let names = match known.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {

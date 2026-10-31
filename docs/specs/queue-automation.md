@@ -156,7 +156,8 @@ demand (approval, "scan now").
    the target but the *arr's own upgrade (§4 `arr_upgrade`: its profile's rules call it one and
    nothing wanted is lost) is chosen too, after the better ones: the *arr only waits for the
    manual import it would otherwise have done itself. As the *arr's match rests on its grab
-   history alone, such a file must also be named after its movie or series: the file name or
+   history alone, every file imported from such a download (better or the *arr's upgrade) must
+   also be named after its movie or series: the file name or
    the download's title, after any leading `[group]` tags, starts with one of its names (the
    *arr's title, original and alternate titles, the stored aliases including manual ones; a
    manually blocked title doesn't count). A one-word name must be followed by a year, a
