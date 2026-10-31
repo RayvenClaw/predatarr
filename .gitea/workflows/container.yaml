@@ -101,14 +101,15 @@ jobs:
         run: sh -c "$CHECKOUT"
       - name: Build the web toolchain image
         run: docker build -q -f docker/web.Dockerfile -t predatarr-web-dev:ci-${{ gitea.run_id }} .
-      - name: typecheck, lint, tests
+      - name: typecheck, lint, tests, bundle budget
         run: |
           git archive HEAD | docker run --rm -i \
             --cap-drop ALL --security-opt no-new-privileges \
             predatarr-web-dev:ci-${{ gitea.run_id }} \
             sh -euc 'mkdir /tmp/src && tar -x -C /tmp/src && cd /tmp/src/web \
               && pnpm install --frozen-lockfile --reporter=silent \
-              && pnpm run typecheck && pnpm run lint && pnpm test'
+              && pnpm run typecheck && pnpm run lint && pnpm test \
+              && pnpm run budget'
       - name: Remove the web image
         if: always()
         run: docker image rm -f predatarr-web-dev:ci-${{ gitea.run_id }} || true

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && oxfmt --check",
+    "budget": "pnpm run build && node scripts/bundle-budget.mjs dist scripts/bundle-budget.json",
     "gen:api": "openapi-typescript src/api/openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
