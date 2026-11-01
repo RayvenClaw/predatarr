@@ -13,6 +13,7 @@ import {
   Lang,
   RelTime,
   ui,
+  Table,
 } from "../../components/ui";
 import { arrErrorText, formatCount, NO_VALUE } from "../../lib/format";
 import s from "./Instances.module.css";
@@ -96,7 +97,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
       )}
       {p.rows.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <Table>
             <caption className="visually-hidden">Language formats: profile × language</caption>
             <thead>
               <tr>
@@ -141,7 +142,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       {!p.in_sync && (

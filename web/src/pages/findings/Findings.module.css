@@ -88,7 +88,7 @@
 .scroller {
   /* The fixed and minimum widths add up to --row-min, which fits a 1280 px window beside the
      sidebar; anything narrower scrolls sideways. */
-  --cols: 2.5rem minmax(10.5rem, 2.4fr) minmax(5rem, 0.7fr) minmax(9rem, 1.3fr) 5rem 7.5rem
+  --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(5rem, 0.6fr) minmax(9rem, 1.9fr) 5rem 7.5rem
     minmax(6.5rem, 1fr) 7rem 6rem;
   --row-min: 59rem;
 
@@ -103,7 +103,7 @@
    scrolling sideways with Quality cut in half. */
 @container (max-width: 58.9rem) {
   .scroller {
-    --cols: 2.5rem minmax(10.5rem, 2.4fr) minmax(5rem, 0.7fr) minmax(9rem, 1.3fr) 5rem 7.5rem
+    --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(5rem, 0.6fr) minmax(9rem, 1.9fr) 5rem 7.5rem
       minmax(6.5rem, 1fr);
     --row-min: 46rem;
   }
@@ -116,7 +116,7 @@
 
 @container (max-width: 45.9rem) {
   .scroller {
-    --cols: 2.5rem minmax(10.5rem, 2.4fr) minmax(9rem, 1.3fr) 5rem 7.5rem minmax(6.5rem, 1fr);
+    --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(9rem, 1.9fr) 5rem 7.5rem minmax(6.5rem, 1fr);
     --row-min: 41rem;
   }
 

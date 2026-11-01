@@ -16,6 +16,7 @@ import {
   Tile,
   Tiles,
   ui,
+  Table,
 } from "../../components/ui";
 import { dayLabel } from "../../lib/chart";
 import { formatCount, formatMs, formatShare, plural, NO_VALUE } from "../../lib/format";
@@ -141,7 +142,7 @@ function Comparison({
         <div className={s.stack}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>By indexer</h2>
           <div className={ui.tableWrap}>
-            <table className={ui.table}>
+            <Table>
               <caption className="visually-hidden">Every indexer over {rangeText(f)}</caption>
               <thead>
                 <tr>
@@ -207,7 +208,7 @@ function Comparison({
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </div>
           <LimitsHint days={limitDays} />
         </div>
@@ -373,7 +374,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
             <EmptyState title="No calls to this indexer in this period" />
           ) : (
             <div className={ui.tableWrap}>
-              <table className={ui.table}>
+              <Table>
                 <caption className="visually-hidden">Calls to the indexer by kind</caption>
                 <thead>
                   <tr>
@@ -411,7 +412,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </div>
           )}
         </div>

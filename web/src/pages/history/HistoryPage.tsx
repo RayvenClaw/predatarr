@@ -16,6 +16,7 @@ import {
   ui,
   Tile,
   Tiles,
+  Table,
 } from "../../components/ui";
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
@@ -151,7 +152,7 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
   return (
     <Card className={s.card}>
       <div className={ui.tableWrap}>
-        <table className={ui.table}>
+        <Table>
           <caption className="visually-hidden">
             Every value in the charts, one row per {unit} (UTC)
           </caption>
@@ -176,7 +177,7 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </Card>
   );

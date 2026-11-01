@@ -15,6 +15,7 @@ import {
   Tile,
   Tiles,
   ui,
+  Table,
 } from "../../components/ui";
 import { formatCount, formatMs, formatShare } from "../../lib/format";
 import { ANSWER_RANGES, fromIndexer, parseAnswers, rangeLabel, writeAnswers } from "./answers";
@@ -130,7 +131,7 @@ function OriginTable({ a }: { a: Answers }) {
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>Where answers came from</h2>
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <Table>
             <caption className="visually-hidden">Answers by where they came from</caption>
             <thead>
               <tr>
@@ -168,7 +169,7 @@ function OriginTable({ a }: { a: Answers }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
     </Card>
@@ -191,7 +192,7 @@ function GroupTable({
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>{title}</h2>
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <Table>
             <caption className="visually-hidden">{title}</caption>
             <thead>
               <tr>
@@ -235,7 +236,7 @@ function GroupTable({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
     </Card>

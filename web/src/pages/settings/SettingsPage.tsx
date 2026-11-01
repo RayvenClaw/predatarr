@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
 import {
@@ -19,8 +19,10 @@ import {
   RelTime,
   ui,
   useDiscardQuestion,
+  Table,
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
+import { SectionNav } from "../../components/SectionNav";
 import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
@@ -222,7 +224,7 @@ function SessionsCard() {
       )}
       {sessions.data && (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label="Sessions">
+          <Table aria-label="Sessions">
             <thead>
               <tr>
                 <th scope="col">User</th>
@@ -276,7 +278,7 @@ function SessionsCard() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </Card>
@@ -537,7 +539,7 @@ function KeysCard({ kind }: { kind: KeyKind }) {
       {keysQ.data?.length === 0 && <EmptyState title={kind.empty} />}
       {keysQ.data && keysQ.data.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label={kind.plural}>
+          <Table aria-label={kind.plural}>
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -579,7 +581,7 @@ function KeysCard({ kind }: { kind: KeyKind }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       {creating && <NewKeyDialog kind={kind} onClose={() => setCreating(false)} />}
@@ -638,7 +640,7 @@ function AuditCard() {
       {audit.data && rows.length === 0 && <EmptyState title="Nothing recorded yet" />}
       {rows.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label="Audit log">
+          <Table aria-label="Audit log">
             <thead>
               <tr>
                 <th scope="col">When</th>
@@ -663,7 +665,7 @@ function AuditCard() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       <LoadMore query={audit} />
@@ -671,38 +673,61 @@ function AuditCard() {
   );
 }
 
+function PasswordSection({ kind, name }: { kind: string | undefined; name: string }) {
+  if (kind === "user") return <PasswordCard username={name} />;
+  return (
+    <Card aria-labelledby="pw-title">
+      <h2 id="pw-title" className={ui.cardTitle}>
+        Password
+      </h2>
+      <p className={ui.hint}>
+        Signed in through {kind === "proxy" ? "the reverse proxy" : "an API key"}; there is no
+        password to change here.
+      </p>
+    </Card>
+  );
+}
+
+/** The page's cards in order; each title is its card's heading. */
+const SECTIONS: {
+  id: string;
+  title: string;
+  render: (kind: string | undefined, name: string) => ReactNode;
+}[] = [
+  {
+    id: "password",
+    title: "Password",
+    render: (kind, name) => <PasswordSection kind={kind} name={name} />,
+  },
+  { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
+  { id: "install", title: "Install as an app", render: () => <InstallCard /> },
+  { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
+  { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
+  { id: "backup", title: "Backup", render: () => <BackupCard /> },
+  { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
+  { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
+  { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
+  { id: "audit", title: "Audit log", render: () => <AuditCard /> },
+];
+
 export function SettingsPage() {
   const me = useMe();
-  const isUser = me.data?.kind === "user";
   return (
     <>
       <PageHeader
         title="Settings"
         description="Your account, sessions, the app on your devices, API and AI keys, Usenet providers, backups, data retention and audit log."
       />
+      <SectionNav
+        label="Settings sections"
+        sections={SECTIONS.map(({ id, title }) => ({ id: `settings-${id}`, title }))}
+      />
       <div className={s.grid}>
-        {isUser ? (
-          <PasswordCard username={me.data?.name ?? ""} />
-        ) : (
-          <Card aria-labelledby="pw-title">
-            <h2 id="pw-title" className={ui.cardTitle}>
-              Password
-            </h2>
-            <p className={ui.hint}>
-              Signed in through {me.data?.kind === "proxy" ? "the reverse proxy" : "an API key"};
-              there is no password to change here.
-            </p>
-          </Card>
-        )}
-        <SessionsCard />
-        <InstallCard />
-        <KeysCard kind={API_KEYS} />
-        <KeysCard kind={AI_KEYS} />
-        <BackupCard />
-        <SnapshotScheduleCard />
-        <UsenetCard />
-        <RetentionCard />
-        <AuditCard />
+        {SECTIONS.map(({ id, render }) => (
+          <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
+            {render(me.data?.kind, me.data?.name ?? "")}
+          </div>
+        ))}
       </div>
     </>
   );

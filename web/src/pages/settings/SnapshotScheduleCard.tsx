@@ -15,6 +15,7 @@ import {
   Loading,
   RelTime,
   ui,
+  Table,
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
 import { formatBytes, formatDateTime } from "../../lib/format";
@@ -326,7 +327,7 @@ function Snapshots({ data }: { data: Out }) {
         <p className={ui.hint}>No snapshot has been written yet.</p>
       ) : (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label="Snapshots">
+          <Table aria-label="Snapshots">
             <thead>
               <tr>
                 <th scope="col">Written</th>
@@ -370,7 +371,7 @@ function Snapshots({ data }: { data: Out }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </>

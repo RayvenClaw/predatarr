@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import { keys, useTitleLanguages, type Instance } from "../../api/queries";
+import { SectionNav } from "../../components/SectionNav";
 import { LanguagePicker } from "../../components/LanguagePicker";
 import {
   Button,
@@ -345,35 +346,6 @@ function SettingControl({
   );
 }
 
-/** Jumps to a section of the long form; shows which features are on. */
-function SectionNav({
-  sections,
-}: {
-  sections: { id: string; title: string; on: boolean | null }[];
-}) {
-  return (
-    <nav aria-label="Settings sections" className={s.sectionNav}>
-      {sections.map((sec) => (
-        <button
-          key={sec.id}
-          type="button"
-          className={s.sectionLink}
-          onClick={() => {
-            const el = document.getElementById(`settings-${sec.id}`);
-            const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-            el?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
-            el?.focus({ preventScroll: true });
-          }}
-        >
-          {sec.title}
-          {sec.on !== null && " "}
-          {sec.on !== null && <Chip tone={sec.on ? "ok" : "neutral"}>{sec.on ? "On" : "Off"}</Chip>}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 const SHOW_ALL_KEY = "predatarr.settings.all";
 
 function readShowAll() {
@@ -505,8 +477,9 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   return (
     <form onSubmit={submit} className={s.settingsForm} key={formKey} noValidate>
       <SectionNav
+        label="Settings sections"
         sections={SETTING_SECTIONS.map((sec) => ({
-          id: sec.id,
+          id: `settings-${sec.id}`,
           title: sec.title,
           on: sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : null,
         }))}

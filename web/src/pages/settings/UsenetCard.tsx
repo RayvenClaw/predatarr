@@ -16,6 +16,7 @@ import {
   Modal,
   Select,
   ui,
+  Table,
 } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { wholeText } from "../indexers/queries";
@@ -496,7 +497,7 @@ function Guide() {
             .
           </p>
           <div className={ui.tableWrap}>
-            <table className={ui.table} aria-label="Connections per stream">
+            <Table aria-label="Connections per stream">
               <thead>
                 <tr>
                   <th scope="col">Quality</th>
@@ -519,7 +520,7 @@ function Guide() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           <Alert tone="warn" icon="!">
             {g.warning}
@@ -614,7 +615,7 @@ export function UsenetCard() {
       )}
       {q.data && q.data.length > 0 && (
         <div className={ui.tableWrap}>
-          <table className={ui.table} aria-label="Usenet providers">
+          <Table aria-label="Usenet providers">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -632,7 +633,7 @@ export function UsenetCard() {
                 <ProviderRow key={p.id} p={p} onEdit={(editing) => setDialog({ editing })} />
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       <ConvertSetting />

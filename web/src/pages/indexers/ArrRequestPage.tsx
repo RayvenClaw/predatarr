@@ -15,6 +15,7 @@ import {
   cx,
   ui,
   type Tone,
+  Table,
 } from "../../components/ui";
 import { formatBytes, formatCount, formatDateTime, formatMs, NO_VALUE } from "../../lib/format";
 import { ORIGIN_TEXT, ruleText } from "./queries";
@@ -142,7 +143,7 @@ function Releases({ d }: { d: Detail }) {
         <p className={ui.hint}>No release of this request matches.</p>
       ) : (
         <div className={s.releases}>
-          <table className={ui.table} aria-label="Releases">
+          <Table aria-label="Releases">
             <thead>
               <tr>
                 <th scope="col">What happened</th>
@@ -164,7 +165,7 @@ function Releases({ d }: { d: Detail }) {
                 <ReleaseRow key={`${r.indexer_id}-${r.title}-${r.size}-${r.decision}-${i}`} r={r} />
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       {d.truncated && (
@@ -298,7 +299,7 @@ export function ArrRequestPage() {
         <Card className={s.section}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Indexers asked</h2>
           <div className={s.releases}>
-            <table className={ui.table} aria-label="Indexers asked">
+            <Table aria-label="Indexers asked">
               <thead>
                 <tr>
                   <th scope="col">Indexer</th>
@@ -330,7 +331,7 @@ export function ArrRequestPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
         </Card>
       )}

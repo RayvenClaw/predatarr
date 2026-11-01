@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import type { components } from "../../api/schema";
-import { Card, Chip, ErrorText, RelTime, Select, ui } from "../../components/ui";
+import { Card, Chip, ErrorText, RelTime, Select, Table, ui } from "../../components/ui";
 import { libraryKeys } from "./queries";
 import s from "./Library.module.css";
 
@@ -100,7 +100,7 @@ export function DubsPanel({ id }: { id: number }) {
         that.
       </p>
       <div className={ui.tableWrap}>
-        <table className={ui.table} aria-label="Dubs by part">
+        <Table aria-label="Dubs by part">
           <thead>
             <tr>
               <th scope="col">Part</th>
@@ -120,7 +120,7 @@ export function DubsPanel({ id }: { id: number }) {
               />
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       {set.error ? <ErrorText error={set.error} /> : null}
     </Card>

@@ -17,6 +17,7 @@ import {
   Skeleton,
   Skeletons,
   ui,
+  Table,
 } from "../../components/ui";
 import { formatCount, label, NO_VALUE } from "../../lib/format";
 import {
@@ -237,7 +238,7 @@ function SourcesCard() {
     <Card>
       <h2 className={ui.cardTitle}>Sources</h2>
       <div className={cx(ui.tableWrap, s.sources)}>
-        <table className={ui.table} aria-label="Sources">
+        <Table aria-label="Sources">
           <thead>
             <tr>
               <th scope="col">Source</th>
@@ -269,7 +270,7 @@ function SourcesCard() {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </div>
       {st.lists.map((l) => (
         <p key={l.name} className={ui.hint}>

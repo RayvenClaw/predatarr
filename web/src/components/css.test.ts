@@ -53,6 +53,10 @@ describe("controls beside each other", () => {
     expect(ui).toMatch(/\.num,\n\.table th\.num,\n\.table td\.num \{\n {2}text-align: right;/);
   });
 
+  it("sets a card's long value under its label, not in the narrow value column", () => {
+    expect(ui).toContain(".tableCards td.cellLong[data-label] {");
+  });
+
   it("shades a table's cut side, so it reads as more to scroll to", () => {
     expect(block(ui, ".tableWrap")).toContain("no-repeat scroll");
   });
@@ -66,6 +70,11 @@ describe("the pages' own layouts", () => {
 
   it("keep a library title's row inside the card: no negative margin", () => {
     expect(block(titles, ".item")).not.toContain("margin");
+  });
+
+  it("flow the overview's cards down columns, leaving no hole beside a short card", () => {
+    expect(block(instances, ".overview")).toContain("columns: 22rem;");
+    expect(block(instances, ".overview > *")).toContain("break-inside: avoid;");
   });
 
   it("break the week into even rows, never Sunday alone", () => {

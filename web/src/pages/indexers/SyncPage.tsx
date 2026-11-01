@@ -23,6 +23,7 @@ import {
   Skeletons,
   ui,
   cx,
+  Table,
 } from "../../components/ui";
 import { formatCount, SYNC_ERROR_LABEL } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
@@ -215,7 +216,7 @@ function Plan({ preview }: { preview: SyncPreview }) {
           {preview.in_sync === 1 ? "entry is" : "entries are"} as wanted.
         </p>
       ) : (
-        <table className={ui.table} aria-label="Planned changes">
+        <Table aria-label="Planned changes">
           <thead>
             <tr>
               <th scope="col">Change</th>
@@ -232,7 +233,7 @@ function Plan({ preview }: { preview: SyncPreview }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       {preview.level === "off" && (
         <p className={ui.hint}>The level is off: this shows what Full would do.</p>
@@ -666,7 +667,7 @@ function InstanceSync({
             <Link to="/indexers">Indexers page</Link>.
           </p>
         ) : (
-          <table className={ui.table} aria-label={`Indexers linked to ${inst.name}`}>
+          <Table aria-label={`Indexers linked to ${inst.name}`}>
             <thead>
               <tr>
                 <th scope="col">Indexer</th>
@@ -695,7 +696,7 @@ function InstanceSync({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
         <h3 className={cx(ui.eyebrow, s.section)}>predatarr's key for this instance</h3>
         <ProxyKey inst={inst} level={settings.data?.level} />

@@ -17,6 +17,7 @@ import {
   Tiles,
   cx,
   ui,
+  Table,
 } from "../../components/ui";
 import { formatCount, formatShare, plural } from "../../lib/format";
 import s from "./Indexers.module.css";
@@ -167,7 +168,7 @@ function Recent({ report, name }: { report: Report; name: string }) {
         {formatCount(report.recent.length)})
       </summary>
       <div className={ui.tableWrap}>
-        <table className={ui.table} aria-label={`Recently removed releases of ${name}`}>
+        <Table aria-label={`Recently removed releases of ${name}`}>
           <thead>
             <tr>
               <th scope="col">Release</th>
@@ -186,7 +187,7 @@ function Recent({ report, name }: { report: Report; name: string }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </details>
   );

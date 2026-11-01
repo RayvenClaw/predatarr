@@ -2,7 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { keys } from "../../api/queries";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Alert, Card, Chip, EmptyState, ErrorState, Lang, Loading, ui } from "../../components/ui";
+import {
+  Alert,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorState,
+  Lang,
+  Loading,
+  ui,
+  Table,
+} from "../../components/ui";
 import { BLOCKED_LABEL, formatCount, label, WARNING_LABEL } from "../../lib/format";
 import { DelayPanel } from "./DelayPanel";
 import { ExtraFilesFix } from "./ExtraFilesFix";
@@ -53,7 +63,7 @@ export function PreflightTab({ inst }: { inst: Instance }) {
         </EmptyState>
       ) : (
         <div className={ui.tableWrap}>
-          <table className={ui.table}>
+          <Table>
             <caption className="visually-hidden">
               Preflight matrix: quality profile × language
             </caption>
@@ -85,7 +95,7 @@ export function PreflightTab({ inst }: { inst: Instance }) {
                       </Chip>
                     )}
                   </td>
-                  <td>
+                  <td className={ui.cellLong}>
                     <div className={s.why}>
                       {r.reason && <strong>{label(BLOCKED_LABEL, r.reason)}</strong>}
                       {r.fix && <span>{r.fix}</span>}
@@ -100,7 +110,7 @@ export function PreflightTab({ inst }: { inst: Instance }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </Card>

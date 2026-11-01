@@ -11,11 +11,15 @@
   padding-top: var(--sp-4);
 }
 
+/* Columns, not rows: a tall card leaves no hole beside a short one. */
 .overview {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
-  gap: var(--sp-4);
-  align-items: start;
+  columns: 22rem;
+  column-gap: var(--sp-4);
+}
+
+.overview > * {
+  break-inside: avoid;
+  margin-bottom: var(--sp-4);
 }
 
 .stack {
@@ -170,6 +174,10 @@
 }
 
 @media (max-width: 639px) {
+  .why {
+    min-width: 0;
+  }
+
   .override {
     grid-template-columns: 1.5rem minmax(0, 1fr);
   }
@@ -196,35 +204,6 @@
   align-items: center;
   gap: var(--sp-1);
   cursor: pointer;
-}
-
-.sectionNav {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  padding: var(--sp-2) 0;
-  background: var(--bg);
-}
-
-.sectionLink {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-height: var(--control-h);
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.sectionLink:hover {
-  background: var(--surface-hover);
 }
 
 .section {

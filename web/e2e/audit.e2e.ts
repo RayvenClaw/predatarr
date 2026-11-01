@@ -148,6 +148,38 @@ for (const [name, viewport] of [
   });
 }
 
+test("no shared table scrolls sideways on a phone: its rows are cards", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await signIn(page);
+  const problems: string[] = [];
+  let tables = 0;
+  for (const route of [...routes, "/instances/1?tab=preflight"]) {
+    await page.goto(route);
+    await page.waitForLoadState("networkidle");
+    const found = await page.evaluate(() =>
+      [...document.querySelectorAll('main table[class*="tableCards"]')].map((t) => {
+        const box = t.parentElement as HTMLElement;
+        return box.scrollWidth - box.clientWidth;
+      }),
+    );
+    tables += found.length;
+    found.forEach((over, i) => {
+      if (over > 0) problems.push(`${route} table ${i}: ${over}px wider than its box`);
+    });
+  }
+  expect(problems).toEqual([]);
+  expect(tables).toBeGreaterThan(3);
+});
+
+test("Settings' section buttons jump to their card", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings");
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await nav.getByRole("button", { name: "Audit log" }).click();
+  await expect(page.getByRole("heading", { name: "Audit log" })).toBeInViewport();
+});
+
 test("the dashboard leaves the accent to one action: no card's Sync now takes it", async ({
   page,
 }) => {

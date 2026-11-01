@@ -13,6 +13,7 @@ import {
   PageHeader,
   ui,
   cx,
+  Table,
 } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { IndexerForm, type Prefill } from "./IndexerForm";
@@ -139,7 +140,7 @@ export function ImportPage() {
               <EmptyState title="Prowlarr has no indexers" />
             ) : (
               <div className={ui.tableWrap}>
-                <table className={ui.table} aria-label="Indexers in Prowlarr">
+                <Table aria-label="Indexers in Prowlarr">
                   <thead>
                     <tr>
                       <th scope="col">Indexer</th>
@@ -200,7 +201,7 @@ export function ImportPage() {
                       );
                     })}
                   </tbody>
-                </table>
+                </Table>
               </div>
             )}
           </div>

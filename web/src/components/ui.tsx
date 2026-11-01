@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
+  type TableHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
@@ -170,6 +171,54 @@ export function Card({
       {children}
     </section>
   );
+}
+
+/** A header's visible text: a hidden one ("Actions" over a row's buttons) labels nothing. */
+function headerLabel(th: HTMLTableCellElement) {
+  const shown = th.cloneNode(true) as HTMLElement;
+  for (const hidden of shown.querySelectorAll(".visually-hidden")) hidden.remove();
+  return shown.classList.contains("visually-hidden") ? "" : (shown.textContent?.trim() ?? "");
+}
+
+/**
+ * Gives each body cell its column's name, which a phone shows beside the value, and spells out the
+ * table's roles: the block layout there would otherwise take them from assistive technology.
+ */
+export function labelTableCells(table: HTMLTableElement) {
+  const headers: string[] = [];
+  for (const th of table.tHead?.rows[0]?.cells ?? []) {
+    for (let i = 0; i < th.colSpan; i++) headers.push(headerLabel(th as HTMLTableCellElement));
+  }
+  table.setAttribute("role", "table");
+  for (const group of [table.tHead, ...table.tBodies]) group?.setAttribute("role", "rowgroup");
+  for (const row of table.rows) {
+    row.setAttribute("role", "row");
+    let column = 0;
+    for (const cell of row.cells) {
+      const inHead = row.parentElement === table.tHead;
+      const rowHead = !inHead && cell.tagName === "TH";
+      cell.setAttribute("role", inHead ? "columnheader" : rowHead ? "rowheader" : "cell");
+      const label = inHead || rowHead || cell.colSpan > 1 ? "" : (headers[column] ?? "");
+      if (label) cell.setAttribute("data-label", label);
+      else cell.removeAttribute("data-label");
+      column += cell.colSpan;
+    }
+  }
+}
+
+/** The shared table: on a phone each row becomes a card of label and value, not a sideways scroll. */
+export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
+  const ref = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    const table = ref.current;
+    if (!table) return;
+    labelTableCells(table);
+    // A row can arrive from a component below this one, which re-renders on its own.
+    const rows = new MutationObserver(() => labelTableCells(table));
+    rows.observe(table, { childList: true, subtree: true });
+    return () => rows.disconnect();
+  }, []);
+  return <table ref={ref} className={cx(s.table, s.tableCards, className)} {...rest} />;
 }
 
 /**

@@ -11,6 +11,14 @@
   max-width: 28rem;
 }
 
+/* A section's jump target: clear of the sticky nav, and its card fills the column. */
+.anchor {
+  display: grid;
+  min-width: 0;
+  scroll-margin-top: calc(2 * var(--control-h) + var(--sp-5));
+  outline: none;
+}
+
 /* In a dialog the fields run to the footer's edge. */
 dialog .form {
   max-width: none;

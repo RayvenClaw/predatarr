@@ -11,6 +11,7 @@ import {
   Tile,
   Tiles,
   ui,
+  Table,
 } from "../../components/ui";
 import {
   formatCount as n,
@@ -68,7 +69,7 @@ function ByKind({ o }: { o: Outcomes }) {
   }
   return (
     <div className={ui.tableWrap}>
-      <table className={ui.table}>
+      <Table>
         <caption className="visually-hidden">Median time to fix by problem</caption>
         <thead>
           <tr>
@@ -90,7 +91,7 @@ function ByKind({ o }: { o: Outcomes }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
@@ -101,7 +102,7 @@ function Targets({ o }: { o: Outcomes }) {
   }
   return (
     <div className={ui.tableWrap}>
-      <table className={ui.table}>
+      <Table>
         <caption className="visually-hidden">Searches spent per target</caption>
         <thead>
           <tr>
@@ -151,7 +152,7 @@ function Targets({ o }: { o: Outcomes }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
@@ -166,7 +167,7 @@ function Indexers({ o }: { o: Outcomes }) {
   }
   return (
     <div className={ui.tableWrap}>
-      <table className={ui.table}>
+      <Table>
         <caption className="visually-hidden">Grabs and their results per indexer</caption>
         <thead>
           <tr>
@@ -208,7 +209,7 @@ function Indexers({ o }: { o: Outcomes }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

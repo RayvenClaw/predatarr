@@ -610,6 +610,82 @@ textarea.input {
   min-width: 36rem;
 }
 
+/* A phone: each row a card of label and value, every column in view. A float rather than a grid
+   for the label: a cell can hold several elements, which would each take a grid track. */
+@media (max-width: 639px) {
+  .tableWrap > .tableCards {
+    min-width: 0;
+  }
+
+  .tableCards,
+  .tableCards tbody,
+  .tableCards tr,
+  .tableCards td,
+  .tableCards tbody th {
+    display: block;
+  }
+
+  .tableCards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tableCards tbody tr {
+    padding: var(--sp-2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tableCards tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .tableCards tbody th,
+  .tableCards td {
+    padding: 0.15rem 0;
+    border-bottom: 0;
+  }
+
+  .tableCards tbody th {
+    font-weight: 600;
+  }
+
+  .tableCards td[data-label] {
+    display: flow-root;
+    padding-left: 8.5rem;
+  }
+
+  .tableCards td[data-label]::before {
+    content: attr(data-label);
+    float: left;
+    width: 8rem;
+    margin-left: -8.5rem;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 400;
+  }
+
+  /* A value of whole sentences: under its label, at the card's full width. */
+  .tableCards td.cellLong[data-label] {
+    padding-left: 0;
+  }
+
+  .tableCards td.cellLong[data-label]::before {
+    display: block;
+    float: none;
+    width: auto;
+    margin-left: 0;
+  }
+
+  /* Values start at one edge in a card; a column of digits is gone. */
+  .tableCards td.num,
+  .tableCards th.num {
+    text-align: left;
+  }
+}
+
 .kbd {
   font-family: var(--mono);
   font-size: var(--fs-xs);
@@ -932,6 +1008,48 @@ textarea.input {
   height: 1px;
   margin: var(--sp-1) 0;
   background: var(--border);
+}
+
+/* Jumps to a section of a long page (SectionNav.tsx): stays in reach while it scrolls. */
+.sectionNav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  background: var(--bg);
+}
+
+/* Wrapped, a phone's sticky rows would take half the screen: one row it scrolls instead. */
+@media (max-width: 639px) {
+  .sectionNav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .sectionLink {
+    flex: none;
+  }
+}
+
+.sectionLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sectionLink:hover {
+  background: var(--surface-hover);
 }
 
 /* Tabs: used for both the Tabs component and plain tablists. */
