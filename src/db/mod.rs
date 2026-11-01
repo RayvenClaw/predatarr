@@ -22,6 +22,7 @@ pub mod media;
 pub mod nzb_library;
 pub mod outcomes;
 pub mod probes;
+pub mod proxies;
 pub mod queue;
 pub mod titles;
 pub mod usenet;

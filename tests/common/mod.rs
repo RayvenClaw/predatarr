@@ -195,3 +195,23 @@ pub async fn wait_search(app: &TestApp, cookie: &str, id: &str) -> Value {
     }
     panic!("the search is still running");
 }
+
+impl TestApp {
+    /// Save a proxy from `scheme://[user:pass@]host:port`; returns its id.
+    pub async fn add_proxy(&self, cookie: &str, name: &str, url: &str) -> i64 {
+        let parsed = url::Url::parse(url).unwrap();
+        let mut body = serde_json::json!({
+            "name": name, "scheme": parsed.scheme(), "host": parsed.host_str().unwrap(),
+            "port": parsed.port_or_known_default().unwrap(),
+        });
+        if !parsed.username().is_empty() {
+            body["username"] = parsed.username().into();
+        }
+        if let Some(password) = parsed.password() {
+            body["password"] = password.into();
+        }
+        let r = self.send(post("/api/v1/proxies", body).cookie(cookie)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_i64().unwrap()
+    }
+}

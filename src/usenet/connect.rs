@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
-use tokio::net::TcpStream;
+
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
+
+use crate::proxy::{self, DialError, Endpoint, Stream};
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most certificates read from an extra CA file.
@@ -26,8 +28,21 @@ pub enum ConnectError {
     Tcp,
     #[error("connect timed out")]
     Timeout,
+    #[error(transparent)]
+    Proxy(DialError),
     #[error("TLS handshake failed")]
     Tls,
+}
+
+impl From<DialError> for ConnectError {
+    fn from(e: DialError) -> Self {
+        match e {
+            DialError::Tcp => Self::Tcp,
+            DialError::Timeout => Self::Timeout,
+            DialError::BadHost => Self::BadHost,
+            other => Self::Proxy(other),
+        }
+    }
 }
 
 /// A client config that verifies the server against the bundled roots plus `extra_ca_pem`.
@@ -61,20 +76,26 @@ pub fn tls_config(extra_ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfi
     Ok(Arc::new(config))
 }
 
-/// Opens a verified TLS connection to `host:port`.
+/// Opens a verified TLS connection to `host:port`, directly.
 pub async fn connect_tls(
     host: &str,
     port: u16,
     config: &Arc<rustls::ClientConfig>,
-) -> Result<TlsStream<TcpStream>, ConnectError> {
+) -> Result<TlsStream<Stream>, ConnectError> {
+    connect_via(None, host, port, config).await
+}
+
+/// Opens a verified TLS connection to `host:port`, through `proxy` when given. The certificate
+/// check is the same either way: TLS runs inside the tunnel, so the proxy sees only ciphertext.
+pub async fn connect_via(
+    proxy: Option<&Endpoint>,
+    host: &str,
+    port: u16,
+    config: &Arc<rustls::ClientConfig>,
+) -> Result<TlsStream<Stream>, ConnectError> {
     let name = ServerName::try_from(host.to_owned()).map_err(|_| ConnectError::BadHost)?;
-    let tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
-        .await
-        .map_err(|_| ConnectError::Timeout)?
-        .map_err(|_| ConnectError::Tcp)?;
-    // Small commands and pipelined requests must not wait for Nagle.
-    let _ = tcp.set_nodelay(true);
-    timeout(CONNECT_TIMEOUT, TlsConnector::from(Arc::clone(config)).connect(name, tcp))
+    let stream = proxy::dial(proxy, host, port).await.map_err(ConnectError::from)?;
+    timeout(CONNECT_TIMEOUT, TlsConnector::from(Arc::clone(config)).connect(name, stream))
         .await
         .map_err(|_| ConnectError::Timeout)?
         .map_err(|_| ConnectError::Tls)

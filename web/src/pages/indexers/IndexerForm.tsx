@@ -12,6 +12,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
+import { ProxyPicker } from "../../components/ProxyPicker";
 import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
 import {
@@ -62,8 +63,7 @@ interface Draft {
   prefetch: string;
   cacheAge: string;
   ignoresIds: boolean;
-  proxy: string;
-  clearProxy: boolean;
+  proxy: number | null;
 }
 
 function initial(ix: Indexer | null, pre?: Prefill): Draft {
@@ -79,8 +79,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     prefetch: ix?.rss_prefetch_minutes != null ? String(ix.rss_prefetch_minutes) : "",
     cacheAge: ix?.cache_max_age_minutes != null ? String(ix.cache_max_age_minutes) : "",
     ignoresIds: ix?.ignores_ids ?? false,
-    proxy: "",
-    clearProxy: false,
+    proxy: ix?.proxy_id ?? null,
     key: "",
     http: ix?.allow_http ?? false,
     enabled: ix?.enabled ?? true,
@@ -127,7 +126,6 @@ export function IndexerForm({
   const grabs = limit(draft.grabs);
   const prefetch = limit(draft.prefetch);
   const cacheAge = limit(draft.cacheAge);
-  const proxy = draft.proxy.trim();
   const badLimit = (n: number | null) =>
     n !== null && !(Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX);
   // A stored key never follows the connection to a different server.
@@ -170,10 +168,6 @@ export function IndexerForm({
       cacheAge !== null && !wholeIn(draft.cacheAge, CACHE_AGE_MIN, CACHE_AGE_MAX)
         ? `A whole number from ${CACHE_AGE_MIN} to ${formatCount(CACHE_AGE_MAX)}, or empty for the usual.`
         : undefined,
-    proxy:
-      proxy && !/^(https?|socks5h?):\/\/[^\s/?#]+/i.test(proxy)
-        ? "Start with http://, https://, socks5:// or socks5h://."
-        : undefined,
   };
   const invalid = Object.values(errors).some(Boolean);
 
@@ -193,8 +187,7 @@ export function IndexerForm({
     ignores_ids: draft.ignoresIds,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
-    // Omitted keeps the stored proxy; an empty string removes it.
-    ...(proxy ? { proxy_url: proxy } : draft.clearProxy ? { proxy_url: "" } : {}),
+    proxy_id: draft.proxy,
     ...(key ? { api_key: key } : {}),
   });
 
@@ -208,7 +201,8 @@ export function IndexerForm({
             allow_http: draft.http,
             timeout_s: timeout,
             ...(key ? { api_key: key } : {}),
-            ...(proxy ? { proxy_url: proxy } : draft.clearProxy ? { proxy_url: "" } : {}),
+            // Only a change: a test of the stored proxy may clear the indexer's backoff.
+            ...(draft.proxy !== (indexer?.proxy_id ?? null) ? { proxy_id: draft.proxy } : {}),
             ...(indexer ? { indexer_id: indexer.id } : {}),
           },
         }),
@@ -237,8 +231,7 @@ export function IndexerForm({
   }
   // A test needs only the connection fields. Like Save, the button stays usable and a click on
   // it marks what is wrong, instead of a disabled button that cannot say why.
-  const testBlocked =
-    !!errors.url || !!errors.apiPath || !!errors.key || !!errors.timeout || !!errors.proxy;
+  const testBlocked = !!errors.url || !!errors.apiPath || !!errors.key || !!errors.timeout;
   function runTest() {
     if (testBlocked) setTestTried(true);
     else test.mutate();
@@ -486,36 +479,12 @@ export function IndexerForm({
             )}
           </Field>
         </fieldset>
-        <Field
-          label="Proxy for this indexer"
-          hint={
-            indexer?.proxy_url_set
-              ? "A proxy is set. Enter a new address to replace it, or tick the box below to remove it."
-              : "Optional: http://, https://, socks5:// or socks5h:// (resolves names at the proxy)."
-          }
-          error={showForTest(errors.proxy)}
-        >
-          {(p) => (
-            <input
-              {...p}
-              className={ui.input}
-              name="indexer_proxy"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="socks5h://user:pass@proxy:1080"
-              value={draft.proxy}
-              onChange={(e) => set({ proxy: e.target.value, clearProxy: false })}
-            />
-          )}
-        </Field>
-        {indexer?.proxy_url_set && !proxy && (
-          <Checkbox
-            label="Remove the proxy"
-            checked={draft.clearProxy}
-            onChange={(v) => set({ clearProxy: v })}
-          />
-        )}
+        <ProxyPicker
+          legend="Proxy for this indexer"
+          hint="A proxy saved under Settings → Proxies. Searches and downloads from this indexer go through it, or fail: they never go out directly instead."
+          value={draft.proxy}
+          onChange={(proxy) => set({ proxy })}
+        />
         <Checkbox
           label="Use this indexer"
           checked={draft.enabled}

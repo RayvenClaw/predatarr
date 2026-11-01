@@ -69,7 +69,7 @@ the *arr decides what to grab, the proxy only relays), a search UI of its own, L
 
 | Table | Columns (abridged) |
 |---|---|
-| `indexer` | `id`, `name` (unique), `protocol` (`usenet`/`torrent`), `base_url`, `api_path`, `api_key_enc` (AAD `indexer:<id>:api_key`), `allow_http`, `enabled`, `priority` (1–50), `proxy_url_enc` (nullable, §9.3), `queries_per_day`, `grabs_per_day`, `min_interval_ms`, `max_concurrent`, `timeout_s`, `ttl_*` overrides, `caps_json`, `caps_fetched_at`, `state` (`ok`/`degraded`/`disabled`), `failures`, `backoff_until`, `last_error`, `last_ok_at` |
+| `indexer` | `id`, `name` (unique), `protocol` (`usenet`/`torrent`), `base_url`, `api_path`, `api_key_enc` (AAD `indexer:<id>:api_key`), `allow_http`, `enabled`, `priority` (1–50), `proxy_id` (nullable, SPEC §7.11), `queries_per_day`, `grabs_per_day`, `min_interval_ms`, `max_concurrent`, `timeout_s`, `ttl_*` overrides, `caps_json`, `caps_fetched_at`, `state` (`ok`/`degraded`/`disabled`), `failures`, `backoff_until`, `last_error`, `last_ok_at` |
 | `indexer_link` | `indexer_id`, `instance_id` (PK pair), `enabled`, `enable_rss`, `enable_auto`, `enable_interactive`, `categories_json`, `anime_categories_json` (Sonarr), `min_seeders`, `seed_ratio`, `seed_time`, `priority`, `tags`; sync state: `arr_indexer_id`, `desired_hash`, `last_synced_at`, `last_sync_error` |
 | `proxy_key` | `instance_id` PK, `key_enc` (AAD `proxykey:<instance id>`), `created_at`, `rotated_at`, `last_used_at` |
 | `cache_entry` | `key` BLOB PK (SHA-256 of the normalised request), `indexer_id`, `kind` (`caps`/`rss`/`search`/`nzb`/`torrent`), `status`, `bytes` (the stored body's length, what it takes on disk), `created_at`, `fresh_until`, `stale_until`, `last_hit_at`, `hits`, `terms` (the external ids and normalised text in the key, for purging §7.5) |
@@ -770,9 +770,8 @@ carries credentials, it leads to another host or to a refused address.
 
 ### 9.3 Outbound proxy (optional, per indexer) **[built]**
 
-`proxy_url` of `http://`, `https://` or `socks5h://` (DNS through the proxy). Stored encrypted
-(credentials may be embedded), write-only, same URL validation. FlareSolverr is out of scope
-(§14 D5).
+`proxy_id`: a proxy saved under Settings → Connections (SPEC §7.11), stored encrypted and write-only.
+FlareSolverr is out of scope (§14 D5).
 
 ### 9.4 One port, https and plain http (inbound; decision D2) **[built]**
 

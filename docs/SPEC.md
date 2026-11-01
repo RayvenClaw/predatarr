@@ -22,7 +22,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases itself (§6.3) |
 | Auth | local users (all admin), optional TOTP with recovery codes, reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5) | notifications, Prometheus `/metrics`, declarative instance config | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
@@ -492,6 +492,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 |---|---|
 | `POST /auth/login` *public* | Rate-limited (§8.1). Sets the session cookie. |
 | `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | |
+| `POST /auth/login/2fa` *public* · `GET /auth/2fa` · `POST /auth/2fa/{setup,enable,disable,recovery-codes}` | §8.1 |
+| `GET, POST /proxies` · `PUT, DELETE /proxies/{id}` · `POST /proxies/test` | §7.11. The password is write-only. |
 | `GET /health` *public* | `{"status":"ok"}` only, no version |
 | `GET /system/status` | version, uptime, DB size |
 | `GET, POST /instances` · `GET, PATCH, DELETE /instances/{id}` | `api_key` is write-only. Responses carry `api_key_set: bool`. |
@@ -602,6 +604,32 @@ Closed outcomes and finished grabs older than the retention (§7.3, 730 days by 
 
 The History page shows these under the charts: four tiles, the time per kind, the targets table
 and the indexers table.
+
+### 7.11 Outbound proxies
+
+Settings → Connections → Proxies keeps saved proxies (`proxy_server`): name, `http`, `https`, `socks5` or
+`socks5h`, host, port and an optional login. The whole URL is sealed under the instance key (AAD
+`proxy_server:<id>`); the password never comes back, and an edit keeps it only for the same user at the same
+host. Link-local, unspecified and multicast addresses are refused, in the URL of every scheme.
+
+- **Who uses one.** An indexer names one (`indexer.proxy_id`). Usenet has one global choice
+  (`stream_settings.proxy_id`): every NNTP connection, so every stream and video download, and the NZB fetch
+  of a stream or manual download when the indexer has no proxy of its own. It is global because a provider
+  account is one identity: mixing paths would show the provider both addresses.
+- **Fail closed.** A proxy that is down or cannot be read fails the connection. Nothing falls back to direct.
+  A proxy in use cannot be deleted (409 `proxy_in_use`), and changing the Usenet proxy ends running streams,
+  so none keeps the old path.
+- **NNTP.** reqwest serves HTTP; NNTP needs its own tunnel, so `src/proxy.rs` has HTTP CONNECT (over TLS for an
+  `https` proxy, verified) and SOCKS5 with RFC 1929 login. TLS to the provider runs inside the tunnel and is
+  verified as on a direct connection: a proxy sees ciphertext. `socks5` resolves names here, `socks5h` at the
+  proxy, where DNS should go when the point is to hide where predatarr reaches.
+- **Test.** `POST /proxies/test` tunnels to `www.cloudflare.com` with TLS verified, reads the address the
+  request came out of, then repeats it through the indexer path. That button is the only caller of that host.
+- **Backups.** Database snapshots keep proxies sealed. The configuration backup holds none, like every other
+  credential; a restored indexer keeps the proxy it has.
+- **Migration.** 0061 keeps the old per-indexer sealed URLs in `legacy_proxy_url_enc`; at start
+  `proxy::adopt_legacy` turns them into saved proxies, one per address. Until then, or if one cannot be read,
+  the indexer stays unusable rather than going direct.
 
 ## 8. Security
 

@@ -201,12 +201,13 @@ async fn testing_an_indexer_fetches_its_capabilities() {
         .await;
     assert_eq!((other.status, other.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
     // Nor through a proxy it never went through: that proxy would see a plain-http request whole.
+    let proxy = s.app.add_proxy(c, "elsewhere", "http://127.0.0.1:3128").await;
     let proxied = s
         .app
         .send(
             post(
                 "/api/v1/indexers/test",
-                json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer, "proxy_url": "http://127.0.0.1:3128" }),
+                json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer, "proxy_id": proxy }),
             )
             .cookie(c),
         )
@@ -217,10 +218,9 @@ async fn testing_an_indexer_fetches_its_capabilities() {
     assert_eq!(nokey.code(), "api_key_required");
 
     // Saving follows the same rule as testing: the stored key is not handed to a new proxy.
-    let saved = |proxy: Value| json!({ "name": "Up", "protocol": "usenet", "base_url": url, "allow_http": true, "proxy_url": proxy });
+    let saved = |proxy: Value| json!({ "name": "Up", "protocol": "usenet", "base_url": url, "allow_http": true, "proxy_id": proxy });
     let path = format!("/api/v1/indexers/{}", s.indexer);
-    let set =
-        s.app.send(req(Method::PUT, &path).body(saved(json!("http://127.0.0.1:3128")).to_string()).cookie(c)).await;
+    let set = s.app.send(req(Method::PUT, &path).body(saved(json!(proxy)).to_string()).cookie(c)).await;
     assert_eq!((set.status, set.code()), (StatusCode::BAD_REQUEST, "api_key_required"), "{}", set.raw);
 
     // Failures are described in generic terms, with a code.
@@ -302,7 +302,7 @@ async fn a_test_with_an_unsaved_key_or_proxy_leaves_a_disabled_indexer_alone() {
         .await
         .unwrap();
     let url = s.upstream.uri();
-    for unsaved in [json!({ "api_key": UPSTREAM_KEY }), json!({ "proxy_url": "" })] {
+    for unsaved in [json!({ "api_key": UPSTREAM_KEY }), json!({ "proxy_id": null })] {
         let mut body = json!({ "base_url": url, "allow_http": true, "indexer_id": s.indexer });
         body.as_object_mut().unwrap().extend(unsaved.as_object().unwrap().clone());
         let r = s.app.send(post("/api/v1/indexers/test", body).cookie(&s.cookie)).await;

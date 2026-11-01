@@ -290,6 +290,7 @@ async fn serve() -> Result<()> {
             Some(paths)
         }
     };
+    predatarr::proxy::adopt_legacy(&pool, &key, predatarr::now()).await.context("moving indexer proxies")?;
     let state = tokio::task::spawn_blocking(move || AppState::new(pool, cfg, key, http_client)).await?;
     tokio::spawn(purge_sessions(state.db.clone()));
     state.hunt.start_all().await.context("starting instance workers")?;

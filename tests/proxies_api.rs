@@ -1,0 +1,233 @@
+//! SPEC §7.11: saved proxies, from the form to what may use them.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::*;
+use predatarr::proxy::{self, Endpoint, Scheme};
+use predatarr::secrets::SecretKey;
+use serde_json::json;
+
+fn form(name: &str) -> serde_json::Value {
+    json!({ "name": name, "scheme": "socks5h", "host": "proxy.lan", "port": 1080, "username": "bob", "password": "hunter2" })
+}
+
+async fn signed_in() -> (TestApp, String) {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    (app, cookie)
+}
+
+#[tokio::test]
+async fn a_proxy_keeps_its_password_to_itself() {
+    let (app, cookie) = signed_in().await;
+    let made = app.send(post("/api/v1/proxies", form("out")).cookie(&cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["has_password"], json!(true));
+    assert_eq!(made.body["username"], json!("bob"));
+    assert!(!made.raw.contains("hunter2"));
+
+    let listed = app.send(get("/api/v1/proxies").cookie(&cookie)).await;
+    assert!(!listed.raw.contains("hunter2"));
+    let sealed: Vec<u8> =
+        sqlx::query_scalar("SELECT url_enc FROM proxy_server").fetch_one(&app.state.db).await.unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("hunter2"), "sealed at rest");
+
+    let id = made.body["id"].as_i64().unwrap();
+    let opened = proxy::open(&app.state.key, id, &sealed).unwrap();
+    assert_eq!(opened.password(), Some("hunter2"));
+    assert!(proxy::open(&SecretKey::from_bytes([1; 32]), id, &sealed).is_none());
+    assert!(proxy::open(&app.state.key, id + 1, &sealed).is_none(), "bound to its row");
+}
+
+#[tokio::test]
+async fn editing_keeps_the_password_only_for_the_same_user_at_the_same_host() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "socks5h://bob:hunter2@proxy.lan:1080").await;
+    let path = format!("/api/v1/proxies/{id}");
+    let stored = async |app: &TestApp| {
+        let sealed: Vec<u8> =
+            sqlx::query_scalar("SELECT url_enc FROM proxy_server").fetch_one(&app.state.db).await.unwrap();
+        proxy::open(&app.state.key, id, &sealed).unwrap()
+    };
+
+    let mut body = form("renamed");
+    body.as_object_mut().unwrap().remove("password");
+    let r = app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(stored(&app).await.password(), Some("hunter2"));
+
+    // The saved password never goes to a host it was not typed for.
+    let mut moved = body.clone();
+    moved["host"] = json!("elsewhere.lan");
+    app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
+    assert_eq!(stored(&app).await.password(), None);
+    assert_eq!(app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0]["has_password"], json!(false));
+}
+
+#[tokio::test]
+async fn bad_forms_are_refused() {
+    let (app, cookie) = signed_in().await;
+    for (field, value) in [
+        ("name", json!("")),
+        ("name", json!("x".repeat(65))),
+        ("host", json!("a b")),
+        ("host", json!("169.254.169.254")),
+        ("host", json!("a/b")),
+        ("password", json!("x\ny")),
+    ] {
+        let mut body = form("out");
+        body[field] = value;
+        let r = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{field}: {}", r.raw);
+    }
+    for (field, value) in [("scheme", json!("socks4")), ("port", json!(70000))] {
+        let mut body = form("out");
+        body[field] = value;
+        let r = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await;
+        assert!(r.status.is_client_error(), "{field}: {}", r.raw);
+    }
+    app.add_proxy(&cookie, "out", "http://proxy.lan:3128").await;
+    let twin = app.send(post("/api/v1/proxies", form("OUT")).cookie(&cookie)).await;
+    assert_eq!((twin.status, twin.code()), (StatusCode::CONFLICT, "proxy_name_taken"));
+}
+
+#[tokio::test]
+async fn nothing_in_use_can_be_deleted() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "http://proxy.lan:3128").await;
+    let path = format!("/api/v1/proxies/{id}");
+    let set = |proxy| req(Method::PATCH, "/api/v1/usenet/settings").body(json!({ "proxy_id": proxy }).to_string());
+
+    assert_eq!(app.send(set(json!(id)).cookie(&cookie)).await.body["proxy_id"], json!(id));
+    assert_eq!(app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0]["usenet"], json!(true));
+    let r = app.send(req(Method::DELETE, &path).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_in_use"));
+
+    assert_eq!(app.send(set(json!(null)).cookie(&cookie)).await.body["proxy_id"], json!(null));
+    let made = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "nzb", "protocol": "usenet", "base_url": "https://indexer.example", "api_key": "k", "proxy_id": id }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0]["indexers"], json!(1));
+    let r = app.send(req(Method::DELETE, &path).cookie(&cookie)).await;
+    assert_eq!(r.code(), "proxy_in_use");
+
+    let ix = made.body["id"].as_i64().unwrap();
+    let off = json!({ "name": "nzb", "protocol": "usenet", "base_url": "https://indexer.example", "proxy_id": null });
+    app.send(req(Method::PUT, &format!("/api/v1/indexers/{ix}")).body(off.to_string()).cookie(&cookie)).await;
+    assert_eq!(app.send(req(Method::DELETE, &path).cookie(&cookie)).await.status, StatusCode::NO_CONTENT);
+
+    let unknown = app.send(set(json!(id)).cookie(&cookie)).await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.raw);
+}
+
+#[tokio::test]
+async fn a_test_of_a_dead_proxy_says_so_and_changes_only_what_it_tested() {
+    let (app, cookie) = signed_in().await;
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let url = format!("http://127.0.0.1:{free}");
+    let id = app.add_proxy(&cookie, "dead", &url).await;
+
+    // A form that was not saved leaves the saved proxy's record alone.
+    let draft = json!({ "scheme": "socks5", "host": "127.0.0.1", "port": free });
+    let r = app.send(post("/api/v1/proxies/test", draft).cookie(&cookie)).await;
+    assert_eq!((r.body["ok"].clone(), r.body["code"].clone()), (json!(false), json!("proxy_unreachable")), "{}", r.raw);
+    assert_eq!(app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0]["last_test_at"], json!(null));
+
+    let r = app.send(post("/api/v1/proxies/test", json!({ "id": id })).cookie(&cookie)).await;
+    assert_eq!(r.body["ok"], json!(false));
+    let row = &app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0];
+    assert_eq!(row["last_test_ok"], json!(false));
+    assert!(row["last_test_at"].is_i64());
+
+    let r = app.send(post("/api/v1/proxies/test", json!({})).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+/// An indexer with an old per-indexer proxy, as a database from before saved proxies holds it.
+async fn legacy_indexer(app: &TestApp, cookie: &str, name: &str, sealed_with: Option<&str>) -> i64 {
+    let made = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": name, "protocol": "usenet", "base_url": "https://indexer.example", "api_key": "k" }),
+            )
+            .cookie(cookie),
+        )
+        .await;
+    let id = made.body["id"].as_i64().unwrap();
+    let sealed = match sealed_with {
+        Some(url) => app.state.key.encrypt(url.as_bytes(), &predatarr::db::indexers::outbound_proxy_aad(id)),
+        None => vec![1, 2, 3],
+    };
+    sqlx::query("UPDATE indexer SET legacy_proxy_url_enc = ? WHERE id = ?")
+        .bind(sealed)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn old_indexer_proxies_become_saved_ones_and_a_broken_one_stays_shut() {
+    let (app, cookie) = signed_in().await;
+    let url = "socks5h://bob:hu%40nter2@proxy.lan:1080";
+    let a = legacy_indexer(&app, &cookie, "A", Some(url)).await;
+    let b = legacy_indexer(&app, &cookie, "B", Some(url)).await;
+    let broken = legacy_indexer(&app, &cookie, "C", None).await;
+
+    let row = predatarr::db::indexers::get(&app.state.db, broken).await.unwrap().unwrap();
+    assert!(app.state.indexers.client_for(&row).is_none(), "not adopted yet: no direct connection");
+
+    proxy::adopt_legacy(&app.state.db, &app.state.key, 1).await.unwrap();
+    proxy::adopt_legacy(&app.state.db, &app.state.key, 2).await.unwrap();
+
+    let saved = app.send(get("/api/v1/proxies").cookie(&cookie)).await;
+    assert_eq!(saved.body.as_array().unwrap().len(), 1, "one address, one proxy: {}", saved.raw);
+    assert_eq!(saved.body[0]["indexers"], json!(2));
+    let id = saved.body[0]["id"].as_i64().unwrap();
+    let ix = |n| predatarr::db::indexers::get(&app.state.db, n);
+    for n in [a, b] {
+        let row = ix(n).await.unwrap().unwrap();
+        assert_eq!(row.proxy_id, Some(id));
+        assert!(row.legacy_proxy_url_enc.is_none());
+        assert!(app.state.indexers.client_for(&row).is_some());
+    }
+    let sealed = ix(a).await.unwrap().unwrap().proxy_url_enc.unwrap();
+    assert_eq!(proxy::open(&app.state.key, id, &sealed).unwrap().password(), Some("hu@nter2"));
+    assert!(app.state.indexers.client_for(&ix(broken).await.unwrap().unwrap()).is_none(), "still shut");
+}
+
+#[tokio::test]
+async fn a_proxy_that_cannot_be_read_never_means_going_direct() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "http://proxy.lan:3128").await;
+    let made = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "nzb", "protocol": "usenet", "base_url": "https://indexer.example", "api_key": "k", "proxy_id": id }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    let ix = made.body["id"].as_i64().unwrap();
+    sqlx::query("UPDATE proxy_server SET url_enc = x'0102'").execute(&app.state.db).await.unwrap();
+    let row = predatarr::db::indexers::get(&app.state.db, ix).await.unwrap().unwrap();
+    assert!(app.state.indexers.client_for(&row).is_none());
+}
+
+#[test]
+fn the_form_and_the_old_url_read_the_same() {
+    let form = Endpoint::new(Scheme::Socks5h, "proxy.lan", 1080, Some("bob"), Some("p@ss")).unwrap();
+    let url = Endpoint::parse("socks5h://bob:p%40ss@proxy.lan:1080").unwrap();
+    assert_eq!(form.url(), url.url());
+}

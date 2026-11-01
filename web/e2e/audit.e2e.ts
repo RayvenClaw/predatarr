@@ -172,11 +172,12 @@ test("no shared table scrolls sideways on a phone: its rows are cards", async ({
   expect(tables).toBeGreaterThan(3);
 });
 
-test("Settings' section buttons jump to their card", async ({ page }) => {
+test("Settings' section links jump to their card", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 500 });
   await signIn(page);
   await page.goto("/settings");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  await nav.getByRole("button", { name: "Audit log" }).click();
+  await nav.getByRole("link", { name: "Audit log" }).click();
   await expect(page.getByRole("heading", { name: "Audit log" })).toBeInViewport();
 });
 

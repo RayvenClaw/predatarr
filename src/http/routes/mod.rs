@@ -21,6 +21,7 @@ pub mod library;
 pub mod nzb_library;
 pub mod outcomes;
 pub mod prowlarr;
+pub mod proxies;
 pub mod queue;
 pub mod retention;
 pub mod search;

@@ -184,15 +184,11 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url, &'static str> {
     if url.query().is_some() || url.fragment().is_some() || !matches!(url.path(), "" | "/") {
         return Err("The proxy URL must be only a scheme, optional credentials, host and port.");
     }
-    match url.host() {
-        None => return Err("The proxy URL needs a host."),
-        Some(url::Host::Ipv4(ip)) if forbidden_ip(IpAddr::V4(ip)) => {
-            return Err("Link-local, unspecified and multicast addresses are not allowed.");
-        }
-        Some(url::Host::Ipv6(ip)) if forbidden_ip(IpAddr::V6(ip)) => {
-            return Err("Link-local, unspecified and multicast addresses are not allowed.");
-        }
-        _ => {}
+    // From the text, not `url.host()`: `socks5` is no scheme the URL parser knows, so it would call
+    // any address there an opaque name.
+    let host = url.host_str().ok_or("The proxy URL needs a host.")?;
+    if host.trim_start_matches('[').trim_end_matches(']').parse().is_ok_and(forbidden_ip) {
+        return Err("Link-local, unspecified and multicast addresses are not allowed.");
     }
     Ok(url)
 }

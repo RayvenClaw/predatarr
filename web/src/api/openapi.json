@@ -6668,6 +6668,227 @@
         }
       }
     },
+    "/api/v1/proxies": {
+      "get": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Every saved proxy; passwords stay out.",
+        "operationId": "list_proxies",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProxyOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "proxies"
+        ],
+        "operationId": "create_proxy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proxies/test": {
+      "post": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Try a proxy: tunnel to a public test server with TLS verified, and read which address came out.\nNothing but this button calls that server. Answers 200 with `ok: false` when the proxy fails.",
+        "operationId": "test_proxy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proxies/{id}": {
+      "put": {
+        "tags": [
+          "proxies"
+        ],
+        "operationId": "update_proxy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "proxies"
+        ],
+        "operationId": "delete_proxy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/actions": {
       "get": {
         "tags": [
@@ -13785,12 +14006,13 @@
           "protocol": {
             "$ref": "#/components/schemas/Protocol"
           },
-          "proxy_url": {
+          "proxy_id": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the\nstored one; an empty string removes it."
+            "format": "int64",
+            "description": "The saved proxy to reach the indexer through. Omit to keep the stored one; `null` goes direct."
           },
           "queries_per_day": {
             "type": [
@@ -13906,7 +14128,6 @@
           "timeout_s",
           "min_interval_ms",
           "max_concurrent",
-          "proxy_url_set",
           "ignores_ids",
           "rss_feeds",
           "queries_today",
@@ -14033,9 +14254,13 @@
           "protocol": {
             "$ref": "#/components/schemas/Protocol"
           },
-          "proxy_url_set": {
-            "type": "boolean",
-            "description": "An outbound proxy is set. Its URL (it may hold credentials) is never returned."
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The saved proxy this indexer goes through (`/proxies`); `null` = direct."
           },
           "queries_per_day": {
             "type": [
@@ -14364,12 +14589,13 @@
             ],
             "format": "int64"
           },
-          "proxy_url": {
+          "proxy_id": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "Test through this proxy; omit to use the one stored for `indexer_id`."
+            "format": "int64",
+            "description": "Test through this saved proxy, `null` directly; omit to use the one stored for `indexer_id`."
           },
           "timeout_s": {
             "type": "integer",
@@ -17963,6 +18189,46 @@
         },
         "additionalProperties": false
       },
+      "ProxyIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "scheme",
+          "host",
+          "port"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only. Omit to keep the stored one (with the same user); empty removes it."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "scheme": {
+            "$ref": "#/components/schemas/Scheme"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit or leave empty for a proxy without a login."
+          }
+        },
+        "additionalProperties": false
+      },
       "ProxyKeyOut": {
         "type": "object",
         "required": [
@@ -18012,6 +18278,173 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "ProxyOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "scheme",
+          "host",
+          "port",
+          "has_password",
+          "created_at",
+          "updated_at",
+          "indexers",
+          "usenet"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "has_password": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many indexers go through it."
+          },
+          "last_exit_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the last test came out of."
+          },
+          "last_test_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_test_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scheme": {
+            "$ref": "#/components/schemas/Scheme"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "usenet": {
+            "type": "boolean",
+            "description": "All Usenet traffic goes through it."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ProxyTest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Test this saved proxy as it is stored. With the other fields: their values, and its stored\npassword where `password` is omitted."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Scheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProxyTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exit_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the world sees requests through this proxy come from."
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean"
           }
         }
       },
@@ -19379,6 +19812,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "Scheme": {
+        "type": "string",
+        "enum": [
+          "http",
+          "https",
+          "socks5",
+          "socks5h"
+        ]
       },
       "Sdh": {
         "type": "string",
@@ -20883,6 +21325,14 @@
           "convert_video": {
             "type": "boolean",
             "description": "Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about\none core per converted stream. Off: those files are refused by name."
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has\nno proxy of its own; `null` = direct."
           }
         }
       },
@@ -20894,6 +21344,14 @@
               "boolean",
               "null"
             ]
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A proxy id sets it, `null` goes direct, absent keeps it."
           }
         },
         "additionalProperties": false

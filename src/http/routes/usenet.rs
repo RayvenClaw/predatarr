@@ -13,11 +13,12 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::valid_id;
 use crate::db::auth::audit;
+use crate::db::proxies;
 use crate::db::usenet::{self as db, NewProvider, ProviderRow};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::usenet::client::{ClientError, Connection, Timeouts};
-use crate::usenet::connect::{ConnectError, connect_tls, tls_config};
+use crate::usenet::connect::{ConnectError, connect_via, tls_config};
 use crate::usenet::provider as check;
 
 /// The whole connection test must fit the API's request limit.
@@ -105,7 +106,7 @@ pub struct ProviderIn {
 }
 
 /// `null` is a value (remove), an absent field is not (keep).
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Ok(Some(Option::deserialize(d)?))
 }
 
@@ -324,6 +325,7 @@ fn connect_message(e: &ConnectError) -> &'static str {
         ConnectError::Tcp => "Could not connect to the server.",
         ConnectError::Timeout => "The server did not answer in time.",
         ConnectError::Tls => "The TLS handshake failed or the certificate is not trusted.",
+        ConnectError::Proxy(_) => "The Usenet proxy did not connect. Test it under Settings → Proxies.",
     }
 }
 
@@ -358,7 +360,11 @@ async fn run_test(st: &AppState, row: &ProviderRow) -> TestOut {
         Err(e) => return failed(connect_message(&e)),
     };
     let started = Instant::now();
-    let tls = match connect_tls(&row.host, port, &config).await {
+    let proxy = match super::proxies::usenet_endpoint(st).await {
+        Ok(p) => p,
+        Err(_) => return failed("The Usenet proxy cannot be read."),
+    };
+    let tls = match connect_via(proxy.as_deref(), &row.host, port, &config).await {
         Ok(s) => s,
         Err(e) => {
             tracing::info!(provider = row.id, error = %e, "usenet provider test: connect failed");
@@ -512,17 +518,31 @@ pub struct StreamSettings {
     /// Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about
     /// one core per converted stream. Off: those files are refused by name.
     pub convert_video: bool,
+    /// The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
+    /// no proxy of its own; `null` = direct.
+    pub proxy_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamSettingsPatch {
     pub convert_video: Option<bool>,
+    /// A proxy id sets it, `null` goes direct, absent keeps it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub proxy_id: Option<Option<i64>>,
+}
+
+async fn settings(st: &AppState) -> Result<StreamSettings, ApiError> {
+    Ok(StreamSettings {
+        convert_video: db::convert_video(&st.db).await?,
+        proxy_id: proxies::usenet_proxy(&st.db).await?.map(|p| p.id),
+    })
 }
 
 #[utoipa::path(get, path = "/api/v1/usenet/settings", tag = "usenet", responses((status = 200, body = StreamSettings)))]
 pub async fn get_settings(State(st): State<AppState>, _: Principal) -> Result<Json<StreamSettings>, ApiError> {
-    Ok(Json(StreamSettings { convert_video: db::convert_video(&st.db).await? }))
+    Ok(Json(settings(&st).await?))
 }
 
 #[utoipa::path(
@@ -546,5 +566,24 @@ pub async fn patch_settings(
         )
         .await?;
     }
-    Ok(Json(StreamSettings { convert_video: db::convert_video(&st.db).await? }))
+    if let Some(proxy) = req.proxy_id {
+        if let Some(id) = proxy
+            && proxies::get(&st.db, id).await?.is_none()
+        {
+            return Err(invalid("That proxy does not exist."));
+        }
+        proxies::set_usenet_proxy(&st.db, proxy).await?;
+        // A running stream must not keep the old path: that may be the direct one.
+        st.streams.drop_all().await;
+        audit(
+            &st.db,
+            crate::now(),
+            &principal.actor(),
+            "stream_settings_updated",
+            Some("stream_settings"),
+            json!({ "proxy_id": proxy }),
+        )
+        .await?;
+    }
+    Ok(Json(settings(&st).await?))
 }

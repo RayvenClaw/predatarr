@@ -1875,6 +1875,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proxies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every saved proxy; passwords stay out. */
+        get: operations["list_proxies"];
+        put?: never;
+        post: operations["create_proxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proxies/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a proxy: tunnel to a public test server with TLS verified, and read which address came out.
+         *     Nothing but this button calls that server. Answers 200 with `ok: false` when the proxy fails.
+         */
+        post: operations["test_proxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proxies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_proxy"];
+        post?: never;
+        delete: operations["delete_proxy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/actions": {
         parameters: {
             query?: never;
@@ -4306,10 +4359,10 @@ export interface components {
             priority?: number;
             protocol: components["schemas"]["Protocol"];
             /**
-             * @description Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the
-             *     stored one; an empty string removes it.
+             * Format: int64
+             * @description The saved proxy to reach the indexer through. Omit to keep the stored one; `null` goes direct.
              */
-            proxy_url?: string | null;
+            proxy_id?: number | null;
             /**
              * Format: int64
              * @description Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits.
@@ -4420,8 +4473,11 @@ export interface components {
             /** Format: int64 */
             priority: number;
             protocol: components["schemas"]["Protocol"];
-            /** @description An outbound proxy is set. Its URL (it may hold credentials) is never returned. */
-            proxy_url_set: boolean;
+            /**
+             * Format: int64
+             * @description The saved proxy this indexer goes through (`/proxies`); `null` = direct.
+             */
+            proxy_id?: number | null;
             /**
              * Format: int64
              * @description Upstream queries allowed per UTC day; `null` = unlimited.
@@ -4575,8 +4631,11 @@ export interface components {
             base_url: string;
             /** Format: int64 */
             indexer_id?: number | null;
-            /** @description Test through this proxy; omit to use the one stored for `indexer_id`. */
-            proxy_url?: string | null;
+            /**
+             * Format: int64
+             * @description Test through this saved proxy, `null` directly; omit to use the one stored for `indexer_id`.
+             */
+            proxy_id?: number | null;
             /** Format: int64 */
             timeout_s?: number;
         };
@@ -6053,6 +6112,17 @@ export interface components {
             priority?: number | null;
             username?: string | null;
         };
+        ProxyIn: {
+            host: string;
+            name: string;
+            /** @description Write-only. Omit to keep the stored one (with the same user); empty removes it. */
+            password?: string | null;
+            /** Format: int32 */
+            port: number;
+            scheme: components["schemas"]["Scheme"];
+            /** @description Omit or leave empty for a proxy without a login. */
+            username?: string | null;
+        };
         ProxyKeyOut: {
             /** @description Shown once. Enter it as the API key of the Torznab/Newznab indexer in the *arr. */
             proxy_key: string;
@@ -6072,6 +6142,57 @@ export interface components {
             last_used_at?: number | null;
             /** Format: int64 */
             rotated_at?: number | null;
+        };
+        ProxyOut: {
+            /** Format: int64 */
+            created_at: number;
+            has_password: boolean;
+            host: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description How many indexers go through it.
+             */
+            indexers: number;
+            /** @description The address the last test came out of. */
+            last_exit_ip?: string | null;
+            /** Format: int64 */
+            last_test_at?: number | null;
+            last_test_ok?: boolean | null;
+            name: string;
+            /** Format: int64 */
+            port: number;
+            scheme: components["schemas"]["Scheme"];
+            /** Format: int64 */
+            updated_at: number;
+            /** @description All Usenet traffic goes through it. */
+            usenet: boolean;
+            username?: string | null;
+        };
+        ProxyTest: {
+            host?: string | null;
+            /**
+             * Format: int64
+             * @description Test this saved proxy as it is stored. With the other fields: their values, and its stored
+             *     password where `password` is omitted.
+             */
+            id?: number | null;
+            password?: string | null;
+            /** Format: int32 */
+            port?: number | null;
+            scheme?: components["schemas"]["Scheme"] | null;
+            username?: string | null;
+        };
+        ProxyTestResult: {
+            code?: string | null;
+            /** @description The address the world sees requests through this proxy come from. */
+            exit_ip?: string | null;
+            /** Format: int64 */
+            latency_ms?: number | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            ok: boolean;
         };
         PurgeIn: {
             /** Format: int64 */
@@ -6613,6 +6734,8 @@ export interface components {
              */
             utc_offset: number;
         };
+        /** @enum {string} */
+        Scheme: "http" | "https" | "socks5" | "socks5h";
         /** @enum {string} */
         Sdh: "include" | "exclude";
         /** @description The facets, each counted over the releases that pass every filter except its own. */
@@ -7174,9 +7297,20 @@ export interface components {
              *     one core per converted stream. Off: those files are refused by name.
              */
             convert_video: boolean;
+            /**
+             * Format: int64
+             * @description The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
+             *     no proxy of its own; `null` = direct.
+             */
+            proxy_id?: number | null;
         };
         StreamSettingsPatch: {
             convert_video?: boolean | null;
+            /**
+             * Format: int64
+             * @description A proxy id sets it, `null` goes direct, absent keeps it.
+             */
+            proxy_id?: number | null;
         };
         /** @description When a step began, in milliseconds since the stream was started. */
         StreamStep: {
@@ -12491,6 +12625,187 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_proxies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyOut"][];
+                };
+            };
+        };
+    };
+    create_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyTestResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

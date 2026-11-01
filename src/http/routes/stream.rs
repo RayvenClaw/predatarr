@@ -67,6 +67,7 @@ pub struct AudioQuery {
 
 /// The providers as configured, with their passwords opened.
 async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> {
+    let proxy = super::proxies::usenet_endpoint(st).await?;
     let mut out = Vec::new();
     for r in db::list(&st.db).await?.into_iter().filter(|r| r.enabled) {
         let plain = st.key.decrypt(&r.password_enc, &password_aad(r.id)).map_err(|_| {
@@ -84,6 +85,7 @@ async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> 
             max_connections: usize::try_from(r.max_connections).unwrap_or(1),
             pipeline_depth: usize::try_from(r.pipeline_depth).unwrap_or(1),
             backup: r.priority != 0,
+            proxy: proxy.clone(),
         });
     }
     Ok(out)
@@ -97,7 +99,10 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
     // the archive and kept out of the request log.
     let title_password = title.as_deref().and_then(nzb::password_in_title);
     let title = title.map(|t| nzb::title_without_password(&t).to_owned());
-    let fetched = grab(&st, &ix, &url).await;
+    let fetched = match super::proxies::usenet_route(&st, ix.clone()).await {
+        Ok(routed) => grab(&st, &routed, &url).await,
+        Err(_) => Err("internal"),
+    };
     st.indexers.log_request(RequestAdd {
         at: crate::now(),
         instance_id: None,

@@ -45,7 +45,7 @@ test("settings forms validate before they send", async ({ page }) => {
 test("API keys: create shows the secret once, revoke removes it", async ({ page }) => {
   const keyName = `e2e key ${Date.now()}`;
   await signIn(page);
-  await page.goto("/settings");
+  await page.goto("/settings/access");
   await page.getByRole("button", { name: "Create API key", exact: true }).click();
   // The dialog's own button: the page's button behind it has the same name.
   const dialog = page.getByRole("dialog");
@@ -57,8 +57,9 @@ test("API keys: create shows the secret once, revoke removes it", async ({ page 
   await page.getByRole("button", { name: "I saved it" }).click();
   const keys = page.getByRole("table", { name: "API keys" });
   await expect(keys.getByRole("cell", { name: keyName })).toBeVisible();
-  // The audit log on the same page shows it without a reload.
+  await page.goto("/settings/system");
   await expect(page.getByRole("table", { name: "Audit log" })).toContainText(keyName);
+  await page.goBack();
   await keys
     .getByRole("row", { name: new RegExp(keyName) })
     .getByRole("button", { name: "Revoke" })
@@ -75,7 +76,7 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
   const secrets = process.env.E2E_SECRETS ?? "/run/secrets";
   const arrKey = readFileSync(`${secrets}/arr_key`, "utf8").trim();
   await signIn(page);
-  await page.goto("/settings");
+  await page.goto("/settings/access");
   await page.getByRole("button", { name: "Create AI key", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill(keyName);

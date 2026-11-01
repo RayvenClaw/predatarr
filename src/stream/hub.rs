@@ -67,9 +67,14 @@ pub struct LimitsDiag {
 fn fingerprint(providers: &[ProviderConfig]) -> [u8; 32] {
     let mut h = Sha256::new();
     for p in providers {
-        for part in
-            [p.name.as_str(), &p.host, &p.username, p.password.expose_secret(), p.ca_pem.as_deref().unwrap_or("")]
-        {
+        for part in [
+            p.name.as_str(),
+            &p.host,
+            &p.username,
+            p.password.expose_secret(),
+            p.ca_pem.as_deref().unwrap_or(""),
+            p.proxy.as_deref().map_or("", |e| e.url()),
+        ] {
             h.update(u64::try_from(part.len()).unwrap_or(0).to_be_bytes());
             h.update(part.as_bytes());
         }
@@ -191,6 +196,7 @@ mod tests {
             max_connections: 5,
             pipeline_depth: 2,
             backup: false,
+            proxy: None,
         }
     }
 

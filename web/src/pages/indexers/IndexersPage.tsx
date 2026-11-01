@@ -56,7 +56,7 @@ function IndexerRow({
             <HealthProblem ix={ix} />
             <span className={ui.hint}>
               {usageText(ix)}
-              {ix.proxy_url_set ? " · through a proxy" : ""}
+              {ix.proxy_id != null ? " · through a proxy" : ""}
             </span>
             {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
             {ix.cache_max_age_minutes != null && (

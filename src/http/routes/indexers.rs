@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
 
 use super::instances::{audit, load, url_error, validate_key};
+use super::proxies::saved_endpoint;
+use super::usenet::present;
 use super::valid_id;
-use crate::arr::{validate_base_url, validate_proxy_url};
+use crate::arr::validate_base_url;
 use crate::db::indexers::{self as db, IndexerRow, NewIndexer};
 use crate::http::auth::Principal;
 use crate::http::routes::history::{date_of, hour_of};
@@ -151,8 +153,8 @@ pub struct IndexerOut {
     pub min_interval_ms: i64,
     /// Most upstream calls at once.
     pub max_concurrent: i64,
-    /// An outbound proxy is set. Its URL (it may hold credentials) is never returned.
-    pub proxy_url_set: bool,
+    /// The saved proxy this indexer goes through (`/proxies`); `null` = direct.
+    pub proxy_id: Option<i64>,
     /// Minutes between predatarr's own fetches of the RSS feeds the *arr poll; `null` = off.
     pub rss_prefetch_minutes: Option<i64>,
     /// A cached search or RSS answer older than this many minutes is not served: the indexer is asked
@@ -200,7 +202,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         grabs_per_day: r.grabs_per_day,
         min_interval_ms: r.min_interval_ms,
         max_concurrent: r.max_concurrent,
-        proxy_url_set: r.proxy_url_enc.is_some(),
+        proxy_id: r.proxy_id,
         rss_prefetch_minutes: r.rss_prefetch_minutes,
         cache_max_age_minutes: r.cache_max_age_minutes,
         ignores_ids: r.ignores_ids,
@@ -266,9 +268,10 @@ pub struct IndexerIn {
     /// Most upstream calls at once (1–10).
     #[serde(default = "default_concurrent")]
     pub max_concurrent: i64,
-    /// Write-only. An http(s) or socks5(h) proxy to reach the indexer through. Omit to keep the
-    /// stored one; an empty string removes it.
-    pub proxy_url: Option<String>,
+    /// The saved proxy to reach the indexer through. Omit to keep the stored one; `null` goes direct.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub proxy_id: Option<Option<i64>>,
     /// Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
     /// answered from the cache; omit or `null` for off.
     pub rss_prefetch_minutes: Option<i64>,
@@ -290,7 +293,7 @@ struct Checked {
     base_url: String,
     api_path: String,
     /// `Some(None)`: remove the proxy; `None`: leave it.
-    proxy: Option<Option<String>>,
+    proxy: Option<Option<i64>>,
 }
 
 fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
@@ -326,12 +329,14 @@ fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
     if req.cache_max_age_minutes.is_some_and(|m| !CACHE_MAX_AGE_MINUTES.contains(&m)) {
         return Err(ApiError::invalid("The cache age is 1–43200 minutes (30 days), or empty for the usual."));
     }
-    let proxy = match req.proxy_url.as_deref().map(str::trim) {
-        None => None,
-        Some("") => Some(None),
-        Some(u) => Some(Some(validate_proxy_url(u).map_err(url_error)?.to_string())),
-    };
-    Ok(Checked { name, base_url: url.to_string(), api_path: p.clone(), proxy })
+    Ok(Checked { name, base_url: url.to_string(), api_path: p.clone(), proxy: req.proxy_id })
+}
+
+async fn known_proxy(st: &AppState, c: &Checked) -> Result<(), ApiError> {
+    if let Some(Some(id)) = c.proxy {
+        saved_endpoint(st, id).await?;
+    }
+    Ok(())
 }
 
 fn key_required() -> ApiError {
@@ -393,6 +398,7 @@ pub async fn create_indexer(
     ApiJson(req): ApiJson<IndexerIn>,
 ) -> Result<(StatusCode, Json<IndexerOut>), ApiError> {
     let c = check(&req)?;
+    known_proxy(&st, &c).await?;
     let key = req.api_key.as_deref().ok_or_else(key_required)?;
     validate_key(key)?;
     if db::name_taken(&st.db, &c.name, None).await? {
@@ -416,8 +422,8 @@ pub async fn create_indexer(
         ignores_ids: req.ignores_ids,
     };
     let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
-    if let Some(Some(url)) = &c.proxy {
-        db::set_outbound_proxy(&st.db, id, Some(&st.key.encrypt(url.as_bytes(), &db::outbound_proxy_aad(id)))).await?;
+    if let Some(Some(proxy)) = c.proxy {
+        db::set_outbound_proxy(&st.db, id, Some(proxy)).await?;
     }
     audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name, "proxy": c.proxy.is_some() })).await?;
     st.indexers.request_sync();
@@ -436,17 +442,14 @@ pub async fn update_indexer(
 ) -> Result<Json<IndexerOut>, ApiError> {
     let row = load_ix(&st, id).await?;
     let c = check(&req)?;
+    known_proxy(&st, &c).await?;
     if db::name_taken(&st.db, &c.name, Some(row.id)).await? {
         return Err(name_taken());
     }
     let moved = row.base_url != c.base_url || row.api_path != c.api_path || row.protocol != req.protocol.as_str();
     // A new proxy sees the whole request of a plain-http indexer, the key included. Only setting
     // one counts: taking a proxy away sends the key to no one new.
-    let saved_proxy = row.proxy_url_enc.as_ref().and_then(|enc| {
-        let plain = st.key.decrypt(enc, &db::outbound_proxy_aad(row.id)).ok()?;
-        String::from_utf8(plain.to_vec()).ok()
-    });
-    let reproxied = matches!(&c.proxy, Some(Some(new)) if saved_proxy.as_deref() != Some(new.as_str()));
+    let reproxied = matches!(c.proxy, Some(Some(new)) if row.proxy_id != Some(new));
     let enc = match req.api_key.as_deref() {
         Some(k) => {
             validate_key(k)?;
@@ -483,13 +486,8 @@ pub async fn update_indexer(
     if connection_changed {
         st.indexers.forget_backoff(row.id);
     }
-    match &c.proxy {
-        Some(Some(url)) => {
-            let blob = st.key.encrypt(url.as_bytes(), &db::outbound_proxy_aad(row.id));
-            db::set_outbound_proxy(&st.db, row.id, Some(&blob)).await?;
-        }
-        Some(None) => db::set_outbound_proxy(&st.db, row.id, None).await?,
-        None => {}
+    if let Some(proxy) = c.proxy {
+        db::set_outbound_proxy(&st.db, row.id, proxy).await?;
     }
     audit_ix(
         &st,
@@ -534,8 +532,10 @@ pub struct IndexerTest {
     pub indexer_id: Option<i64>,
     #[serde(default = "default_timeout")]
     pub timeout_s: i64,
-    /// Test through this proxy; omit to use the one stored for `indexer_id`.
-    pub proxy_url: Option<String>,
+    /// Test through this saved proxy, `null` directly; omit to use the one stored for `indexer_id`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub proxy_id: Option<Option<i64>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -592,27 +592,23 @@ pub async fn test_indexer(
         (None, Some(_)) => return Err(key_required()),
         (None, None) => return Err(key_required()),
     };
-    let saved_proxy = || {
-        existing.as_ref().and_then(|r| r.proxy_url_enc.as_ref()).and_then(|enc| {
-            let plain = st.key.decrypt(enc, &db::outbound_proxy_aad(existing.as_ref()?.id)).ok()?;
-            String::from_utf8(plain.to_vec()).ok()
-        })
+    let saved_proxy = existing.as_ref().and_then(|r| r.proxy_id);
+    // The saved key goes only where it went before: through a new proxy, which sees the whole request
+    // of a plain-http indexer, it needs to be typed again (as a new URL does).
+    if let Some(Some(new)) = req.proxy_id
+        && stored.is_some()
+        && saved_proxy != Some(new)
+    {
+        return Err(key_required());
+    }
+    let endpoint = match req.proxy_id.unwrap_or(saved_proxy) {
+        Some(id) => Some(saved_endpoint(&st, id).await?),
+        None => None,
     };
-    let proxy: Option<String> = match req.proxy_url.as_deref().map(str::trim) {
-        Some("") => None,
-        Some(u) => {
-            let new = validate_proxy_url(u).map_err(url_error)?.to_string();
-            // The saved key goes only where it went before: through a new proxy, which sees the
-            // whole request of a plain-http indexer, it needs to be typed again (as a new URL does).
-            if stored.is_some() && saved_proxy().as_deref() != Some(new.as_str()) {
-                return Err(key_required());
-            }
-            Some(new)
-        }
-        None => saved_proxy(),
-    };
-    let client =
-        st.indexers.client_via(proxy.as_deref()).ok_or_else(|| ApiError::invalid("The proxy URL is not usable."))?;
+    let client = st
+        .indexers
+        .client_via(endpoint.as_ref().map(|e| e.url()))
+        .ok_or_else(|| ApiError::invalid("The proxy is not usable."))?;
     let target = Target {
         client,
         base: url.clone(),
@@ -624,7 +620,7 @@ pub async fn test_indexer(
         Ok(caps) => {
             // A good answer from the stored connection (saved key, saved proxy) clears its
             // backoff and a refused key.
-            if req.proxy_url.is_none()
+            if req.proxy_id.is_none()
                 && let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path)
             {
                 let now = crate::now();

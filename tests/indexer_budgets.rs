@@ -272,31 +272,21 @@ async fn an_indexer_can_be_reached_through_an_outbound_proxy() {
     // The "proxy" is a mock server: an http proxy receives absolute-form requests for the real host.
     let proxy = MockServer::start().await;
     mount_ok(&proxy).await;
-    let bad = [
-        "ftp://p",
-        "http://p:3128/path",
-        "http://p:3128/?a=1",
-        "socks4://p:1080",
-        "http://169.254.169.254:3128",
-        "not a url",
-    ];
-    for u in bad {
-        let r = edit(&s, json!({ "proxy_url": u })).await;
-        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{u}");
-    }
+    let gone = edit(&s, json!({ "proxy_id": 999 })).await;
+    assert_eq!(gone.status, StatusCode::BAD_REQUEST, "a proxy that is not saved: {}", gone.raw);
+    let saved = s.app.add_proxy(&s.cookie, "out", &proxy.uri()).await;
     let r = s
         .app
         .send(
             req(Method::PUT, &format!("/api/v1/indexers/{}", s.indexer))
-                .body(json!({ "name": "mock", "protocol": "torrent", "base_url": "http://indexer.invalid:8080", "allow_http": true, "api_key": UPSTREAM_KEY, "proxy_url": proxy.uri().to_string() }).to_string())
+                .body(json!({ "name": "mock", "protocol": "torrent", "base_url": "http://indexer.invalid:8080", "allow_http": true, "api_key": UPSTREAM_KEY, "proxy_id": saved }).to_string())
                 .cookie(&s.cookie),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(r.body["proxy_url_set"], json!(true));
-    assert!(!r.raw.contains(&proxy.uri()), "the proxy URL (it may hold credentials) is write-only");
+    assert_eq!(r.body["proxy_id"], json!(saved));
     let stored: Vec<u8> =
-        sqlx::query_scalar("SELECT proxy_url_enc FROM indexer").fetch_one(&s.app.state.db).await.unwrap();
+        sqlx::query_scalar("SELECT url_enc FROM proxy_server").fetch_one(&s.app.state.db).await.unwrap();
     assert!(!String::from_utf8_lossy(&stored).contains("127.0.0.1"), "encrypted at rest");
 
     // The host does not exist: only the proxy can have answered.
@@ -321,11 +311,11 @@ async fn an_indexer_can_be_reached_through_an_outbound_proxy() {
         .await;
     assert_eq!(t.body["ok"], json!(true), "{}", t.raw);
 
-    // Updating without proxy_url keeps it; an empty string removes it.
+    // Updating without proxy_id keeps it; null removes it.
     let keep = edit_with(&s, "http://indexer.invalid:8080", json!({})).await;
-    assert_eq!(keep.body["proxy_url_set"], json!(true));
-    let gone = edit_with(&s, "http://indexer.invalid:8080", json!({ "proxy_url": "" })).await;
-    assert_eq!(gone.body["proxy_url_set"], json!(false), "{}", gone.raw);
+    assert_eq!(keep.body["proxy_id"], json!(saved));
+    let gone = edit_with(&s, "http://indexer.invalid:8080", json!({ "proxy_id": null })).await;
+    assert_eq!(gone.body["proxy_id"], json!(null), "{}", gone.raw);
 }
 
 async fn edit_with(s: &Setup, base: &str, extra: serde_json::Value) -> Resp {

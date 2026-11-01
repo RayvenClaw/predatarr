@@ -227,7 +227,7 @@ are not supported, so check your list before dropping Prowlarr (the spec's §11 
    unmanaged and left alone. A sync that would delete most entries needs `confirm_deletes`.
 4. Changes sync by themselves a few seconds later, and a drift check runs every few hours.
 5. **Per indexer** (`POST/PUT /api/v1/indexers`): `queries_per_day`, `grabs_per_day`, `min_interval_ms`,
-   `max_concurrent` and an optional `proxy_url` (http, https, socks5 or socks5h; encrypted, write-only).
+   `max_concurrent` and an optional `proxy_id`, a proxy saved under Settings → Connections.
    Usenet indexers cap API hits and downloads per day: predatarr counts them per UTC day, stops asking when
    a limit is spent (cached answers keep being served, and the *arr is told when to come back), holds a
    hunt back while every linked indexer has used its day, and keeps a downloaded NZB for 10 minutes so a
@@ -444,6 +444,18 @@ docker compose exec predatarr /predatarr user reset-2fa admin
 
 API keys keep working with two-factor sign-in on. With `PREDATARR_AUTH_MODE=proxy`, second factors belong to
 your proxy.
+
+## Proxies
+
+**Settings → Connections → Proxies** saves http, https, socks5 and socks5h proxies and tests them: the test
+tunnels to `www.cloudflare.com` over verified TLS and shows the address your requests leave from. Nothing else
+calls that host. Pick a saved proxy per indexer on the Indexers page. **Usenet traffic** below the list sends
+every stream and video download through one proxy, and the NZB fetch too when the indexer has no proxy of its
+own. `socks5h` also keeps DNS inside the proxy.
+
+A failed proxy stops the traffic; it never goes out directly instead. A proxy in use cannot be deleted. The
+login is stored encrypted and is not in the configuration backup, so after restoring onto a fresh install add
+the proxies again. Proxies typed into an indexer before this feature become saved ones at the first start.
 
 ## HTTPS
 

@@ -290,6 +290,7 @@ describe("indexers page", () => {
       rss_prefetch_minutes: null,
       cache_max_age_minutes: null,
       ignores_ids: false,
+      proxy_id: null,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1774,6 +1775,19 @@ describe("instance page card", () => {
   });
 });
 
+const PROXY = {
+  id: 3,
+  name: "VPN gateway",
+  scheme: "socks5h",
+  host: "proxy.lan",
+  port: 1080,
+  has_password: true,
+  created_at: 1,
+  updated_at: 1,
+  indexers: 0,
+  usenet: false,
+};
+
 describe("limits, proxy and tags", () => {
   it("shows what was spent today", async () => {
     mockApi({
@@ -1785,7 +1799,7 @@ describe("limits, proxy and tags", () => {
             queries_today: 12,
             grabs_per_day: 20,
             grabs_today: 3,
-            proxy_url_set: true,
+            proxy_id: 3,
           }),
         ],
       },
@@ -1818,6 +1832,7 @@ describe("limits, proxy and tags", () => {
 
   it("sends the limits and the proxy, and checks them first", async () => {
     const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
       "POST /indexers": { status: 201, body: indexer() },
       "GET /indexers": { status: 200, body: [] },
     });
@@ -1829,15 +1844,9 @@ describe("limits, proxy and tags", () => {
     fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
     fireEvent.change(screen.getByLabelText("Searches per day"), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "11" } });
-    fireEvent.change(screen.getByLabelText("Proxy for this indexer"), {
-      target: { value: "ftp://p" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findAllByText(/A whole number from 1 to 1,000,000/)).toHaveLength(1);
     expect(screen.getByText("A whole number from 1 to 10.")).toBeTruthy();
-    expect(
-      screen.getByText(/Start with http:\/\/, https:\/\/, socks5:\/\/ or socks5h:\/\//),
-    ).toBeTruthy();
     expect(api.find("POST", "/indexers")).toHaveLength(0);
 
     fireEvent.change(screen.getByLabelText("Searches per day"), { target: { value: "100" } });
@@ -1846,12 +1855,7 @@ describe("limits, proxy and tags", () => {
       target: { value: "500" },
     });
     fireEvent.change(screen.getByLabelText("Requests at once"), { target: { value: "3" } });
-    fireEvent.change(screen.getByLabelText("Proxy for this indexer"), {
-      target: { value: "socks5h://u:p@proxy:1080" },
-    });
-    expect((screen.getByLabelText("Proxy for this indexer") as HTMLInputElement).type).toBe(
-      "password",
-    );
+    fireEvent.click(await screen.findByRole("radio", { name: /VPN gateway/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("POST", "/indexers")).toHaveLength(1));
     expect(api.find("POST", "/indexers")[0]?.body).toMatchObject({
@@ -1859,26 +1863,36 @@ describe("limits, proxy and tags", () => {
       grabs_per_day: 20,
       min_interval_ms: 500,
       max_concurrent: 3,
-      proxy_url: "socks5h://u:p@proxy:1080",
+      proxy_id: 3,
     });
   });
 
-  it("keeps a stored proxy unless told to remove it, and never shows it", async () => {
+  it("keeps a stored proxy until another choice, offered as a list", async () => {
     const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
       "PUT /indexers/{id}": { status: 200, body: indexer() },
       "GET /indexers": { status: 200, body: [] },
     });
-    renderPage(
-      <IndexerForm indexer={indexer({ proxy_url_set: true })} open onOpenChange={() => {}} />,
-    );
-    expect((screen.getByLabelText("Proxy for this indexer") as HTMLInputElement).value).toBe("");
+    renderPage(<IndexerForm indexer={indexer({ proxy_id: 3 })} open onOpenChange={() => {}} />);
+    const saved = await screen.findByRole<HTMLInputElement>("radio", { name: /VPN gateway/ });
+    expect(saved.checked).toBe(true);
+    expect(screen.queryByRole("combobox", { name: /proxy/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
-    expect(api.find("PUT", "/indexers/1")[0]?.body).not.toHaveProperty("proxy_url");
-    fireEvent.click(screen.getByLabelText("Remove the proxy"));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ proxy_id: 3 });
+    fireEvent.click(screen.getByRole("radio", { name: "Direct" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
-    expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_url: "" });
+    expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_id: null });
+  });
+
+  it("points to Settings while no proxy is saved", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<IndexerForm indexer={null} open onOpenChange={() => {}} />);
+    expect(await screen.findByRole("link", { name: "Add one in Settings" })).toBeTruthy();
   });
 
   it("sends the indexer's own cache age, empty for the usual, and checks its range", async () => {

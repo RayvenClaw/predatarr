@@ -26,7 +26,12 @@ pub struct IndexerRow {
     pub grabs_per_day: Option<i64>,
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
+    /// The saved proxy (`proxy_server`) this indexer goes through.
+    pub proxy_id: Option<i64>,
+    /// That proxy's sealed URL, or a substitute's: see `proxy_id`.
     pub proxy_url_enc: Option<Vec<u8>>,
+    /// A proxy of the old per-indexer kind, not yet adopted: the indexer may not go out directly.
+    pub legacy_proxy_url_enc: Option<Vec<u8>>,
     /// Minutes between predatarr's own RSS fetches (spec §7.6); `None` = off.
     pub rss_prefetch_minutes: Option<i64>,
     /// Longest age, in minutes, at which a cached search or RSS answer is still served; `None` = each kind's own freshness.
@@ -51,7 +56,8 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
-    grabs_per_day, min_interval_ms, max_concurrent, proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
+    grabs_per_day, min_interval_ms, max_concurrent, proxy_id,
+    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await
@@ -811,8 +817,8 @@ pub async fn record_sync_run(
 
 // ---- outbound proxy --------------------------------------------------------------------------
 
-pub async fn set_outbound_proxy(db: &SqlitePool, id: i64, enc: Option<&[u8]>) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE indexer SET proxy_url_enc = ? WHERE id = ?").bind(enc).bind(id).execute(db).await?;
+pub async fn set_outbound_proxy(db: &SqlitePool, id: i64, proxy: Option<i64>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE indexer SET proxy_id = ? WHERE id = ?").bind(proxy).bind(id).execute(db).await?;
     Ok(())
 }
 

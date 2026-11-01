@@ -22,9 +22,11 @@ import {
   Table,
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
-import { SectionNav } from "../../components/SectionNav";
+
+import { Link, useLocation, useParams } from "react-router";
 import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
+import { ProxiesCard } from "./ProxiesCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { TwoFactorCard } from "./TwoFactorCard";
@@ -689,51 +691,132 @@ function PasswordSection({ kind, name }: { kind: string | undefined; name: strin
   );
 }
 
-/** The page's cards in order; each title is its card's heading. */
-const SECTIONS: {
+interface Section {
   id: string;
+  /** Its card's heading. */
   title: string;
   render: (kind: string | undefined, name: string) => ReactNode;
-}[] = [
+  /** Only for local users: a proxy user or an API key has no second factor here. */
+  localOnly?: boolean;
+}
+
+/** What belongs together, each group on its own page. */
+interface Group {
+  id: string;
+  title: string;
+  description: string;
+  sections: Section[];
+}
+
+const GROUPS: [Group, ...Group[]] = [
   {
-    id: "password",
-    title: "Password",
-    render: (kind, name) => <PasswordSection kind={kind} name={name} />,
+    id: "account",
+    title: "Account",
+    description: "How you sign in, and where you are signed in.",
+    sections: [
+      {
+        id: "password",
+        title: "Password",
+        render: (kind, name) => <PasswordSection kind={kind} name={name} />,
+      },
+      {
+        id: "two-factor",
+        title: "Two-factor sign-in",
+        render: () => <TwoFactorCard />,
+        localOnly: true,
+      },
+      { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
+    ],
   },
   {
-    id: "two-factor",
-    title: "Two-factor sign-in",
-    render: (kind) => (kind === "user" ? <TwoFactorCard /> : null),
+    id: "connections",
+    title: "Connections",
+    description: "The Usenet servers predatarr reads from and the proxies it goes out through.",
+    sections: [
+      { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
+      { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
+    ],
   },
-  { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
-  { id: "install", title: "Install as an app", render: () => <InstallCard /> },
-  { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
-  { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
-  { id: "backup", title: "Backup", render: () => <BackupCard /> },
-  { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
-  { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
-  { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
-  { id: "audit", title: "Audit log", render: () => <AuditCard /> },
+  {
+    id: "access",
+    title: "API access",
+    description: "Keys for scripts and for AI agents.",
+    sections: [
+      { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
+      { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
+    ],
+  },
+  {
+    id: "data",
+    title: "Data",
+    description: "Backups, restores and how long records are kept.",
+    sections: [
+      { id: "backup", title: "Backup", render: () => <BackupCard /> },
+      { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
+      { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
+    ],
+  },
+  {
+    id: "system",
+    title: "System",
+    description: "This app on your devices, and the record of what changed.",
+    sections: [
+      { id: "install", title: "Install as an app", render: () => <InstallCard /> },
+      { id: "audit", title: "Audit log", render: () => <AuditCard /> },
+    ],
+  },
 ];
 
 export function SettingsPage() {
   const me = useMe();
+  const { group: wanted } = useParams();
+  const { hash } = useLocation();
+  const kind = me.data?.kind;
+  const shown = (section: Section) => !section.localOnly || kind === "user";
+  const group = GROUPS.find((g) => g.id === wanted) ?? GROUPS[0];
+
+  // After the page is there: a section link may have come from another group.
+  useEffect(() => {
+    if (!hash) return;
+    const el = document.getElementById(hash.slice(1));
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView?.({ behavior: still ? "auto" : "smooth", block: "start" });
+    el?.focus({ preventScroll: true });
+  }, [hash, group.id]);
+
   return (
     <>
-      <PageHeader
-        title="Settings"
-        description="Your account, sessions, the app on your devices, API and AI keys, Usenet providers, backups, data retention and audit log."
-      />
-      <SectionNav
-        label="Settings sections"
-        sections={SECTIONS.map(({ id, title }) => ({ id: `settings-${id}`, title }))}
-      />
-      <div className={s.grid}>
-        {SECTIONS.map(({ id, render }) => (
-          <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
-            {render(me.data?.kind, me.data?.name ?? "")}
+      <PageHeader title="Settings" description={group.description} />
+      <div className={s.frame}>
+        <div className={s.layout}>
+          <nav aria-label="Settings sections" className={s.nav}>
+            {GROUPS.map((g) => (
+              <div key={g.id} className={s.navGroup}>
+                <Link
+                  to={`/settings/${g.id}`}
+                  className={s.navTitle}
+                  aria-current={g === group ? "page" : undefined}
+                >
+                  {g.title}
+                </Link>
+                <ul className={s.navSections}>
+                  {g.sections.filter(shown).map((section) => (
+                    <li key={section.id}>
+                      <Link to={`/settings/${g.id}#settings-${section.id}`}>{section.title}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </nav>
+          <div className={s.grid}>
+            {group.sections.filter(shown).map(({ id, render }) => (
+              <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
+                {render(kind, me.data?.name ?? "")}
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
       </div>
     </>
   );

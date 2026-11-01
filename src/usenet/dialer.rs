@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
 use super::client::{ClientError, Connection, Timeouts};
-use super::connect::{ConnectError, connect_tls, tls_config};
+use super::connect::{ConnectError, connect_via, tls_config};
 use super::fetch::{FetchConfig, Fetcher, ProviderSlot};
 use super::pool::{Dialer, Pool, PoolConfig};
+use crate::proxy::{self, Endpoint};
 use crate::secrets::SecretString;
 
 /// A provider as configured (the settings page, decrypted for use).
@@ -27,6 +27,8 @@ pub struct ProviderConfig {
     pub pipeline_depth: usize,
     /// Backups are asked only when the primaries lack an article.
     pub backup: bool,
+    /// Every connection goes through this proxy (Settings → Proxies), or fails.
+    pub proxy: Option<Arc<Endpoint>>,
 }
 
 pub struct TlsDialer {
@@ -35,6 +37,7 @@ pub struct TlsDialer {
     username: String,
     password: SecretString,
     config: Arc<rustls::ClientConfig>,
+    proxy: Option<Arc<Endpoint>>,
     timeouts: Timeouts,
 }
 
@@ -46,19 +49,21 @@ impl TlsDialer {
             username: p.username.clone(),
             password: SecretString::from(p.password.expose_secret()),
             config: tls_config(p.ca_pem.as_deref().map(str::as_bytes))?,
+            proxy: p.proxy.clone(),
             timeouts: Timeouts::default(),
         })
     }
 }
 
 impl Dialer for TlsDialer {
-    type Stream = TlsStream<TcpStream>;
+    type Stream = TlsStream<proxy::Stream>;
 
     async fn dial(&self) -> Result<Connection<Self::Stream>, ClientError> {
-        let tls = connect_tls(&self.host, self.port, &self.config).await.map_err(|e| match e {
-            ConnectError::Timeout => ClientError::Timeout,
-            _ => ClientError::Io(std::io::ErrorKind::ConnectionRefused),
-        })?;
+        let tls =
+            connect_via(self.proxy.as_deref(), &self.host, self.port, &self.config).await.map_err(|e| match e {
+                ConnectError::Timeout => ClientError::Timeout,
+                _ => ClientError::Io(std::io::ErrorKind::ConnectionRefused),
+            })?;
         Connection::open(tls, Some((&self.username, self.password.expose_secret())), self.timeouts).await
     }
 }
@@ -142,6 +147,7 @@ mod tests {
             max_connections: 3,
             pipeline_depth: 2,
             backup,
+            proxy: None,
         }
     }
 
@@ -155,6 +161,28 @@ mod tests {
         assert!(errors.is_empty());
         let a = fetcher.article("a@t", Priority::Blocking).await.unwrap();
         assert_eq!(&a.data[..], b"hello");
+    }
+
+    #[tokio::test]
+    async fn every_connection_goes_through_the_proxy_and_a_dead_one_stops_it() {
+        let mock = MockServer::new();
+        mock.add_part("a@t", "f", 5, (1, 1), 0, b"hello");
+        let (port, ca) = tls_front(&mock, Some(("bob", "hunter2"))).await;
+        let (socks, seen) = crate::proxy::tests::socks_proxy(None).await;
+
+        let mut through = config("main", port, Some(ca.clone()), "hunter2", false);
+        through.proxy = Some(Arc::new(Endpoint::new(proxy::Scheme::Socks5h, "127.0.0.1", socks, None, None).unwrap()));
+        let (fetcher, _) = build_fetcher(&[through], FetchConfig::default());
+        assert_eq!(&fetcher.article("a@t", Priority::Blocking).await.unwrap().data[..], b"hello");
+        assert!(!seen.lock().unwrap().is_empty(), "it went through the proxy");
+
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let mut dead = config("main", port, Some(ca), "hunter2", false);
+        dead.proxy = Some(Arc::new(Endpoint::new(proxy::Scheme::Socks5h, "127.0.0.1", free, None, None).unwrap()));
+        let before = mock.stats.accepted.load(std::sync::atomic::Ordering::SeqCst);
+        let (fetcher, _) = build_fetcher(&[dead], FetchConfig::default());
+        assert!(fetcher.article("a@t", Priority::Blocking).await.is_err());
+        assert_eq!(mock.stats.accepted.load(std::sync::atomic::Ordering::SeqCst), before, "no direct connection");
     }
 
     #[tokio::test]

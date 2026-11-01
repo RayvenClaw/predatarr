@@ -116,13 +116,14 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
 
     // An indexer with an API key and an outbound proxy, and an error text that carries both.
     let secret = "IndexerSecretKey0123456789abcdefXYZ";
+    let proxy = app.add_proxy(&cookie, "out", "http://proxyuser:proxypass@proxy.example:3128").await;
     let created = app
         .send(
             post(
                 "/api/v1/indexers",
                 json!({
                     "name": "nzb", "protocol": "usenet", "base_url": "https://indexer.example",
-                    "api_key": secret, "proxy_url": "http://proxyuser:proxypass@proxy.example:3128",
+                    "api_key": secret, "proxy_id": proxy,
                 }),
             )
             .cookie(&cookie),

@@ -556,7 +556,8 @@ pub async fn manual_download(
     let (url, title) = st.indexers.open_manual_link(indexer_id, &token).ok_or(ApiError::NOT_FOUND)?;
     let ix = db::get(&st.db, indexer_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let started = Instant::now();
-    let fetched = grab(&st, &ix, &url).await;
+    let routed = super::proxies::usenet_route(&st, ix.clone()).await?;
+    let fetched = grab(&st, &routed, &url).await;
     st.indexers.log_request(RequestAdd {
         at: crate::now(),
         instance_id: None,

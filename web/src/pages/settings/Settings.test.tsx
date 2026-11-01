@@ -104,6 +104,10 @@ const SCHEDULE = {
 function server(extra = {}) {
   return mockApi({
     "GET /auth/me": { status: 200, body: ME },
+    "GET /auth/2fa": {
+      status: 200,
+      body: { enabled: false, enabled_at: null, recovery_codes_left: 0 },
+    },
     "GET /sessions": {
       status: 200,
       body: [
@@ -145,7 +149,7 @@ describe("settings page", () => {
     server({
       "GET /api-keys": { status: 500, body: apiError("internal", "Something went wrong.") },
     });
-    renderApp("/settings");
+    renderApp("/settings/access");
     const card = await screen.findByRole("region", { name: "API keys" });
     expect(await within(card).findByText("Could not load the API keys")).toBeTruthy();
   });
@@ -246,7 +250,7 @@ describe("settings page", () => {
         body: { id: 3, name: "backup", created_at: 1, key: "pdt_3_secret" },
       },
     });
-    renderApp("/settings");
+    renderApp("/settings/access");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     // It opens on its one field rather than on its close button.
@@ -270,7 +274,7 @@ describe("settings page", () => {
       },
       "DELETE /ai-keys/{id}": { status: 204 },
     });
-    renderApp("/settings");
+    renderApp("/settings/access");
     const table = await screen.findByRole("table", { name: "AI keys" });
     expect(within(table).getByText("Claude Code")).toBeTruthy();
     // The API keys card stays empty and keeps its own button.
@@ -293,7 +297,7 @@ describe("settings page", () => {
       },
       "DELETE /ai-keys/{id}": { status: 204 },
     });
-    renderApp("/settings");
+    renderApp("/settings/access");
     const table = await screen.findByRole("table", { name: "AI keys" });
     fireEvent.click(within(table).getByRole("button", { name: "Revoke" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Revoke “Claude Code”?" });
@@ -309,7 +313,7 @@ describe("settings page", () => {
         body: { id: 3, name: "backup", created_at: 1, key: "pdt_3_secret" },
       },
     });
-    renderApp("/settings");
+    renderApp("/settings/access");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
@@ -335,7 +339,7 @@ describe("settings page", () => {
         body: { id: 3, name: "backup", created_at: 1, key: "pdt_3_secret" },
       },
     });
-    const qc = renderWithClient("/settings");
+    const qc = renderWithClient("/settings/access");
     const held = () =>
       qc
         .getMutationCache()
@@ -362,7 +366,7 @@ describe("settings page", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     onTestFinished(() => void Reflect.deleteProperty(navigator, "clipboard"));
-    renderApp("/settings");
+    renderApp("/settings/access");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
@@ -392,7 +396,7 @@ describe("settings page", () => {
     // A creation left running would keep its mutation, and TanStack's checks on it, alive.
     onTestFinished(() => answerPost());
     // Closing now would lose the key unseen, so there is nothing to confirm, and no yes closes it.
-    renderApp("/settings");
+    renderApp("/settings/access");
     fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
@@ -461,8 +465,6 @@ describe("settings page", () => {
     const table = (await screen.findByText("This session")).closest("table") as HTMLElement;
     // This browser first.
     expect(within(table).getAllByRole("row")[1]?.textContent).toContain("This session");
-    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(0));
-    const auditLoads = api.find("GET", "/audit").length;
     fireEvent.click(screen.getByRole("button", { name: "Revoke all others (2)" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Revoke 2 other sessions?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
@@ -471,8 +473,6 @@ describe("settings page", () => {
     expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
     expect(api.find("DELETE", "/sessions/3")).toHaveLength(1);
     expect(api.find("DELETE", "/sessions/1")).toHaveLength(0);
-    // The audit log on the same page shows the revocations without a reload.
-    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(auditLoads));
   });
 
   it("clears a session or key that is already gone when revoking it", async () => {
@@ -484,13 +484,10 @@ describe("settings page", () => {
       "DELETE /sessions/{id}": { status: 404, body: apiError("not_found", "Not found.") },
       "DELETE /api-keys/{id}": { status: 404, body: apiError("not_found", "Not found.") },
     });
-    renderApp("/settings");
+    const account = renderApp("/settings");
     await screen.findByText("This session");
-    await screen.findByRole("table", { name: "API keys" });
     const sessionLoads = api.find("GET", "/sessions").length;
-    const keyLoads = api.find("GET", "/api-keys").length;
-    const [session, key] = screen.getAllByRole("button", { name: "Revoke" });
-    fireEvent.click(session as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
         name: "Revoke session",
@@ -498,8 +495,12 @@ describe("settings page", () => {
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.find("GET", "/sessions").length).toBeGreaterThan(sessionLoads);
+    account.unmount();
 
-    fireEvent.click(key as HTMLElement);
+    renderApp("/settings/access");
+    await screen.findByRole("table", { name: "API keys" });
+    const keyLoads = api.find("GET", "/api-keys").length;
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke key" }),
     );
@@ -528,7 +529,7 @@ describe("settings page", () => {
     });
     renderApp("/settings");
     await screen.findByText("This session");
-    const loads = api.find("GET", "/sessions").length;
+    const loads = api.find("GET", "/retention").length;
     fireEvent.click(screen.getByRole("button", { name: "Revoke all others (3)" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
@@ -545,7 +546,7 @@ describe("settings page", () => {
         body: { settings: c.body, removed: 1234 },
       }),
     });
-    renderPage(<SettingsPage />);
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Data retention" });
     const hunts = within(form).getByLabelText("Hunts (days)") as HTMLInputElement;
     expect(hunts.value).toBe("");
@@ -586,7 +587,7 @@ describe("settings page", () => {
         body: { ...SCHEDULE, settings: c.body },
       }),
     });
-    renderPage(<SettingsPage />);
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Snapshot schedule" });
     const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
     expect(cron.value).toBe("17 3 * * *");
@@ -631,7 +632,7 @@ describe("settings page", () => {
       "POST /backup/snapshots": { status: 202, body: { ...SCHEDULE, running: true } },
       "DELETE /backup/snapshots/predatarr-20261029-031700Z.db": { status: 204 },
     });
-    renderPage(<SettingsPage />);
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     const table = await within(card).findByRole("table", { name: "Snapshots" });
     expect(within(table).getByText(SNAPSHOT.name)).toBeTruthy();
@@ -669,7 +670,7 @@ describe("settings page", () => {
         },
       },
     });
-    renderPage(<SettingsPage />);
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     expect(
       await within(card).findByText("The last snapshot failed: the disk is full."),
@@ -678,11 +679,16 @@ describe("settings page", () => {
     expect(within(card).getByText("No snapshot has been written yet.")).toBeTruthy();
   });
 
-  it("marks the current session and pages the audit log with before=", async () => {
-    const api = server();
+  it("marks the current session", async () => {
+    server();
     renderApp("/settings");
     expect(await screen.findByText("This session")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+  });
+
+  it("pages the audit log with before=", async () => {
+    const api = server();
+    renderApp("/settings/system");
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await waitFor(() => expect(api.find("GET", "/audit")).toHaveLength(2));
     expect(api.find("GET", "/audit")[1]?.url.searchParams.get("before")).toBe("51");
@@ -707,7 +713,7 @@ describe("settings page", () => {
               })),
             },
     });
-    renderApp("/settings");
+    renderApp("/settings/system");
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     const card = screen.getByRole("region", { name: "Audit log" });
     expect(await within(card).findByText("Request ID: req-7")).toBeTruthy();
@@ -736,7 +742,7 @@ describe("settings page", () => {
         : answer(r),
     );
     const { saved, revoke } = captureDownloads();
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     fireEvent.click(within(card).getByRole("button", { name: "Download configuration" }));
     await waitFor(() => expect(saved).toHaveLength(1));
@@ -744,11 +750,8 @@ describe("settings page", () => {
     expect(JSON.parse((await saved[0]?.blob?.text()) ?? "")).toEqual(CONFIG);
     expect(api.find("GET", "/backup/config")).toHaveLength(1);
 
-    const auditLoads = api.find("GET", "/audit").length;
     fireEvent.click(within(card).getByRole("button", { name: "Download database snapshot" }));
     await waitFor(() => expect(saved).toHaveLength(2));
-    // The audit log below records the download.
-    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(auditLoads));
     expect(saved[1]?.name).toMatch(/^predatarr-\d{4}-\d{2}-\d{2}\.db$/);
     expect(await saved[1]?.blob?.text()).toBe("SQLite format 3\0pages");
     // The links never stay in the card, and their URLs are freed afterwards.
@@ -767,7 +770,7 @@ describe("settings page", () => {
       },
     });
     const { saved } = captureDownloads();
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     fireEvent.click(within(card).getByRole("button", { name: "Download configuration" }));
     expect(await within(card).findByText(/not a predatarr backup/)).toBeTruthy();
@@ -803,7 +806,7 @@ describe("settings page", () => {
             : { ...report, dry_run: false, title_aliases_restored: 1, title_aliases_skipped: 2 },
       }),
     });
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     const alias = (instance: string, alias: string) => ({
       instance,
@@ -850,7 +853,7 @@ describe("settings page", () => {
     expect(api.find("POST", "/backup/config")[0]?.url.searchParams.get("dry_run")).toBe("true");
     expect(api.find("POST", "/backup/config")[0]?.body).toEqual(doc);
 
-    const loads = api.find("GET", "/sessions").length;
+    const loads = api.find("GET", "/retention").length;
     fireEvent.click(within(plan).getByRole("button", { name: "Apply this backup" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Apply this backup?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply backup" }));
@@ -872,12 +875,12 @@ describe("settings page", () => {
     expect(applied?.body).toEqual(doc);
     expect(within(card).queryByRole("button", { name: "Apply this backup" })).toBeNull();
     // Whatever the page shows may have changed.
-    await waitFor(() => expect(api.find("GET", "/sessions").length).toBeGreaterThan(loads));
+    await waitFor(() => expect(api.find("GET", "/retention").length).toBeGreaterThan(loads));
   });
 
   it("refuses a restore file that is too large, not JSON or not a backup, sending nothing", async () => {
     const api = server();
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     const input = within(card).getByLabelText("Configuration backup");
     const pick = (parts: BlobPart[], name = "x.json") =>
@@ -900,7 +903,7 @@ describe("settings page", () => {
         body: apiError("invalid", "The backup holds too many targets or instances.", "req-4"),
       },
     });
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     const input = within(card).getByLabelText<HTMLInputElement>("Configuration backup");
     // A browser fires no change for the file its picker already holds; only emptying it helps.
@@ -938,7 +941,7 @@ describe("settings page", () => {
         },
       },
     });
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     const input = within(card).getByLabelText<HTMLInputElement>("Configuration backup");
     // Hidden from sight only: it still takes focus and the keyboard, through its button label.
@@ -977,7 +980,7 @@ describe("settings page", () => {
         body: apiError("invalid", "The backup holds too many targets or instances.", "req-4"),
       },
     });
-    renderApp("/settings");
+    renderApp("/settings/data");
     const card = await screen.findByRole("region", { name: "Backup" });
     fireEvent.change(within(card).getByLabelText("Configuration backup"), {
       target: { files: [new File([JSON.stringify(CONFIG)], "big.json")] },
@@ -997,10 +1000,12 @@ describe("settings page", () => {
         ],
       },
     });
-    renderApp("/settings");
+    const view = renderApp("/settings");
     const sessions = (await screen.findByText("This session")).closest("table") as HTMLElement;
     const seen = within(sessions).getAllByRole("row")[1]?.querySelector("time");
     expect(seen?.getAttribute("title")).toBe(formatDateTime(2));
+    view.unmount();
+    renderApp("/settings/access");
     const keys = await screen.findByRole("table", { name: "API keys" });
     const [, used, unused] = within(keys).getAllByRole("row");
     expect(used?.querySelector("time")?.getAttribute("dateTime")).toBe(
@@ -1017,12 +1022,47 @@ describe("settings page", () => {
       return new Promise<Response>(() => {});
     });
     const view = renderPage(<SettingsPage />);
-    const paths = ["/sessions", "/api-keys", "/audit"];
+    const paths = ["/sessions"];
     const requests = () =>
       paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
     await waitFor(() => expect(requests().every(Boolean)).toBe(true));
-    expect(requests().map((r) => r?.signal.aborted)).toEqual([false, false, false]);
+    expect(requests().map((r) => r?.signal.aborted)).toEqual([false]);
     view.unmount();
-    expect(requests().map((r) => r?.signal.aborted)).toEqual([true, true, true]);
+    expect(requests().map((r) => r?.signal.aborted)).toEqual([true]);
+  });
+});
+
+describe("settings navigation", () => {
+  it("groups the sections and shows one group at a time", async () => {
+    server();
+    renderApp("/settings/access");
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    for (const name of ["Account", "Connections", "API access", "Data", "System"]) {
+      expect(within(nav).getByRole("link", { name })).toBeTruthy();
+    }
+    expect(within(nav).getByRole("link", { name: "API access" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(await screen.findByRole("region", { name: "API keys" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Password" })).toBeNull();
+
+    fireEvent.click(within(nav).getByRole("link", { name: "Account" }));
+    expect(await screen.findByRole("region", { name: "Password" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "API keys" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Two-factor sign-in" })).toBeTruthy();
+  });
+
+  it("opens on the account, and on it for an unknown group too", async () => {
+    server();
+    renderApp("/settings/nonsense");
+    expect(await screen.findByRole("region", { name: "Password" })).toBeTruthy();
+  });
+
+  it("offers no second factor to who has no password here", async () => {
+    server({ "GET /auth/me": { status: 200, body: { kind: "proxy", name: "admin" } } });
+    renderApp("/settings");
+    await screen.findByRole("region", { name: "Password" });
+    expect(screen.queryByRole("link", { name: "Two-factor sign-in" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Two-factor sign-in" })).toBeNull();
   });
 });

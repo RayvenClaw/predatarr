@@ -222,6 +222,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
       (m) => m.SettingsPage,
     ),
   },
+  {
+    path: "settings/:group",
+    ...page(
+      () => import("../pages/settings/SettingsPage"),
+      (m) => m.SettingsPage,
+    ),
+  },
 ];
 
 /** Fetch the code of the page at `pathname` (below the base path), if it is one of ours. */

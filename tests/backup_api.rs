@@ -268,12 +268,13 @@ const IX_KEY: &str = "INDEXER-SECRET-KEY";
 const PROXY: &str = "socks5h://user:PROXYPASS@proxy.lan:1080";
 
 async fn seed_indexer(c: &Ctx, instance: i64) -> i64 {
+    let proxy = c.app.add_proxy(&c.cookie, "out", PROXY).await;
     let r = c
         .send(
             Method::POST,
             "/api/v1/indexers",
             json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "api_key": IX_KEY,
-                    "proxy_url": PROXY, "queries_per_day": 100, "grabs_per_day": 20, "min_interval_ms": 500, "max_concurrent": 3, "priority": 7,
+                    "proxy_id": proxy, "queries_per_day": 100, "grabs_per_day": 20, "min_interval_ms": 500, "max_concurrent": 3, "priority": 7,
                     "rss_prefetch_minutes": 30, "cache_max_age_minutes": 45 }),
         )
         .await;
@@ -346,7 +347,7 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
     assert_eq!(back.body["rss_prefetch_minutes"], json!(30), "the prefetch was off before the restore");
     assert_eq!(back.body["cache_max_age_minutes"], json!(45), "the cache age was reset before the restore");
     assert_eq!(back.body["api_key_set"], json!(true), "the key was never touched");
-    assert_eq!(back.body["proxy_url_set"], json!(true), "nor the proxy");
+    assert!(back.body["proxy_id"].is_i64(), "nor the proxy");
     let link = &back.body["links"][0];
     assert_eq!(
         (link["enable_rss"].clone(), link["min_seeders"].clone(), link["priority"].clone(), link["tags"].clone()),

@@ -1,0 +1,147 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { apiError, mockApi } from "../../test/mockApi";
+import { renderPage } from "../../test/render";
+import { ProxiesCard } from "./ProxiesCard";
+
+const PROXY = {
+  id: 3,
+  name: "VPN gateway",
+  scheme: "socks5h",
+  host: "proxy.lan",
+  port: 1080,
+  username: "bob",
+  has_password: true,
+  created_at: 1,
+  updated_at: 1,
+  last_test_at: null,
+  last_test_ok: null,
+  last_exit_ip: null,
+  indexers: 2,
+  usenet: false,
+};
+
+const SETTINGS = { convert_video: true, proxy_id: null };
+const WORKS = { ok: true, message: "Connected.", exit_ip: "198.51.100.7", latency_ms: 42 };
+
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+describe("Proxies card", () => {
+  it("tests a form before it is saved, then saves it", async () => {
+    let saved: unknown[] = [];
+    const api = mockApi({
+      "GET /proxies": () => ({ status: 200, body: saved }),
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "POST /proxies/test": { status: 200, body: WORKS },
+      "POST /proxies": () => {
+        saved = [PROXY];
+        return { status: 201, body: PROXY };
+      },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    const dialog = screen.getByRole("dialog");
+    type("Name", "VPN gateway");
+    type("Host", "proxy.lan");
+    type("User (optional)", "bob");
+    type("Password", "hunter2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
+    expect(await within(dialog).findByText("198.51.100.7")).toBeTruthy();
+    expect(api.find("POST", "/proxies/test")[0]?.body).toEqual({
+      scheme: "socks5h",
+      host: "proxy.lan",
+      port: 1080,
+      username: "bob",
+      password: "hunter2",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add proxy" }));
+    expect(await screen.findByRole("cell", { name: "VPN gateway" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "2 indexers" })).toBeTruthy();
+    expect(api.find("POST", "/proxies")[0]?.body).toMatchObject({ name: "VPN gateway" });
+  });
+
+  it("changes the default port with the type, but not a typed one", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    const port = screen.getByLabelText<HTMLInputElement>("Port");
+    type("Type", "http");
+    expect(port.value).toBe("3128");
+    expect(screen.getByText(/in the clear/)).toBeTruthy();
+    type("Port", "8888");
+    type("Type", "https");
+    expect(port.value).toBe("8888");
+  });
+
+  it("checks the form first and sends nothing", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    type("Password", "hunter2");
+    type("Port", "70000");
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
+    expect(await screen.findByText("Use a port from 1 to 65535.")).toBeTruthy();
+    expect(screen.getByText("A password needs a user.")).toBeTruthy();
+    expect(api.find("POST", "/proxies/test")).toHaveLength(0);
+  });
+
+  it("tests a saved proxy from its row and says what failed", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "POST /proxies/test": {
+        status: 200,
+        body: { ok: false, code: "proxy_auth_failed", message: "The proxy refused the user." },
+      },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    expect(await screen.findByText("The proxy refused the user.")).toBeTruthy();
+    expect(api.find("POST", "/proxies/test")[0]?.body).toEqual({ id: 3 });
+  });
+
+  it("sends all Usenet traffic through a chosen proxy, and back", async () => {
+    let proxy_id: number | null = null;
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "GET /usenet/settings": () => ({ status: 200, body: { ...SETTINGS, proxy_id } }),
+      "PATCH /usenet/settings": (call) => {
+        proxy_id = (call.body as { proxy_id: number | null }).proxy_id;
+        return { status: 200, body: { ...SETTINGS, proxy_id } };
+      },
+    });
+    renderPage(<ProxiesCard />);
+    const group = await screen.findByRole("group", { name: "Usenet traffic" });
+    fireEvent.click(await within(group).findByRole("radio", { name: /VPN gateway/ }));
+    await waitFor(() =>
+      expect(api.find("PATCH", "/usenet/settings")[0]?.body).toEqual({ proxy_id: 3 }),
+    );
+    fireEvent.click(within(group).getByRole("radio", { name: "Direct" }));
+    await waitFor(() =>
+      expect(api.find("PATCH", "/usenet/settings")[1]?.body).toEqual({ proxy_id: null }),
+    );
+  });
+
+  it("says when a proxy in use cannot be deleted", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "DELETE /proxies/{id}": {
+        status: 409,
+        body: apiError("proxy_in_use", "Something still goes through this proxy."),
+      },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete proxy" }));
+    expect(await screen.findByText(/Something still goes through this proxy/)).toBeTruthy();
+  });
+});

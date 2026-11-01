@@ -451,17 +451,22 @@ impl Indexers {
         })
     }
 
-    /// The client for an indexer: the shared one, or one through its outbound proxy.
+    /// The client for an indexer: the shared one, or one through its outbound proxy. `None` when
+    /// that proxy cannot be used: the indexer waits, it never goes out directly instead.
     pub fn client_for(&self, ix: &IndexerRow) -> Option<HttpClient> {
-        let Some(enc) = &ix.proxy_url_enc else { return Some(self.http.clone()) };
+        if ix.legacy_proxy_url_enc.is_some() {
+            return None;
+        }
+        let Some(proxy_id) = ix.proxy_id else { return Some(self.http.clone()) };
+        let enc = ix.proxy_url_enc.as_ref()?;
         let mut clients = self.proxied.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((stored, client)) = clients.get(&ix.id)
             && stored == enc
         {
             return Some(client.clone());
         }
-        let url = self.key.decrypt(enc, &db::outbound_proxy_aad(ix.id)).ok()?;
-        let client = self.http.through(std::str::from_utf8(&url).ok()?).ok()?;
+        let endpoint = crate::proxy::open(&self.key, proxy_id, enc)?;
+        let client = self.http.through(endpoint.url()).ok()?;
         clients.insert(ix.id, (enc.clone(), client.clone()));
         Some(client)
     }

@@ -171,7 +171,7 @@ export function indexer(over: Partial<Indexer> = {}): Indexer {
     grabs_per_day: null,
     min_interval_ms: 0,
     max_concurrent: 2,
-    proxy_url_set: false,
+    proxy_id: null,
     rss_prefetch_minutes: null,
     cache_max_age_minutes: null,
     ignores_ids: false,
