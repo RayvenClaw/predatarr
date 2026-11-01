@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, useInstances, type Instance } from "../../api/queries";
@@ -37,8 +37,11 @@ import { IndexersCard } from "./IndexersCard";
 import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
 import { PreflightTab } from "./PreflightTab";
-import { SettingsTab } from "./SettingsTab";
 import { HELP } from "../../app/help";
+
+// The largest tab: the Overview most visits stop at does not wait for its code. Prefetched like a
+// page (scripts/prefetch-pages.ts).
+const SettingsTab = lazy(() => import("./SettingsTab").then((m) => ({ default: m.SettingsTab })));
 
 const TABS = ["overview", "assignments", "settings", "preflight"] as const;
 const CRUMBS: Crumb[] = [{ label: "Instances", to: "/instances" }];
@@ -359,7 +362,11 @@ export function InstanceDetailPage() {
           {
             value: "settings",
             label: "Settings",
-            panel: <SettingsTab inst={inst} />,
+            panel: (
+              <Suspense fallback={<Loading />}>
+                <SettingsTab inst={inst} />
+              </Suspense>
+            ),
             keepMounted: true,
           },
           { value: "preflight", label: "Preflight", panel: <PreflightTab inst={inst} /> },

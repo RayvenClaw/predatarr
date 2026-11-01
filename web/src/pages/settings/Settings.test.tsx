@@ -1095,6 +1095,29 @@ describe("settings navigation", () => {
     expect(link.getAttribute("aria-current")).toBeNull();
   });
 
+  it("jumps to a section only once the cards loaded on demand are in place", async () => {
+    server({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: { convert_video: false, proxy_id: null } },
+      "GET /usenet/providers": { status: 200, body: [] },
+    });
+    // The card above it decides where the section lands, so it has to be there at the jump.
+    const above: (string | undefined)[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function jump() {
+      above.push(document.querySelector("#settings-usenet [aria-labelledby]")?.tagName);
+    };
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    // By address, not by link: a link's navigation is a transition and waits for the cards anyway.
+    // No other test here opens this page, so its code is still to load.
+    renderApp("/settings/connections#settings-proxies");
+    await waitFor(() => expect(document.activeElement?.id).toBe("settings-proxies"));
+    expect(above).toHaveLength(1);
+    expect(above[0]).toBeTruthy();
+  });
+
   // jsdom lays nothing out: on a low window a stuck nav must scroll, or its last links stay cut off.
   it("lets the side nav scroll by itself", () => {
     const css = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");

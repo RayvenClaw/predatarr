@@ -1,6 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
 import { SETTINGS_GROUPS, type SettingsGroup } from "../../app/settingsGroups";
@@ -27,14 +36,18 @@ import { formatDateTime, NO_VALUE } from "../../lib/format";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
-import { ProxiesCard } from "./ProxiesCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { TwoFactorCard } from "./TwoFactorCard";
-import { UsenetCard } from "./UsenetCard";
 import { auditAction, auditField, auditTarget } from "./audit";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
+
+// The two heaviest cards, on one page of five: their code loads with that page, in one chunk, as a
+// chunk each compresses worse. Prefetched like a page (scripts/prefetch-pages.ts).
+const loadConnections = () => import("./connections");
+const UsenetCard = lazy(() => loadConnections().then((m) => ({ default: m.UsenetCard })));
+const ProxiesCard = lazy(() => loadConnections().then((m) => ({ default: m.ProxiesCard })));
 
 const PW_MIN = 12;
 const PW_MAX = 256;
@@ -736,12 +749,13 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
   ],
 };
 
-function SettingsGroupPage({ group }: { group: SettingsGroup }) {
-  const me = useMe();
+/**
+ * Goes to the section in the address. It sits inside the cards' Suspense boundary, so it runs once
+ * they are in place: a card still loading would push the section down after the jump.
+ */
+function JumpToSection({ group }: { group: SettingsGroup["id"] }) {
   // key: a section link clicked again has the same hash, and scrolled away it must still jump.
   const { hash, key } = useLocation();
-  const kind = me.data?.kind;
-  const shown = (section: Section) => !section.localOnly || kind === "user";
 
   // After the page is there: a section link may have come from another group.
   useEffect(() => {
@@ -750,7 +764,16 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     el?.scrollIntoView?.({ behavior: still ? "auto" : "smooth", block: "start" });
     el?.focus({ preventScroll: true });
-  }, [hash, key, group.id]);
+  }, [hash, key, group]);
+
+  return null;
+}
+
+function SettingsGroupPage({ group }: { group: SettingsGroup }) {
+  const me = useMe();
+  const { hash } = useLocation();
+  const kind = me.data?.kind;
+  const shown = (section: Section) => !section.localOnly || kind === "user";
 
   return (
     <>
@@ -787,11 +810,14 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
             ))}
           </nav>
           <div className={s.grid}>
-            {SECTIONS[group.id].filter(shown).map(({ id, render }) => (
-              <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
-                {render(kind, me.data?.name ?? "")}
-              </div>
-            ))}
+            <Suspense fallback={<Loading />}>
+              {SECTIONS[group.id].filter(shown).map(({ id, render }) => (
+                <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
+                  {render(kind, me.data?.name ?? "")}
+                </div>
+              ))}
+              <JumpToSection group={group.id} />
+            </Suspense>
           </div>
         </div>
       </div>
