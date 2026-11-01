@@ -38,6 +38,7 @@ pub mod totp;
 pub mod usenet;
 pub mod users;
 pub mod vfs;
+pub mod vpn;
 pub mod webhook;
 pub mod x509;
 

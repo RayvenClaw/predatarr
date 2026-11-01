@@ -18703,13 +18703,22 @@
         "type": "object",
         "required": [
           "name",
-          "scheme",
-          "host",
-          "port"
+          "scheme"
         ],
         "properties": {
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one."
+          },
           "host": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Needed for every type but a VPN, whose config names its server."
           },
           "name": {
             "type": "string"
@@ -18722,7 +18731,10 @@
             "description": "Write-only. Omit to keep the stored one (with the same user); empty removes it."
           },
           "port": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },
@@ -18874,6 +18886,12 @@
       "ProxyTest": {
         "type": "object",
         "properties": {
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "host": {
             "type": [
               "string",
@@ -20332,7 +20350,9 @@
           "http",
           "https",
           "socks5",
-          "socks5h"
+          "socks5h",
+          "wireguard",
+          "openvpn"
         ]
       },
       "Sdh": {

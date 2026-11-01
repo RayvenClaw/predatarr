@@ -46,6 +46,8 @@ use error::ErrorInfo;
 pub use error::{ApiError, ApiJson, ApiJsonOrDefault, ErrorBody, ErrorDetail};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+/// A VPN config at its limit, as a JSON string: a form with it must reach the check that names it.
+const PROXY_MAX_BYTES: usize = 2 * crate::vpn::CONFIG_MAX;
 /// A configuration restore takes back a whole export: thousands of title aliases and hundreds of
 /// indexers with their links don't fit in `MAX_BODY_BYTES`.
 pub const RESTORE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -686,6 +688,7 @@ async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Res
         Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
         Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
         Some(p) if put && routes::nzb_library::is_image_path(p) => routes::nzb_library::IMAGE_BODY_MAX_BYTES,
+        Some(p) if (post || put) && p.starts_with("/api/v1/proxies") => PROXY_MAX_BYTES,
         _ => MAX_BODY_BYTES,
     };
     let limited = tower::ServiceBuilder::new()

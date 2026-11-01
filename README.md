@@ -468,11 +468,17 @@ your proxy.
 
 ## Proxies
 
-**Settings → Connections → Proxies** saves http, https, socks5 and socks5h proxies and tests them: the test
-tunnels to `www.cloudflare.com` over verified TLS and shows the address your requests leave from. Nothing else
-calls that host. Pick a saved proxy per indexer on the Indexers page. **Usenet traffic** below the list sends
+**Settings → Connections → Proxies** saves http, https, socks5 and socks5h proxies, and WireGuard and OpenVPN
+connections, and tests them: the test tunnels to `www.cloudflare.com` over verified TLS and shows the address
+your requests leave from. Nothing else calls that host. Pick a saved proxy per indexer on the Indexers page. **Usenet traffic** below the list sends
 every stream and video download through one proxy, and the NZB fetch too when the indexer has no proxy of its
 own. `socks5h` also keeps DNS inside the proxy.
+
+For a VPN, paste its config or choose the file: a WireGuard `.conf`, or an OpenVPN `.ovpn` with its certificates
+and keys inline, plus the user and password if it asks for them. predatarr runs the VPN itself, in user space:
+the container needs no `NET_ADMIN`, no `/dev/net/tun` and no sidecar, and only what you send through it takes
+the tunnel. DNS goes through the tunnel too. OpenVPN needs a tun server with an AES-GCM or ChaCha20 data cipher;
+SPEC §7.11 lists what is refused.
 
 A failed proxy stops the traffic; it never goes out directly instead. A proxy in use cannot be deleted. The
 login is stored encrypted and is not in the configuration backup, so after restoring onto a fresh install add

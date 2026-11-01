@@ -21,7 +21,13 @@ export const SCHEME_LABEL: Record<Proxy["scheme"], string> = {
   socks5: "SOCKS5, names resolved here",
   https: "HTTPS",
   http: "HTTP",
+  wireguard: "WireGuard VPN",
+  openvpn: "OpenVPN",
 };
+
+/** A proxy's address as a list shows it. A VPN's is a server, so it says what it is instead. */
+export const addressOf = (p: Proxy) =>
+  `${p.scheme}://${p.host.includes(":") ? `[${p.host}]` : p.host}:${p.port}`;
 
 /** A saved proxy, or none, as a list to pick from: what each one is stays on screen. */
 export function ProxyPicker({
@@ -65,9 +71,7 @@ export function ProxyPicker({
               onChange={() => onChange(p.id)}
             />
             <span className={s.name}>{p.name}</span>
-            <code className={s.host}>
-              {p.scheme}://{p.host}:{p.port}
-            </code>
+            <code className={s.host}>{addressOf(p)}</code>
             {p.last_test_ok === false && <Chip tone="danger">Test failed</Chip>}
           </label>
         ))}

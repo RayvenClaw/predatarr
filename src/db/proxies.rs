@@ -2,7 +2,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::proxy::Endpoint;
+use crate::proxy::Summary;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ProxyRow {
@@ -60,7 +60,7 @@ pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Res
 pub async fn insert(
     db: &SqlitePool,
     name: &str,
-    endpoint: &Endpoint,
+    summary: &Summary<'_>,
     seal: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
 ) -> Result<i64, sqlx::Error> {
@@ -70,11 +70,11 @@ pub async fn insert(
          VALUES (?, ?, ?, ?, ?, x'', ?, ?, ?)",
     )
     .bind(name)
-    .bind(endpoint.scheme.as_str())
-    .bind(&endpoint.host)
-    .bind(i64::from(endpoint.port))
-    .bind(endpoint.username())
-    .bind(endpoint.password().is_some())
+    .bind(summary.scheme.as_str())
+    .bind(summary.host)
+    .bind(i64::from(summary.port))
+    .bind(summary.username)
+    .bind(summary.has_password)
     .bind(now)
     .bind(now)
     .execute(&mut *tx)
@@ -89,7 +89,7 @@ pub async fn update(
     db: &SqlitePool,
     id: i64,
     name: &str,
-    endpoint: &Endpoint,
+    summary: &Summary<'_>,
     sealed: &[u8],
     now: i64,
 ) -> Result<(), sqlx::Error> {
@@ -99,12 +99,12 @@ pub async fn update(
          WHERE id = ?",
     )
     .bind(name)
-    .bind(endpoint.scheme.as_str())
-    .bind(&endpoint.host)
-    .bind(i64::from(endpoint.port))
-    .bind(endpoint.username())
+    .bind(summary.scheme.as_str())
+    .bind(summary.host)
+    .bind(i64::from(summary.port))
+    .bind(summary.username)
     .bind(sealed)
-    .bind(endpoint.password().is_some())
+    .bind(summary.has_password)
     .bind(now)
     .bind(id)
     .execute(db)

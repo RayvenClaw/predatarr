@@ -6325,12 +6325,15 @@ export interface components {
             username?: string | null;
         };
         ProxyIn: {
-            host: string;
+            /** @description Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one. */
+            config?: string | null;
+            /** @description Needed for every type but a VPN, whose config names its server. */
+            host?: string | null;
             name: string;
             /** @description Write-only. Omit to keep the stored one (with the same user); empty removes it. */
             password?: string | null;
             /** Format: int32 */
-            port: number;
+            port?: number | null;
             scheme: components["schemas"]["Scheme"];
             /** @description Omit or leave empty for a proxy without a login. */
             username?: string | null;
@@ -6383,6 +6386,7 @@ export interface components {
             username?: string | null;
         };
         ProxyTest: {
+            config?: string | null;
             host?: string | null;
             /**
              * Format: int64
@@ -6948,7 +6952,7 @@ export interface components {
             utc_offset: number;
         };
         /** @enum {string} */
-        Scheme: "http" | "https" | "socks5" | "socks5h";
+        Scheme: "http" | "https" | "socks5" | "socks5h" | "wireguard" | "openvpn";
         /** @enum {string} */
         Sdh: "include" | "exclude";
         /** @description The facets, each counted over the releases that pass every filter except its own. */

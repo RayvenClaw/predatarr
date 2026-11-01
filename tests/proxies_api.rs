@@ -287,3 +287,169 @@ fn the_form_and_the_old_url_read_the_same() {
     let url = Endpoint::parse("socks5h://bob:p%40ss@proxy.lan:1080").unwrap();
     assert_eq!(form.url(), url.url());
 }
+
+fn wg_conf(endpoint: &str) -> String {
+    format!(
+        "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.0.0.2/32\n\
+         [Peer]\nPublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nEndpoint = {endpoint}\nAllowedIPs = 0.0.0.0/0\n"
+    )
+}
+
+fn ovpn_conf(remote: &str) -> String {
+    let (cert, _) = predatarr::tls::generate(&["ca.test".to_owned()]).unwrap();
+    format!("client\nremote {remote} 1194 udp\nauth-user-pass\n<ca>\n{cert}</ca>\n")
+}
+
+async fn sealed_of(app: &TestApp) -> Vec<u8> {
+    sqlx::query_scalar("SELECT url_enc FROM proxy_server").fetch_one(&app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_vpn_keeps_its_config_to_itself() {
+    let (app, cookie) = signed_in().await;
+    let body = json!({ "name": "tunnel", "scheme": "wireguard", "config": wg_conf("vpn.example:51820") });
+    let made = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["scheme"], json!("wireguard"));
+    assert_eq!((&made.body["host"], &made.body["port"]), (&json!("vpn.example"), &json!(51820)));
+    assert!(!made.raw.contains("PrivateKey") && !made.raw.contains("AAAAAAAA"));
+    let listed = app.send(get("/api/v1/proxies").cookie(&cookie)).await;
+    assert!(!listed.raw.contains("AAAAAAAA"));
+    assert!(!String::from_utf8_lossy(&sealed_of(&app).await).contains("PrivateKey"), "sealed at rest");
+}
+
+/// Everything that uses a proxy gets a door on loopback. There is no other way out of a VPN.
+#[tokio::test]
+async fn a_saved_vpn_opens_as_a_local_socks_door() {
+    let (app, cookie) = signed_in().await;
+    let body = json!({ "name": "tunnel", "scheme": "wireguard", "config": wg_conf("vpn.example:51820") });
+    let id = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await.body["id"].as_i64().unwrap();
+    let sealed = sealed_of(&app).await;
+    let door = proxy::open(&app.state.key, id, &sealed).unwrap();
+    assert_eq!((door.scheme, door.host.as_str()), (Scheme::Socks5h, "127.0.0.1"));
+    assert!(door.username().is_some() && door.password().is_some(), "the door has a login");
+    let again = proxy::open(&app.state.key, id, &sealed).unwrap();
+    assert_eq!(door.port, again.port, "one tunnel per VPN");
+    assert!(proxy::open(&SecretKey::from_bytes([1; 32]), id, &sealed).is_none());
+    assert!(proxy::open(&app.state.key, id + 1, &sealed).is_none(), "bound to its row");
+}
+
+#[tokio::test]
+async fn editing_a_vpn_keeps_its_config_and_login_only_while_they_are_what_they_were() {
+    let (app, cookie) = signed_in().await;
+    let config = ovpn_conf("vpn.example");
+    let body =
+        json!({ "name": "tunnel", "scheme": "openvpn", "config": config, "username": "bob", "password": "hunter2" });
+    let made = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["has_password"], json!(true));
+    let id = made.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/proxies/{id}");
+    let secret = async |app: &TestApp| match proxy::read(&app.state.key, id, &sealed_of(app).await).unwrap() {
+        proxy::Saved::Vpn(secret) => secret,
+        proxy::Saved::Url(_) => panic!("not a VPN"),
+    };
+
+    // A rename touches neither.
+    let rename = json!({ "name": "renamed", "scheme": "openvpn", "username": "bob" });
+    let r = app.send(req(Method::PUT, &path).body(rename.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let kept = secret(&app).await;
+    assert_eq!((kept.config.as_str(), kept.password.as_deref()), (config.trim(), Some("hunter2")));
+
+    // A new config for the same servers under the same CA keeps the password.
+    let same = format!("{config}verb 3\n");
+    let body = json!({ "name": "renamed", "scheme": "openvpn", "username": "bob", "config": same });
+    let r = app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(secret(&app).await.password.as_deref(), Some("hunter2"));
+
+    // The password was typed for that server and that user: it follows neither away.
+    let moved =
+        json!({ "name": "renamed", "scheme": "openvpn", "username": "bob", "config": ovpn_conf("evil.example") });
+    let r = app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let widened = format!("{config}remote evil.example 1194 udp\n");
+    let moved = json!({ "name": "renamed", "scheme": "openvpn", "username": "bob", "config": widened });
+    let r = app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "one more server: {}", r.raw);
+    let new_ca =
+        json!({ "name": "renamed", "scheme": "openvpn", "username": "bob", "config": ovpn_conf("vpn.example") });
+    let r = app.send(req(Method::PUT, &path).body(new_ca.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "another CA at that address: {}", r.raw);
+    let other = json!({ "name": "renamed", "scheme": "openvpn", "username": "eve" });
+    let r = app.send(req(Method::PUT, &path).body(other.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    assert_eq!(secret(&app).await.password.as_deref(), Some("hunter2"), "a refused edit changes nothing");
+
+    // Nor does a stored config become another kind of VPN, or a plain proxy's blob.
+    let wg = json!({ "name": "renamed", "scheme": "wireguard" });
+    let r = app.send(req(Method::PUT, &path).body(wg.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn bad_vpn_configs_are_refused_with_what_is_wrong() {
+    let (app, cookie) = signed_in().await;
+    let cases = [
+        ("wireguard", "nonsense".to_owned()),
+        ("wireguard", wg_conf("169.254.169.254:51820")),
+        ("openvpn", "client\nremote x.test\nca /etc/passwd\n".to_owned()),
+        ("openvpn", ovpn_conf("x.test")),
+        ("wireguard", format!("{}{}", wg_conf("x.test:1"), "#".repeat(70_000))),
+    ];
+    for (scheme, config) in cases {
+        let body = json!({ "name": "x", "scheme": scheme, "config": config });
+        let r = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    }
+    let none = json!({ "name": "x", "scheme": "wireguard" });
+    assert_eq!(app.send(post("/api/v1/proxies", none).cookie(&cookie)).await.status, StatusCode::BAD_REQUEST);
+    let empty = json!({ "name": "x", "scheme": "socks5h" });
+    assert_eq!(app.send(post("/api/v1/proxies", empty).cookie(&cookie)).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_proxy_row_may_be_a_vpn_after_the_migration() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "plain", "socks5h://bob:hunter2@proxy.lan:1080").await;
+    let scheme: String = sqlx::query_scalar("SELECT scheme FROM proxy_server WHERE id = ?")
+        .bind(id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(scheme, "socks5h");
+    let refused =
+        sqlx::query("UPDATE proxy_server SET scheme = 'ftp' WHERE id = ?").bind(id).execute(&app.state.db).await;
+    assert!(refused.is_err(), "the column still has its CHECK");
+}
+
+/// The rule for a proxy that sees a plain http indexer's key holds for a VPN, whose exit sees it too.
+#[tokio::test]
+async fn a_vpn_config_cannot_change_under_a_plain_http_indexer() {
+    let (app, cookie) = signed_in().await;
+    let config = wg_conf("vpn.example:51820");
+    let body = json!({ "name": "tunnel", "scheme": "wireguard", "config": config });
+    let id = app.send(post("/api/v1/proxies", body).cookie(&cookie)).await.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/proxies/{id}");
+    let indexer = json!({
+        "name": "plain", "protocol": "usenet", "base_url": "https://indexer.example/", "api_key": "k",
+    });
+    let made = app.send(post("/api/v1/indexers", indexer).cookie(&cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    sqlx::query("UPDATE indexer SET proxy_id = ?, base_url = 'http://indexer.example/' WHERE id = ?")
+        .bind(id)
+        .bind(made.body["id"].as_i64().unwrap())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    // The same address with another peer key is another party.
+    let other_peer = config.replace("AQEBAQEB", "AgICAgIC");
+    let edit = json!({ "name": "tunnel", "scheme": "wireguard", "config": other_peer });
+    let r = app.send(req(Method::PUT, &path).body(edit.to_string()).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"));
+    let rename = json!({ "name": "renamed", "scheme": "wireguard" });
+    let r = app.send(req(Method::PUT, &path).body(rename.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+}

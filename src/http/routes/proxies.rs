@@ -1,5 +1,5 @@
 //! `/proxies`: saved outbound proxies (SPEC §7.11). A proxy is made and tested here, then chosen by
-//! an indexer or for all Usenet traffic. Its password is write-only.
+//! an indexer or for all Usenet traffic. Its password and any VPN config are write-only.
 
 use std::net::IpAddr;
 
@@ -16,8 +16,9 @@ use crate::db::proxies as db;
 use crate::db::proxies::ProxyRow;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
-use crate::proxy::{self, DialError, Endpoint, Scheme};
+use crate::proxy::{self, DialError, Endpoint, Saved, Scheme, Summary};
 use crate::usenet::connect::tls_config;
+use crate::vpn::{self, Config, Tunnel, VpnSecret};
 
 const NAME_MAX: usize = 64;
 
@@ -70,12 +71,15 @@ impl TryFrom<ProxyRow> for ProxyOut {
 pub struct ProxyIn {
     pub name: String,
     pub scheme: Scheme,
-    pub host: String,
-    pub port: u16,
+    /// Needed for every type but a VPN, whose config names its server.
+    pub host: Option<String>,
+    pub port: Option<u16>,
     /// Omit or leave empty for a proxy without a login.
     pub username: Option<String>,
     /// Write-only. Omit to keep the stored one (with the same user); empty removes it.
     pub password: Option<String>,
+    /// Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one.
+    pub config: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -89,6 +93,7 @@ pub struct ProxyTest {
     pub port: Option<u16>,
     pub username: Option<String>,
     pub password: Option<String>,
+    pub config: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -110,11 +115,18 @@ async fn load(st: &AppState, id: i64) -> Result<ProxyRow, ApiError> {
     db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)
 }
 
+fn unreadable(id: i64) -> ApiError {
+    tracing::error!(proxy = id, "a proxy cannot be decrypted with this secret key");
+    ApiError::INTERNAL
+}
+
 fn stored(st: &AppState, row: &ProxyRow) -> Result<Endpoint, ApiError> {
-    proxy::open(&st.key, row.id, &row.url_enc).ok_or_else(|| {
-        tracing::error!(proxy = row.id, "a proxy cannot be decrypted with this secret key");
-        ApiError::INTERNAL
-    })
+    proxy::open(&st.key, row.id, &row.url_enc).ok_or_else(|| unreadable(row.id))
+}
+
+/// What a row holds, with nothing started from it.
+fn unsealed(st: &AppState, row: &ProxyRow) -> Result<Saved, ApiError> {
+    proxy::read(&st.key, row.id, &row.url_enc).ok_or_else(|| unreadable(row.id))
 }
 
 /// The endpoint a form describes. The stored password stays only while the server and the user do:
@@ -139,6 +151,113 @@ fn endpoint(
     Endpoint::new(scheme, host, port, username, password).map_err(ApiError::invalid)
 }
 
+/// What a form makes: a proxy to seal, either kind.
+enum Made {
+    Url(Endpoint),
+    Vpn(VpnSecret, Box<Config>),
+}
+
+impl Made {
+    fn summary(&self) -> Summary<'_> {
+        match self {
+            Self::Url(endpoint) => endpoint.summary(),
+            Self::Vpn(secret, config) => {
+                let (host, port) = config.server();
+                Summary {
+                    scheme: secret.kind,
+                    host,
+                    port,
+                    username: secret.username.as_deref(),
+                    has_password: secret.password.is_some(),
+                }
+            }
+        }
+    }
+
+    /// Whether traffic would now end somewhere else. Any change to a VPN's config counts: at the
+    /// same address it can name another peer key or CA, and so another party.
+    fn moves_from(&self, saved: &Saved) -> bool {
+        match (self, saved) {
+            (Self::Url(new), Saved::Url(old)) => (new.scheme, &new.host, new.port) != (old.scheme, &old.host, old.port),
+            (Self::Vpn(new, _), Saved::Vpn(old)) => new.kind != old.kind || new.config != old.config,
+            _ => true,
+        }
+    }
+
+    fn seal(&self, st: &AppState, id: i64) -> Vec<u8> {
+        match self {
+            Self::Url(endpoint) => proxy::seal(&st.key, id, endpoint),
+            Self::Vpn(secret, _) => proxy::seal_vpn(&st.key, id, secret),
+        }
+    }
+}
+
+/// The VPN a form describes. Without a new config the stored one stays. The stored password stays
+/// only for the same user and the same servers, proved the same way: under a new CA or with one more
+/// `remote`, it would go to whoever that config names.
+fn vpn(
+    scheme: Scheme,
+    username: Option<&str>,
+    password: Option<&str>,
+    config: Option<&str>,
+    saved: Option<&VpnSecret>,
+) -> Result<(VpnSecret, Config), ApiError> {
+    let saved = saved.filter(|s| s.kind == scheme);
+    let username = not_empty(username);
+    let text = match not_empty(config) {
+        Some(text) => text.to_owned(),
+        None => saved.ok_or_else(|| ApiError::invalid("Paste the VPN's config."))?.config.clone(),
+    };
+    let same_user = saved.filter(|s| s.username.as_deref() == username);
+    let kept = same_user.and_then(|s| s.password.clone());
+    let typed = password.filter(|p| !p.is_empty()).map(str::to_owned);
+    let keeps = typed.is_none() && password.is_none() && kept.is_some();
+    let mut secret = VpnSecret {
+        kind: scheme,
+        config: text,
+        username: username.map(str::to_owned),
+        password: if password.is_none() { kept } else { typed },
+    };
+    let parsed = secret.parse().map_err(ApiError::invalid)?;
+    if !keeps {
+        return Ok((secret, parsed));
+    }
+    if saved.and_then(|s| s.parse().ok()).is_some_and(|old| old.same_party(&parsed)) {
+        return Ok((secret, parsed));
+    }
+    secret.password = None;
+    let parsed = secret.parse().map_err(ApiError::invalid)?;
+    Ok((secret, parsed))
+}
+
+/// What a create, update or test describes. `saved` is what the id holds, if there is one.
+fn make(
+    scheme: Scheme,
+    host: Option<&str>,
+    port: Option<u16>,
+    username: Option<&str>,
+    password: Option<&str>,
+    config: Option<&str>,
+    saved: Option<&Saved>,
+) -> Result<Made, ApiError> {
+    if scheme.is_vpn() {
+        let saved = match saved {
+            Some(Saved::Vpn(secret)) => Some(secret),
+            _ => None,
+        };
+        let (secret, parsed) = vpn(scheme, username, password, config, saved)?;
+        return Ok(Made::Vpn(secret, Box::new(parsed)));
+    }
+    let (Some(host), Some(port)) = (host, port) else {
+        return Err(ApiError::invalid("A proxy needs a type, a host and a port."));
+    };
+    let saved = match saved {
+        Some(Saved::Url(endpoint)) => Some(endpoint),
+        _ => None,
+    };
+    endpoint(scheme, host, port, username, password, saved).map(Made::Url)
+}
+
 fn check_name(name: &str) -> Result<&str, ApiError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > NAME_MAX {
@@ -158,6 +277,18 @@ pub async fn list_proxies(State(st): State<AppState>, _: Principal) -> Result<Js
     Ok(Json(rows.into_iter().map(ProxyOut::try_from).collect::<Result<_, _>>()?))
 }
 
+fn from_form(req: &ProxyIn, saved: Option<&Saved>) -> Result<Made, ApiError> {
+    make(
+        req.scheme,
+        req.host.as_deref(),
+        req.port,
+        req.username.as_deref(),
+        req.password.as_deref(),
+        req.config.as_deref(),
+        saved,
+    )
+}
+
 #[utoipa::path(
     post, path = "/api/v1/proxies", tag = "proxies", request_body = ProxyIn,
     responses((status = 201, body = ProxyOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
@@ -168,12 +299,12 @@ pub async fn create_proxy(
     ApiJson(req): ApiJson<ProxyIn>,
 ) -> Result<(StatusCode, Json<ProxyOut>), ApiError> {
     let name = check_name(&req.name)?;
-    let made = endpoint(req.scheme, &req.host, req.port, req.username.as_deref(), req.password.as_deref(), None)?;
+    let made = from_form(&req, None)?;
     if db::name_taken(&st.db, name, None).await? {
         return Err(name_taken());
     }
     let now = crate::now();
-    let id = db::insert(&st.db, name, &made, |id| proxy::seal(&st.key, id, &made), now).await?;
+    let id = db::insert(&st.db, name, &made.summary(), |id| made.seal(&st, id), now).await?;
     audit(&st.db, now, &principal.actor(), "proxy_created", Some(&format!("proxy:{id}")), json!({ "name": name }))
         .await?;
     Ok((StatusCode::CREATED, Json(load(&st, id).await?.try_into()?)))
@@ -191,16 +322,14 @@ pub async fn update_proxy(
 ) -> Result<Json<ProxyOut>, ApiError> {
     let row = load(&st, id).await?;
     let name = check_name(&req.name)?;
-    let saved = stored(&st, &row)?;
-    let made =
-        endpoint(req.scheme, &req.host, req.port, req.username.as_deref(), req.password.as_deref(), Some(&saved))?;
+    let saved = unsealed(&st, &row)?;
+    let made = from_form(&req, Some(&saved))?;
     if db::name_taken(&st.db, name, Some(id)).await? {
         return Err(name_taken());
     }
     // A proxy reads the whole request of a plain http indexer, its key included. Choosing a proxy
     // for such an indexer asks for the key again; moving the proxy must not get around that.
-    let moved = (made.scheme, &made.host, made.port) != (saved.scheme, &saved.host, saved.port);
-    if moved && db::plain_http_indexers(&st.db, id).await? > 0 {
+    if made.moves_from(&saved) && db::plain_http_indexers(&st.db, id).await? > 0 {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "proxy_carries_plain_key",
@@ -208,7 +337,9 @@ pub async fn update_proxy(
         ));
     }
     let now = crate::now();
-    db::update(&st.db, id, name, &made, &proxy::seal(&st.key, id, &made), now).await?;
+    db::update(&st.db, id, name, &made.summary(), &made.seal(&st, id), now).await?;
+    // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
+    vpn::forget(&row.url_enc);
     if row.usenet {
         st.streams.drop_all().await;
     }
@@ -234,6 +365,7 @@ pub async fn delete_proxy(
             "Something still goes through this proxy. Choose another for it first.",
         ));
     }
+    vpn::forget(&row.url_enc);
     audit(
         &st.db,
         crate::now(),
@@ -258,17 +390,23 @@ fn dial_message(e: DialError) -> &'static str {
     }
 }
 
+fn failed(code: &str, message: &str) -> ProxyTestResult {
+    ProxyTestResult { ok: false, code: Some(code.into()), message: message.into(), exit_ip: None, latency_ms: None }
+}
+
+/// Bring a VPN up first, so its failure is named, then test it as any proxy.
+async fn run_vpn_test(st: &AppState, tunnel: &Tunnel) -> ProxyTestResult {
+    if let Err(e) = tunnel.wait_up().await {
+        return failed(e.code(), e.message());
+    }
+    run_test(st, tunnel.endpoint()).await
+}
+
 async fn run_test(st: &AppState, endpoint: &Endpoint) -> ProxyTestResult {
     let config = match tls_config(None) {
         Ok(c) => c,
         Err(_) => {
-            return ProxyTestResult {
-                ok: false,
-                code: Some("internal".into()),
-                message: "The test could not start.".into(),
-                exit_ip: None,
-                latency_ms: None,
-            };
+            return failed("internal", "The test could not start.");
         }
     };
     let found = proxy::probe(endpoint, proxy::TEST_HOST, proxy::TEST_PATH, 443, &config).await;
@@ -276,13 +414,7 @@ async fn run_test(st: &AppState, endpoint: &Endpoint) -> ProxyTestResult {
         Ok(p) => p,
         Err(e) => {
             tracing::info!(proxy = ?endpoint, error = %e, "proxy test failed");
-            return ProxyTestResult {
-                ok: false,
-                code: Some(e.code().into()),
-                message: dial_message(e).into(),
-                exit_ip: None,
-                latency_ms: None,
-            };
+            return failed(e.code(), dial_message(e));
         }
     };
     // Indexers use reqwest's proxy code, so that takes its own turn.
@@ -292,13 +424,10 @@ async fn run_test(st: &AppState, endpoint: &Endpoint) -> ProxyTestResult {
         None => false,
     };
     if !http {
-        return ProxyTestResult {
-            ok: false,
-            code: Some("proxy_http_failed".into()),
-            message: "Usenet would work through this proxy, but web requests to indexers failed.".into(),
-            exit_ip: None,
-            latency_ms: None,
-        };
+        return failed(
+            "proxy_http_failed",
+            "Usenet would work through this proxy, but web requests to indexers failed.",
+        );
     }
     let exit_ip = probe.exit_ip.map(|ip: IpAddr| ip.to_string());
     ProxyTestResult {
@@ -325,20 +454,40 @@ pub async fn test_proxy(
         Some(id) => Some(load(&st, id).await?),
         None => None,
     };
-    let saved = row.as_ref().map(|r| stored(&st, r)).transpose()?;
-    let tested = match (&req.host, saved) {
-        (Some(host), saved) => {
-            let (Some(scheme), Some(port)) = (req.scheme, req.port) else {
-                return Err(ApiError::invalid("A proxy needs a type, a host and a port."));
-            };
-            endpoint(scheme, host, port, req.username.as_deref(), req.password.as_deref(), saved.as_ref())?
+    let saved = row.as_ref().map(|r| unsealed(&st, r)).transpose()?;
+    // Only a test of what is stored says anything about the saved proxy.
+    let as_stored = req.scheme.is_none() && req.host.is_none();
+    let result = match (req.scheme, saved) {
+        (Some(scheme), saved) => {
+            let made = make(
+                scheme,
+                req.host.as_deref(),
+                req.port,
+                req.username.as_deref(),
+                req.password.as_deref(),
+                req.config.as_deref(),
+                saved.as_ref(),
+            )?;
+            match made {
+                Made::Url(endpoint) => run_test(&st, &endpoint).await,
+                // Its own tunnel, gone with the test: this config is not saved.
+                Made::Vpn(_, config) => match Tunnel::start(*config) {
+                    Ok(tunnel) => run_vpn_test(&st, &tunnel).await,
+                    Err(e) => failed(e.code(), e.message()),
+                },
+            }
         }
-        (None, Some(saved)) => saved,
+        (None, Some(Saved::Url(endpoint))) => run_test(&st, &endpoint).await,
+        (None, Some(Saved::Vpn(secret))) => {
+            let sealed = row.as_ref().map(|r| r.url_enc.as_slice()).unwrap_or_default();
+            match vpn::saved(sealed, &secret) {
+                Some(tunnel) => run_vpn_test(&st, &tunnel).await,
+                None => failed(vpn::VpnError::Protocol.code(), "This VPN's config can no longer be used."),
+            }
+        }
         (None, None) => return Err(ApiError::invalid("A proxy needs a type, a host and a port.")),
     };
-    let result = run_test(&st, &tested).await;
-    // Only a test of what is stored says anything about the saved proxy.
-    if let Some(row) = row.filter(|_| req.host.is_none()) {
+    if let Some(row) = row.filter(|_| as_stored) {
         db::record_test(&st.db, row.id, result.ok, result.exit_ip.as_deref(), crate::now()).await?;
     }
     Ok(Json(result))

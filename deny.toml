@@ -11,8 +11,10 @@ version = 2
 confidence-threshold = 0.9
 # Everything here may be used in a GPL-3.0-only program.
 allow = [
+    "0BSD",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
     "BSD-3-Clause",
     "CDLA-Permissive-2.0",
     "ISC",

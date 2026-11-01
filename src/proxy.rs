@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use crate::arr::validate_proxy_url;
 use crate::db::proxies as db;
 use crate::secrets::{SecretKey, SecretString};
+use crate::vpn::VpnSecret;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most a proxy may say before its `CONNECT` answer ends.
@@ -41,6 +42,10 @@ pub enum Scheme {
     Socks5,
     /// Names are resolved at the proxy, so DNS leaves through it too.
     Socks5h,
+    /// A VPN run in this process (src/vpn): a `.conf`, not an address and a login.
+    Wireguard,
+    /// A VPN run in this process (src/vpn): an `.ovpn`, and a login if it asks for one.
+    Openvpn,
 }
 
 impl Scheme {
@@ -50,7 +55,13 @@ impl Scheme {
             Self::Https => "https",
             Self::Socks5 => "socks5",
             Self::Socks5h => "socks5h",
+            Self::Wireguard => "wireguard",
+            Self::Openvpn => "openvpn",
         }
+    }
+
+    pub fn is_vpn(self) -> bool {
+        matches!(self, Self::Wireguard | Self::Openvpn)
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -59,6 +70,8 @@ impl Scheme {
             "https" => Some(Self::Https),
             "socks5" => Some(Self::Socks5),
             "socks5h" => Some(Self::Socks5h),
+            "wireguard" => Some(Self::Wireguard),
+            "openvpn" => Some(Self::Openvpn),
             _ => None,
         }
     }
@@ -155,6 +168,25 @@ impl Endpoint {
     pub fn password(&self) -> Option<&str> {
         self.password.as_ref().map(|p| p.expose_secret())
     }
+
+    pub fn summary(&self) -> Summary<'_> {
+        Summary {
+            scheme: self.scheme,
+            host: &self.host,
+            port: self.port,
+            username: self.username(),
+            has_password: self.password.is_some(),
+        }
+    }
+}
+
+/// What the list of proxies shows of one, unsealed.
+pub struct Summary<'a> {
+    pub scheme: Scheme,
+    pub host: &'a str,
+    pub port: u16,
+    pub username: Option<&'a str>,
+    pub has_password: bool,
 }
 
 fn percent_decode(s: &str) -> String {
@@ -174,10 +206,31 @@ pub fn seal(key: &SecretKey, id: i64, endpoint: &Endpoint) -> Vec<u8> {
     key.encrypt(endpoint.url().as_bytes(), &aad(id))
 }
 
-/// The stored URL of proxy `id`, opened. `None`: it cannot be read, and nothing may use it.
-pub fn open(key: &SecretKey, id: i64, sealed: &[u8]) -> Option<Endpoint> {
+pub fn seal_vpn(key: &SecretKey, id: i64, secret: &VpnSecret) -> Vec<u8> {
+    key.encrypt(&secret.to_json(), &aad(id))
+}
+
+/// What proxy `id` holds, unsealed, and nothing started from it.
+pub enum Saved {
+    Url(Endpoint),
+    Vpn(VpnSecret),
+}
+
+pub fn read(key: &SecretKey, id: i64, sealed: &[u8]) -> Option<Saved> {
     let plain = key.decrypt(sealed, &aad(id)).ok()?;
-    Endpoint::parse(std::str::from_utf8(&plain).ok()?).ok()
+    if let Some(secret) = VpnSecret::from_json(&plain) {
+        return Some(Saved::Vpn(secret));
+    }
+    Endpoint::parse(std::str::from_utf8(&plain).ok()?).ok().map(Saved::Url)
+}
+
+/// Proxy `id`, ready to dial. A VPN is its tunnel's door on loopback, so a caller cannot tell it
+/// from any other `socks5h` proxy. `None`: it cannot be read, and nothing may use it.
+pub fn open(key: &SecretKey, id: i64, sealed: &[u8]) -> Option<Endpoint> {
+    match read(key, id, sealed)? {
+        Saved::Url(endpoint) => Some(endpoint),
+        Saved::Vpn(secret) => Endpoint::parse(crate::vpn::saved(sealed, &secret)?.endpoint().url()).ok(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -261,6 +314,8 @@ async fn through(proxy: &Endpoint, host: &str, port: u16) -> Result<Stream, Dial
             socks5(&mut tcp, proxy, host, port).await?;
             Ok(Box::new(tcp))
         }
+        // Never built: a VPN opens as `socks5h`.
+        Scheme::Wireguard | Scheme::Openvpn => Err(DialError::ProxyProtocol),
     }
 }
 
@@ -452,14 +507,18 @@ pub async fn adopt_legacy(pool: &sqlx::SqlitePool, key: &SecretKey, now: i64) ->
         };
         let mut found = None;
         for row in db::list(pool).await? {
-            if open(key, row.id, &row.url_enc).is_some_and(|known| known.url() == endpoint.url()) {
+            let known = read(key, row.id, &row.url_enc);
+            if matches!(known, Some(Saved::Url(known)) if known.url() == endpoint.url()) {
                 found = Some(row.id);
                 break;
             }
         }
         let proxy = match found {
             Some(proxy) => proxy,
-            None => db::insert(pool, &legacy_name(id, &name), &endpoint, |new| seal(key, new, &endpoint), now).await?,
+            None => {
+                db::insert(pool, &legacy_name(id, &name), &endpoint.summary(), |new| seal(key, new, &endpoint), now)
+                    .await?
+            }
         };
         db::adopt(pool, id, proxy).await?;
         tracing::info!(indexer = id, proxy, "moved an indexer's proxy to the saved proxies");

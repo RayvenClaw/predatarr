@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import {
+  addressOf,
   PROXIES,
   ProxyPicker,
   SCHEME_LABEL,
@@ -32,13 +33,18 @@ type TestResult = Schemas["ProxyTestResult"];
 
 const NAME_MAX = 64;
 const CRED_MAX = 255;
-const SCHEMES: Scheme[] = ["socks5h", "socks5", "https", "http"];
+const CONFIG_MAX = 64 * 1024;
+const SCHEMES: Scheme[] = ["socks5h", "socks5", "https", "http", "wireguard", "openvpn"];
 const DEFAULT_PORT: Record<Scheme, string> = {
   socks5h: "1080",
   socks5: "1080",
   https: "443",
   http: "3128",
+  wireguard: "",
+  openvpn: "",
 };
+
+const isVpn = (scheme: Scheme) => scheme === "wireguard" || scheme === "openvpn";
 
 interface Draft {
   name: string;
@@ -47,6 +53,7 @@ interface Draft {
   port: string;
   username: string;
   password: string;
+  config: string;
 }
 
 const EMPTY: Draft = {
@@ -56,6 +63,7 @@ const EMPTY: Draft = {
   port: DEFAULT_PORT.socks5h,
   username: "",
   password: "",
+  config: "",
 };
 
 function draftOf(p: Proxy): Draft {
@@ -66,6 +74,7 @@ function draftOf(p: Proxy): Draft {
     port: String(p.port),
     username: p.username ?? "",
     password: "",
+    config: "",
   };
 }
 
@@ -74,11 +83,19 @@ const portOf = (text: string) => {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : undefined;
 };
 
-function errorsOf(d: Draft) {
+function errorsOf(d: Draft, stored: boolean) {
+  const vpn = isVpn(d.scheme);
   return {
     name: !d.name.trim() || d.name.trim().length > NAME_MAX ? "Use 1–64 characters." : undefined,
-    host: !d.host.trim() ? "Enter the proxy's host." : undefined,
-    port: portOf(d.port) === undefined ? "Use a port from 1 to 65535." : undefined,
+    host: !vpn && !d.host.trim() ? "Enter the proxy's host." : undefined,
+    port: !vpn && portOf(d.port) === undefined ? "Use a port from 1 to 65535." : undefined,
+    config: !vpn
+      ? undefined
+      : d.config.length > CONFIG_MAX
+        ? "A config is at most 64 KiB."
+        : !d.config.trim() && !stored
+          ? "Paste the config, or choose its file."
+          : undefined,
     username: d.username.length > CRED_MAX ? "Use at most 255 characters." : undefined,
     password:
       d.password.length > CRED_MAX
@@ -106,17 +123,79 @@ function Outcome({ result }: { result: TestResult }) {
   );
 }
 
+/** A VPN's whole config, pasted or read from its file. It stays in the browser until saved. */
+function VpnConfig({
+  scheme,
+  stored,
+  value,
+  error,
+  onChange,
+}: {
+  scheme: Scheme;
+  stored: boolean;
+  value: string;
+  error: string | undefined;
+  onChange: (config: string) => void;
+}) {
+  const [unread, setUnread] = useState(false);
+  const wireguard = scheme === "wireguard";
+  return (
+    <>
+      <Field
+        label={wireguard ? "WireGuard config" : "OpenVPN config"}
+        hint={
+          stored
+            ? "A config is stored, and never shown again. Paste a new one to replace it."
+            : wireguard
+              ? "The whole .conf your provider gave you, with its keys. One [Peer]. Scripts in it never run."
+              : "The whole .ovpn, with certificates and keys inline. Scripts in it never run, and files it names are not opened. tun only; needs an AES-GCM or ChaCha20 data cipher."
+        }
+        error={error}
+      >
+        {(p) => (
+          <textarea
+            {...p}
+            className={`${ui.input} ${s.pem}`}
+            spellCheck={false}
+            autoComplete="off"
+            value={value}
+            onChange={(ev) => onChange(ev.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Or choose its file" error={unread ? "That file could not be read." : undefined}>
+        {(p) => (
+          <input
+            {...p}
+            type="file"
+            accept={wireguard ? ".conf,text/plain" : ".ovpn,.conf,text/plain"}
+            onChange={(ev) => {
+              const file = ev.target.files?.[0];
+              setUnread(false);
+              if (!file) return;
+              file.text().then(onChange, () => setUnread(true));
+            }}
+          />
+        )}
+      </Field>
+    </>
+  );
+}
+
 function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose: () => void }) {
   const qc = useQueryClient();
   const initial = editing ? draftOf(editing) : EMPTY;
   const [draft, setDraft] = useState(initial);
   const [touched, setTouched] = useState(false);
-  const e = errorsOf(draft);
+  const vpn = isVpn(draft.scheme);
+  // The config stays on the server: an edit that changes nothing else sends none.
+  const e = errorsOf(draft, editing?.scheme === draft.scheme);
   const invalid = Object.values(e).some(Boolean);
   const fields = () => ({
     scheme: draft.scheme,
-    host: draft.host.trim(),
-    port: portOf(draft.port) ?? 0,
+    ...(vpn
+      ? { ...(draft.config.trim() ? { config: draft.config } : {}) }
+      : { host: draft.host.trim(), port: portOf(draft.port) ?? 0 }),
     username: draft.username.trim() || undefined,
     ...(draft.password ? { password: draft.password } : {}),
   });
@@ -158,7 +237,7 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
 
   function runTest() {
     setTouched(true);
-    if (!e.host && !e.port && !e.username && !e.password) test.mutate();
+    if (!e.host && !e.port && !e.config && !e.username && !e.password) test.mutate();
   }
 
   return (
@@ -168,7 +247,7 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
         if (!open) onClose();
       }}
       title={editing ? `Edit “${editing.name}”` : "Add a proxy"}
-      description="Indexers and Usenet traffic can go through it. Its login is stored encrypted."
+      description="Indexers and Usenet traffic can go through it. Its login and any VPN config are stored encrypted."
       dirty={dirty}
       busy={save.isPending}
       footer={
@@ -204,7 +283,9 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
           hint={
             draft.scheme === "http"
               ? "A plain http proxy gets its login, and the requests of an http indexer, in the clear. Use it only on a network you trust."
-              : undefined
+              : vpn
+                ? "predatarr runs this VPN itself, for what you send through it. The rest of the host stays off it, and no extra container permissions are needed."
+                : undefined
           }
         >
           {(p) => (
@@ -216,7 +297,11 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
                 const scheme = ev.target.value as Scheme;
                 const port =
                   draft.port === DEFAULT_PORT[draft.scheme] ? DEFAULT_PORT[scheme] : draft.port;
-                set({ scheme, port });
+                set({
+                  scheme,
+                  port,
+                  ...(scheme === "wireguard" ? { username: "", password: "" } : {}),
+                });
               }}
             >
               {SCHEMES.map((scheme) => (
@@ -227,69 +312,82 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
             </select>
           )}
         </Field>
-        <div className={s.pair}>
-          <Field label="Host" error={show("host")}>
-            {(p) => (
-              <input
-                {...p}
-                className={ui.input}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="proxy.example.com"
-                value={draft.host}
-                onChange={(ev) => set({ host: ev.target.value })}
-              />
-            )}
-          </Field>
-          <Field label="Port" error={show("port")}>
-            {(p) => (
-              <input
-                {...p}
-                className={ui.input}
-                inputMode="numeric"
-                value={draft.port}
-                onChange={(ev) => set({ port: ev.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-        <div className={s.pair}>
-          <Field label="User (optional)" error={show("username")}>
-            {(p) => (
-              <input
-                {...p}
-                className={ui.input}
-                autoComplete="off"
-                spellCheck={false}
-                value={draft.username}
-                onChange={(ev) => set({ username: ev.target.value })}
-              />
-            )}
-          </Field>
-          <Field
-            label="Password"
-            hint={
-              editing?.has_password
-                ? "A password is stored, and kept for the same user and host. Leave this empty to keep it."
-                : undefined
-            }
-            error={show("password")}
-          >
-            {(p) => (
-              <input
-                {...p}
-                className={ui.input}
-                type="password"
-                name="proxy_password"
-                autoComplete="new-password"
-                spellCheck={false}
-                placeholder={editing?.has_password ? "unchanged" : ""}
-                value={draft.password}
-                onChange={(ev) => set({ password: ev.target.value })}
-              />
-            )}
-          </Field>
-        </div>
+        {vpn && (
+          <VpnConfig
+            scheme={draft.scheme}
+            stored={editing?.scheme === draft.scheme}
+            value={draft.config}
+            error={show("config")}
+            onChange={(config) => set({ config })}
+          />
+        )}
+        {!vpn && (
+          <div className={s.pair}>
+            <Field label="Host" error={show("host")}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="proxy.example.com"
+                  value={draft.host}
+                  onChange={(ev) => set({ host: ev.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Port" error={show("port")}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={draft.port}
+                  onChange={(ev) => set({ port: ev.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+        )}
+        {draft.scheme !== "wireguard" && (
+          <div className={s.pair}>
+            <Field label="User (optional)" error={show("username")}>
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={draft.username}
+                  onChange={(ev) => set({ username: ev.target.value })}
+                />
+              )}
+            </Field>
+            <Field
+              label="Password"
+              hint={
+                editing?.has_password
+                  ? "A password is stored, and kept for the same user and host. Leave this empty to keep it."
+                  : undefined
+              }
+              error={show("password")}
+            >
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  type="password"
+                  name="proxy_password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  placeholder={editing?.has_password ? "unchanged" : ""}
+                  value={draft.password}
+                  onChange={(ev) => set({ password: ev.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+        )}
         <div className={s.testResult} aria-live="polite">
           {test.data && <Outcome result={test.data} />}
           <ErrorText error={test.error} />
@@ -314,9 +412,7 @@ function ProxyRow({ p, onEdit }: { p: Proxy; onEdit: (p: Proxy) => void }) {
     <tr>
       <td>{p.name}</td>
       <td>
-        <code>
-          {p.scheme}://{p.host}:{p.port}
-        </code>
+        <code>{addressOf(p)}</code>
       </td>
       <td>{uses.join(", ") || "Nothing yet"}</td>
       <td>
@@ -426,8 +522,8 @@ export function ProxiesCard() {
             Proxies
           </h2>
           <p className={ui.hint}>
-            Save a proxy here and test it, then choose it for an indexer on the Indexers page, or
-            for all Usenet traffic below.
+            Save a proxy or a WireGuard or OpenVPN connection here and test it, then choose it for
+            an indexer on the Indexers page, or for all Usenet traffic below.
           </p>
         </div>
         <Button onClick={() => setDialog({})}>

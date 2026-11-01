@@ -1,0 +1,113 @@
+//! The VPNs against real servers, not ours (SPEC §7.11). Ignored: they need the lab of
+//! `docs/specs/vpn-probe/probe.sh`, which runs them on a network of its own. A target and its name
+//! exist only behind each tunnel, so an answer proves that the bytes and the DNS query went through.
+
+use std::path::Path;
+use std::time::Duration;
+
+use predatarr::proxy::Scheme;
+use predatarr::vpn::{Tunnel, VpnError, VpnSecret};
+
+fn lab(file: &str) -> String {
+    let dir = std::env::var("VPN_LAB").unwrap();
+    std::fs::read_to_string(Path::new(&dir).join(file)).unwrap()
+}
+
+fn ovpn(file: &str, user: Option<&str>, pass: Option<&str>) -> VpnSecret {
+    VpnSecret {
+        kind: Scheme::Openvpn,
+        config: lab(file),
+        username: user.map(str::to_owned),
+        password: pass.map(str::to_owned),
+    }
+}
+
+fn wireguard(file: &str) -> VpnSecret {
+    VpnSecret { kind: Scheme::Wireguard, config: lab(file), username: None, password: None }
+}
+
+fn login(file: &str) -> VpnSecret {
+    ovpn(file, Some("bob"), Some("hunter2"))
+}
+
+fn client(tunnel: &Tunnel) -> reqwest::Client {
+    predatarr::tls::install_provider();
+    reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(tunnel.endpoint().url()).unwrap())
+        .timeout(Duration::from_secs(120))
+        .build()
+        .unwrap()
+}
+
+/// Up, a name only the tunnel's resolver knows, an address only the tunnel reaches, both by the two
+/// paths a real caller takes: reqwest (indexers) and the NNTP dial.
+async fn crosses(name: &str, secret: VpnSecret) -> Tunnel2 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let tunnel = Tunnel::start(secret.parse().unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap();
+    tunnel.wait_up().await.unwrap_or_else(|e| panic!("{name}: {e}"));
+    let http = client(&tunnel);
+    let body = http.get("http://target.lab:8080/hello").send().await.unwrap().text().await.unwrap();
+    assert_eq!(body, "inside\n", "{name}");
+
+    let mut raw = predatarr::proxy::dial(Some(tunnel.endpoint()), "target.lab", 8080).await.unwrap();
+    raw.write_all(b"GET /hello HTTP/1.0\r\n\r\n").await.unwrap();
+    let mut answer = Vec::new();
+    raw.read_to_end(&mut answer).await.unwrap();
+    assert!(answer.ends_with(b"inside\n"), "{name}");
+    println!("ok: {name}");
+    Tunnel2(tunnel, http)
+}
+
+struct Tunnel2(std::sync::Arc<Tunnel>, reqwest::Client);
+
+async fn fails(name: &str, secret: VpnSecret, want: VpnError) {
+    let tunnel = Tunnel::start(secret.parse().unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap();
+    assert_eq!(tunnel.wait_up().await.err(), Some(want), "{name}");
+    println!("ok: {name}: {want}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn real_openvpn() {
+    crosses("udp, tls-crypt, AES-256-GCM", login("crypt.ovpn")).await;
+    crosses("tcp, tls-auth SHA256, AES-128-GCM, net30", login("auth.ovpn")).await;
+    crosses("udp, no wrap, ChaCha20, TLS 1.2", login("plain.ovpn")).await;
+    crosses("udp, tls-auth SHA1, comp-lzo no", login("legacy.ovpn")).await;
+    crosses("client certificate", ovpn("cert.ovpn", None, None)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn real_openvpn_refusals() {
+    fails("wrong password", ovpn("crypt.ovpn", Some("bob"), Some("wrong")), VpnError::Auth).await;
+    fails("wrong CA", login("wrong-ca.ovpn"), VpnError::Certificate).await;
+    fails("wrong server name", login("wrong-name.ovpn"), VpnError::Certificate).await;
+    fails("wrong tls-auth digest", login("wrong-wrap.ovpn"), VpnError::Unreachable).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn real_wireguard() {
+    crosses("wireguard", wireguard("wg.conf")).await;
+    fails("wrong key", wireguard("wg-wrong.conf"), VpnError::Unreachable).await;
+}
+
+/// Either side rekeys every 15 s here. A download that outlives two rekeys must arrive whole.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn a_download_survives_rekeying() {
+    for (name, file) in [("tcp", "auth.ovpn"), ("udp", "plain.ovpn"), ("started here", "client-rekey.ovpn")] {
+        let t = crosses(name, login(file)).await;
+        let started = std::time::Instant::now();
+        let mut total = 0u64;
+        while started.elapsed() < Duration::from_secs(35) {
+            let bytes = t.1.get("http://target.lab:8080/big").send().await.unwrap().bytes().await.unwrap();
+            assert_eq!(bytes.len(), 20_000_000, "{name}");
+            total += bytes.len() as u64;
+        }
+        let rate = total as f64 / started.elapsed().as_secs_f64() / 1e6;
+        println!("ok: {name}: {total} bytes across rekeys, {rate:.1} MB/s");
+        drop(t.0);
+    }
+}

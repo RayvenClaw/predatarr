@@ -513,6 +513,22 @@ impl<'a> Certificate<'a> {
         Some(out)
     }
 
+    /// The subject's common name, when it has one that is text.
+    pub fn common_name(&self) -> Option<String> {
+        const COMMON_NAME: [u8; 3] = [0x55, 0x04, 0x03];
+        let mut names = Reader(Reader(self.subject).expect(SEQUENCE)?);
+        while !names.is_empty() {
+            let (_, set, _) = names.element()?;
+            let mut pair = Reader(Reader(set).expect(SEQUENCE)?);
+            let id = pair.expect(OID)?;
+            let (_, value, _) = pair.element()?;
+            if id == COMMON_NAME {
+                return String::from_utf8(value.to_vec()).ok();
+            }
+        }
+        None
+    }
+
     fn subject_key_id(&self) -> Option<&'a [u8]> {
         let mut outer = Reader(self.extension(SKI)?);
         outer.expect(OCTET_STRING)

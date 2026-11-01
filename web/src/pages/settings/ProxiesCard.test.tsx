@@ -28,6 +28,55 @@ const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("Proxies card", () => {
+  it("takes a VPN as a config, with no host, and tests it before it is saved", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "POST /proxies/test": { status: 200, body: WORKS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    const dialog = screen.getByRole("dialog");
+    type("Name", "Tunnel");
+    type("Type", "wireguard");
+    expect(screen.queryByLabelText("Host")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
+    expect(await within(dialog).findByText("Paste the config, or choose its file.")).toBeTruthy();
+    expect(api.find("POST", "/proxies/test")).toEqual([]);
+    type("WireGuard config", "[Interface]");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
+    expect(await within(dialog).findByText("198.51.100.7")).toBeTruthy();
+    expect(api.find("POST", "/proxies/test")[0]?.body).toEqual({
+      scheme: "wireguard",
+      config: "[Interface]",
+    });
+    type("Type", "openvpn");
+    expect(screen.getByLabelText("OpenVPN config")).toBeTruthy();
+    expect(screen.getByLabelText("User (optional)")).toBeTruthy();
+  });
+
+  it("keeps a stored VPN config unless a new one is pasted", async () => {
+    const VPN = { ...PROXY, scheme: "openvpn", host: "2001:db8::1", port: 1194 };
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [VPN] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "PUT /proxies/3": { status: 200, body: VPN },
+    });
+    renderPage(<ProxiesCard />);
+    expect(await screen.findByText("openvpn://[2001:db8::1]:1194")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/A config is stored/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/proxies/3").length).toBe(1));
+    expect(api.find("PUT", "/proxies/3")[0]?.body).toEqual({
+      name: "VPN gateway",
+      scheme: "openvpn",
+      username: "bob",
+    });
+  });
+
   it("tests a form before it is saved, then saves it", async () => {
     let saved: unknown[] = [];
     const api = mockApi({

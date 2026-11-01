@@ -609,9 +609,10 @@ and the indexers table.
 ### 7.11 Outbound proxies
 
 Settings → Connections → Proxies keeps saved proxies (`proxy_server`): name, `http`, `https`, `socks5` or
-`socks5h`, host, port and an optional login. The whole URL is sealed under the instance key (AAD
-`proxy_server:<id>`); the password never comes back, and an edit keeps it only for the same user at the same
-host. Link-local, unspecified and multicast addresses are refused, in the URL of every scheme.
+`socks5h`, host, port and an optional login, or a `wireguard` or `openvpn` connection. The whole URL or config
+is sealed under the instance key (AAD `proxy_server:<id>`); the password and config never come back, and an
+edit keeps a password only for the same user at the same host or VPN server. Link-local, unspecified and
+multicast addresses are refused, in the URL of every scheme and for every VPN server.
 
 - **Who uses one.** An indexer names one (`indexer.proxy_id`). Usenet has one global choice
   (`stream_settings.proxy_id`): every NNTP connection, so every stream and video download, and the NZB fetch
@@ -624,7 +625,26 @@ host. Link-local, unspecified and multicast addresses are refused, in the URL of
   `https` proxy, verified) and SOCKS5 with RFC 1929 login. TLS to the provider runs inside the tunnel and is
   verified as on a direct connection: a proxy sees ciphertext. `socks5` resolves names here, `socks5h` at the
   proxy, where DNS should go when the point is to hide where predatarr reaches.
-- **Test.** `POST /proxies/test` tunnels to `www.cloudflare.com` with TLS verified, reads the address the
+- **VPNs.** WireGuard (a wg-quick `.conf`) and OpenVPN (an `.ovpn` with everything inline) run inside the
+  process, in user space, so the image needs no TUN device, capability or VPN binary, and only what is sent
+  through one takes it. `src/vpn/` has the sessions (`boringtun` for WireGuard's Noise; the OpenVPN client is
+  our own, on rustls and ring, as no Rust one exists), a TCP/IP stack (`smoltcp`) and a SOCKS5 port on loopback
+  with a login made per tunnel. A saved VPN opens as a `socks5h` proxy on that port, so reqwest and the NNTP
+  tunnels use it like any other, and the only sockets a tunnel owns are that port and the one to its server:
+  when it is down there is no way out, and what is open fails. Names resolve through the tunnel, at its pushed
+  or configured DNS servers, or `1.1.1.1` and `9.9.9.9` through it if it has none, never at the host's
+  resolver. The VPN server's own name does resolve at the host: it must, to reach the tunnel. A tunnel connects
+  on first use, retries while wanted, closes after 10 idle minutes, and ends when its proxy is changed or
+  deleted. OpenVPN does tls-auth and tls-crypt, UDP and TCP, a certificate and/or login, AES-GCM and
+  ChaCha20-Poly1305, the TLS exporter or the older PRF, `comp-lzo no`-style framing without compression,
+  auth-token and rekeying from either side. It refuses tap, CBC-only servers (`data-ciphers` must offer an AEAD
+  cipher), static keys, tls-crypt-v2, pkcs12, `fragment`, `verify-hash`, `peer-fingerprint` and a VPN behind
+  another proxy. Certificates are checked as OpenVPN does: against the config's CA with `serverAuth` when the
+  certificate has key purposes, and `verify-x509-name` for the name (`subject` compares its CN only), not
+  against the `remote`'s host name. Scripts in a config never run, and a path in one is refused, never opened.
+  WireGuard takes one `[Peer]`, and packets from outside its `AllowedIPs` are dropped. Keys of both are sealed
+  like any proxy password. `docs/specs/vpn-probe/probe.sh` runs both against real servers.
+- **Test.** `POST /proxies/test` brings a VPN up first, so its failure gets a name. It tunnels to `www.cloudflare.com` with TLS verified, reads the address the
   request came out of, then repeats it through the indexer path. That button is the only caller of that host.
 - **Backups.** Database snapshots keep proxies sealed. The configuration backup holds none, like every other
   credential; a restored indexer keeps the proxy it has.
