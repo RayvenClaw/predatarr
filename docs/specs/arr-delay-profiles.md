@@ -43,7 +43,7 @@ preferences, writing tags onto items.
 | Field | Value |
 |---|---|
 | `tags` | the language tags not listed by another delay profile, plus the marker tag `predatarr-delay` (created when missing, like index sync's tags) |
-| `usenetDelay`, `torrentDelay` | `delay_minutes` (setting, 1 – 10 080, default 360) |
+| `usenetDelay`, `torrentDelay` | `delay_minutes` (setting, 1 – 10 080, default 360); download links outlast it ([indexer proxy §5.2](indexer-proxy.md)) |
 | `enableUsenet`, `enableTorrent`, `preferredProtocol` | copied from the user's default delay profile, so protocol choices stay the user's |
 | `bypassIfHighestQuality` | `false` |
 | `bypassIfAboveCustomFormatScore`, `minimumCustomFormatScore` | `true`, the bypass score |

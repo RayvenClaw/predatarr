@@ -221,7 +221,8 @@ pub async fn start_stream(
     if body.token.is_empty() || body.token.len() > MAX_TOKEN {
         return Err(ApiError::INVALID_REQUEST);
     }
-    let (url, title) = st.indexers.open_manual_link(indexer_id, &body.token).ok_or(ApiError::NOT_FOUND)?;
+    let link = st.indexers.open_manual_link(indexer_id, &body.token).ok_or(ApiError::NOT_FOUND)?;
+    let (url, title) = (link.url, link.title);
     let ix = indexer_db::get(&st.db, indexer_id).await?.ok_or(ApiError::NOT_FOUND)?;
     if ix.protocol != "usenet" {
         return Err(ApiError::invalid("Only Usenet releases can be streamed."));

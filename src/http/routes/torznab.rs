@@ -23,7 +23,7 @@ use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
 use crate::indexers::combine;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
-use crate::indexers::service::Answered;
+use crate::indexers::service::{Answered, LinkRefused};
 use crate::indexers::stats;
 use crate::indexers::sync;
 use crate::indexers::upstream::{self, NZB_RULES, TORRENT_RULES};
@@ -954,14 +954,9 @@ async fn download(
     // Any failure past the token is also "no such item": the *arr takes a 404 for a release that is
     // gone and tries the next one, where any other error marks the indexer failed (spec §5.5).
     let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
-    let Some((url, title)) = st.indexers.open_link(instance_id, indexer_id, &token) else {
-        st.key_throttle.record_failure(&user, ip, now);
-        return gone();
-    };
-    let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
     // The request log (spec §8.5): every grab of a genuine link, with the release it named.
     let started = std::time::Instant::now();
-    let log = |origin: &'static str, error: Option<&'static str>| {
+    let log = |title: Option<String>, origin: &'static str, error: Option<&'static str>| {
         st.indexers.log_request(RequestAdd {
             at: crate::now(),
             instance_id: Some(instance_id),
@@ -969,7 +964,7 @@ async fn download(
             kind: "grab",
             source: "arr",
             query: None,
-            title: title.clone(),
+            title,
             origin,
             error,
             ms: stats::millis(started.elapsed()),
@@ -978,7 +973,23 @@ async fn download(
             extras: 0,
         });
     };
-    match grab(&st, &ix, &url).await {
+    let link = match st.indexers.open_link(instance_id, indexer_id, &token) {
+        Ok(link) => link,
+        Err(LinkRefused::Forged) => {
+            st.key_throttle.record_failure(&user, ip, now);
+            return gone();
+        }
+        // Not a guess: counting it would lock the *arr out of every grab once it held a few too long.
+        Err(LinkRefused::Expired { title }) => {
+            if load_pair(&st, instance_id, indexer_id).await.is_some() {
+                log(title, "error", Some("link_expired"));
+            }
+            return gone();
+        }
+    };
+    let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
+    let log = |origin, error| log(link.title.clone(), origin, error);
+    match grab(&st, &ix, &link.url).await {
         Ok(file) => {
             log(file.origin, None);
             served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))

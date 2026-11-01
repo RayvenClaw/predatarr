@@ -8,6 +8,9 @@ use axum::http::StatusCode;
 use common::indexer::*;
 use common::*;
 use predatarr::db::indexers::{self as idb, RequestAdd};
+use predatarr::hex;
+use predatarr::http::auth::MAX_FAILURES;
+use predatarr::secrets::SecretKey;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
@@ -26,6 +29,57 @@ async fn requests(s: &Setup, query: &str) -> Resp {
 
 fn rows(r: &Resp) -> &Vec<Value> {
     r.body["requests"].as_array().unwrap_or_else(|| panic!("{}", r.raw))
+}
+
+/// The link in `dl`, read with the test app's key: its path up to the token, the sealed bytes' AAD,
+/// and what it holds.
+fn open_token(dl: &str, s: &Setup) -> (String, Vec<u8>, Value) {
+    let (head, token) = dl.rsplit_once('/').unwrap();
+    let aad = format!("dl:{}:{}", s.instance, s.indexer).into_bytes();
+    let plain = SecretKey::from_bytes([0; 32]).decrypt(&hex::decode(token).unwrap(), &aad).unwrap();
+    (format!("{head}/"), aad, serde_json::from_slice(&plain).unwrap())
+}
+
+#[tokio::test]
+async fn a_link_outlasts_the_longest_delay() {
+    let s = setup().await;
+    let dl = download_path(&s.api(SEARCH).await.raw);
+    let (_, _, link) = open_token(&dl, &s);
+    let longest_delay = i64::from(predatarr::settings::MAX_DELAY_MINUTES) * 60;
+    assert!(link["e"].as_i64().unwrap() > predatarr::now() + longest_delay, "{link}");
+}
+
+#[tokio::test]
+async fn an_expired_link_is_logged_and_never_locks_the_arr_out() {
+    let s = setup().await;
+    let dl = download_path(&s.api(SEARCH).await.raw);
+    let (head, aad, mut link) = open_token(&dl, &s);
+    link["e"] = json!(predatarr::now() - 1);
+    let sealed = SecretKey::from_bytes([0; 32]).encrypt(link.to_string().as_bytes(), &aad);
+    let expired = format!("{head}{}", hex::encode(&sealed));
+
+    // Far more often than a forged link may come: each is a release that is gone, nothing more.
+    for _ in 0..3 * MAX_FAILURES {
+        assert_eq!(s.app.send(get(&expired)).await.status, StatusCode::NOT_FOUND);
+    }
+    let files = s.upstream.received_requests().await.unwrap();
+    assert!(!files.iter().any(|r| r.url.path().starts_with("/files/")), "an expired link fetches nothing");
+    assert_eq!(s.app.send(get(&dl)).await.status, StatusCode::OK, "grabs still work");
+
+    let r = requests(&s, "?kind=grab").await;
+    let all = rows(&r);
+    assert_eq!(all.len(), 3 * MAX_FAILURES + 1, "{}", r.raw);
+    let refused = &all[1];
+    assert_eq!((&refused["origin"], &refused["error"]), (&json!("error"), &json!("link_expired")), "{refused}");
+    assert_eq!(refused["title"], link["n"], "the log names the release that was missed");
+
+    // Guessing is still stopped, and the lock then holds for every link from that address.
+    let forged = format!("/torznab/{}/{}/dl/00ff", s.instance, s.indexer);
+    for _ in 0..MAX_FAILURES {
+        assert_eq!(s.app.send(get(&forged)).await.status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(s.app.send(get(&forged)).await.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(s.app.send(get(&dl)).await.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

@@ -553,7 +553,8 @@ pub async fn manual_download(
     Path((indexer_id, token)): Path<(i64, String)>,
 ) -> Result<Response, ApiError> {
     let indexer_id = valid_id(indexer_id)?;
-    let (url, title) = st.indexers.open_manual_link(indexer_id, &token).ok_or(ApiError::NOT_FOUND)?;
+    let link = st.indexers.open_manual_link(indexer_id, &token).ok_or(ApiError::NOT_FOUND)?;
+    let (url, title) = (link.url, link.title);
     let ix = db::get(&st.db, indexer_id).await?.ok_or(ApiError::NOT_FOUND)?;
     let started = Instant::now();
     let routed = super::proxies::usenet_route(&st, ix.clone()).await?;

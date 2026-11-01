@@ -25,7 +25,12 @@ use crate::secrets::{SecretKey, SecretString};
 
 pub const MAX_CACHE_BYTES: i64 = 1024 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 5 * 1024 * 1024;
-const LINK_TTL_SECS: i64 = 24 * 3600;
+/// How long a link given to an *arr works. A delay profile has the *arr hold a release and its link
+/// for up to `MAX_DELAY_MINUTES` before it grabs, so a link must outlast the longest delay.
+const LINK_TTL_SECS: i64 = 8 * 24 * 3600;
+const _: () = assert!(LINK_TTL_SECS > crate::settings::MAX_DELAY_MINUTES as i64 * 60);
+/// How long a link of a manual search works: it only has to outlast the page it is on.
+const MANUAL_LINK_TTL_SECS: i64 = 24 * 3600;
 const JANITOR_SECS: u64 = 300;
 /// Most releases in an answer merged from several searches (the parser's page limit).
 const MAX_MERGED: usize = 500;
@@ -1245,53 +1250,73 @@ impl Indexers {
 
     // ---- download links -----------------------------------------------------------------------------
 
-    /// A proxy link for one cached release, bound to an instance and an indexer, valid for 24 h.
-    /// It carries the release title (as the *arr saw it) for the request log.
+    /// A proxy link for one cached release, bound to an instance and an indexer, valid for
+    /// [`LINK_TTL_SECS`]. It carries the release title (as the *arr saw it) for the request log.
     pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
-        self.mint(indexer_id, stored_link, title, &dl_aad(instance_id, indexer_id))
+        self.mint(indexer_id, stored_link, title, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
     }
 
-    /// The upstream URL behind a token and the release title it names, if it is genuine, for this
-    /// pair, and not expired.
-    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
+    /// What a token holds, if it is genuine and for this pair and has not expired.
+    pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Result<OpenLink, LinkRefused> {
         self.open(token, &dl_aad(instance_id, indexer_id))
     }
 
     /// A link for one release of a manual search (`/api/v1/search`): bound to the indexer and to
     /// the signed-in API, never valid on `/torznab`.
     pub fn mint_manual_link(&self, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
-        self.mint(indexer_id, stored_link, title, &manual_dl_aad(indexer_id))
+        self.mint(indexer_id, stored_link, title, MANUAL_LINK_TTL_SECS, &manual_dl_aad(indexer_id))
     }
 
-    pub fn open_manual_link(&self, indexer_id: i64, token: &str) -> Option<(String, Option<String>)> {
-        self.open(token, &manual_dl_aad(indexer_id))
+    pub fn open_manual_link(&self, indexer_id: i64, token: &str) -> Option<OpenLink> {
+        self.open(token, &manual_dl_aad(indexer_id)).ok()
     }
 
-    fn mint(&self, indexer_id: i64, stored_link: &str, title: &str, aad: &[u8]) -> Option<String> {
+    fn mint(&self, indexer_id: i64, stored_link: &str, title: &str, ttl: i64, aad: &[u8]) -> Option<String> {
         let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
         let payload = serde_json::to_vec(&LinkPayload {
             u: String::from_utf8(url.to_vec()).ok()?,
-            e: crate::now() + LINK_TTL_SECS,
+            e: crate::now() + ttl,
             n: Some(title.chars().take(LINK_TITLE_MAX).collect()),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, aad)))
     }
 
-    fn open(&self, token: &str, aad: &[u8]) -> Option<(String, Option<String>)> {
+    fn open(&self, token: &str, aad: &[u8]) -> Result<OpenLink, LinkRefused> {
         if token.len() > 8192 {
-            return None;
+            return Err(LinkRefused::Forged);
         }
-        let blob = hex::decode(token)?;
-        let plain = self.key.decrypt(&blob, aad).ok()?;
-        let p: LinkPayload = serde_json::from_slice(&plain).ok()?;
-        (p.e > crate::now()).then_some((p.u, p.n))
+        let blob = hex::decode(token).ok_or(LinkRefused::Forged)?;
+        let plain = self.key.decrypt(&blob, aad).map_err(|_| LinkRefused::Forged)?;
+        let p: LinkPayload = serde_json::from_slice(&plain).map_err(|_| LinkRefused::Forged)?;
+        if p.e > crate::now() {
+            Ok(OpenLink { url: p.u, title: p.n })
+        } else {
+            Err(LinkRefused::Expired { title: p.n })
+        }
     }
 
     pub fn http(&self) -> &HttpClient {
         &self.http
     }
+}
+
+/// What a genuine download link holds.
+pub struct OpenLink {
+    /// The upstream URL.
+    pub url: String,
+    /// The release title it names.
+    pub title: Option<String>,
+}
+
+/// Why a download link does not open.
+pub enum LinkRefused {
+    /// Not a link predatarr made for this pair: someone is guessing.
+    Forged,
+    /// A link predatarr made, used too late. Only its holder has it, and the *arr may well keep one
+    /// that long, so this is no attempt at anything.
+    Expired { title: Option<String> },
 }
 
 /// Most characters of a release title a download link carries.

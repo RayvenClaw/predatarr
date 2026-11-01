@@ -114,8 +114,12 @@ required:
 - **Download links carry their own credential.** The *arr fetches a release's `link` exactly as
   given and stores it (`downloadUrl` is visible in its API and database, §12.5), without adding the
   `apikey`. So `/dl/{token}` is authorised by the token alone: an authenticated-encrypted blob bound to one
-  (instance, indexer), valid 24 h, and scrubbed from logs like the key (the request log cuts the path after `/dl/`). The proxy key is not
-  required on `/dl`.
+  (instance, indexer), valid 8 days, and scrubbed from logs like the key (the request log cuts the path after `/dl/`). The proxy key is not
+  required on `/dl`. The 8 days are above the longest delay predatarr sets up (7 days): a delay
+  profile has the *arr hold a release and its link until it grabs. An expired link is a `404` like
+  a release that is gone and is logged as `link_expired`; it is never counted as a failed attempt,
+  because only the *arr holds it, and enough of those would lock the *arr out of every grab. Forged
+  links are counted.
 - Unknown instance, indexer not linked, link disabled, or wrong key all answer the same
   `401` (Newznab error `100`), so ids cannot be probed.
 
@@ -556,8 +560,9 @@ how it went and how many releases came back, never what was searched for or whic
 - The release title of a grab travels in the download token (encrypted with it, at most 300
   characters), so nothing per release is stored; tokens minted before the log open as before and
   log no title.
-- Refused requests (wrong key, bad parameters, a forged or expired link) are not logged, as in
-  §8.4: anyone reaching the port could fill the table.
+- Refused requests (wrong key, bad parameters, a forged link) are not logged, as in §8.4: anyone
+  reaching the port could fill the table. An expired link is genuine, so it is logged as a grab
+  that failed with `link_expired`.
 - Rows are queued in memory and written with the other counters every 2 s; at most 20 000 wait, and
   more are dropped and counted in a warning rather than held. The janitor keeps the newest 100 000
   rows of the last 30 days; a row for an instance or indexer deleted since is dropped.

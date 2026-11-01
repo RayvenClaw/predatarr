@@ -6,6 +6,8 @@ use utoipa::ToSchema;
 const MIN: u32 = 60;
 const HOUR: u32 = 3600;
 const DAY: u32 = 86_400;
+/// The longest delay profile predatarr sets up. Download links must outlast it.
+pub const MAX_DELAY_MINUTES: u32 = 10_080;
 /// Every weekday bit, Monday … Sunday.
 pub const ALL_DAYS: u32 = 0b111_1111;
 
@@ -388,7 +390,7 @@ impl InstanceSettings {
         range(self.bazarr_wait, MIN, HOUR, "bazarr_wait must be 1 min – 1 h.")?;
         range(self.titles_max_extra_queries, 0, 6, "titles_max_extra_queries must be 0 – 6.")?;
         range(self.formats_score, 1, 100_000, "formats_score must be 1 – 100 000.")?;
-        range(self.delay_minutes, 1, 10_080, "delay_minutes must be 1 – 10 080 (7 days).")?;
+        range(self.delay_minutes, 1, MAX_DELAY_MINUTES, "delay_minutes must be 1 – 10 080 (7 days).")?;
         let langs = &self.titles_languages;
         if langs.is_empty() {
             return Err("At least one title language must stay on.");

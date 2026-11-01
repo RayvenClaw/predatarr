@@ -66,6 +66,7 @@ const REQUEST_ERROR: Record<string, string> = {
   indexer_backing_off: "The indexer was backing off after earlier failures.",
   indexer_disabled: "The indexer is switched off or refused the API key.",
   grab_limit_reached: "The day's download limit was spent.",
+  link_expired: "The *arr came back to this download link after it had expired.",
   not_supported: "The indexer does not offer this kind of search.",
   internal_error: "predatarr could not ask the indexer.",
 };

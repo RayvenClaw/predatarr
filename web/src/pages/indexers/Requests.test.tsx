@@ -59,6 +59,9 @@ describe("request log helpers", () => {
 
   it("names the error codes, the log's own and the indexer's", () => {
     expect(errorText("grab_limit_reached")).toBe("The day's download limit was spent.");
+    expect(errorText("link_expired")).toBe(
+      "The *arr came back to this download link after it had expired.",
+    );
     expect(errorText("indexer_unreachable")).toBe("predatarr could not reach the indexer.");
     expect(errorText("something_new")).toBe("something_new");
     expect(errorText(null)).toBeNull();
