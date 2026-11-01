@@ -20,6 +20,7 @@ mod rarenc_tests;
 pub mod rarlz;
 pub mod rarppm;
 pub mod read;
+pub mod recall;
 pub mod release;
 pub mod seqread;
 pub mod sevenz;

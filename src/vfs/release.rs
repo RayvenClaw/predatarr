@@ -13,6 +13,7 @@ use super::progress::{Progress, Stage};
 use super::rar::{self, RarError, Volume};
 use super::rarcrypt::KeyRing;
 use super::read::{Composite, ReadAt};
+use super::recall::{FILE_LIMIT, KnownFile, Recall, Tape};
 use super::sevenz::{self, SevenZipError};
 use super::sevenzcrypt::AesInfo;
 use crate::usenet::fetch::Fetcher;
@@ -165,10 +166,42 @@ async fn probe_counted<D: Dialer>(
     file: &NzbFile,
     readahead: u32,
     progress: &Progress,
+    recall: &Recall,
 ) -> Option<Probed<D>> {
-    let probed = probe(fetcher, index, file, readahead).await;
+    let known = recall.file(index).and_then(|k| probed_from(fetcher, index, file, readahead, k));
+    let probed = match known {
+        Some(p) => Some(p),
+        None => probe(fetcher, index, file, readahead, recall).await,
+    };
     progress.advance();
     probed
+}
+
+/// What the post calls the file: its subject, and the yEnc header if that says something else.
+fn names_of(file: &NzbFile, yenc_name: &str) -> Vec<String> {
+    let mut names: Vec<String> = file.name_from_subject().map(str::to_owned).into_iter().collect();
+    if !yenc_name.is_empty() && !names.iter().any(|n| n == yenc_name) {
+        names.push(yenc_name.to_owned());
+    }
+    names
+}
+
+/// A file as an earlier start saw it, without asking Usenet.
+fn probed_from<D: Dialer>(
+    fetcher: &Arc<Fetcher<D>>,
+    index: usize,
+    file: &NzbFile,
+    readahead: u32,
+    known: KnownFile,
+) -> Option<Probed<D>> {
+    let layout = FileLayout::new(known.size, known.part_size, &file.segments).ok()?;
+    Some(Probed {
+        nzb_index: index,
+        names: names_of(file, &known.yenc_name),
+        size: layout.size(),
+        kind: detect::sniff(&known.tape.head(HEAD_LEN)),
+        file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead).with_tape(known.tape)),
+    })
 }
 
 async fn probe<D: Dialer>(
@@ -176,6 +209,7 @@ async fn probe<D: Dialer>(
     index: usize,
     file: &NzbFile,
     readahead: u32,
+    recall: &Recall,
 ) -> Option<Probed<D>> {
     let mut size = None;
     let mut part_size = None;
@@ -201,16 +235,19 @@ async fn probe<D: Dialer>(
     }
     let layout = FileLayout::new(size?, part_size?, &file.segments).ok()?;
     let size = layout.size();
-    let mut names: Vec<String> = file.name_from_subject().map(str::to_owned).into_iter().collect();
-    if !yenc_name.is_empty() && !names.contains(&yenc_name) {
-        names.push(yenc_name);
+    let tape = Arc::new(Tape::new(FILE_LIMIT));
+    // Without its first bytes the file is not known: the next start looks at it again.
+    if !head.is_empty() {
+        tape.keep(0, &head);
+        let part_size = layout.part_size();
+        recall.add_file(index, KnownFile { size, part_size, yenc_name: yenc_name.clone(), tape: Arc::clone(&tape) });
     }
     Some(Probed {
         nzb_index: index,
-        names,
+        names: names_of(file, &yenc_name),
         size,
         kind: detect::sniff(&head),
-        file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead)),
+        file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead).with_tape(tape)),
     })
 }
 
@@ -230,6 +267,17 @@ pub async fn assemble_with<D: Dialer>(
     readahead: u32,
     progress: &Progress,
 ) -> Result<Release, ReleaseError> {
+    assemble_recalled(nzb, fetcher, readahead, progress, &Recall::default()).await
+}
+
+/// [`assemble_with`], using what `recall` knows and adding what it learns.
+pub async fn assemble_recalled<D: Dialer>(
+    nzb: &Nzb,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+    progress: &Progress,
+    recall: &Recall,
+) -> Result<Release, ReleaseError> {
     let (wanted, skipped): (Vec<_>, Vec<_>) = nzb.files.iter().enumerate().partition(|(_, f)| !skipped_by_name(f));
     let skipped_names: Vec<String> =
         skipped.iter().filter_map(|(_, f)| f.name_from_subject().map(str::to_owned)).collect();
@@ -239,7 +287,8 @@ pub async fn assemble_with<D: Dialer>(
     progress.enter(Stage::Files, wanted.len());
     let mut probed: Vec<Probed<D>> = Vec::new();
     for chunk in wanted.chunks(PROBE_PARALLEL) {
-        let results = join_all(chunk.iter().map(|(i, f)| probe_counted(fetcher, *i, f, readahead, progress))).await;
+        let results =
+            join_all(chunk.iter().map(|(i, f)| probe_counted(fetcher, *i, f, readahead, progress, recall))).await;
         probed.extend(results.into_iter().flatten());
     }
     if probed.is_empty() && !skipped_names.is_empty() && wanted.is_empty() {

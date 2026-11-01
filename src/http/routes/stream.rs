@@ -134,7 +134,8 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
         parsed.offer_password(p);
     }
     let source = NzbSource::new(file.body, &parsed, title, title_password, Some(ix.name));
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)) })
+    let keep = Some(super::nzb_library::keeper(&st, source.digest));
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep })
 }
 
 /// Starts the session `key`, or joins the one running: the checks every start shares, then `nzb`

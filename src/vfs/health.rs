@@ -18,6 +18,8 @@ pub const MAX_SAMPLE: usize = 200;
 const PARALLEL: usize = 16;
 /// Articles downloaded by the throughput probe.
 const PROBE_ARTICLES: u32 = 4;
+/// Articles asked about for a release that was whole when it was last played.
+const QUICK_SAMPLE: u64 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -80,6 +82,39 @@ async fn ask<D: Dialer>(
     };
     progress.advance();
     answer
+}
+
+/// The article at position `pos` of all `targets` in a row, if the NZB lists it.
+fn article_at<'a>(targets: &[Target<'a>], pos: u64) -> Option<&'a str> {
+    let mut left = pos;
+    for t in targets {
+        let parts = u64::from(t.layout.parts());
+        if left < parts {
+            return t.layout.id(u32::try_from(left.saturating_add(1)).ok()?);
+        }
+        left = left.saturating_sub(parts);
+    }
+    None
+}
+
+/// Whether a release known to play is still on the providers: a few `STAT`s spread over it, both ends
+/// included, and no download (docs/specs/nzb-library.md). The number asked when every answer is yes;
+/// `None` otherwise, and the full check decides.
+pub async fn still_there<D: Dialer>(
+    fetcher: &Arc<Fetcher<D>>,
+    targets: &[Target<'_>],
+    progress: &Progress,
+) -> Option<usize> {
+    let total = targets.iter().fold(0u64, |n, t| n.saturating_add(u64::from(t.layout.parts())));
+    let last = total.checked_sub(1)?;
+    let steps = QUICK_SAMPLE.min(total).saturating_sub(1).max(1);
+    let mut places: Vec<u64> = (0..=steps).map(|i| last.saturating_mul(i).checked_div(steps).unwrap_or(0)).collect();
+    places.dedup();
+    let ids: Option<Vec<&str>> = places.iter().map(|p| article_at(targets, *p)).collect();
+    let ids = ids?;
+    progress.enter(Stage::Articles, ids.len());
+    let answers = join_all(ids.iter().map(|id| ask(fetcher, Some(id), progress))).await;
+    answers.iter().all(|(has, _)| *has).then_some(ids.len())
 }
 
 /// Checks `targets` against the providers behind `fetcher`.

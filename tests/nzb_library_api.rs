@@ -259,6 +259,88 @@ async fn a_saved_release_plays_again_without_the_search_or_the_indexer() {
     }
 }
 
+/// Until the entry's record is written, which happens beside the stream.
+async fn start_bytes(rig: &Rig, entry: i64) -> i64 {
+    for _ in 0..400 {
+        let row: Option<i64> = sqlx::query_scalar("SELECT bytes FROM nzb_start WHERE entry_id = ?")
+            .bind(entry)
+            .fetch_optional(&rig.app.state.db)
+            .await
+            .unwrap();
+        if let Some(bytes) = row {
+            return bytes;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the record was not written");
+}
+
+#[tokio::test]
+async fn a_saved_release_starts_the_second_time_without_downloading_anything() {
+    let rig = rig().await;
+    let stream = rig.watch().await;
+    rig.until_done(&stream).await;
+    let entry = rig.saved(&stream).await;
+    // Saved while it played: Save NZB wrote what the start had learned.
+    let stored = start_bytes(&rig, entry).await;
+    assert!(stored > 0);
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT facts_enc FROM nzb_start WHERE entry_id = ?")
+        .bind(entry)
+        .fetch_one(&rig.app.state.db)
+        .await
+        .unwrap();
+    assert!(!sealed.windows(4).any(|w| w == b"film" || w == b"matr"), "sealed");
+
+    // A new start: what the first one fetched must not sit in the article cache.
+    let news = Arc::clone(&rig._news);
+    rig.app.state.streams.drop_all().await;
+    let before = news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst);
+    let again = rig.post(&format!("/api/v1/nzb-library/{entry}/stream")).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.raw);
+    let done = rig.until_done(again.body["id"].as_str().unwrap()).await;
+    assert_eq!(done["phase"], "ready", "{done}");
+    assert_eq!(done["progress"]["remembered"], true);
+    let bodies = news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst) - before;
+    assert_eq!(bodies, 0, "no article of the film was needed to start it");
+
+    let made = rig.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&rig.cookie)).await;
+    let bearer = format!("Bearer {}", made.body["key"].as_str().unwrap());
+    let ai = rig.app.send(get("/api/v1/ai/nzb-library").header("authorization", &bearer)).await;
+    assert_eq!(ai.body["entries"][0]["start_bytes"], stored);
+    let history = rig.app.send(get("/api/v1/ai/streams").header("authorization", &bearer)).await;
+    assert_eq!(history.body["sessions"][0]["remembered"], true, "{}", history.raw);
+
+    // It goes with its entry.
+    assert_eq!(rig.delete(&format!("/api/v1/nzb-library/{entry}")).await.status, StatusCode::NO_CONTENT);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM nzb_start").fetch_one(&rig.app.state.db).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_record_that_does_not_open_only_costs_the_head_start() {
+    let rig = rig().await;
+    let stream = rig.watch().await;
+    rig.until_done(&stream).await;
+    let entry = rig.saved(&stream).await;
+    start_bytes(&rig, entry).await;
+    rig.app.state.streams.drop_all().await;
+    sqlx::query("UPDATE nzb_start SET facts_enc = x'00112233'").execute(&rig.app.state.db).await.unwrap();
+    let again = rig.post(&format!("/api/v1/nzb-library/{entry}/stream")).await;
+    let id = again.body["id"].as_str().unwrap().to_owned();
+    let done = rig.until_done(&id).await;
+    assert_eq!((&done["phase"], &done["progress"]["remembered"]), (&json!("ready"), &json!(false)));
+    // The start rewrote it.
+    for _ in 0..400 {
+        let len: i64 =
+            sqlx::query_scalar("SELECT length(facts_enc) FROM nzb_start").fetch_one(&rig.app.state.db).await.unwrap();
+        if len > 4 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the record was not rewritten");
+}
+
 #[tokio::test]
 async fn a_key_is_sealed_and_still_opens_the_release() {
     let title = format!("{TITLE}{{{{{RAR_PASSWORD}}}}}");

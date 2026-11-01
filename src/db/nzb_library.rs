@@ -26,13 +26,16 @@ pub struct EntryRow {
     pub last_played_at: Option<i64>,
     pub folder_id: i64,
     pub poster_version: Option<String>,
+    /// Size of what the entry's last start left, sealed.
+    pub start_bytes: Option<i64>,
 }
 
-/// Reads no sealed column and no image: the poster's version sits ahead of its bytes.
+/// Reads no sealed column and no image: the poster's version and the record's size sit ahead of their bytes.
 const ENTRIES: &str =
     "SELECT l.id, l.name, l.indexer, l.files, l.posted_bytes, l.nzb_bytes, l.created_at, l.last_played_at,
-        l.folder_id, p.image_version AS poster_version
-     FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id";
+        l.folder_id, p.image_version AS poster_version, s.bytes AS start_bytes
+     FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id
+     LEFT JOIN nzb_start s ON s.entry_id = l.id";
 
 /// What a stream or a download needs of an entry.
 #[derive(sqlx::FromRow)]
@@ -144,6 +147,28 @@ pub async fn sealed(db: &SqlitePool, id: i64) -> Result<Option<SealedRow>, sqlx:
         .bind(id)
         .fetch_optional(db)
         .await
+}
+
+/// What the last start of an entry left, sealed.
+pub async fn start_facts(db: &SqlitePool, id: i64) -> Result<Option<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT facts_enc FROM nzb_start WHERE entry_id = ?").bind(id).fetch_optional(db).await
+}
+
+/// Replaces what the start of the entry with this NZB left. An NZB nobody saved has no row to write.
+pub async fn set_start_facts(db: &SqlitePool, digest: &[u8; 32], sealed: &[u8], now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO nzb_start (entry_id, updated_at, bytes, facts_enc)
+         SELECT id, ?, ?, ? FROM nzb_library WHERE digest = ?
+         ON CONFLICT (entry_id) DO UPDATE SET
+            updated_at = excluded.updated_at, bytes = excluded.bytes, facts_enc = excluded.facts_enc",
+    )
+    .bind(now)
+    .bind(i64::try_from(sealed.len()).unwrap_or(i64::MAX))
+    .bind(sealed)
+    .bind(digest.as_slice())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The digest of an entry, without reading its sealed columns.

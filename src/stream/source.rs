@@ -4,10 +4,12 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use zeroize::Zeroizing;
 
 use crate::secrets::SecretKey;
 use crate::usenet::nzb::{MAX_NZB_BYTES, Nzb, Password};
+use crate::vfs::recall::{MAX_ENCODED, Recall};
 
 /// An NZB as it arrived, next to what the library shows of it. It can hold a key (`<meta
 /// type="password">`), so it has no `Debug` and the bytes are wiped when it is dropped.
@@ -48,11 +50,18 @@ impl NzbSource {
 pub struct Fetched {
     pub nzb: Nzb,
     pub source: Option<Arc<NzbSource>>,
+    /// What an earlier start of this NZB learned.
+    pub recall: Option<Recall>,
+    /// Stores what this start learned, if the NZB is saved.
+    pub keep: Option<Keep>,
 }
+
+/// Hands what a start learned to whoever stores it.
+pub type Keep = Arc<dyn Fn(Arc<Recall>) -> BoxFuture<'static, ()> + Send + Sync>;
 
 impl From<Nzb> for Fetched {
     fn from(nzb: Nzb) -> Self {
-        Fetched { nzb, source: None }
+        Fetched { nzb, source: None, recall: None, keep: None }
     }
 }
 
@@ -74,6 +83,21 @@ pub fn open_body(key: &SecretKey, digest: &[u8], sealed: &[u8]) -> Option<Zeroiz
     let mut nzb = Zeroizing::new(Vec::with_capacity(compressed.len().saturating_mul(4)));
     flate2::read::ZlibDecoder::new(compressed.as_slice()).take(MAX_NZB_BYTES as u64 + 1).read_to_end(&mut nzb).ok()?;
     (nzb.len() <= MAX_NZB_BYTES).then_some(nzb)
+}
+
+/// `None` only if compressing into memory fails.
+pub fn seal_start(key: &SecretKey, digest: &[u8; 32], record: &[u8]) -> Option<Vec<u8>> {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::with_capacity(record.len() / 2), flate2::Compression::default());
+    z.write_all(record).ok()?;
+    Some(key.encrypt(&z.finish().ok()?, &aad(digest, "start")))
+}
+
+/// The record, or `None` for a blob that does not open or inflates past the limit.
+pub fn open_start(key: &SecretKey, digest: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    let compressed = key.decrypt(sealed, &aad(digest, "start")).ok()?;
+    let mut record = Vec::with_capacity(compressed.len().saturating_mul(2));
+    flate2::read::ZlibDecoder::new(compressed.as_slice()).take(MAX_ENCODED as u64 + 1).read_to_end(&mut record).ok()?;
+    (record.len() <= MAX_ENCODED).then_some(record)
 }
 
 pub fn seal_password(key: &SecretKey, digest: &[u8; 32], password: &Password) -> Vec<u8> {
@@ -111,6 +135,17 @@ mod tests {
         let digest = [7; 32];
         let sealed = seal_body(&key(1), &digest, &huge).unwrap();
         assert!(open_body(&key(1), &digest, &sealed).is_none());
+    }
+
+    #[test]
+    fn a_start_record_opens_only_with_its_key_and_its_digest() {
+        let record = b"what the start learned ".repeat(40);
+        let sealed = seal_start(&key(1), &[1; 32], &record).unwrap();
+        assert!(sealed.len() < record.len(), "compressed");
+        assert_eq!(open_start(&key(1), &[1; 32], &sealed).unwrap(), record);
+        assert!(open_start(&key(2), &[1; 32], &sealed).is_none());
+        assert!(open_start(&key(1), &[2; 32], &sealed).is_none(), "a blob cannot move to another entry");
+        assert!(open_body(&key(1), &[1; 32], &sealed).is_none(), "nor turn into a body");
     }
 
     #[test]

@@ -23,11 +23,13 @@ use crate::remux::playlist;
 use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
+use crate::usenet::nzb::Nzb;
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
 use crate::vfs::health::{self, Health, Target, Verdict};
 use crate::vfs::progress::{Counted, Progress, Stage, Work};
 use crate::vfs::read::ReadAt;
+use crate::vfs::recall::{Recall, Taped};
 use crate::vfs::release::{self, ReleaseError};
 
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
@@ -246,6 +248,10 @@ pub struct Session {
     ended: AtomicBool,
     /// A download was cut because a gap appeared.
     download_stopped: AtomicBool,
+    /// This start used what an earlier one learned.
+    remembered: AtomicBool,
+    /// What this start learned, once it is known to be clean.
+    recall: Mutex<Option<Arc<Recall>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -399,6 +405,8 @@ pub struct StreamProgress {
     pub providers: Vec<StreamProvider>,
     /// Articles the server is fetching right now, for every stream together.
     pub articles_in_flight: usize,
+    /// The start used what an earlier one learned, so the speed is the one measured then.
+    pub remembered: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -453,6 +461,7 @@ impl Session {
             id: self.id.clone(),
             owner: self.owner.clone(),
             indexer_id: self.indexer_id,
+            remembered: self.remembered.load(Ordering::Relaxed),
             created_at: self.created,
             last_access_at: last_access,
             age_s: now.saturating_sub(self.created),
@@ -507,6 +516,7 @@ impl Session {
             last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
             providers: Vec::new(),
             articles_in_flight: 0,
+            remembered: self.remembered.load(Ordering::Relaxed),
         }
     }
 
@@ -518,6 +528,11 @@ impl Session {
     fn resume(&self) {
         self.leaving.store(false, Ordering::Release);
         self.touch();
+    }
+
+    /// What this start learned, once it is ready and met no gap.
+    pub fn recall(&self) -> Option<Arc<Recall>> {
+        lock(&self.recall).clone()
     }
 
     /// The NZB behind this stream, once it arrived.
@@ -929,6 +944,8 @@ impl<D: Dialer> Sessions<D> {
             leaving: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             download_stopped: AtomicBool::new(false),
+            remembered: AtomicBool::new(false),
+            recall: Mutex::new(None),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -1041,6 +1058,7 @@ fn stop(s: &Session) {
     s.ended.store(true, Ordering::Relaxed);
     s.cache.clear();
     *lock(&s.source) = None;
+    *lock(&s.recall) = None;
 }
 
 async fn prepare<D: Dialer, F, T>(
@@ -1053,20 +1071,56 @@ async fn prepare<D: Dialer, F, T>(
     F: Future<Output = Result<T, StreamFailure>>,
     T: Into<Fetched>,
 {
-    let Fetched { nzb, source } = match nzb.await {
+    let Fetched { nzb, source, recall, keep } = match nzb.await {
         Ok(n) => n.into(),
         Err(f) => return s.set(Phase::Failed(f)),
     };
     *lock(&s.source) = source;
     *lock(&s.nzb_summary) = Some(NzbSummary::of(&nzb));
     s.set(Phase::Probing);
-    let release = match release::assemble_with(&nzb, fetcher, readahead, &s.progress).await {
+    let mut outcome = Err(StreamFailure::new("internal", "Something went wrong preparing the stream."));
+    if let Some(known) = recall {
+        s.remembered.store(known.is_remembered(), Ordering::Relaxed);
+        outcome = attempt(s, fetcher, readahead, &nzb, &opts, Arc::new(known)).await;
+        if outcome.is_err() {
+            // What is remembered must never be able to keep an entry from playing.
+            tracing::warn!(session = %s.id, "a remembered start failed, starting over without it");
+            s.remembered.store(false, Ordering::Relaxed);
+            s.set(Phase::Probing);
+        }
+    }
+    if outcome.is_err() {
+        outcome = attempt(s, fetcher, readahead, &nzb, &opts, Arc::default()).await;
+    }
+    if let Err(f) = outcome {
+        return s.set(Phase::Failed(f));
+    }
+    // Beside the stream, which waits for no database.
+    if let (Some(recall), Some(keep)) = (s.recall(), keep)
+        && recall.take_changed()
+    {
+        tokio::spawn(keep(recall));
+    }
+}
+
+/// One way through the preparation. An `Err` is a failure that may lie in what was remembered; a
+/// release the providers lack ends the stream here, since starting over cannot bring it back.
+async fn attempt<D: Dialer>(
+    s: &Arc<Session>,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+    nzb: &Nzb,
+    opts: &OpenOptions,
+    recall: Arc<Recall>,
+) -> Result<(), StreamFailure> {
+    let release = match release::assemble_recalled(nzb, fetcher, readahead, &s.progress, &recall).await {
         Ok(r) => r,
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "release cannot be streamed");
-            return s.set(Phase::Failed((&e).into()));
+            return Err((&e).into());
         }
     };
+    recall.seal_files();
     let summary = ReleaseSummary::of(&release);
     let file = StreamFile {
         container: summary.kind.clone(),
@@ -1080,11 +1134,22 @@ async fn prepare<D: Dialer, F, T>(
     *lock(&s.release_summary) = Some(summary);
     s.set(Phase::Checking);
     let targets: Vec<Target<'_>> = release.media_files.iter().map(|m| Target { layout: &m.layout }).collect();
-    let health = health::check_with(fetcher, &targets, &s.progress).await;
+    let quick = match recall.is_remembered() {
+        true => health::still_there(fetcher, &targets, &s.progress).await,
+        false => None,
+    };
+    let health = match quick {
+        Some(sampled) => Health { verdict: Verdict::Ok, missing: 0, sampled, mbps: recall.mbps(), reasons: Vec::new() },
+        None => {
+            let full = health::check_with(fetcher, &targets, &s.progress).await;
+            recall.set_mbps(full.mbps);
+            full
+        }
+    };
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
-        return s.set(Phase::Failed(StreamFailure::new(
+        s.set(Phase::Failed(StreamFailure::new(
             "incomplete",
             format!(
                 "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
@@ -1092,15 +1157,23 @@ async fn prepare<D: Dialer, F, T>(
             ),
         )
         .with_detail(health.reasons.join("; "))));
+        return Ok(());
     }
     s.progress.enter(Stage::Index, 0);
     s.set(Phase::Opening);
     let file_bytes = release.media.len();
-    let media: Arc<dyn ReadAt> = Arc::new(Counted::new(Arc::clone(&release.media), Arc::clone(&s.progress)));
-    match Stream::open_with(media, &opts).await {
+    let taped = Arc::new(Taped::new(Arc::clone(&release.media), Arc::clone(&recall.media)));
+    let media: Arc<dyn ReadAt> = Arc::new(Counted::new(taped, Arc::clone(&s.progress)));
+    match Stream::open_with(media, opts).await {
         Ok(stream) => {
+            recall.media.seal();
+            // Zeros standing in for a lost article must not become the film's index.
+            let clean = gap_bytes(&release.gaps) == 0;
             let subs = stream.subtitle_tracks();
             s.progress.enter(Stage::Idle, 0);
+            if clean {
+                *lock(&s.recall) = Some(recall);
+            }
             s.set(Phase::Ready(Arc::new(Ready {
                 stream: Arc::new(stream),
                 media: release.media,
@@ -1110,10 +1183,11 @@ async fn prepare<D: Dialer, F, T>(
                 health,
                 subs,
             })));
+            Ok(())
         }
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "video cannot be streamed");
-            s.set(Phase::Failed((&e).into()));
+            Err((&e).into())
         }
     }
 }
@@ -1187,6 +1261,170 @@ mod tests {
         assert_eq!(s.served.load(Ordering::Relaxed), 1);
         assert!(s.segment(7, Some(0)).await.unwrap().is_err());
         assert!(s.segment(0, Some(9)).await.unwrap().is_err());
+    }
+
+    /// Plays `nzb`, keeps what the start learned, and plays it again from that record.
+    /// Returns the articles and the connections the second start needed, and its answer.
+    async fn second_start(srv: &Arc<MockServer>, nzb: Nzb) -> (usize, Recall, StreamInfo) {
+        let (a, b) = (nzb.clone(), nzb);
+        let dial = |srv: &Arc<MockServer>| {
+            let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(srv), PoolConfig::new(6)) };
+            let cfg = FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 };
+            Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()))
+        };
+        let first = dial(srv).create("u", 1, "k", async move { Ok(a) }).unwrap();
+        let info = wait_ready(&first).await;
+        assert_eq!(info.phase, "ready", "{:?}", info.failure);
+        assert!(!info.progress.remembered);
+        let record = first.recall().unwrap().encode().unwrap();
+        let ready = info.ready.unwrap();
+        let before = srv.stats.bodies.load(Ordering::SeqCst);
+        // A new registry: nothing of the first run is left in the article cache.
+        let recall = Recall::decode(&record).unwrap();
+        let second = dial(srv)
+            .create("u", 1, "k", async move {
+                Ok::<_, StreamFailure>(Fetched { nzb: b, source: None, recall: Some(recall), keep: None })
+            })
+            .unwrap();
+        let again = wait_ready(&second).await;
+        assert_eq!(again.phase, "ready", "{:?}", again.failure);
+        assert!(again.progress.remembered);
+        let same = again.ready.as_ref().unwrap();
+        assert_eq!((same.duration_ms, same.segments), (ready.duration_ms, ready.segments));
+        assert_eq!(same.health.mbps, ready.health.mbps, "the speed measured the first time");
+        assert_eq!(same.release_name, ready.release_name);
+        assert_eq!(second.init_segment(Some(0)).unwrap().unwrap(), first.init_segment(Some(0)).unwrap().unwrap());
+        let spent = srv.stats.bodies.load(Ordering::SeqCst) - before;
+        // And it plays: the film's articles are still fetched, only the start's are not.
+        let (x, y) = (first.segment(0, Some(0)).await, second.segment(0, Some(0)).await);
+        assert_eq!(*x.unwrap().unwrap(), *y.unwrap().unwrap());
+        (spent, Recall::decode(&record).unwrap(), again)
+    }
+
+    #[tokio::test]
+    async fn a_second_start_downloads_nothing() {
+        let (srv, _) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let (articles, _, info) = second_start(&srv, nzb).await;
+        assert_eq!(articles, 0, "no first article, no index, no speed test");
+        let health = info.ready.unwrap().health;
+        assert!(health.sampled <= 16 && health.sampled >= 1 && health.verdict == "ok", "{}", health.sampled);
+    }
+
+    #[tokio::test]
+    async fn a_second_start_of_an_archive_downloads_nothing_and_needs_no_new_decoding() {
+        use crate::vfs::testkit::{piece, volume5};
+        // Stored RAR volumes: first article, headers at each end.
+        let srv = MockServer::new();
+        let names = ["F.part1.rar", "F.part2.rar", "F.part3.rar"];
+        let cut = H264.len().div_ceil(3);
+        let mut files = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let part = &H264[i * cut..((i + 1) * cut).min(H264.len())];
+            let p = piece("Film.mkv", H264.len() as u64, part, i > 0, i < 2);
+            let vol = volume5(if i == 0 { None } else { Some(i as u64) }, &[p], i < 2);
+            files.push(post_file(&srv, &format!("v{i}-"), name, &vol, 20_000));
+        }
+        files.push(post_file(&srv, "x-", "obfuscated.bin", b"not a film, not an archive", 700));
+        let (articles, recall, _) = second_start(&srv, Nzb::new(files)).await;
+        assert_eq!(articles, 0);
+        assert!(recall.file(3).is_some(), "the file that is neither is known as well");
+
+        // Compressed and encrypted: the index comes out of the decoder, which must not run over Usenet
+        // again, and the record holds what the password opened.
+        for (archive, name, password) in
+            [("7z-enc/film_lzma2_aes.7z", "f.7z", "s3cret-ü"), ("rar-enc/rar5_hp_m3.rar", "f.rar", "Pässwört-ß1")]
+        {
+            let srv = MockServer::new();
+            let bytes = std::fs::read(format!("{}/tests/fixtures/{archive}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let mut nzb = Nzb::new(vec![post_file(&srv, "a-", name, &bytes, 5000)]);
+            nzb.passwords = vec![crate::usenet::nzb::Password::new(password).unwrap()];
+            let (articles, ..) = second_start(&srv, nzb).await;
+            assert_eq!(articles, 0, "{archive}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_article_stops_a_known_start_from_passing_the_quick_check() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let (again, last) = (nzb.clone(), nzb.files[0].segments.last().unwrap().id.clone());
+        // Its own registry below: this one's cache holds the article the provider is about to lose.
+        let first = sessions.create("u", 1, "a", async move { Ok(nzb) }).unwrap();
+        wait_ready(&first).await;
+        let recall = Recall::decode(&first.recall().unwrap().encode().unwrap()).unwrap();
+        srv.fault(&last, crate::usenet::mock::Fault::Missing);
+        let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(&srv), PoolConfig::new(6)) };
+        let cfg = FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 };
+        let sessions = Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()));
+        let s = sessions
+            .create("u", 1, "b", async move {
+                Ok::<_, StreamFailure>(Fetched { nzb: again, source: None, recall: Some(recall), keep: None })
+            })
+            .unwrap();
+        let info = wait_ready(&s).await;
+        assert_eq!((info.phase, info.failure.unwrap().code), ("failed", "incomplete"), "the full check decided");
+        assert_eq!(sessions.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_start_that_met_a_gap_is_not_remembered() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        // Not an end of the file, so the health check passes, and the head reads over it.
+        let lost = nzb.files[0].segments.get(1).unwrap().id.clone();
+        srv.fault(&lost, crate::usenet::mock::Fault::Missing);
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let info = wait_ready(&s).await;
+        // A gap in the index usually stops the stream, which keeps nothing either.
+        let gaps = info.ready.map_or(1, |r| r.gap_bytes);
+        assert_eq!(s.recall().is_some(), gaps == 0, "{gaps} bytes lost");
+    }
+
+    #[tokio::test]
+    async fn a_record_that_misleads_never_keeps_a_release_from_playing() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        // A sealed record cannot be forged, but a parser bug could leave one like this: wrong index bytes.
+        let bad = Recall::default();
+        bad.media.keep(0, &[0xFF; 4096]);
+        let record = Recall::decode(&bad.encode().unwrap()).unwrap();
+        let s = sessions
+            .create("u", 1, "k", async move {
+                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: Some(record), keep: None })
+            })
+            .unwrap();
+        let info = wait_ready(&s).await;
+        assert_eq!(info.phase, "ready", "{:?}", info.failure);
+        assert!(!info.progress.remembered, "it started over");
+        assert!(s.recall().unwrap().file(0).is_some(), "and this start's own findings replace the record");
+    }
+
+    #[tokio::test]
+    async fn a_ready_stream_hands_over_what_it_learned_once() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let kept = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&kept);
+        let keep: crate::stream::source::Keep = Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {})
+        });
+        let s = sessions
+            .create("u", 1, "k", async move {
+                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: None, keep: Some(keep) })
+            })
+            .unwrap();
+        wait_ready(&s).await;
+        for _ in 0..200 {
+            if kept.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(kept.load(Ordering::SeqCst), 1);
+        s.segment(0, Some(0)).await.unwrap().unwrap();
+        assert!(s.recall().unwrap().media.keep_is_sealed(), "playing adds nothing to it");
     }
 
     #[tokio::test]
@@ -1482,7 +1720,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let i = s.info();
         assert_eq!((i.phase, i.file_name.as_deref()), ("fetching_nzb", None));
-        assert!(i.progress.quiet_ms >= 15 && i.progress.elapsed_ms >= i.progress.quiet_ms, "{:?}", i.progress);
+        // Two clocks, read one after the other: under load the later reading can lead by a moment.
+        assert!(i.progress.quiet_ms >= 15 && i.progress.elapsed_ms + 50 >= i.progress.quiet_ms, "{:?}", i.progress);
         assert!(i.progress.nzb.is_none() && i.progress.file.is_none() && i.progress.work.is_none());
 
         release.send(nzb).unwrap();

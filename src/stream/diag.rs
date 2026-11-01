@@ -176,6 +176,8 @@ pub struct SessionDiag {
     /// Who started it (`user:<name>` or `api_key:<id>`).
     pub owner: String,
     pub indexer_id: i64,
+    /// This start used what an earlier one learned.
+    pub remembered: bool,
     pub created_at: i64,
     pub last_access_at: i64,
     pub age_s: i64,

@@ -19,6 +19,7 @@ export function progress(over: Partial<Progress> = {}): Progress {
     last_build_ms: 0,
     providers: [],
     articles_in_flight: 0,
+    remembered: false,
     ...over,
   };
 }

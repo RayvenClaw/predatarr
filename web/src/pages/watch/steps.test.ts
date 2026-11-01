@@ -64,6 +64,17 @@ describe("the steps", () => {
     );
   });
 
+  it("does not pass off a remembered speed as measured just now", () => {
+    const shown = (remembered: boolean) => {
+      const checked = { verdict: "ok" as const, missing: 0, sampled: 16, mbps: 6.5 };
+      const info = stream("ready", { checked, remembered });
+      const steps = stepsOf(info, { library: true, browser: nothing });
+      return steps.find((s) => s.key === "checking")?.detail;
+    };
+    expect(shown(false)).toBe("16 checked, none missing, 6.5 MB/s");
+    expect(shown(true)).toBe("16 checked, none missing, 6.5 MB/s last time");
+  });
+
   it("walks through the browser's part once the server is ready", () => {
     const ready = (p: Partial<Progress> = {}) => stream("ready", p);
     const tail = (info: StreamInfo, b: Browser) => states(info, b).slice(4);

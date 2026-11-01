@@ -12,6 +12,7 @@ use futures_util::future::{BoxFuture, join_all};
 
 use super::layout::{FileLayout, Span};
 use super::read::{ReadAt, ReadError, clamp_read};
+use super::recall::Tape;
 use crate::usenet::fetch::Fetcher;
 use crate::usenet::pool::{Dialer, Priority};
 
@@ -32,12 +33,27 @@ pub struct ArticleFile<D: Dialer> {
     readahead: u32,
     window: Mutex<Option<RangeInclusive<u32>>>,
     pub gaps: Arc<Gaps>,
+    /// What earlier reads of this file returned (docs/specs/nzb-library.md).
+    tape: Option<Arc<Tape>>,
 }
 
 impl<D: Dialer> ArticleFile<D> {
     /// `readahead` = parts to prefetch beyond a read.
     pub fn new(fetcher: Arc<Fetcher<D>>, layout: FileLayout, readahead: u32) -> Self {
-        ArticleFile { fetcher, layout, readahead, window: Mutex::new(None), gaps: Arc::new(Gaps::default()) }
+        ArticleFile {
+            fetcher,
+            layout,
+            readahead,
+            window: Mutex::new(None),
+            gaps: Arc::new(Gaps::default()),
+            tape: None,
+        }
+    }
+
+    /// Reads are served from `tape` when it can, and kept on it otherwise.
+    pub fn with_tape(mut self, tape: Arc<Tape>) -> Self {
+        self.tape = Some(tape);
+        self
     }
 
     pub fn layout(&self) -> &FileLayout {
@@ -95,7 +111,13 @@ impl<D: Dialer> ReadAt for ArticleFile<D> {
             if n == 0 {
                 return Ok(0);
             }
+            if let Some(t) = &self.tape
+                && t.read(off, buf.get_mut(..n).ok_or(ReadError::Corrupt("span"))?)
+            {
+                return Ok(n);
+            }
             let spans = self.layout.plan(off, n as u64);
+            let mut whole = true;
             // All the articles this read needs, at once.
             let articles = join_all(spans.iter().map(|s| self.fetch_span(s))).await;
             for (span, article) in spans.iter().zip(articles) {
@@ -111,8 +133,13 @@ impl<D: Dialer> ReadAt for ArticleFile<D> {
                     None => {
                         dest.fill(0);
                         self.gaps.bytes.fetch_add(span.len, Ordering::Relaxed);
+                        whole = false;
                     }
                 }
+            }
+            // Zeros standing in for a lost article are not what the file says.
+            if let Some(t) = self.tape.as_ref().filter(|_| whole) {
+                t.keep(off, buf.get(..n).unwrap_or_default());
             }
             if let Some(last) = spans.last() {
                 self.advance_window(last.part);
@@ -174,6 +201,23 @@ mod tests {
         let got = f.read_at(off, &mut b).await.unwrap();
         b.truncate(got);
         b
+    }
+
+    #[tokio::test]
+    async fn a_tape_answers_without_usenet_and_never_keeps_a_gap() {
+        let (s, layout, fetcher) = setup(&[3]);
+        let tape = Arc::new(Tape::new(1 << 20));
+        let f = ArticleFile::new(fetcher, layout, 0).with_tape(Arc::clone(&tape));
+        let data = file_bytes();
+        assert_eq!(read(&f, 100, 500).await, data[100..600]);
+        let bodies = || s.stats.bodies.load(Ordering::SeqCst);
+        let seen = bodies();
+        assert_eq!(read(&f, 100, 500).await, data[100..600], "the same read again");
+        assert_eq!(bodies(), seen, "came off the tape");
+        // Part 3 is lost: the reader gets zeros, the tape nothing.
+        assert!(read(&f, 2100, 300).await.iter().all(|&b| b == 0));
+        let mut b = [0u8; 300];
+        assert!(!tape.read(2100, &mut b));
     }
 
     #[tokio::test]

@@ -78,7 +78,8 @@ function found(key: string, info: StreamInfo): string | null {
       if (!p.checked) return null;
       const c = p.checked;
       const missing = c.missing === 0 ? "none missing" : `${formatCount(c.missing)} missing`;
-      const speed = c.mbps > 0 ? `, ${c.mbps.toFixed(1)} MB/s` : "";
+      const when = p.remembered ? " last time" : "";
+      const speed = c.mbps > 0 ? `, ${c.mbps.toFixed(1)} MB/s${when}` : "";
       return `${formatCount(c.sampled)} checked, ${missing}${speed}`;
     }
     case "opening":

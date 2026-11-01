@@ -27,8 +27,9 @@ use crate::db::nzb_library::{
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::stream::session::{StreamFailure, StreamInfo};
-use crate::stream::source::{self, Fetched, NzbSource};
+use crate::stream::source::{self, Fetched, Keep, NzbSource};
 use crate::usenet::nzb::{self, Password};
+use crate::vfs::recall::Recall;
 
 /// Characters of a name, as the table's check counts them.
 const NAME_MAX: usize = 255;
@@ -267,6 +268,52 @@ async fn open(st: &AppState, id: i64, row: SealedRow) -> Option<(Zeroizing<Vec<u
     .ok()?
 }
 
+/// What an entry's last start left. One that cannot be used is no reason not to play: it is rewritten.
+async fn recall_of(st: &AppState, id: i64, digest: Vec<u8>) -> Option<Recall> {
+    let sealed = db::start_facts(&st.db, id).await.ok()??;
+    let key = Arc::clone(&st.key);
+    let opened = tokio::task::spawn_blocking(move || {
+        source::open_start(&key, &digest, &sealed).and_then(|record| Recall::decode(&record))
+    })
+    .await
+    .ok()?;
+    if opened.is_none() {
+        tracing::warn!(entry = id, "what an NZB Library entry's last start left cannot be used");
+    }
+    opened
+}
+
+/// Seals what a start learned and stores it, if an entry holds this NZB.
+pub(super) async fn store_start(st: &AppState, digest: [u8; 32], recall: Arc<Recall>) {
+    if !matches!(db::id_of(&st.db, &digest).await, Ok(Some(_))) {
+        return;
+    }
+    let key = Arc::clone(&st.key);
+    let sealed = tokio::task::spawn_blocking(move || {
+        recall.encode().and_then(|record| source::seal_start(&key, &digest, &record))
+    })
+    .await;
+    match sealed {
+        Ok(Some(sealed)) => {
+            if let Err(e) = db::set_start_facts(&st.db, &digest, &sealed, crate::now()).await {
+                tracing::warn!(error = %e, "what a start learned could not be stored");
+            }
+        }
+        // Too large to keep: the release plays, only without a head start.
+        Ok(None) => tracing::info!("what a start learned is too large to store"),
+        Err(e) => tracing::error!(error = %e, "sealing what a start learned panicked"),
+    }
+}
+
+/// The [`Keep`] for the NZB with this digest.
+pub(super) fn keeper(st: &AppState, digest: [u8; 32]) -> Keep {
+    let st = st.clone();
+    Arc::new(move |recall| {
+        let st = st.clone();
+        Box::pin(async move { store_start(&st, digest, recall).await })
+    })
+}
+
 /// Builds the session's NZB from the row. It runs inside the session, like a grab from the indexer.
 async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     let failure = |detail: &str| {
@@ -275,13 +322,15 @@ async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     let row = db::sealed(&st.db, id).await.map_err(|_| failure("the entry could not be read"))?;
     let row = row.ok_or_else(|| failure("the entry was deleted"))?;
     let (name, indexer) = (row.name.clone(), row.indexer.clone());
+    let recall = recall_of(&st, id, row.digest.clone()).await;
     let (bytes, password) = open(&st, id, row).await.ok_or_else(|| failure("the sealed NZB does not open"))?;
     let mut parsed = nzb::parse(&bytes).map_err(|e| failure(&e.to_string()))?;
     if let Some(p) = password.clone() {
         parsed.offer_password(p);
     }
     let source = NzbSource::new(bytes.to_vec(), &parsed, Some(name), password, indexer);
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)) })
+    let keep = Some(keeper(&st, source.digest));
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall, keep })
 }
 
 #[utoipa::path(get, path = "/api/v1/nzb-library", tag = "nzb-library", responses((status = 200, body = [NzbEntry])))]
@@ -330,6 +379,10 @@ pub async fn save_nzb(
     match db::insert(&st.db, &new, now).await? {
         Inserted::New(entry) => {
             audit(&st.db, now, &p.actor(), "nzb_library.save", Some(&entry.to_string()), json!({})).await?;
+            // A stream that got ready before this had no row to write to.
+            if let Some(recall) = session.recall() {
+                store_start(&st, src.digest, recall).await;
+            }
             let row = db::get(&st.db, entry).await?.ok_or(ApiError::NOT_FOUND)?;
             Ok((StatusCode::CREATED, Json(row.into())))
         }

@@ -1339,6 +1339,8 @@ marked, so "cannot be streamed" says where it stopped. Once the film can play it
   each file), `volumes` (RAR headers, one read per volume), `password` (a key derivation or a trial,
   no count), `contents` (first bytes of each member of an archive), `articles` (the `STAT` sample),
   `speed` (the test download, no count), `index` (the container's index, counted in `bytes_read`).
+  `remembered` says the start used what an earlier one of a saved release learned
+  (docs/specs/nzb-library.md): those steps pass in moments, and the speed shown is the one measured then.
 - `bytes_read`: bytes taken from the media file, so "Reading the video" visibly moves or does not.
 - `quiet_ms`: since anything moved. This is the figure that tells slow from stuck.
 - `nzb`, `file`, `checked`: what is known so far, each set when its step ends, also on a stream that

@@ -7443,6 +7443,8 @@ export interface components {
              * @description Milliseconds since anything moved.
              */
             quiet_ms: number;
+            /** @description The start used what an earlier one learned, so the speed is the one measured then. */
+            remembered: boolean;
             segments_building: number;
             /** Format: int64 */
             segments_built: number;

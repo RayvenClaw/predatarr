@@ -21604,7 +21604,8 @@
           "segments_building",
           "last_build_ms",
           "providers",
-          "articles_in_flight"
+          "articles_in_flight",
+          "remembered"
         ],
         "properties": {
           "articles_in_flight": {
@@ -21670,6 +21671,10 @@
             "format": "int64",
             "description": "Milliseconds since anything moved.",
             "minimum": 0
+          },
+          "remembered": {
+            "type": "boolean",
+            "description": "The start used what an earlier one learned, so the speed is the one measured then."
           },
           "segments_building": {
             "type": "integer",

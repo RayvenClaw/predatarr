@@ -83,6 +83,44 @@ All under `/api/v1`, all need a principal.
 any) and `library_poster` (that entry has a poster). The last two are read from the database on each
 answer, so a deleted entry shows the button again.
 
+## A faster start
+
+A library play could still take over ten seconds and a search play twice that, almost all of
+it before the first picture: a release of 100 RAR volumes fetches the first article of each
+file, and the health check takes its own seconds. None of that answer changes: articles are immutable, so
+what a release's headers say today they say for good.
+
+So an entry keeps what its start learned, in table `nzb_start`, and the next play reads that instead of
+Usenet. This is the start only: no segment of the film is stored.
+
+| What is kept | Why |
+|---|---|
+| Each posted file's size, part size and yEnc name, and its first bytes | Otherwise one article per file is fetched |
+| The byte ranges read from the posted files while assembling (RAR and 7z headers, the first bytes of each member) | Otherwise more articles per volume |
+| The byte ranges read from the media file while opening it (Cues, `moov`, `idx1`, FLV tags), decrypted and unpacked | Otherwise the index is fetched, and for a compressed archive decoded, again |
+| The measured speed | Otherwise four articles are downloaded to measure it |
+
+- **Ranges, not parsed structures.** Every parser runs as before over the bytes it read last time, so
+  all containers and archives share one mechanism, nothing needs a stored format per parser, and a
+  later parser that reads something new only misses: it goes to Usenet and the row is updated.
+- **What is checked on a known start.** Up to 16 `STAT`s spread over the media files, no download,
+  because a takedown is the one thing that does change. Any article missing or unanswered runs the full
+  check. The speed shown is the remembered one, and the GUI says so.
+- **A start that fails on remembered facts starts over without them**, so a bad row can never lock an
+  entry. Only the full run decides that a release cannot play.
+- **Only clean starts are kept.** A start that met a gap stores nothing: zero-filled bytes must not
+  become the film's index. A failed start stores nothing either.
+- **When it is written.** When a stream is ready and its NZB is saved, and when Save NZB is pressed on a
+  stream that is ready. A stream from the search whose NZB is already saved fills the row too. A search
+  play does not read the row.
+- **Secret as the NZB.** The row holds file names and decrypted headers, so it is zlib plus XChaCha with AAD
+  `nzb_library:<digest hex>:start`, never selected for a list and never logged. `/ai/nzb-library` shows its
+  size as `start_bytes`, and `/ai/streams*` say `remembered`.
+- **Limits.** 2 MiB per posted file, 32 MiB of media index, 32 MiB in all before compression; a start that
+  needs more plays normally and stores nothing. A row that does not open, or has another format version,
+  is ignored and rewritten.
+- It goes with its entry, and is rebuilt by the next play if lost. Backups hold it like any other row.
+
 ## Sessions
 
 `Sessions::create` takes a future that gives a `Fetched`: the parsed `Nzb` plus an optional
