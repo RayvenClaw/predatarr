@@ -1,0 +1,5 @@
+# What the bundled SQLite is built with, here and not in the Dockerfile, so tests run the SQLite
+# that ships. Off: extensions predatarr never uses, and loading one from a file. FTS5 (item search),
+# dbstat (/api/v1/ai/database) and JSON stay. tests/sqlite_build.rs holds this list to account.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_SOUNDEX -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION"

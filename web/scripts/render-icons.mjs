@@ -4,6 +4,12 @@
 //
 //   node scripts/render-icons.mjs public
 //
+// Chromium writes them about four times too large, so recompress them, without changing a pixel,
+// in a throwaway container before committing:
+//
+//   docker run --rm -v "$PWD/public":/w:Z -w /w alpine:3.24 \
+//     sh -c 'apk add -q --no-cache oxipng && oxipng -q -o max --strip safe *.png'
+//
 // The plain icons keep the logo's rounded corners. A maskable icon and Apple's are filled to the edge,
 // because the device cuts its own shape: Android masks to a circle or squircle inside the middle 80 %,
 // and iOS paints transparent corners black.

@@ -1,4 +1,4 @@
-# predatarr runtime image (SPEC §10). Every FROM is pinned by tag and digest.
+# predatarr runtime image (SPEC §10). Every FROM that names an image is pinned by tag and digest.
 #
 #   docker build -t predatarr:local .
 #   docker run --rm --network none predatarr:local gen-key > secrets/predatarr_key
@@ -25,18 +25,26 @@ RUN pnpm run build && node scripts/precompress.mjs dist
 FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
+COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./
 COPY migrations migrations
 COPY src src
-# musl targets link statically, so the binary runs on distroless/static.
+# musl targets link statically, so the binary needs nothing from the image it runs in.
 RUN cargo build --release --locked \
  && mkdir /data
+# A child of what is copied, because COPY gives the directory it is told to create default modes.
+RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
 
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
+# Nothing but predatarr: TLS roots are built into the binary, times are UTC or a fixed offset, and
+# the user is a number, so no CA bundle, time zones or passwd file are needed. Docker adds /dev and
+# the resolver files itself.
+FROM scratch
 COPY --from=build /src/target/release/predatarr /predatarr
 COPY --from=web /web/dist /web
 # An empty /data owned by the runtime user; named volumes inherit it.
 COPY --from=build --chown=65532:65532 /data /data
+# Writable when the container is not read-only, as it was on the image before this one.
+COPY --from=build /image /
 ENV PREDATARR_BIND=0.0.0.0:9797 \
     PREDATARR_DATA_DIR=/data
 USER 65532:65532

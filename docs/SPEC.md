@@ -824,10 +824,10 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
 
 ## 10. Packaging
 
-- **Dockerfile**, multi-stage, every `FROM` pinned by tag + digest:
+- **Dockerfile**, multi-stage, every `FROM` that names an image pinned by tag + digest:
   1. `node:26-alpine` builds `web/` with `pnpm install --frozen-lockfile && pnpm run build` (pnpm through corepack, pinned by hash in `web/package.json`).
   2. `rust:<stable>-alpine` builds the static musl binary with `cargo build --release --locked`.
-  3. `gcr.io/distroless/static-debian13` (`nonroot`) holds `/predatarr`, `/web`, `USER 65532:65532`,
+  3. `scratch` holds `/predatarr`, `/web`, an empty `/data` and `/tmp`, `USER 65532:65532`,
      `EXPOSE 9797`, `HEALTHCHECK CMD ["/predatarr","healthcheck"]`.
 - **Runtime:**
 
