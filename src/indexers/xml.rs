@@ -120,6 +120,18 @@ fn url_ok(v: &str) -> Option<String> {
     (v.starts_with("https://") || v.starts_with("http://")).then_some(v)
 }
 
+/// A magnet URI fit to hand on: bounded, no control characters, and ASCII, as it may go out in a
+/// `Location` header.
+pub fn magnet_ok(v: &str) -> Option<String> {
+    let v = clean(v, MAX_URL)?;
+    (is_magnet(&v) && v.is_ascii()).then_some(v)
+}
+
+/// Whether a release's link is a magnet rather than a file to fetch.
+pub fn is_magnet(link: &str) -> bool {
+    link.starts_with("magnet:?")
+}
+
 /// Query parameters that carry an indexer credential in a URL.
 const CREDENTIAL_PARAMS: [&str; 6] = ["apikey=", "api_key=", "passkey=", "torrent_pass=", "authkey=", "token="];
 
@@ -166,7 +178,12 @@ struct Item {
 
 impl Item {
     fn finish(self) -> Option<Release> {
-        let link = url_ok(&self.link).or_else(|| url_ok(&self.enclosure))?;
+        // A file to fetch if there is one, else the magnet: some trackers only have that.
+        let link = url_ok(&self.link)
+            .or_else(|| url_ok(&self.enclosure))
+            .or_else(|| magnet_ok(&self.link))
+            .or_else(|| magnet_ok(&self.enclosure))
+            .or_else(|| get(&self.attrs, "magneturl").and_then(magnet_ok))?;
         let title = clean(&self.title, MAX_TEXT)?;
         let size = if self.size > 0 { self.size } else { self.enclosure_len };
         if size == 0 {
@@ -190,7 +207,7 @@ impl Item {
             }
             let Some(mut val) = clean(&v, 512) else { continue };
             if k == "magneturl" {
-                if !val.starts_with("magnet:?") {
+                if magnet_ok(&val).is_none() {
                     continue;
                 }
             } else if k == "coverurl" {
@@ -200,6 +217,10 @@ impl Item {
                 }
             }
             attrs.push((k, val));
+        }
+        // The manual search page offers a release's magnet from this attribute.
+        if is_magnet(&link) && !attrs.iter().any(|(k, _)| k == "magneturl") {
+            attrs.push(("magneturl".to_owned(), link.clone()));
         }
         // Goes to the *arr and to the manual search page as the release's page, so it is held to the
         // same rule as the guid. Such a link is just left out.
@@ -582,7 +603,9 @@ pub fn page_xml(page: &Page, torrent: bool, link_for: impl Fn(&Release) -> Strin
             s.push_str(&format!("<{ns}:attr name=\"category\" value=\"{c}\"/>"));
         }
         for (k, v) in &r.attrs {
-            if k == "size" || k == WOULD_TITLE || k == AMBIGUOUS_TITLE {
+            // A magnet stays behind the download link: an *arr that saw one would hand it straight
+            // to the download client, and the grab would pass predatarr by.
+            if k == "size" || k == "magneturl" || k == WOULD_TITLE || k == AMBIGUOUS_TITLE {
                 continue;
             }
             s.push_str(&format!("<{ns}:attr name=\"{}\" value=\"{}\"/>", esc(k), esc(v)));
@@ -660,6 +683,33 @@ mod tests {
         assert_eq!(safe_guid(Some(kept.to_owned()), link), kept);
         // A short path holds no key, and an id that happens to contain it stays.
         assert_eq!(safe_guid(Some("abc/1".to_owned()), "https://t.example/1"), "abc/1");
+    }
+
+    #[test]
+    fn a_release_may_be_only_a_magnet_but_the_arr_never_sees_one() {
+        const MAGNET: &str = "magnet:?xt=urn:btih:abc";
+        let page = |link: &str, attr: &str| {
+            let body = format!(
+                r#"<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>T</title><guid>g</guid>
+<link>{link}</link><size>5</size><torznab:attr name="magneturl" value="{attr}"/></item></channel></rss>"#
+            );
+            parse_page(body.as_bytes()).unwrap()
+        };
+        let only = page(MAGNET, "");
+        assert_eq!(only.releases[0].link, MAGNET);
+        assert_eq!(only.releases[0].attrs, vec![("magneturl".to_owned(), MAGNET.to_owned())]);
+        assert_eq!(page("", MAGNET).releases[0].link, MAGNET, "the attribute alone is a link");
+
+        // A file comes first; a magnet beside it stays an attribute, and stays here.
+        let both = page("https://idx/1", MAGNET);
+        assert_eq!(both.releases[0].link, "https://idx/1");
+        assert!(!page_xml(&both, true, |r| r.link.clone()).contains("magnet"));
+
+        // Nothing else passes for one, and it must fit a header.
+        for bad in ["javascript:alert(1)", "magnet:xt=urn:btih:abc", "magnet:?dn=ünï"] {
+            assert!(page(bad, "").releases.is_empty(), "{bad}");
+            assert!(page("", bad).releases.is_empty(), "{bad}");
+        }
     }
 
     #[test]

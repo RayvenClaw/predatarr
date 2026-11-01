@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST, RETRY_AFTER};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST, LOCATION, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -26,7 +26,7 @@ use crate::indexers::params::{Kind, Mode, ParamError, Query};
 use crate::indexers::service::{Answered, LinkRefused};
 use crate::indexers::stats;
 use crate::indexers::sync;
-use crate::indexers::upstream::{self, NZB_RULES, TORRENT_RULES};
+use crate::indexers::upstream::{self, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::settings::FilterMode;
@@ -586,7 +586,7 @@ impl Ctx<'_> {
         let mut kept = releases.iter_mut().filter(|(_, e)| e.decision == "sent");
         page.releases.retain_mut(|r| {
             let entry = kept.next();
-            match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title) {
+            match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title, attr(r, "magneturl")) {
                 Some(token) => {
                     r.link = format!("{base}/dl/{token}");
                     true
@@ -989,7 +989,7 @@ async fn download(
     };
     let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
     let log = |origin, error| log(link.title.clone(), origin, error);
-    match grab(&st, &ix, &link.url).await {
+    match grab(&st, &ix, &link.url, link.magnet.as_deref()).await {
         Ok(file) => {
             log(file.origin, None);
             served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))
@@ -1001,7 +1001,7 @@ async fn download(
     }
 }
 
-/// A release file, from the file cache or the indexer.
+/// A release file, from the file cache or the indexer. With [`MAGNET_TYPE`], the magnet URI.
 pub(crate) struct Grabbed {
     pub body: Vec<u8>,
     pub content_type: String,
@@ -1014,10 +1014,20 @@ pub(crate) fn file_ext(ix: &IndexerRow) -> &'static str {
 }
 
 /// Fetch the release file behind `url` within the indexer's grab budget. A retried grab is served
-/// from the last few minutes' copy and costs no second grab. The error is the request log's code.
-pub(crate) async fn grab(st: &AppState, ix: &IndexerRow, url: &str) -> Result<Grabbed, &'static str> {
+/// from the last few minutes' copy and costs no second grab. A torrent link that is a magnet needs
+/// no fetch, and `magnet`, the release's own, stands in when the file cannot be had. The error is
+/// the request log's code.
+pub(crate) async fn grab(
+    st: &AppState,
+    ix: &IndexerRow,
+    url: &str,
+    magnet: Option<&str>,
+) -> Result<Grabbed, &'static str> {
     let now = crate::now();
     let rules = if ix.protocol == "torrent" { &TORRENT_RULES } else { &NZB_RULES };
+    if xml::is_magnet(url) && !rules.magnet {
+        return Err("indexer_link_refused");
+    }
     let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
     let file_key = {
         let mut h = <sha2::Sha256 as sha2::Digest>::new();
@@ -1036,6 +1046,15 @@ pub(crate) async fn grab(st: &AppState, ix: &IndexerRow, url: &str) -> Result<Gr
         }
         Err(_) => return Err("internal_error"),
     }
+    let keep = async |content_type: &'static str, body: Vec<u8>| {
+        if body.len() <= FILE_CACHE_MAX {
+            let _ = db::file_put(&st.db, &file_key, ix.id, content_type, &body, now + FILE_CACHE_SECS).await;
+        }
+        Grabbed { body, content_type: content_type.to_owned(), origin: "miss" }
+    };
+    if xml::is_magnet(url) {
+        return Ok(keep(MAGNET_TYPE, url.as_bytes().to_vec()).await);
+    }
     let Some((client, public_only)) = st.indexers.download_client(ix, url).await else {
         return Err("internal_error");
     };
@@ -1045,22 +1064,29 @@ pub(crate) async fn grab(st: &AppState, ix: &IndexerRow, url: &str) -> Result<Gr
     let outcome = fetched.as_ref().map_or_else(stats::outcome_of, |_| "ok");
     st.indexers.record_call(ix.id, "grab", outcome, upstream_started.elapsed(), None);
     match fetched {
-        Ok(file) => {
-            if file.body.len() <= FILE_CACHE_MAX {
-                let _ =
-                    db::file_put(&st.db, &file_key, ix.id, file.content_type, &file.body, now + FILE_CACHE_SECS).await;
-            }
-            Ok(Grabbed { body: file.body, content_type: file.content_type.to_owned(), origin: "miss" })
-        }
+        Ok(file) => Ok(keep(file.content_type, file.body).await),
         Err(e) => {
             tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "a release download failed");
-            Err(e.code())
+            match magnet.filter(|_| rules.magnet) {
+                Some(magnet) => Ok(keep(MAGNET_TYPE, magnet.as_bytes().to_vec()).await),
+                None => Err(e.code()),
+            }
         }
     }
 }
 
-/// A release file as an attachment named `filename` (ASCII letters, digits, `.`, `-`, `_` only).
+/// A release file as an attachment named `filename` (ASCII letters, digits, `.`, `-`, `_` only). A
+/// magnet is a redirect to it, which the *arr hands to the download client (spec §5.4).
 pub(crate) fn served(body: Vec<u8>, content_type: &str, filename: &str) -> Response {
+    if content_type == MAGNET_TYPE {
+        let mut resp = match HeaderValue::from_bytes(&body) {
+            Ok(magnet) => (StatusCode::FOUND, [(LOCATION, magnet)]).into_response(),
+            Err(_) => StatusCode::NOT_FOUND.into_response(),
+        };
+        resp.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        resp.extensions_mut().insert(RawResponse);
+        return resp;
+    }
     let mut resp = Response::new(Body::from(body));
     let h = resp.headers_mut();
     if let Ok(v) = HeaderValue::from_str(content_type) {

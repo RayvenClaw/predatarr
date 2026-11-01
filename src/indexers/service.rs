@@ -1241,6 +1241,9 @@ impl Indexers {
         }
         let body = upstream::get_xml(target, &job.query.upstream_pairs(), PAGE_CAP).await?;
         let mut page = xml::parse_page(&body).map_err(map_parse)?;
+        if job.ix.protocol != "torrent" {
+            page.releases.retain(|r| !xml::is_magnet(&r.link));
+        }
         let aad = cache_link_aad(job.ix.id);
         for r in &mut page.releases {
             r.link = hex::encode(self.key.encrypt(r.link.as_bytes(), &aad));
@@ -1251,9 +1254,19 @@ impl Indexers {
     // ---- download links -----------------------------------------------------------------------------
 
     /// A proxy link for one cached release, bound to an instance and an indexer, valid for
-    /// [`LINK_TTL_SECS`]. It carries the release title (as the *arr saw it) for the request log.
-    pub fn mint_link(&self, instance_id: i64, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
-        self.mint(indexer_id, stored_link, title, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
+    /// [`LINK_TTL_SECS`]. It carries the release title (as the *arr saw it) for the request log, and
+    /// the release's magnet, which the *arr never sees beside the link.
+    pub fn mint_link(
+        &self,
+        instance_id: i64,
+        indexer_id: i64,
+        stored_link: &str,
+        title: &str,
+        magnet: Option<&str>,
+    ) -> Option<String> {
+        let url = self.stored_url(indexer_id, stored_link)?;
+        let magnet = magnet.filter(|_| !xml::is_magnet(&url));
+        self.mint(url, title, magnet, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
     }
 
     /// What a token holds, if it is genuine and for this pair and has not expired.
@@ -1262,36 +1275,44 @@ impl Indexers {
     }
 
     /// A link for one release of a manual search (`/api/v1/search`): bound to the indexer and to
-    /// the signed-in API, never valid on `/torznab`.
+    /// the signed-in API, never valid on `/torznab`. A release that is only a magnet has no file to
+    /// link to; the page offers the magnet itself.
     pub fn mint_manual_link(&self, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
-        self.mint(indexer_id, stored_link, title, MANUAL_LINK_TTL_SECS, &manual_dl_aad(indexer_id))
+        let url = self.stored_url(indexer_id, stored_link).filter(|u| !xml::is_magnet(u))?;
+        self.mint(url, title, None, MANUAL_LINK_TTL_SECS, &manual_dl_aad(indexer_id))
     }
 
     pub fn open_manual_link(&self, indexer_id: i64, token: &str) -> Option<OpenLink> {
         self.open(token, &manual_dl_aad(indexer_id)).ok()
     }
 
-    fn mint(&self, indexer_id: i64, stored_link: &str, title: &str, ttl: i64, aad: &[u8]) -> Option<String> {
+    /// The link of a cached release, unsealed.
+    fn stored_url(&self, indexer_id: i64, stored_link: &str) -> Option<String> {
         let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
+        String::from_utf8(url.to_vec()).ok()
+    }
+
+    fn mint(&self, url: String, title: &str, magnet: Option<&str>, ttl: i64, aad: &[u8]) -> Option<String> {
         let payload = serde_json::to_vec(&LinkPayload {
-            u: String::from_utf8(url.to_vec()).ok()?,
+            u: url,
             e: crate::now() + ttl,
             n: Some(title.chars().take(LINK_TITLE_MAX).collect()),
+            m: magnet.map(str::to_owned),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, aad)))
     }
 
     fn open(&self, token: &str, aad: &[u8]) -> Result<OpenLink, LinkRefused> {
-        if token.len() > 8192 {
+        if token.len() > MAX_TOKEN {
             return Err(LinkRefused::Forged);
         }
         let blob = hex::decode(token).ok_or(LinkRefused::Forged)?;
         let plain = self.key.decrypt(&blob, aad).map_err(|_| LinkRefused::Forged)?;
         let p: LinkPayload = serde_json::from_slice(&plain).map_err(|_| LinkRefused::Forged)?;
         if p.e > crate::now() {
-            Ok(OpenLink { url: p.u, title: p.n })
+            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m })
         } else {
             Err(LinkRefused::Expired { title: p.n })
         }
@@ -1308,6 +1329,8 @@ pub struct OpenLink {
     pub url: String,
     /// The release title it names.
     pub title: Option<String>,
+    /// The release's magnet, for when the file cannot be had.
+    pub magnet: Option<String>,
 }
 
 /// Why a download link does not open.
@@ -1321,6 +1344,9 @@ pub enum LinkRefused {
 
 /// Most characters of a release title a download link carries.
 const LINK_TITLE_MAX: usize = 300;
+/// Longest token that opens: above any made from a longest link, title and magnet, or the *arr's
+/// own link would count as a forged one.
+const MAX_TOKEN: usize = 16_384;
 
 #[derive(Serialize, Deserialize)]
 struct LinkPayload {
@@ -1329,6 +1355,9 @@ struct LinkPayload {
     /// The release title; absent in links minted before the request log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     n: Option<String>,
+    /// The release's magnet, when it has one beside a file link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    m: Option<String>,
 }
 
 /// The first byte of a cache body that [`Indexers::pack`] wrote. Bodies from before are the JSON

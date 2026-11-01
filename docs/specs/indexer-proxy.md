@@ -161,8 +161,17 @@ Torznab XML (`torznab:attr`, `newznab:attr` kept for: `seeders`, `peers`, `infoh
 Unknown attributes are dropped. Items with no title, no link or no size are dropped and counted.
 
 - **Link rewrite.** `link` and the enclosure `url` become `…/dl/{link_id}`; the upstream URL (which
-  usually carries the upstream key) is stored encrypted in `release_link` (expires after 24 h) and
-  never leaves predatarr. Magnet URIs (`magneturl`) pass through: they carry no key.
+  usually carries the upstream key) travels encrypted in the link and never leaves predatarr.
+- **Magnets stay behind the link.** `magneturl` is kept but never written for the *arr: an *arr
+  that sees one hands it straight to its download client (it prefers a magnet to the file), so the
+  grab would pass predatarr by, unlogged, uncounted and outside the indexer's limit. The magnet
+  travels encrypted in the link instead. `/dl/{id}` answers `302` to it, which Radarr and Sonarr
+  hand to the client, in three cases: the release has only a magnet (`link`, `enclosure` or
+  `magneturl`), the indexer redirects the file link to one, or the file cannot be had. All three
+  count as a grab and are logged like one; a spent limit is the usual `404`. None of this applies
+  to Usenet: such a release is dropped and such a redirect refused. A manual search shows the magnet
+  as before and has no download link for a release that is only a magnet. The download client
+  fetches a magnet's data itself, so an indexer's proxy never applies to that part.
 - **Grab.** `/dl/{id}` fetches the file upstream, streams it to the *arr, counts one grab
   (`grabs_per_day`), and records it so the Outcomes page can attribute a fix to the indexer
   directly (SPEC §7.10, today inferred from *arr history). Expired id → `404` and the *arr

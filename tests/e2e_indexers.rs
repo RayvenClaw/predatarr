@@ -3,6 +3,7 @@
 //! save test and searches go through the proxy, repeated searches hit the cache, and sync removes
 //! only what it created. Every linked indexer shares one entry per protocol, so one *arr search
 //! reaches all of them. An indexer that goes down stays out of the *arr's own failure list.
+//! Torrent grabs reach the *arr through predatarr in every form an indexer hands them out.
 //!
 //! Ignored by default; `docker compose -f compose.test.yaml run --rm e2e-indexers`.
 
@@ -565,4 +566,161 @@ async fn an_indexer_that_goes_down_never_shows_as_failed_in_radarr() {
     let r = p.ok(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(json!({}))).await;
     assert_eq!(r["deleted"], json!(1), "{r}");
     p.ok(DELETE, &format!("/api/v1/indexers/{ix}"), None).await;
+}
+
+/// One *arr grabs one release per way a torrent indexer hands out a magnet: `search` lists them.
+async fn grabs_every_kind_of_torrent(p: &Api, arr: &Api, kind: &str, base_url: String, search: &str) {
+    const DELETE: reqwest::Method = reqwest::Method::DELETE;
+    const GET: reqwest::Method = reqwest::Method::GET;
+    const POST: reqwest::Method = reqwest::Method::POST;
+    const PUT: reqwest::Method = reqwest::Method::PUT;
+    let instances = p.ok(GET, "/api/v1/instances", None).await;
+    let instance = match instances.as_array().unwrap().iter().find(|i| i["kind"] == kind) {
+        Some(i) => i["id"].as_i64().unwrap(),
+        None => p
+            .ok(
+                POST,
+                "/api/v1/instances",
+                Some(json!({ "kind": kind, "name": kind, "base_url": base_url, "api_key": secret("arr_key"), "allow_http": true })),
+            )
+            .await["id"]
+            .as_i64()
+            .unwrap(),
+    };
+    let ix = p
+        .ok(POST, "/api/v1/indexers", Some(json!({ "name": format!("e2e-magnets-{kind}"), "protocol": "torrent", "base_url": "http://indexer:8080/magnets", "allow_http": true, "api_key": "UPSTREAMKEY-e2e" })))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    p.ok(PUT, &format!("/api/v1/instances/{instance}/indexers/{ix}"), Some(json!({}))).await;
+    p.ok(
+        PUT,
+        &format!("/api/v1/instances/{instance}/indexer-sync"),
+        Some(json!({ "level": "full", "proxy_url": "http://predatarr:9797" })),
+    )
+    .await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(json!({}))).await;
+    assert_eq!(r["failed"], json!(0), "{r}");
+
+    // A download client that needs nothing behind it: files and magnets go to a folder.
+    let schema = arr.ok(GET, "/api/v3/downloadclient/schema", None).await;
+    let mut client =
+        schema.as_array().unwrap().iter().find(|s| s["implementation"] == "TorrentBlackhole").unwrap().clone();
+    client["name"] = json!("e2e-blackhole");
+    client["enable"] = json!(true);
+    for f in client["fields"].as_array_mut().unwrap() {
+        match f["name"].as_str() {
+            Some("torrentFolder" | "watchFolder") => f["value"] = json!("/config"),
+            Some("saveMagnetFiles") => f["value"] = json!(true),
+            _ => {}
+        }
+    }
+    let client_id = arr.ok(POST, "/api/v3/downloadclient?forceSave=true", Some(client)).await["id"].as_i64().unwrap();
+
+    let found = arr.ok(GET, search, None).await;
+    let releases: Vec<&Value> = found.as_array().unwrap().iter().collect();
+    let ways = ["BOTH", "ONLY", "REDIRECT", "BROKEN"];
+    for way in ways {
+        let r = releases
+            .iter()
+            .find(|r| r["title"].as_str().unwrap().ends_with(&format!("-{way}")))
+            .unwrap_or_else(|| panic!("{kind} did not get {way}: {found}"));
+        assert!(r["magnetUrl"].as_str().unwrap_or("").is_empty(), "{kind} saw a magnet: {r}");
+        let url = r["downloadUrl"].as_str().unwrap();
+        assert!(url.starts_with(&format!("http://predatarr:9797/torznab/{instance}/{ix}/dl/")), "{url}");
+        let grab = json!({ "guid": r["guid"], "indexerId": r["indexerId"] });
+        arr.ok(POST, "/api/v3/release", Some(grab)).await;
+    }
+
+    // Every grab reached predatarr and is logged, and the *arr took each of them.
+    let log = p.ok(GET, &format!("/api/v1/indexers/requests?kind=grab&indexer={ix}"), None).await;
+    let rows = log["requests"].as_array().unwrap();
+    assert_eq!(rows.len(), ways.len(), "{log}");
+    assert!(rows.iter().all(|g| g["error"].is_null() && g["origin"] == "miss"), "{log}");
+    let history = arr.ok(GET, "/api/v3/history?page=1&pageSize=50&sortKey=date&sortDirection=descending", None).await;
+    for way in ways {
+        let grabbed =
+            history["records"].as_array().unwrap().iter().any(|h| {
+                h["eventType"] == "grabbed" && h["sourceTitle"].as_str().unwrap().ends_with(&format!("-{way}"))
+            });
+        assert!(grabbed, "{kind} did not record {way} as grabbed: {history}");
+    }
+
+    arr.ok(DELETE, &format!("/api/v3/downloadclient/{client_id}"), None).await;
+    p.ok(DELETE, &format!("/api/v1/instances/{instance}/indexers/{ix}"), None).await;
+    let r = p.ok(POST, &format!("/api/v1/instances/{instance}/indexer-sync"), Some(json!({}))).await;
+    assert_eq!(r["failed"], json!(0), "{r}");
+    p.ok(DELETE, &format!("/api/v1/indexers/{ix}"), None).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the compose.test.yaml stack"]
+async fn real_arrs_grab_every_kind_of_torrent_through_predatarr() {
+    const GET: reqwest::Method = reqwest::Method::GET;
+    const POST: reqwest::Method = reqwest::Method::POST;
+    let http = client();
+    let arr_key = secret("arr_key");
+    let radarr = Api { base: env("E2E_RADARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+    let sonarr = Api { base: env("E2E_SONARR"), http: http.clone(), headers: vec![("X-Api-Key", arr_key.clone())] };
+    let p = predatarr_session(&http).await;
+
+    for arr in [&radarr, &sonarr] {
+        let roots = arr.ok(GET, "/api/v3/rootfolder", None).await;
+        if !roots.as_array().unwrap().iter().any(|r| r["path"] == "/media/movies") {
+            arr.ok(POST, "/api/v3/rootfolder", Some(json!({ "path": "/media/movies" }))).await;
+        }
+    }
+    let profile = radarr.ok(GET, "/api/v3/qualityprofile", None).await[0]["id"].as_i64().unwrap();
+    let have = radarr.ok(GET, "/api/v3/movie", None).await;
+    let movie_id = match have.as_array().unwrap().iter().find(|m| m["tmdbId"] == 603) {
+        Some(m) => m["id"].as_i64().unwrap(),
+        None => {
+            let mut m = radarr.ok(GET, "/api/v3/movie/lookup/tmdb?tmdbId=603", None).await;
+            m["qualityProfileId"] = json!(profile);
+            m["path"] = json!("/media/movies/The Matrix (1999)");
+            m["monitored"] = json!(true);
+            m["addOptions"] = json!({ "searchForMovie": false });
+            radarr.ok(POST, "/api/v3/movie", Some(m)).await["id"].as_i64().unwrap()
+        }
+    };
+    grabs_every_kind_of_torrent(
+        &p,
+        &radarr,
+        "radarr",
+        env("E2E_RADARR"),
+        &format!("/api/v3/release?movieId={movie_id}"),
+    )
+    .await;
+
+    let profile = sonarr.ok(GET, "/api/v3/qualityprofile", None).await[0]["id"].as_i64().unwrap();
+    let have = sonarr.ok(GET, "/api/v3/series", None).await;
+    let series_id = match have.as_array().unwrap().iter().find(|s| s["tvdbId"] == 81189) {
+        Some(s) => s["id"].as_i64().unwrap(),
+        None => {
+            let mut s = sonarr.ok(GET, "/api/v3/series/lookup?term=tvdb:81189", None).await[0].clone();
+            s["qualityProfileId"] = json!(profile);
+            s["path"] = json!("/media/movies/Breaking Bad");
+            s["rootFolderPath"] = json!("/media/movies");
+            s["monitored"] = json!(true);
+            s["addOptions"] = json!({ "searchForMissingEpisodes": false });
+            sonarr.ok(POST, "/api/v3/series", Some(s)).await["id"].as_i64().unwrap()
+        }
+    };
+    let episode = wait_for("Sonarr to list the episodes", 120, || async {
+        let all = sonarr.ok(GET, &format!("/api/v3/episode?seriesId={series_id}"), None).await;
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["seasonNumber"] == 1 && e["episodeNumber"] == 1)
+            .map(|e| e["id"].clone())
+    })
+    .await;
+    grabs_every_kind_of_torrent(
+        &p,
+        &sonarr,
+        "sonarr",
+        env("E2E_SONARR"),
+        &format!("/api/v3/release?episodeId={episode}"),
+    )
+    .await;
 }

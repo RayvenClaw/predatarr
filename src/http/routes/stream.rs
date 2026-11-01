@@ -100,7 +100,7 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
     let title_password = title.as_deref().and_then(nzb::password_in_title);
     let title = title.map(|t| nzb::title_without_password(&t).to_owned());
     let fetched = match super::proxies::usenet_route(&st, ix.clone()).await {
-        Ok(routed) => grab(&st, &routed, &url).await,
+        Ok(routed) => grab(&st, &routed, &url, None).await,
         Err(_) => Err("internal"),
     };
     st.indexers.log_request(RequestAdd {

@@ -270,7 +270,8 @@ challenges (the spec's §14 D5).
 What the proxy does: queries from the *arr are validated and rebuilt (never forwarded as they are); results
 are cached in SQLite (RSS 5 min, searches 1 h, capabilities 24 h; an older answer is served when the indexer
 fails, RSS is refreshed in the background, identical requests in flight share one call); download links are
-rewritten so an indexer's key never reaches the *arr; a failing indexer backs off and one that refuses the
+rewritten so an indexer's key never reaches the *arr, and every grab passes predatarr, magnets too, which the
+*arr only gets from its download link; a failing indexer backs off and one that refuses the
 key is disabled until you fix it. Radarr and Sonarr never see an indexer fail: while it is down they get the
 cached answer or an empty page, and a failed grab looks like a release that is gone, so they never back it off
 or warn about it. predatarr keeps the indexer's health, and its hunts wait while no linked indexer can search. A hunt (and a release check) first clears the cached searches for its item

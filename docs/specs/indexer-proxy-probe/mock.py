@@ -7,7 +7,9 @@ Paths: /ok/api, /rl429/api, /rl503/api, /err100/api, /redirect/api, /textonly/ap
 /paged/api (full pages; release-filter paging probe),
 /attrs/api, /attrsmulti/api and /attrsnzb/api (the items set with /_mode?p=attrs&m=<JSON>, as Torznab or Newznab, each with its own guids; release-filter
 attribute probe),
-/dl/<n> (a fake .torrent), /_log (JSON of every request seen), /_reset.
+/magnets/api (one release per way a torrent indexer hands out magnets; magnet e2e),
+/dl/<n> (a fake .torrent), /file/<n> (a .torrent an *arr can read), /tomagnet/<n> (a redirect to a magnet),
+/broken/<n> (a failing download), /_log (JSON of every request seen), /_reset.
 """
 import hashlib, json, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +58,35 @@ def item(host, guid, title, cat=2040, tmdbid=None):
 <enclosure url="http://{host}/dl/0?apikey=UPSTREAMSECRET" length="1500000000" type="application/x-bittorrent"/>
 <torznab:attr name="category" value="{cat}"/><torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="14"/>
 <torznab:attr name="infohash" value="{hashlib.sha1(guid.encode()).hexdigest()}"/>{id_attr}</item>"""
+
+
+def magnet(name):
+    return f"magnet:?xt=urn:btih:{hashlib.sha1(name.encode()).hexdigest()}&amp;dn={name}&amp;tr=http%3A%2F%2Ftracker%3A1%2Fannounce"
+
+
+def magnets(host, q):
+    """One release per way of handing out a magnet, for the film or the episode searched (magnet e2e)."""
+    tv = q.get("t") == "tvsearch"
+    cat, ids = (5040, '<torznab:attr name="tvdbid" value="81189"/>') if tv else (2040, '<torznab:attr name="tmdbid" value="603"/>')
+    base = "Breaking.Bad.S01E01" if tv else "The.Matrix.1999"
+    out = []
+    for way, source, link, attr in [
+        ("both", "BluRay", f"http://{host}/file/1?apikey=UPSTREAMSECRET", magnet("both")),  # a file, and a magnet beside it
+        ("only", "WEBRip", magnet("only"), None),  # no file at all
+        ("redirect", "HDTV", f"http://{host}/tomagnet/1?apikey=UPSTREAMSECRET", None),  # the file link leads to a magnet
+        ("broken", "WEB-DL", f"http://{host}/broken/1?apikey=UPSTREAMSECRET", magnet("broken")),  # the file fails
+    ]:
+        a = f'<torznab:attr name="magneturl" value="{attr}"/>' if attr else ""
+        out.append(f"""<item><title>{base}.1080p.{source}.x264-{way.upper()}</title><guid>{way}-{cat}</guid><link>{link}</link>
+<pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>1500000000</size><category>{cat}</category>
+<enclosure url="{link}" length="1500000000" type="application/x-bittorrent"/>
+<torznab:attr name="category" value="{cat}"/><torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="14"/>{ids}{a}</item>""")
+    return feed(out)
+
+
+def torrent_file():
+    info = b"d6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:" + bytes(20) + b"e"
+    return b"d8:announce20:http://tracker:1/ann4:info" + info + b"e"
 
 
 def feed(items):
@@ -165,6 +196,12 @@ class H(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "mock")
         if u.path.startswith("/dl/"):
             return self.reply(200, b"d8:announce3:fooe", "application/x-bittorrent")
+        if u.path.startswith("/file/"):
+            return self.reply(200, torrent_file(), "application/x-bittorrent")
+        if u.path.startswith("/tomagnet/"):
+            return self.reply(302, "", "text/plain", {"Location": magnet("redirect").replace("&amp;", "&")})
+        if u.path.startswith("/broken/"):
+            return self.reply(500, "broken", "text/plain")
         mode = u.path.split("/")[1]
         if mode.startswith("flip"):
             mode = MODE.get(mode, "ok")
@@ -172,6 +209,8 @@ class H(BaseHTTPRequestHandler):
             return german(self, q, host)
         if mode == "paged" and t_is_search(q):
             return paged(self, q, host)
+        if mode == "magnets" and t_is_search(q):
+            return self.reply(200, magnets(host, q))
         t = q.get("t", "")
         if mode in ("attrs", "attrsmulti", "attrsnzb") and t != "caps":
             return attrs(self, host, "newznab" if mode == "attrsnzb" else "torznab", mode)

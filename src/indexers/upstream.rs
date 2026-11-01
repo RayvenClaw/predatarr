@@ -9,6 +9,7 @@ use reqwest::{StatusCode, Url};
 
 use crate::arr::HttpClient;
 use crate::arr::client::{forbidden_ip, local_ip};
+use crate::indexers::xml::magnet_ok;
 use crate::secrets::SecretString;
 
 pub const PAGE_CAP: usize = 5 * 1024 * 1024;
@@ -149,7 +150,12 @@ pub struct DownloadRules {
     pub cap: usize,
     pub looks_right: fn(&[u8]) -> bool,
     pub content_type: &'static str,
+    /// Whether a magnet can stand in for the file.
+    pub magnet: bool,
 }
+
+/// The content type of a [`Download`] that is a magnet URI, not a file.
+pub const MAGNET_TYPE: &str = "x-scheme-handler/magnet";
 
 fn is_torrent(body: &[u8]) -> bool {
     // A bencoded dictionary with an info or announce key.
@@ -165,9 +171,9 @@ fn is_nzb(body: &[u8]) -> bool {
 }
 
 pub const TORRENT_RULES: DownloadRules =
-    DownloadRules { cap: TORRENT_CAP, looks_right: is_torrent, content_type: "application/x-bittorrent" };
+    DownloadRules { cap: TORRENT_CAP, looks_right: is_torrent, content_type: "application/x-bittorrent", magnet: true };
 pub const NZB_RULES: DownloadRules =
-    DownloadRules { cap: NZB_CAP, looks_right: is_nzb, content_type: "application/x-nzb" };
+    DownloadRules { cap: NZB_CAP, looks_right: is_nzb, content_type: "application/x-nzb", magnet: false };
 
 /// Larger than any Newznab `<error>` answer; a bigger body is not parsed for one.
 const ERROR_MAX: usize = 4096;
@@ -255,13 +261,14 @@ pub async fn download(
         }
         let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
         if resp.status().is_redirection() {
-            let next = resp
-                .headers()
-                .get(LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|l| url.join(l).ok())
-                .ok_or(FetchError::Invalid)?;
-            url = next;
+            let location = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()).ok_or(FetchError::Invalid)?;
+            // Some indexers answer a file link with the release's magnet.
+            if rules.magnet
+                && let Some(magnet) = magnet_ok(location)
+            {
+                return Ok(Download { body: magnet.into_bytes(), content_type: MAGNET_TYPE });
+            }
+            url = url.join(location).map_err(|_| FetchError::Invalid)?;
             continue;
         }
         check_status(&resp)?;
@@ -411,6 +418,20 @@ mod tests {
             assert_eq!(got.unwrap().body, b"<nzb></nzb>\n");
             assert_eq!(served.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn only_a_torrent_link_may_end_in_a_magnet() {
+        let hop = "HTTP/1.1 302 Found\r\nLocation: magnet:?xt=urn:btih:abc\r\nConnection: close\r\n\
+                   Content-Length: 0\r\n\r\n";
+        let (http, port, served) = tls_server(|_| vec![hop.to_owned(), hop.to_owned()]).await;
+        let base = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+        let link = format!("https://localhost:{port}/dl");
+        let got = download(&http, &link, &base, false, false, Duration::from_secs(5), &TORRENT_RULES).await.unwrap();
+        assert_eq!((got.body.as_slice(), got.content_type), (&b"magnet:?xt=urn:btih:abc"[..], MAGNET_TYPE));
+        let refused = download(&http, &link, &base, false, false, Duration::from_secs(5), &NZB_RULES).await;
+        assert_eq!(refused.map(|_| ()).unwrap_err().code(), "indexer_link_refused");
+        assert_eq!(served.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
