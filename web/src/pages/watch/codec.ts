@@ -1,6 +1,7 @@
 /**
- * Whether this browser can decode a stream (docs/specs/streaming.md §12.2). Video is never
- * transcoded by the server, so a codec the browser lacks is explained, not worked around.
+ * Whether this browser can decode a stream (docs/specs/streaming.md §12.2). A video codec the
+ * browser lacks is explained, not worked around; AC-3 sound comes in a second form the server
+ * converts (§21), and the check picks the form this browser plays.
  */
 import type { Schemas } from "../../api/client";
 
@@ -69,7 +70,8 @@ export function audioName(codec: string): string {
 export function audioLabel(a: Audio): string {
   const lang = a.language && a.language !== "und" ? a.language.toUpperCase() : "Unknown language";
   const ch = a.channels === 1 ? "mono" : a.channels === 2 ? "stereo" : `${a.channels} channels`;
-  return `${a.name || lang} · ${audioName(a.codec)} · ${ch}`;
+  const codec = a.converted_from == null ? audioName(a.codec) : "Converted on the server";
+  return `${a.name || lang} · ${codec} · ${ch}`;
 }
 
 export type Playability =
@@ -88,6 +90,8 @@ export type Playability =
       fellBackFrom: string | null;
       /** Audio codecs the browser cannot decode (all of them when `audio` is null). */
       missing: string[];
+      /** One entry per sound of the film: the form of each that this browser plays. */
+      tracks: Audio[];
     };
 
 const type = (video: string, audio?: string) =>
@@ -132,24 +136,35 @@ export async function checkPlayability(ready: Ready, supported: Supported): Prom
       tryAs: high !== null && (await supported(type(high), dims)) ? high : null,
     };
   }
+  const plays = new Map<number, boolean>();
+  for (const a of ready.audio) {
+    plays.set(a.index, await supported(type(ready.video_codec, a.codec)));
+  }
+  // A track the browser plays stands for itself; otherwise its converted copy stands for it.
+  const tracks = ready.audio.flatMap((a) => {
+    if (a.converted_from != null) return [];
+    const copy = ready.audio.find((c) => c.converted_from === a.index && plays.get(c.index));
+    return [!plays.get(a.index) && copy ? copy : a];
+  });
   // The default track first, then the others in file order.
-  const order = [...ready.audio].sort(
+  const order = [...tracks].sort(
     (a, b) => Number(b.default) - Number(a.default) || a.index - b.index,
   );
   const missing: string[] = [];
   for (const [i, a] of order.entries()) {
-    if (await supported(type(ready.video_codec, a.codec))) {
+    if (plays.get(a.index)) {
       const first = order[0];
       return {
         kind: "ok",
         audio: a.index,
         fellBackFrom: i > 0 && first ? audioName(first.codec) : null,
         missing,
+        tracks,
       };
     }
     missing.push(audioName(a.codec));
   }
-  return { kind: "ok", audio: null, fellBackFrom: null, missing };
+  return { kind: "ok", audio: null, fellBackFrom: null, missing, tracks };
 }
 
 /** The real browser's answer, through Media Source Extensions and, where there, Media Capabilities. */

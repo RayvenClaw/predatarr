@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acceptHigh10,
   asHigh,
+  audioLabel,
   audioName,
   checkPlayability,
   videoFamily,
+  type Audio,
   type Ready,
   type Supported,
 } from "./codec";
@@ -29,6 +31,7 @@ function ready(over: Partial<Ready> = {}): Ready {
         channels: 6,
         sample_rate: 48_000,
         default: true,
+        converted_from: null,
       },
       {
         index: 1,
@@ -38,6 +41,7 @@ function ready(over: Partial<Ready> = {}): Ready {
         channels: 2,
         sample_rate: 48_000,
         default: false,
+        converted_from: null,
       },
     ],
     subtitles: [],
@@ -83,7 +87,7 @@ describe("videoFamily", () => {
 describe("checkPlayability", () => {
   it("plays the default audio when the browser decodes it", async () => {
     const p = await checkPlayability(ready(), async () => true);
-    expect(p).toEqual({ kind: "ok", audio: 0, fellBackFrom: null, missing: [] });
+    expect(p).toMatchObject({ kind: "ok", audio: 0, fellBackFrom: null, missing: [] });
   });
 
   it("explains an undecodable video and never looks at the audio", async () => {
@@ -111,7 +115,7 @@ describe("checkPlayability", () => {
 
   it("falls back to another audio track when the default cannot be decoded", async () => {
     const p = await checkPlayability(ready(), only("avc1.640028,mp4a", 'avc1.640028"'));
-    expect(p).toEqual({
+    expect(p).toMatchObject({
       kind: "ok",
       audio: 1,
       fellBackFrom: "Dolby Digital (AC-3)",
@@ -130,6 +134,7 @@ describe("checkPlayability", () => {
           channels: 2,
           sample_rate: 48_000,
           default: false,
+          converted_from: null,
         },
         {
           index: 1,
@@ -139,6 +144,7 @@ describe("checkPlayability", () => {
           channels: 2,
           sample_rate: 48_000,
           default: true,
+          converted_from: null,
         },
       ],
     });
@@ -148,7 +154,7 @@ describe("checkPlayability", () => {
 
   it("plays without sound when no track can be decoded, naming them", async () => {
     const p = await checkPlayability(ready(), only('avc1.640028"'));
-    expect(p).toEqual({
+    expect(p).toMatchObject({
       kind: "ok",
       audio: null,
       fellBackFrom: null,
@@ -167,7 +173,7 @@ describe("checkPlayability", () => {
 
   it("copes with a film without audio", async () => {
     const p = await checkPlayability(ready({ audio: [] }), async () => true);
-    expect(p).toEqual({ kind: "ok", audio: null, fellBackFrom: null, missing: [] });
+    expect(p).toMatchObject({ kind: "ok", audio: null, fellBackFrom: null, missing: [] });
   });
 });
 
@@ -214,5 +220,46 @@ describe("acceptHigh10", () => {
   it("does nothing where there is no MediaSource", () => {
     vi.stubGlobal("MediaSource", undefined);
     expect(() => acceptHigh10()()).not.toThrow();
+  });
+});
+
+describe("AC-3 converted on the server", () => {
+  const ac3: Audio = {
+    index: 0,
+    codec: "ac-3",
+    language: "eng",
+    name: "",
+    channels: 6,
+    sample_rate: 48_000,
+    default: true,
+    converted_from: null,
+  };
+  const aac: Audio = { ...ac3, index: 1, codec: "mp4a.40.2", channels: 2, default: false };
+  const copy: Audio = { ...ac3, index: 2, codec: "flac", converted_from: 0 };
+  const film = (audio: Audio[]) => ready({ audio });
+  const lacking =
+    (...not: string[]): Supported =>
+    async (t) =>
+      !not.some((c) => t.includes(c));
+
+  it("plays the copy, says nothing and lists one track, where AC-3 cannot be decoded", async () => {
+    const p = await checkPlayability(film([ac3, aac, copy]), lacking("ac-3"));
+    expect(p).toMatchObject({ kind: "ok", audio: 2, fellBackFrom: null, missing: [] });
+    expect(p.kind === "ok" && p.tracks.map((t) => t.index)).toEqual([2, 1]);
+  });
+
+  it("keeps the real thing where the browser decodes it", async () => {
+    const p = await checkPlayability(film([ac3, aac, copy]), lacking());
+    expect(p).toMatchObject({ kind: "ok", audio: 0, fellBackFrom: null });
+    expect(p.kind === "ok" && p.tracks.map((t) => t.index)).toEqual([0, 1]);
+  });
+
+  it("still says what is missing where FLAC fails too", async () => {
+    const p = await checkPlayability(film([ac3, copy]), lacking("ac-3", "flac"));
+    expect(p).toMatchObject({ kind: "ok", audio: null, missing: ["Dolby Digital (AC-3)"] });
+  });
+
+  it("names a copy for what it is", () => {
+    expect(audioLabel(copy)).toBe("ENG · Converted on the server · 6 channels");
   });
 });

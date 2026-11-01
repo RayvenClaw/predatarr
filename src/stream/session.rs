@@ -268,6 +268,8 @@ pub struct StreamAudio {
     /// Samples per second; 0 when the file does not say.
     pub sample_rate: u32,
     pub default: bool,
+    /// This track is that one, converted on the server for a browser that cannot decode it.
+    pub converted_from: Option<usize>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -601,6 +603,7 @@ impl Session {
                             channels: a.track.audio.as_ref().map_or(0, |x| x.channels),
                             sample_rate: a.track.audio.as_ref().map_or(0, |x| x.sample_rate as u32),
                             default: a.track.default,
+                            converted_from: r.stream.converted_from(index),
                         })
                         .collect(),
                     missing_articles: r.gaps.iter().map(|g| g.missing_articles.load(Ordering::Relaxed)).sum(),
@@ -1247,7 +1250,7 @@ mod tests {
         let info = wait_ready(&s).await;
         assert_eq!(info.phase, "ready", "{:?}", info.failure);
         let r = info.ready.unwrap();
-        assert_eq!((r.release_name.as_str(), r.segments, r.audio.len()), ("Film.2020.mkv", 2, 2));
+        assert_eq!((r.release_name.as_str(), r.segments, r.audio.len()), ("Film.2020.mkv", 2, 3));
         assert_eq!((r.width, r.height, r.video_codec.as_str()), (320, 180, "avc1.64000c"));
         let master = s.master_playlist(Some(0)).unwrap();
         assert!(master.contains("CODECS=\"avc1.64000c,mp4a.40.2\"") && master.contains("index.m3u8?audio=0"));
@@ -1500,7 +1503,7 @@ mod tests {
         )]);
         let s = sessions.create("u", 1, "avi", async move { Ok(good) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
-        assert_eq!(r.audio.len(), 2);
+        assert_eq!(r.audio.len(), 3, "two tracks and the converted AC-3");
         let xvid = Nzb::new(vec![post_file(
             &srv,
             "b-",

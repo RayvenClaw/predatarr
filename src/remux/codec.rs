@@ -195,6 +195,10 @@ pub fn audio_entry(t: &Track, first_frame: Option<&[u8]>) -> Result<Entry, Codec
         ),
         other => return Err(CodecError::Unsupported(other.to_owned())),
     };
+    Ok(Entry { sample_entry: audio_sample_entry(fourcc, channels, rate, &child)?, codec_string, timescale: rate })
+}
+
+fn audio_sample_entry(fourcc: &[u8; 4], channels: u16, rate: u32, child: &[u8]) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::new();
     put_box(&mut out, fourcc, |o| {
         o.extend_from_slice(&[0; 6]);
@@ -206,10 +210,20 @@ pub fn audio_entry(t: &Track, first_frame: Option<&[u8]>) -> Result<Entry, Codec
         u16be(o, 0);
         // 16.16 fixed point; rates above 65535 do not fit and the mdhd timescale is authoritative.
         u32be(o, rate.min(65_535) << 16);
-        o.extend_from_slice(&child);
+        o.extend_from_slice(child);
         Ok(())
     })?;
-    Ok(Entry { sample_entry: out, codec_string, timescale: rate })
+    Ok(out)
+}
+
+/// The entry of a FLAC track written by `crate::codec::flac`, on the timescale of the track it replaces.
+pub fn flac_entry(channels: usize, rate: u32, timescale: u32) -> Result<Entry, CodecError> {
+    let count = u16::try_from(channels).map_err(|_| bad("channel count"))?;
+    let mut body = vec![0, 0, 0, 0]; // version and flags
+    body.extend_from_slice(&[0x80, 0, 0, 34]); // the last metadata block, STREAMINFO
+    body.extend_from_slice(&crate::codec::flac::stream_info(rate, u32::from(count)));
+    let sample_entry = audio_sample_entry(b"fLaC", count, rate, &simple_box(b"dfLa", &body)?)?;
+    Ok(Entry { sample_entry, codec_string: "flac".to_owned(), timescale })
 }
 
 /// The audio object type of an AudioSpecificConfig (5 bits; 31 escapes to 32 + 6 more bits).

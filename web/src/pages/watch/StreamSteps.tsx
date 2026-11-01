@@ -100,12 +100,14 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
             <Fact label="Audio">
               {r.audio.length === 0
                 ? "None"
-                : r.audio.map((a) => (
-                    <span key={a.index} className={s.factLine}>
-                      {audioLabel(a)}
-                      {a.sample_rate > 0 && ` · ${(a.sample_rate / 1000).toFixed(1)} kHz`}
-                    </span>
-                  ))}
+                : r.audio
+                    .filter((a) => a.converted_from == null)
+                    .map((a) => (
+                      <span key={a.index} className={s.factLine}>
+                        {audioLabel(a)}
+                        {a.sample_rate > 0 && ` · ${(a.sample_rate / 1000).toFixed(1)} kHz`}
+                      </span>
+                    ))}
             </Fact>
             <Fact label="Subtitles">
               {r.subtitles.length === 0

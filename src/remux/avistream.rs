@@ -697,6 +697,11 @@ impl AviStream {
     }
 
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Ok(fmp4::init_segment(&self.init_tracks(audio)?)?)
+    }
+
+    /// The tracks of the init segment for the video plus audio track `audio`.
+    pub fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
         let v = self.video.video.as_ref().ok_or(StreamError::NoVideo)?;
         let mut tracks = vec![InitTrack {
             id: 1,
@@ -719,10 +724,25 @@ impl AviStream {
                 sample_entry: a.entry.sample_entry.clone(),
             });
         }
-        Ok(fmp4::init_segment(&tracks)?)
+        Ok(tracks)
     }
 
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
+    }
+
+    /// The fragments of media segment `n` with audio track `audio`.
+    pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
+        self.fragments_with(n, audio, true).await
+    }
+
+    /// [`Self::fragments`], with an empty video fragment when `with_video` is false.
+    pub async fn fragments_with(
+        &self,
+        n: usize,
+        audio: Option<usize>,
+        with_video: bool,
+    ) -> Result<Vec<Fragment>, StreamError> {
         let &(a, b) = self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
         let at = match audio {
             Some(i) => Some(self.atracks.get(i).ok_or(StreamError::NoSuchAudio(i))?),
@@ -745,7 +765,7 @@ impl AviStream {
         });
 
         // A converted stream reads its video packets itself (from the keyframe before the segment).
-        let mut wanted: Vec<(u64, u32)> = if self.converted.is_some() {
+        let mut wanted: Vec<(u64, u32)> = if self.converted.is_some() || !with_video {
             Vec::new()
         } else {
             (a..b).filter_map(|i| self.chunks.get(i)).map(|c| (c.offset, c.size)).collect()
@@ -764,7 +784,9 @@ impl AviStream {
         // the frame that is shown at its position, plus the constant delay.
         let frames: Vec<&[u8]> = data.iter().take(video_count).map(Bytes::as_ref).collect();
         let ranks = avc::display_ranks(&self.h264.slice_infos(&frames), self.h264.log2_max_poc_lsb);
-        let video_samples: Vec<Sample> = if let Some(c) = &self.converted {
+        let video_samples: Vec<Sample> = if !with_video {
+            Vec::new()
+        } else if let Some(c) = &self.converted {
             self.converted_samples(c, a, b).await?
         } else {
             frames
@@ -816,8 +838,7 @@ impl AviStream {
             ));
             fragments.push(Fragment { track_id: 2, base_time: base, samples });
         }
-        let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
-        Ok(fmp4::media_segment(sequence, &fragments)?)
+        Ok(fragments)
     }
 }
 
@@ -964,7 +985,13 @@ mod tests {
             let s = stream(f.bytes).await;
             assert!(s.video_entry().codec_string.starts_with("avc1.64"), "{}", f.name);
             assert_eq!(s.video().video.as_ref().map(|v| (v.width, v.height)), Some((320, 180)));
-            let audio: Vec<&str> = s.audio().iter().map(|a| a.entry.codec_string.as_str()).collect();
+            let audio: Vec<&str> = s
+                .audio()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.converted_from(*i).is_none())
+                .map(|(_, a)| a.entry.codec_string.as_str())
+                .collect();
             assert_eq!(audio, f.audio_codecs, "{}", f.name);
             assert_eq!(s.segment_count(), 2, "{}: 6 s in segments of at least 4 s", f.name);
             let total = s.duration_ms();

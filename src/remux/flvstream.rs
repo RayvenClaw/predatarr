@@ -205,6 +205,11 @@ impl FlvStream {
     }
 
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Ok(fmp4::init_segment(&self.init_tracks(audio)?)?)
+    }
+
+    /// The tracks of the init segment for the video plus audio track `audio`.
+    pub fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
         let v = self.video.video.as_ref().ok_or(StreamError::NoVideo)?;
         let mut tracks = vec![InitTrack {
             id: 1,
@@ -227,10 +232,15 @@ impl FlvStream {
                 sample_entry: a.entry.sample_entry.clone(),
             });
         }
-        Ok(fmp4::init_segment(&tracks)?)
+        Ok(tracks)
     }
 
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
+    }
+
+    /// The fragments of media segment `n` with audio track `audio`.
+    pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         let seg = *self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
         if let Some(i) = audio
             && i >= self.audio.len()
@@ -338,8 +348,7 @@ impl FlvStream {
                 .collect();
             fragments.push(Fragment { track_id: 2, base_time: on_grid(first.0), samples: a });
         }
-        let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
-        Ok(fmp4::media_segment(sequence, &fragments)?)
+        Ok(fragments)
     }
 }
 

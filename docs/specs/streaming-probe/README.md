@@ -48,6 +48,9 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     `-v <dir>:/film:ro,Z -e DEMO_FILM=/film/subs_film.mkv`. Same docker run as 3c with
 #     `node /e2e/subtitles.cjs`. Restart the demo first: one stream per user.
 
+# 3g. AC-3 sound in a browser without an AC-3 decoder (spec 21): the tone measured after the decoder, before
+#     and after a seek. Same docker run as 3c with `node /e2e/ac3.cjs`. Restart the demo first.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh
@@ -97,3 +100,22 @@ pages, 100 a page and a last page of 44), sorts by size both ways, applies a tex
 exclusion and a facet filter on the server (88 releases at 1080p), clears the filters, and keeps its
 view over a visit to a stream and back; then, on a 390 px phone, that the page does not scroll sideways
 and the row actions are touch-sized. Also: no CSP violation or console error.
+
+## The AC-3 decoder against ffmpeg (spec 21)
+
+```sh
+# Random valid streams and this decoder's 16-bit output (gen<n>.ac3, gen<n>.ours).
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/gen:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/ac3 -e AC3_OUT=/out -e AC3_COUNT=240 \
+  predatarr-dev:local cargo test --lib write_generated_streams -- --ignored
+# ffmpeg's output for each, written beside them; compare the two after moving ffmpeg's channel order
+# to the stream's (L C R Ls Rs LFE). The fixtures in tests/fixtures/ac3 are streams 47 to 54 with
+# AC3_FIRST=47 AC3_COUNT=8 AC3_FRAMES=3, made the same way.
+docker run --rm --network none -u 0:0 -v /tmp/gen:/g:Z --entrypoint sh predatarr-e2e-media:local \
+  -c 'for f in /g/*.ac3; do ffmpeg -v error -y -f ac3 -i $f -f s16le -c:a pcm_s16le ${f%.ac3}.s16; done'
+```
+
+2026-11-01, ffmpeg 8.1.3: 238 of 240 streams within 1/32768 everywhere; ffmpeg refuses a frame in each of
+the other two ("error in bit allocation"). The whole path, MKV to fMP4 with FLAC and back through ffmpeg,
+gives 74 dB against ffmpeg's own decode of the same AC-3 (the difference is the dither); the sample count
+is the same.

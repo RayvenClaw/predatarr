@@ -444,6 +444,11 @@ impl TsStream {
     }
 
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Ok(fmp4::init_segment(&self.init_tracks(audio)?)?)
+    }
+
+    /// The tracks of the init segment for the video plus audio track `audio`.
+    pub fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
         let mut tracks = vec![InitTrack {
             id: 1,
             handler: Handler::Video,
@@ -465,10 +470,15 @@ impl TsStream {
                 sample_entry: a.entry.sample_entry.clone(),
             });
         }
-        Ok(fmp4::init_segment(&tracks)?)
+        Ok(tracks)
     }
 
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
+    }
+
+    /// The fragments of media segment `n` with audio track `audio`.
+    pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         if n >= self.count {
             return Err(StreamError::NoSuchSegment(n));
         }
@@ -555,8 +565,7 @@ impl TsStream {
                 fragments.push(Fragment { track_id: 2, base_time: base, samples });
             }
         }
-        let sequence = u32::try_from(n + 1).map_err(|_| StreamError::NoSuchSegment(n))?;
-        Ok(fmp4::media_segment(sequence, &fragments)?)
+        Ok(fragments)
     }
 }
 
@@ -579,11 +588,11 @@ impl StreamBackend for TsStream {
     fn duration_ms(&self) -> u64 {
         TsStream::duration_ms(self)
     }
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        TsStream::init_segment(self, audio)
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
+        TsStream::init_tracks(self, audio)
     }
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
-        Box::pin(TsStream::segment(self, n, audio))
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
+        Box::pin(TsStream::fragments(self, n, audio))
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         TsStream::source(self)
@@ -700,7 +709,13 @@ mod tests {
         for f in fixtures() {
             let s = stream(f.bytes).await;
             assert_eq!(s.video_entry().codec_string, f.video_codec, "{}", f.name);
-            let audio: Vec<&str> = s.audio().iter().map(|a| a.entry.codec_string.as_str()).collect();
+            let audio: Vec<&str> = s
+                .audio()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.converted_from(*i).is_none())
+                .map(|(_, a)| a.entry.codec_string.as_str())
+                .collect();
             assert_eq!(audio, f.audio_codecs, "{}", f.name);
             let v = oracle(f.video_csv);
             let first_dts = v[0].1;

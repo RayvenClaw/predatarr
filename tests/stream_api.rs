@@ -181,7 +181,11 @@ async fn a_release_from_the_search_plays_through_the_hls_routes() {
         (ready["segments"].as_u64(), ready["width"].as_u64(), ready["video_codec"].as_str()),
         (Some(2), Some(320), Some("avc1.64000c"))
     );
-    assert_eq!(ready["audio"].as_array().unwrap().len(), 2);
+    assert_eq!(ready["audio"].as_array().unwrap().len(), 3, "two tracks and the converted AC-3");
+    assert_eq!(
+        (ready["audio"][2]["codec"].as_str(), ready["audio"][2]["converted_from"].as_u64()),
+        (Some("flac"), Some(1))
+    );
     assert_eq!(ready["subtitles"].as_array().unwrap().len(), 1);
     assert_eq!(ready["health"]["verdict"], "ok");
 
@@ -617,7 +621,7 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
     let ready = &info["ready"];
     assert_eq!(
         (ready["video_codec"].as_str(), ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)),
-        (Some("avc1.64000c"), Some(2), Some(2))
+        (Some("avc1.64000c"), Some(2), Some(3))
     );
     assert_eq!(ready["audio"][1]["language"], "deu");
     assert_eq!(ready["subtitles"].as_array().unwrap().len(), 0);
@@ -785,7 +789,7 @@ async fn an_avi_release_plays_and_one_with_xvid_is_converted_unless_the_setting_
     let info = r.until_done(&id).await;
     assert_eq!(info["phase"], "ready", "{info}");
     let ready = &info["ready"];
-    assert_eq!((ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)), (Some(2), Some(2)));
+    assert_eq!((ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)), (Some(2), Some(3)));
     assert!(ready["video_codec"].as_str().unwrap().starts_with("avc1.64"));
     let base = format!("/api/v1/stream/{id}");
     assert!(r.get(&format!("{base}/master.m3u8?audio=1")).await.raw.contains("ac-3"));

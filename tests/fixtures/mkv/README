@@ -11,3 +11,9 @@ ffmpeg's own synthetic sources (testsrc2 video, sine audio): no third-party cont
 
 The CSVs are the oracle for the demuxer tests (src/remux): times are in milliseconds, flags `K` =
 keyframe. They come from ffmpeg's demuxer, independent of the code under test.
+
+av1_ac3.mkv: the video of av1_flac.mkv with a 440 Hz tone as 5.1 AC-3 at 448 kbit/s, for the browser
+test of converted sound (docs/specs/streaming-probe/ac3.cjs), made with ffmpeg 8.1:
+  ffmpeg -i av1_flac.mkv -f lavfi -i sine=frequency=440:sample_rate=48000:duration=6 -map 0:v -map 1:a \
+    -c:v copy -af 'pan=5.1|FL=0.5*c0|FR=0.5*c0|FC=0.5*c0|LFE=0.5*c0|BL=0.5*c0|BR=0.5*c0' \
+    -c:a ac3 -b:a 448k -shortest av1_ac3.mkv

@@ -207,6 +207,11 @@ impl Mp4Stream {
     }
 
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Ok(fmp4::init_segment(&self.init_tracks(audio)?)?)
+    }
+
+    /// The tracks of the init segment for the video plus audio track `audio`.
+    pub fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
         let vt = self.vt()?;
         let mut tracks = vec![InitTrack {
             id: 1,
@@ -230,10 +235,15 @@ impl Mp4Stream {
                 sample_entry: t.entry.clone(),
             });
         }
-        Ok(fmp4::init_segment(&tracks)?)
+        Ok(tracks)
     }
 
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
+    }
+
+    /// The fragments of media segment `n` with audio track `audio`.
+    pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         let &(a, b) = self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
         let vt = self.vt()?;
         let at = match audio {
@@ -308,8 +318,7 @@ impl Mp4Stream {
                 ));
             fragments.push(Fragment { track_id: 2, base_time: base, samples });
         }
-        let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
-        Ok(fmp4::media_segment(sequence, &fragments)?)
+        Ok(fragments)
     }
 
     /// The bytes of `wanted` (offset, size), in the same order. Samples whose gap is under
@@ -485,7 +494,13 @@ mod tests {
         for f in fixtures() {
             let s = stream(f.bytes).await;
             assert_eq!(s.video_entry().codec_string, f.video_codec, "{}", f.name);
-            let audio: Vec<&str> = s.audio().iter().map(|a| a.entry.codec_string.as_str()).collect();
+            let audio: Vec<&str> = s
+                .audio()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.converted_from(*i).is_none())
+                .map(|(_, a)| a.entry.codec_string.as_str())
+                .collect();
             assert_eq!(audio, f.audio_codecs, "{}", f.name);
             assert_eq!(s.segment_count(), 2, "{}: 6 s in segments of at least 4 s", f.name);
             let total = s.duration_ms();

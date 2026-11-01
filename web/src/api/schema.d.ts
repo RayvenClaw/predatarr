@@ -7334,6 +7334,8 @@ export interface components {
             /** Format: int32 */
             channels: number;
             codec: string;
+            /** @description This track is that one, converted on the server for a browser that cannot decode it. */
+            converted_from?: number | null;
             default: boolean;
             index: number;
             language: string;

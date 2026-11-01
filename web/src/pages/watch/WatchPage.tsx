@@ -384,7 +384,7 @@ function Playable({
       <Suspense fallback={<Loading label="Loading the player…" />}>
         <Player
           id={info.id}
-          ready={ready}
+          ready={{ ...ready, audio: play.tracks }}
           initialAudio={play.audio}
           startAt={choice ?? 0}
           trying={tryAs !== null}

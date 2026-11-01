@@ -13,7 +13,7 @@ unchanged into fragmented MP4 for HLS.
 |---|---|
 | Who may stream | Admins only (the existing admin check). No new permission. |
 | Video | Copy only. The browser decides what it can decode; the player checks the codec string with `MediaCapabilities` before playing and says so when it can't. |
-| Audio | Copy when the browser can play it (AAC, Opus, FLAC, MP3; AC3/E-AC3 on Edge and Safari). v1.1 adds pure-Rust AC3, E-AC3 and DTS-core decoders with FLAC output. TrueHD (no public spec) is refused when it is the only track. |
+| Audio | Copy when the browser can play it (AAC, Opus, FLAC, MP3; AC3/E-AC3 on Edge and Safari). AC-3 elsewhere is converted to FLAC on the server (§21); v1.1 also plans E-AC3 and DTS-core decoders. TrueHD (no public spec) is refused when it is the only track. |
 | Subtitles | Text only (SRT, ASS) as WebVTT. Image subtitles are out of scope (they would need burning in). |
 | Providers | A setting in predatarr: host, TLS port, user, password (write-only, encrypted at rest), connections predatarr may use, priority (primary or backup). The settings page shows a guide for how many connections a number of streams needs. |
 | Dependencies | No new heavy crates. NNTP, yEnc, NZB, RAR, EBML and MP4 are written in-house. |
@@ -131,7 +131,7 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
 | M3 | Remux: indexes, playlists, fMP4 writer, audio and subtitle tracks, session lifecycle |
 | M4 | Player: Play button, watch page, controls, codec check, progress, errors |
 | M5 | Hardening: fuzz, resource limits, security review, e2e, rollout behind a feature flag |
-| v1.1 | Pure-Rust AC3, E-AC3, DTS-core decoders with FLAC output |
+| v1.1 | Pure-Rust AC3 (done, §21), E-AC3, DTS-core decoders with FLAC output |
 
 ## 6. M1 in detail (written before the code)
 
@@ -540,8 +540,10 @@ exists; an `supported: false` there also counts as a no). Video is never transco
   rewriting the profile byte of `avcC` and `CODECS` on the server (a second init segment per session for
   one browser's naming rule) and a hls.js loader hook (more code doing the same rename).
 - Video fine, the default audio not (AC-3 and E-AC-3 outside Edge and Safari, FLAC in old
-  browsers): the first audio track the browser can decode is chosen, and the menu says why. If none
-  can be decoded the video plays without sound and the page says which codecs are missing.
+  browsers): an AC-3 track gives way to its converted copy (§21) without a word, and only the form
+  this browser plays is listed, under one entry per sound of the film. Otherwise the first audio
+  track the browser can decode is chosen, and the menu says why. If none can be decoded the video
+  plays without sound and the page says which codecs are missing.
 
 ### 12.3 Player
 
@@ -1457,3 +1459,81 @@ API shows counts and no name.
 Not verified: a real provider or a real film of many gigabytes, speed beside a running player, a browser's
 resume after a broken connection (the server side of it is tested), and iPhone Safari or the installed
 app. `Kind` cannot tell WebM from Matroska, so a file without an extension of its own is named `.mkv`.
+
+## 21. Converting AC-3 sound for the browser (written before the code)
+
+Chrome and Firefox have no AC-3 decoder, and AC-3 is the only track of most DVD and Blu-ray
+releases, so those films played without sound ("No sound: this browser cannot decode Dolby Digital
+(AC-3)"). The server now decodes such a track and hands the browser lossless FLAC. Reverses "audio
+copy only" of §1 for AC-3; this is the v1.1 item of §5, without E-AC-3 and DTS, which still cannot
+be played where the browser lacks them.
+
+### 21.1 Decisions
+
+- **A second track, not a replacement.** `Stream` lists the backend's tracks, then one extra track
+  per AC-3 track (`StreamAudio.converted_from` names its source). Playlists, init segments,
+  `?audio=N`, the segment cache and the player's audio switch treat it like any other, so nothing
+  downstream learned a new word. Edge and Safari keep the real thing: the page asks the browser
+  about both forms and shows one (§12.2).
+- **FLAC.** Every browser in question decodes it from fMP4, and it needs no psychoacoustic encoder.
+  One AC-3 frame becomes one FLAC frame of 1536 samples, so the fragment's durations, flags and base
+  time stay as they were; only the sample data and the sample entry change. It takes more bandwidth
+  than AC-3: about half of raw 16-bit PCM, so 2 to 3 Mbit/s for 5.1 against 448 to 640 kbit/s.
+  Rejected: Opus or AAC output (a whole lossy encoder, and a second generation of loss), downmixing
+  to stereo on the server (the browser does that when it has to).
+- **All channels stay**, in FLAC's order (L R C LFE Ls Rs). The layout of the output is the file's:
+  a frame in another layout (a stereo trailer in a 5.1 film) is mixed into it, what has no channel
+  folded into the front at -3 dB and the low frequencies left out.
+- **No setting.** A segment costs milliseconds of one core, far from the XviD conversion of §17, and
+  only runs for a browser that asked for the track.
+- **`dynrng` is applied, `dialnorm` is not**, as ffmpeg does by default: the film stays as loud as
+  the same file played elsewhere.
+
+### 21.2 Decoder
+
+`src/codec/ac3`, written from ATSC A/52:2012 (tables generated from the standard's text): CRCs, bit
+stream info, audio blocks, exponents, parametric bit allocation with delta allocation, mantissas with
+grouping and dither, coupling with phase flags, rematrixing, dynamic range, long and short transforms.
+No unsafe code. All indexing is on fixed arrays with validated or masked indices.
+
+- A frame that fails a CRC or breaks the syntax gives an error, and becomes silence of its length.
+- `bsid` above 8 (the half-rate forms and E-AC-3) is refused as not AC-3.
+- Dither follows §7.3.4 of the standard: uniform in ±0.707, separately per channel after coupling.
+- Delta bit allocation counts from the channel's first band. The standard's pseudo code writes 0,
+  which differs for the coupling channel only; ffmpeg counts from the first band and 20 years of
+  real streams have run through it, so its reading stands.
+
+`src/codec/flac.rs` encodes 16-bit frames: constant or fixed predictor orders 0 to 4, partitioned
+Rice codes (partition orders 0 to 4), mid/side for stereo. No LPC: it would save 10 to 15 % for much
+more code. `src/remux/audioconv.rs` joins the two.
+
+### 21.3 Overlap across segments
+
+AC-3 frames stand alone except for the last half block of the frame before, which overlaps into the
+first block. Decoding a segment from its own frames alone would fade in over 5 ms at each boundary:
+an audible tick every few seconds. So a converted segment first decodes the last frame of the
+segment before. `Stream` keeps that frame for the last 8 segments, so playing straight through
+reads nothing twice; after a seek the segment before is read once. If it cannot be read (a gap) the
+overlap is left out. A converted segment is the same bytes whichever way the viewer got there.
+
+AVI's chunks can cut frames anywhere. When most samples of a fragment are not one whole frame each,
+the fragment is joined and cut again at the sync words. A frame cut by the segment boundary is
+lost (at most 32 ms every few seconds); only AVIs muxed that way are affected.
+
+### 21.4 Verification
+
+- `tests/fixtures/ac3`: 8 generated streams with ffmpeg 8.1's decoded PCM; `committed_streams_sound_like_ffmpeg`
+  allows 2/32768. `testgen.rs` writes random valid frames (every channel mode, LFE, short blocks,
+  coupling, phase, rematrixing, delta allocation, skip fields, all exponent strategies), because no
+  common encoder uses most of these and real films do. The recipe in the probe README compares
+  240 streams. Dither is off in them, being random in both decoders.
+- Two ffmpeg behaviours are kept out of the comparison, both where it departs from the standard
+  and neither reachable by a well-formed film: it applies the two `dynrng` values of dual mono to the
+  opposite channels, and it mixes its overlap around the first time channels differ in block length.
+- `random_frames_never_panic`: damaged frames, past the CRC check.
+- `docs/specs/streaming-probe/ac3.cjs`: a real Chromium plays an AV1 + 5.1 AC-3 film from the search
+  page to sound, seeks, and sound goes on.
+- Firefox 157 cannot play in a container without a sound device, so the same converted film went
+  through its `decodeAudioData`: six channels at 48 kHz, each with signal, and its Media Source
+  accepts `flac` beside AV1. Not tried: Firefox playing it through a real sound device, Edge and Safari
+  choosing the real AC-3 track, a real film with short blocks or coupling.

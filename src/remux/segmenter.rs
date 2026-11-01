@@ -1,11 +1,13 @@
 //! Matroska to HLS segments (docs/specs/streaming.md §8.2–8.3): the segment plan from the Cues, and
 //! each segment built on demand as a pure function of the file, the index and the audio track.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bytes::Bytes;
 use futures_util::future::BoxFuture;
 
+use super::audioconv::{self, Target};
 use super::avistream::AviStream;
 use super::blocks::{Frame, TrackRule, parse_cluster};
 use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
@@ -23,6 +25,19 @@ const MAX_CLUSTERS_PER_SEGMENT: usize = 5_000;
 const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 /// Segments fetched to measure the reorder shift.
 const SHIFT_PROBE_SEGMENTS: usize = 2;
+
+/// The track id of audio in every init segment.
+const AUDIO_TRACK_ID: u32 = 2;
+
+/// Segment `n` from its fragments.
+pub(super) fn media_segment(n: usize, fragments: &[Fragment]) -> Result<Vec<u8>, StreamError> {
+    let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
+    Ok(fmp4::media_segment(sequence, fragments)?)
+}
+
+fn last_audio_sample(fragments: &[Fragment]) -> Option<Bytes> {
+    fragments.iter().find(|f| f.track_id == AUDIO_TRACK_ID)?.samples.last().map(|s| s.data.clone())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StreamError {
@@ -341,6 +356,11 @@ impl MkvStream {
 
     /// The init segment for the video plus audio track `audio` (an index into [`Self::audio`]).
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        Ok(fmp4::init_segment(&self.init_tracks(audio)?)?)
+    }
+
+    /// The tracks of the init segment for the video plus audio track `audio`.
+    pub fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
         let v = self.video.video.as_ref();
         let mut tracks = vec![InitTrack {
             id: 1,
@@ -363,11 +383,16 @@ impl MkvStream {
                 sample_entry: a.entry.sample_entry.clone(),
             });
         }
-        Ok(fmp4::init_segment(&tracks)?)
+        Ok(tracks)
     }
 
     /// Media segment `n` with audio track `audio`.
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        media_segment(n, &self.fragments(n, audio).await?)
+    }
+
+    /// The fragments of media segment `n` with audio track `audio`.
+    pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         let choice = match audio {
             Some(i) => Some(self.audio.get(i).ok_or(StreamError::NoSuchAudio(i))?),
             None => None,
@@ -378,8 +403,7 @@ impl MkvStream {
         if let Some(a) = choice.filter(|_| !c.audio.is_empty()) {
             fragments.push(self.audio_fragment(&c.audio, a));
         }
-        let sequence = u32::try_from(n.saturating_add(1)).map_err(|_| StreamError::NoSuchSegment(n))?;
-        Ok(fmp4::media_segment(sequence, &fragments)?)
+        Ok(fragments)
     }
 
     /// Video samples in decode order. Decode times are the presentation times sorted ascending;
@@ -469,8 +493,15 @@ pub trait StreamBackend: Send + Sync {
     /// Duration of segment `n` in milliseconds.
     fn segment_ms(&self, n: usize) -> Option<u64>;
     fn duration_ms(&self) -> u64;
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError>;
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>>;
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError>;
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>>;
+    /// The last frame of audio track `audio` in segment `n`.
+    fn last_audio_frame<'a>(&'a self, n: usize, audio: usize) -> BoxFuture<'a, Result<Option<Bytes>, StreamError>> {
+        Box::pin(async move {
+            let fragments = self.fragments(n, Some(audio)).await?;
+            Ok(last_audio_sample(&fragments))
+        })
+    }
     /// The file the stream reads from.
     fn source(&self) -> &Arc<dyn ReadAt>;
     /// The text tracks that convert to WebVTT (only Matroska has them yet).
@@ -514,11 +545,11 @@ impl StreamBackend for MkvStream {
     fn duration_ms(&self) -> u64 {
         MkvStream::duration_ms(self)
     }
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        MkvStream::init_segment(self, audio)
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
+        MkvStream::init_tracks(self, audio)
     }
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
-        Box::pin(MkvStream::segment(self, n, audio))
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
+        Box::pin(MkvStream::fragments(self, n, audio))
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         MkvStream::source(self)
@@ -556,11 +587,11 @@ impl StreamBackend for FlvStream {
     fn duration_ms(&self) -> u64 {
         FlvStream::duration_ms(self)
     }
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        FlvStream::init_segment(self, audio)
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
+        FlvStream::init_tracks(self, audio)
     }
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
-        Box::pin(FlvStream::segment(self, n, audio))
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
+        Box::pin(FlvStream::fragments(self, n, audio))
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         FlvStream::source(self)
@@ -586,11 +617,15 @@ impl StreamBackend for AviStream {
     fn duration_ms(&self) -> u64 {
         AviStream::duration_ms(self)
     }
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        AviStream::init_segment(self, audio)
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
+        AviStream::init_tracks(self, audio)
     }
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
-        Box::pin(AviStream::segment(self, n, audio))
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
+        Box::pin(AviStream::fragments(self, n, audio))
+    }
+    fn last_audio_frame<'a>(&'a self, n: usize, audio: usize) -> BoxFuture<'a, Result<Option<Bytes>, StreamError>> {
+        // Not through `fragments`: that would convert the video of a whole segment for one frame.
+        Box::pin(async move { Ok(last_audio_sample(&self.fragments_with(n, Some(audio), false).await?)) })
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         AviStream::source(self)
@@ -622,11 +657,11 @@ impl StreamBackend for Mp4Stream {
     fn duration_ms(&self) -> u64 {
         Mp4Stream::duration_ms(self)
     }
-    fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        Mp4Stream::init_segment(self, audio)
+    fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError> {
+        Mp4Stream::init_tracks(self, audio)
     }
-    fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>> {
-        Box::pin(Mp4Stream::segment(self, n, audio))
+    fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
+        Box::pin(Mp4Stream::fragments(self, n, audio))
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         Mp4Stream::source(self)
@@ -648,13 +683,38 @@ impl Default for OpenOptions {
     }
 }
 
+/// How many frames before a segment are kept for the overlap of the next one.
+const TAILS: usize = 8;
+
+/// A track the browser gets converted (docs/specs/streaming.md §21).
+#[derive(Debug, Clone, Copy)]
+struct Converted {
+    /// Its source among the backend's tracks.
+    source: usize,
+    target: Target,
+}
+
 pub struct Stream {
     inner: Box<dyn StreamBackend>,
+    /// The backend's tracks, then a converted copy of each AC-3 track.
+    audio: Vec<AudioChoice>,
+    converted: Vec<Option<Converted>>,
+    /// The last frame of recent segments, by source track and segment: sequential playing then reads
+    /// no earlier segment again.
+    tails: Mutex<VecDeque<((usize, usize), Bytes)>>,
 }
 
 impl Stream {
     pub fn new(backend: impl StreamBackend + 'static) -> Self {
-        Stream { inner: Box::new(backend) }
+        let mut audio = backend.audio().to_vec();
+        let mut converted = vec![None; audio.len()];
+        for (source, choice) in backend.audio().iter().enumerate() {
+            let Some(target) = audioconv::target(choice) else { continue };
+            let Ok(entry) = audioconv::entry(&target) else { continue };
+            audio.push(AudioChoice { track: choice.track.clone(), entry });
+            converted.push(Some(Converted { source, target }));
+        }
+        Stream { inner: Box::new(backend), audio, converted, tails: Mutex::new(VecDeque::new()) }
     }
 
     /// Sniffs the first bytes and opens the backend for the format.
@@ -700,8 +760,14 @@ impl Stream {
         self.inner.video_entry()
     }
 
+    /// The tracks the player can choose, the converted ones last.
     pub fn audio(&self) -> &[AudioChoice] {
-        self.inner.audio()
+        &self.audio
+    }
+
+    /// The track that audio track `audio` is a converted copy of.
+    pub fn converted_from(&self, audio: usize) -> Option<usize> {
+        self.converted.get(audio).copied().flatten().map(|c| c.source)
     }
 
     pub fn segment_count(&self) -> usize {
@@ -718,11 +784,62 @@ impl Stream {
     }
 
     pub fn init_segment(&self, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        self.inner.init_segment(audio)
+        let Some((source, _)) = self.split_audio(audio)? else {
+            return Ok(fmp4::init_segment(&self.inner.init_tracks(audio)?)?);
+        };
+        let mut tracks = self.inner.init_tracks(Some(source))?;
+        let track = tracks.iter_mut().find(|t| matches!(t.handler, Handler::Audio));
+        if let (Some(track), Some(choice)) = (track, audio.and_then(|i| self.audio.get(i))) {
+            track.sample_entry = choice.entry.sample_entry.clone();
+        }
+        Ok(fmp4::init_segment(&tracks)?)
+    }
+
+    /// For a converted track, its source and what to convert it to.
+    fn split_audio(&self, audio: Option<usize>) -> Result<Option<(usize, Target)>, StreamError> {
+        let Some(i) = audio else { return Ok(None) };
+        let c = self.converted.get(i).ok_or(StreamError::NoSuchAudio(i))?;
+        Ok(c.map(|c| (c.source, c.target)))
+    }
+
+    fn tails(&self) -> MutexGuard<'_, VecDeque<((usize, usize), Bytes)>> {
+        self.tails.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember_tail(&self, source: usize, n: usize, frame: Bytes) {
+        let mut tails = self.tails();
+        tails.retain(|(key, _)| *key != (source, n));
+        tails.push_back(((source, n), frame));
+        while tails.len() > TAILS {
+            tails.pop_front();
+        }
+    }
+
+    /// The frame before segment `n`. Reading it can fail on a gap; the overlap is then left out.
+    async fn tail_before(&self, source: usize, n: usize) -> Option<Bytes> {
+        let before = n.checked_sub(1)?;
+        let known = self.tails().iter().find(|(key, _)| *key == (source, before)).map(|(_, frame)| frame.clone());
+        match known {
+            Some(frame) => Some(frame),
+            None => self.inner.last_audio_frame(before, source).await.ok().flatten(),
+        }
     }
 
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
-        self.inner.segment(n, audio).await
+        let Some((source, target)) = self.split_audio(audio)? else {
+            return media_segment(n, &self.inner.fragments(n, audio).await?);
+        };
+        let mut fragments = self.inner.fragments(n, Some(source)).await?;
+        if let Some(frame) = last_audio_sample(&fragments) {
+            self.remember_tail(source, n, frame);
+        }
+        if let Some(at) = fragments.iter().position(|f| f.track_id == AUDIO_TRACK_ID) {
+            let tail = self.tail_before(source, n).await;
+            let fragment = fragments.swap_remove(at);
+            fragments.push(audioconv::convert(fragment, tail, target).await?);
+            fragments.sort_by_key(|f| f.track_id);
+        }
+        media_segment(n, &fragments)
     }
 
     pub fn subtitle_tracks(&self) -> Vec<Track> {
@@ -843,7 +960,7 @@ mod tests {
     async fn the_plan_and_the_audio_choices() {
         let s = stream(H264).await;
         assert_eq!(s.segment_count(), 2, "6 s of film in segments of at least 4 s");
-        assert_eq!(s.audio().len(), 2);
+        assert_eq!(s.audio().len(), 3, "the two tracks and the AC-3 converted");
         assert_eq!((s.audio()[0].track.codec_id.as_str(), s.audio()[1].track.codec_id.as_str()), ("A_AAC", "A_AC3"));
         assert_eq!(s.video_entry().codec_string, "avc1.64000c");
         assert!(s.segment_ms(0).unwrap() >= 4_000);
@@ -981,9 +1098,14 @@ mod tests {
     #[ignore = "writes files for the ffmpeg cross-check"]
     async fn dump_for_ffmpeg() {
         let dir = std::path::PathBuf::from(std::env::var("STREAM_DUMP_DIR").unwrap());
-        for (name, bytes, audio) in
-            [("h264_aac", H264, 0usize), ("h264_ac3", H264, 1), ("hevc_opus", HEVC, 0), ("av1_flac", AV1, 0)]
-        {
+        for (name, bytes, audio) in [
+            ("h264_aac", H264, 0usize),
+            ("h264_ac3", H264, 1),
+            ("h264_flac", H264, 2),
+            ("hevc_opus", HEVC, 0),
+            ("av1_flac", AV1, 0),
+            ("av1_ac3_flac", include_bytes!("../../tests/fixtures/mkv/av1_ac3.mkv"), 1),
+        ] {
             let s = stream(bytes).await;
             let mut out = s.init_segment(Some(audio)).unwrap();
             for n in 0..s.segment_count() {
@@ -991,6 +1113,42 @@ mod tests {
             }
             std::fs::write(dir.join(format!("{name}.mp4")), out).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn ac3_tracks_get_a_converted_copy_in_every_container() {
+        use crate::remux::fixtures::{AVI_H264_AAC_AC3, MP4_H264_END};
+        for bytes in [H264, MP4_H264_END, AVI_H264_AAC_AC3] {
+            let s = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            let last = s.audio().len() - 1;
+            let source = s.converted_from(last).expect("a converted track");
+            assert_eq!(s.audio()[source].entry.codec_string, "ac-3");
+            assert_eq!(s.audio()[last].entry.codec_string, "flac");
+            assert_eq!(s.audio()[last].track.language, s.audio()[source].track.language);
+            assert_eq!(s.converted_from(0), None);
+            let init = s.init_segment(Some(last)).unwrap();
+            assert!(init.windows(4).any(|w| w == b"fLaC") && init.windows(4).any(|w| w == b"dfLa"));
+            assert!(!init.windows(4).any(|w| w == b"ac-3"));
+
+            // The same bytes however the viewer gets there: a seek has the overlap too.
+            let count = s.segment_count();
+            let mut forward = Vec::new();
+            for n in 0..count {
+                forward.push(s.segment(n, Some(last)).await.unwrap());
+            }
+            let seeking = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            for n in (0..count).rev() {
+                assert!(seeking.segment(n, Some(last)).await.unwrap() == forward[n], "segment {n}");
+            }
+            assert!(forward.iter().any(|seg| seg.windows(2).any(|w| w == [0xFF, 0xF8])), "FLAC frames");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_track_that_is_not_ac3_gets_no_copy() {
+        let s = Stream::open(Arc::new(MemFile(HEVC.to_vec()))).await.unwrap();
+        assert!(s.audio().iter().enumerate().all(|(i, _)| s.converted_from(i).is_none()));
+        assert_eq!(s.init_segment(Some(9)).err(), Some(StreamError::NoSuchAudio(9)));
     }
 
     #[tokio::test]

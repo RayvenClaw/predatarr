@@ -79,6 +79,7 @@ function ready(over: Partial<Ready> = {}): Ready {
         channels: 6,
         sample_rate: 48_000,
         default: true,
+        converted_from: null,
       },
       {
         index: 1,
@@ -88,6 +89,7 @@ function ready(over: Partial<Ready> = {}): Ready {
         channels: 2,
         sample_rate: 48_000,
         default: false,
+        converted_from: null,
       },
     ],
     subtitles: [],

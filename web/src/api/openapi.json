@@ -21354,6 +21354,14 @@
           "codec": {
             "type": "string"
           },
+          "converted_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "This track is that one, converted on the server for a browser that cannot decode it.",
+            "minimum": 0
+          },
           "default": {
             "type": "boolean"
           },
