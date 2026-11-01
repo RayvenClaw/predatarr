@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
-import { useMe } from "../../app/auth";
+import { PW_INPUT_MAX, PW_MAX, useMe } from "../../app/auth";
 import { SETTINGS_GROUPS, type SettingsGroup } from "../../app/settingsGroups";
 import {
   Alert,
@@ -32,6 +32,7 @@ import {
   Table,
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
+import { useDirtyGuard } from "../../lib/hooks";
 
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import { BackupCard } from "./BackupCard";
@@ -50,15 +51,8 @@ const UsenetCard = lazy(() => loadConnections().then((m) => ({ default: m.Usenet
 const ProxiesCard = lazy(() => loadConnections().then((m) => ({ default: m.ProxiesCard })));
 
 const PW_MIN = 12;
-const PW_MAX = 256;
 const KEY_NAME_MAX = 64;
 const AUDIT_PAGE = 50;
-
-/**
- * maxLength counts UTF-16 units, the server counts characters: a character takes at most two
- * units, so this never cuts a valid password short, and the check below gives the real limit.
- */
-const PW_INPUT_MAX = PW_MAX * 2;
 
 function PasswordCard({ username }: { username: string }) {
   const qc = useQueryClient();
@@ -358,7 +352,7 @@ const KEY_DISCARD = "Close? This key is not shown again, and predatarr cannot re
 
 /**
  * A Dialog rather than a Modal: while the key is being created, Escape and ✕ must do nothing,
- * yet Chrome's forced close (a second Escape) must still unmount it. A Modal reports both alike.
+ * yet a close the browser forces (a phone's Back) must still unmount it. A Modal reports both alike.
  */
 function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void }) {
   const qc = useQueryClient();
@@ -384,6 +378,8 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
     },
   });
   const created = create.data;
+  // A quick jump takes the dialog down with the page; it asks first too.
+  useDirtyGuard(!!created && !saved);
   const close = () => {
     create.reset();
     onClose();

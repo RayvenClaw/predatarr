@@ -420,9 +420,9 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   const [versions, setVersions] = useState<Partial<Record<SettingKey, number>>>({});
   const forThisKind = (sp: Spec) => !sp.only || sp.only === inst.kind;
   const specs = SETTING_GROUPS.flatMap((g) => g.specs).filter(forThisKind);
-  // The sections' master switches are settings of their own, with no field in a group.
+  // The sections' master switches are settings too, some with a field in a group as well: one each.
   const switchKeys = SETTING_SECTIONS.flatMap((sec) => (sec.switch ? [sec.switch.key] : []));
-  const tracked: SettingKey[] = [...specs.map((sp) => sp.key), ...switchKeys];
+  const tracked: SettingKey[] = [...new Set([...specs.map((sp) => sp.key), ...switchKeys])];
   // Settings changed elsewhere (another tab, removing Bazarr, a restore) replace the fields the
   // person has not touched; their own edits stay. Otherwise Save would write the old values of
   // untouched fields back over the new ones. Compared by value: every refetch is a new object.

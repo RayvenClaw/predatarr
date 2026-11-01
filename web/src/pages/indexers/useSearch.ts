@@ -6,7 +6,7 @@
  * more, quietly, instead of showing an error.
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, ApiError, unwrap } from "../../api/client";
 import { releaseQuery, type SearchIn, type SearchResults, type View } from "./searchModel";
 
@@ -18,11 +18,17 @@ export function useSearch({
   initialId,
   initialRequest,
   view,
+  ready,
+  fit,
   onFresh,
 }: {
   initialId: string | null;
   initialRequest: SearchIn | null;
   view: View;
+  /** What `fit` needs has loaded (or failed to): until then a forgotten search waits. */
+  ready: boolean;
+  /** A saved request as it can run now, or null when nothing of it is left to ask. */
+  fit: (body: SearchIn) => SearchIn | null;
   /** A search the user started (not a silent re-run) is under way: reset what belonged to the last. */
   onFresh: () => void;
 }) {
@@ -45,6 +51,12 @@ export function useSearch({
       setRequest(body);
       setId(started.id);
       if (fresh) onFresh();
+    },
+    // A quiet run that failed leaves nothing to wait for; the request stays for the next visit.
+    onError: (_, { fresh }) => {
+      if (fresh) return;
+      current.current = null;
+      setId(null);
     },
   });
   const { mutate: startMutate } = start;
@@ -95,9 +107,10 @@ export function useSearch({
 
   // The server forgot the search: run the saved request again, once, without a word.
   const gone = id !== null && (isGone(status.error) || isGone(results.error));
+  const refit = useEffectEvent((body: SearchIn) => fit(body));
   useEffect(() => {
-    if (!gone) return;
-    const body = request;
+    if (!gone || !ready) return;
+    const body = request && refit(request);
     if (body && rerunsLeft.current > 0) {
       rerunsLeft.current -= 1;
       startMutate({ body, fresh: false });
@@ -105,7 +118,7 @@ export function useSearch({
       current.current = null;
       setId(null);
     }
-  }, [gone, id, request, startMutate]);
+  }, [gone, id, request, ready, startMutate]);
 
   // Stop ends the collecting and keeps what came: the table stays, the status says "cancelled".
   const stop = useMutation({

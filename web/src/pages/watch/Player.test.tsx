@@ -340,6 +340,17 @@ describe("switching the audio track", () => {
     act(() => player.set({ time: { currentTime: 5, duration: 7200 } }));
     expect(rate.setPlaybackRate).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the place it resumes at, and starting by itself, before the first picture", async () => {
+    // Until hls.js has its first segment the element is at 0 and paused, also with autoplay.
+    player.set({ time: { currentTime: 0, duration: 0 }, playback: { paused: true } });
+    setup(ready(), 0, 3600);
+    await pickGerman();
+    const g = given();
+    expect(g.src).toMatch(/master\.m3u8\?audio=1$/);
+    expect(g.hls.startPosition).toBe(3600);
+    expect(g.autoPlay).toBe(true);
+  });
 });
 
 describe("sameCaption", () => {

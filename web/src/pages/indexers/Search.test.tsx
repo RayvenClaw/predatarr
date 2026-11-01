@@ -1159,6 +1159,110 @@ describe("coming back to the search", () => {
     expect(loadSaved()?.searchId).toBe("ab12");
   });
 
+  /** What an earlier visit left for the tab. */
+  const leave = (over: object) =>
+    sessionStorage.setItem(
+      "predatarr.manual-search.v2",
+      JSON.stringify({
+        q: "old",
+        kind: "search",
+        season: "",
+        ep: "",
+        chosen: [],
+        categories: [],
+        request: { q: "old", kind: "search", categories: [], indexers: [] },
+        searchId: "dead",
+        text: "",
+        filters: EMPTY_FILTERS,
+        sort: "published",
+        dir: "desc",
+        offset: 0,
+        ...over,
+      }),
+    );
+  /** A server that has forgotten the search `dead`. */
+  function forgetful(start: Reply) {
+    const { "POST /search": _start, ...rest } = routes({
+      status: () => status(),
+      page: () => results(),
+    });
+    return mockApi({
+      "GET /search/dead": { status: 404, body: apiError("not_found", "Not found.") },
+      "POST /search/dead/releases": { status: 404, body: apiError("not_found", "Not found.") },
+      "POST /search": start,
+      ...rest,
+    });
+  }
+
+  it("stops waiting and says why when the quiet run fails", async () => {
+    leave({});
+    const busy = apiError("searches_busy", "Six searches are already running.");
+    const api = forgetful({ status: 429, body: busy });
+    renderSearch();
+    expect(await screen.findByText("Six searches are already running.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Results" })).toBeNull());
+    expect(api.find("POST", "/search")).toHaveLength(1);
+    // The next visit can try again; the id of a search the server forgot is of no more use.
+    expect(loadSaved()?.searchId).toBeNull();
+    expect(loadSaved()?.request?.q).toBe("old");
+  });
+
+  it("leaves a deleted indexer out of the picker and of the search", async () => {
+    leave({ searchId: null, request: null, chosen: ["1", "9"] });
+    const { api } = serve();
+    renderSearch();
+    fireEvent.change(queryBox(), { target: { value: "new" } });
+    const picker = await within(form()).findByRole("button", { name: /^Indexers/ });
+    await waitFor(() => expect(picker.textContent).toContain("1, 1 selected"));
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(api.find("POST", "/search")).toHaveLength(1));
+    expect(api.find("POST", "/search")[0]?.body).toMatchObject({ indexers: [1] });
+  });
+
+  it("says all indexers when every chosen one is gone", async () => {
+    leave({ searchId: null, request: null, chosen: ["9"] });
+    serve();
+    renderSearch();
+    expect(await within(form()).findByRole("button", { name: /^All indexers/ })).toBeTruthy();
+  });
+
+  it("runs a saved request again without an indexer that is gone", async () => {
+    leave({
+      searchId: null,
+      request: { q: "old", kind: "search", categories: [], indexers: [1, 9] },
+    });
+    const { api } = serve();
+    renderSearch();
+    await screen.findByRole("table");
+    expect(api.find("POST", "/search")[0]?.body).toMatchObject({ indexers: [1] });
+  });
+
+  it("does the same for a search the server forgot", async () => {
+    leave({ request: { q: "old", kind: "search", categories: [], indexers: [1, 9] } });
+    const api = forgetful({ status: 202, body: { id: "ab12" } });
+    renderSearch();
+    await screen.findByRole("table");
+    expect(api.find("POST", "/search")[0]?.body).toMatchObject({ indexers: [1] });
+  });
+
+  it("does not widen a saved search to every indexer when all it named are gone", async () => {
+    const only = { q: "old", kind: "search", categories: [], indexers: [9] };
+    leave({ searchId: null, request: only });
+    const { api } = serve();
+    const first = renderSearch();
+    await within(form()).findByRole("button", { name: /^All indexers/ });
+    expect(api.find("POST", "/search")).toHaveLength(0);
+    first.unmount();
+
+    leave({ request: only });
+    const forgot = forgetful({ status: 202, body: { id: "ab12" } });
+    renderSearch();
+    await waitFor(() => expect(loadSaved()?.searchId).toBeNull());
+    expect(screen.queryByRole("region", { name: "Results" })).toBeNull();
+    expect(forgot.find("POST", "/search")).toHaveLength(0);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("runs a saved request again when it has no search id", async () => {
     sessionStorage.setItem(
       "predatarr.manual-search.v2",

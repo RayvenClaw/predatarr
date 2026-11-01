@@ -260,6 +260,8 @@ export function TimeChart<D extends ChartDay>({
           {kind === "line" &&
             series.map((sr, si) => {
               const segments: string[] = [];
+              const last = lastIndex(values.map((r) => r[si]));
+              const dots = new Set([last, active ?? -1]);
               let open = false;
               values.forEach((row, i) => {
                 const v = row[si];
@@ -268,10 +270,10 @@ export function TimeChart<D extends ChartDay>({
                   return;
                 }
                 segments.push(`${open ? "L" : "M"}${xAt(i)},${yAt(v)}`);
+                // Between two gaps it is a move with no line: nothing would be drawn.
+                if (!open && values[i + 1]?.[si] == null) dots.add(i);
                 open = true;
               });
-              const last = lastIndex(values.map((r) => r[si]));
-              const dots = new Set([last, active ?? -1]);
               return (
                 <g key={sr.key}>
                   <path

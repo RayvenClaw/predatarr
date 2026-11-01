@@ -189,11 +189,14 @@ export function ActionCard({
       // dropped, and asked again once the server has the decision.
       const overtaken = qc.isFetching(proposals) > 0;
       await qc.cancelQueries(proposals);
-      // The decided proposal leaves every list of proposals at once, the nav badge's too. The
-      // server's queue.updated reloads the rest; without live updates, reload the history here.
+      // The decided proposal leaves every list of proposals at once. The
+      // server's queue.updated reloads the rest; without live updates, reload those here.
       qc.setQueriesData<QueueAction[]>(proposals, (list) => list?.filter((x) => x.id !== a.id));
       if (overtaken) void qc.invalidateQueries(proposals);
-      if (!liveConnected()) void qc.invalidateQueries({ queryKey: [...keys.queue, "history"] });
+      if (!liveConnected()) {
+        void qc.invalidateQueries({ queryKey: [...keys.queue, "history"] });
+        void qc.invalidateQueries({ queryKey: [...keys.queue, "pending"] });
+      }
     },
     // Mostly a 409: the proposal went stale (expired, or decided in another tab), and the
     // reload takes its card away, with the dialog showing the error: the page says it then.

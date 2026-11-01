@@ -22,6 +22,10 @@ const ID_MAX: i64 = i32::MAX as i64;
 /// JSON numbers hold exactly.
 pub const SERIES_ID_BASE: i64 = 1 << 41;
 pub const MOVIE_ID_BASE: i64 = 1 << 46;
+/// The largest candidate id of any catalog: the highest movie. Series end far below `MOVIE_ID_BASE`, as
+/// `SERIES_ID_BASE + ID_MAX × 10000 + 9999` shows, so this bounds them too.
+pub const CANDIDATE_ID_MAX: i64 = MOVIE_ID_BASE + ID_MAX;
+const _: () = assert!(SERIES_ID_BASE + ID_MAX * 10_000 + 9_999 < MOVIE_ID_BASE);
 
 /// AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]

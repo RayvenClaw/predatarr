@@ -117,7 +117,8 @@ is rebuilt from the row, so an entry deleted during playback can be saved again 
 - The frame dialog on the stream page: the frame, how the list will cut it, and on stopping *Keep watching*
   (the film goes on), *Stop without poster* and *Use as poster and stop*. The preview is a `data:` URL,
   because the CSP has no `blob:` for images and needs none.
-- `/watch/:id?from=library`: the back link and the texts name the library instead of the search, and
+- `/watch/:id?from=library`: the back link and the texts name the library instead of the search, the link returns to the folder
+  and sort the stream was started from (`&back=`, which takes only the library's own address), and
   the "getting the release file from the indexer" step is left out.
 
 ## Audit

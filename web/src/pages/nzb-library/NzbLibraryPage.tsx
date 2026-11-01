@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
 import {
@@ -72,10 +72,15 @@ function Row({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const params = { params: { path: { id: entry.id } } };
   const watch = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/nzb-library/{id}/stream", params)),
-    onSuccess: (stream) => void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library`),
+    // The folder and the sort go along, for the way back. The filter stays out of the address.
+    onSuccess: (stream) => {
+      const back = search ? `&back=${encodeURIComponent(`${pathname}${search}`)}` : "";
+      void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library${back}`);
+    },
   });
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   return (

@@ -284,11 +284,16 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   };
   const hunt = () => run("hunt", "Hunt queued for");
   // Closing a dialog drops the error it showed. Not a running action: the browser can close the
-  // dialog regardless (Chrome, on a second Escape), and a reset then would detach the action's
+  // dialog regardless (a phone's Back), and a reset then would detach the action's
   // own done(), so its items would change while the selection stayed and no note told of it.
   const closed = (open: boolean) => {
     if (!open && !action.isPending) action.reset();
   };
+  // With the selection went what the error was about: the next one starts clean.
+  const { isError, reset } = action;
+  useEffect(() => {
+    if (ids.length === 0 && isError) reset();
+  }, [ids.length, isError, reset]);
   return (
     <>
       {ids.length > 0 && (
@@ -698,7 +703,9 @@ export function FindingsPage() {
                 page scrolled in and would interrupt reading the list. */}
             <span role="status">
               {total === undefined
-                ? "Counting…"
+                ? facets.isError
+                  ? "Could not count them"
+                  : "Counting…"
                 : `${formatCount(total)} ${total === 1 ? "item" : "items"} match${total === 1 ? "es" : ""}`}
             </span>
             {rows.length > 0 && total !== undefined && rows.length < total && (
@@ -781,7 +788,9 @@ export function FindingsPage() {
 
       <ActiveChips filters={filters} onChange={(f) => update(f)} />
       <BulkBar ids={selectedIds} onClear={clearSelection} />
-      {facets.isError && <ErrorText error={facets.error} />}
+      {facets.isError && (
+        <ErrorState stale error={facets.error} onRetry={() => void facets.refetch()} />
+      )}
       {items.isRefetchError && !nextPageFailed && (
         <div className={s.refreshError}>
           <ErrorText error={items.error} />

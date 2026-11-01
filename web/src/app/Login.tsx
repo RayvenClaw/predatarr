@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, unwrap } from "../api/client";
 import { Alert, Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
-import { ME_KEY, type Me } from "./auth";
+import { ME_KEY, PW_INPUT_MAX, type Me } from "./auth";
 import { Logo } from "../components/Logo";
 import s from "./Login.module.css";
 
@@ -181,7 +181,7 @@ export function Login() {
               type="password"
               autoComplete="current-password"
               required
-              maxLength={256}
+              maxLength={PW_INPUT_MAX}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />

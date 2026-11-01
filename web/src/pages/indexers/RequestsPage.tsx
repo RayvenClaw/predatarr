@@ -100,6 +100,9 @@ const PARAM_LABEL: Record<string, string> = {
   maxage: "max age (days)",
 };
 
+/** Where a parameter starts: the log holds a search's words as they came, ampersands and all. */
+const NEXT_PARAM = new RegExp(`&(?=(?:t|extended|${Object.keys(PARAM_LABEL).join("|")})=)`);
+
 /**
  * "Movie search · IMDb 0133093 · categories 2000, 2040": the canonical request the log holds
  * (`t=movie&cat=2000,2040&imdbid=0133093`), in words.
@@ -108,7 +111,7 @@ export function describeQuery(query: string | null | undefined): string {
   if (!query) return "";
   const parts: string[] = [];
   let mode = "";
-  for (const pair of query.split("&")) {
+  for (const pair of query.split(NEXT_PARAM)) {
     const eq = pair.indexOf("=");
     const k = eq < 0 ? pair : pair.slice(0, eq);
     const v = eq < 0 ? "" : pair.slice(eq + 1);

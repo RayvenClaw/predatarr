@@ -90,7 +90,7 @@ function StatusBar() {
             <span className={ui.hint}>
               {st.enabled ? (
                 <>
-                  Next check <RelTime at={st.next_run_at} />
+                  Next check <RelTime at={st.next_run_at} upcoming />
                 </>
               ) : (
                 "Automatic checks are off"

@@ -109,8 +109,9 @@ describe("language picker", () => {
   });
 
   it("takes Escape one step at a time, so a dialog around it stays open", () => {
+    const onOpenChange = vi.fn();
     render(
-      <Modal open onOpenChange={() => undefined} title="More filters">
+      <Modal open onOpenChange={onOpenChange} title="More filters">
         <Picker />
       </Modal>,
     );
@@ -123,9 +124,10 @@ describe("language picker", () => {
     expect(input.value).toBe("Japan");
     expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
     expect(input.value).toBe("");
-    // Nothing left to undo: not prevented, so a browser cancels the dialog with this one (jsdom
-    // never turns a keydown into a cancel, so only the press is checked here).
-    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // Nothing left to undo: this one is the dialog's.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("opens with nothing active when tabbed to or pressed, so Enter adds no language", () => {

@@ -332,6 +332,52 @@ describe("Usenet providers card", () => {
     ).toBeTruthy();
   });
 
+  it("drops a row's test result once the provider is edited", async () => {
+    let row = MAIN;
+    mockApi({
+      "GET /usenet/providers": () => ({ status: 200, body: [row] }),
+      "GET /usenet/guide": { status: 200, body: GUIDE },
+      "GET /usenet/settings": { status: 200, body: { convert_video: true, proxy_id: null } },
+      "POST /usenet/providers/{id}/test": {
+        status: 200,
+        body: { ok: true, login_ms: 180, round_trip_ms: 22, message: "Connected and logged in." },
+      },
+      "PATCH /usenet/providers/{id}": () => {
+        row = { ...MAIN, max_connections: 20, updated_at: 2 };
+        return { status: 200, body: row };
+      },
+    });
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    expect(await screen.findByText(/login 180 ms/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Connections"), { target: { value: "20" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/login 180 ms/)).toBeNull());
+  });
+
+  it("takes a full IPv6 address, and still refuses a host with a port", async () => {
+    const api = server([]);
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add provider/ }));
+    const dialog = screen.getByRole("dialog");
+    const field = (label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    field("Name", "Main");
+    field("User name", "alice");
+    field("Password", "secret");
+    field("Server", "news.example.com:563");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    expect(await within(dialog).findByText(/without https/)).toBeTruthy();
+    expect(api.find("POST", "/usenet/providers")).toEqual([]);
+
+    field("Server", "2001:db8:0:0:0:0:0:1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(api.find("POST", "/usenet/providers")).toHaveLength(1));
+  });
+
   it("deletes a provider after a confirmation", async () => {
     const api = server();
     renderPage(<UsenetCard />);

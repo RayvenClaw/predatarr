@@ -82,6 +82,12 @@ pub struct HuntOutcome {
     /// Of those, still in violation or missing when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub still_violating: Option<usize>,
+    /// Releases it grabbed. Absent on hunts from before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grabbed: Option<usize>,
+    /// Of those, how many were imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<usize>,
     /// Error code when the *arr refused the command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

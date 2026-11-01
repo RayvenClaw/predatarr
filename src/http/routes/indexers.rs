@@ -246,7 +246,7 @@ pub struct IndexerIn {
     pub base_url: String,
     #[serde(default = "default_api_path")]
     pub api_path: String,
-    /// Write-only. Required for a new indexer and whenever the URL or API path changes.
+    /// Write-only. Required for a new indexer and whenever the URL, API path, protocol or saved proxy changes; going direct needs none.
     pub api_key: Option<String>,
     #[serde(default)]
     pub allow_http: bool,
@@ -343,7 +343,7 @@ fn key_required() -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "api_key_required",
-        "Enter the indexer's API key (it is needed for a new indexer and when the URL changes).",
+        "Enter the indexer's API key (it is needed for a new indexer and when the address or proxy changes).",
     )
 }
 
@@ -476,7 +476,8 @@ pub async fn update_indexer(
         cache_max_age_minutes: req.cache_max_age_minutes,
         ignores_ids: req.ignores_ids,
     };
-    let proxy_changed = c.proxy.is_some();
+    // Saved again as it was, a proxy is no new connection: the caps, health and cache stay.
+    let proxy_changed = c.proxy.is_some_and(|p| p != row.proxy_id);
     let connection_changed = moved || enc.is_some() || proxy_changed;
     db::update(&st.db, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
     if !connection_changed && row.cache_max_age_minutes != req.cache_max_age_minutes {
@@ -525,7 +526,7 @@ pub struct IndexerTest {
     pub base_url: String,
     #[serde(default = "default_api_path")]
     pub api_path: String,
-    /// Omit to test with the stored key of `indexer_id` (same URL and API path only).
+    /// Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy).
     pub api_key: Option<String>,
     #[serde(default)]
     pub allow_http: bool,

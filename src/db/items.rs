@@ -166,7 +166,7 @@ pub enum Skip {
     Status,
     Kind,
     Instance,
-    /// All three: the facets apply them per dimension, in Rust (`facets`).
+    /// These three and `blocked`: the facets apply them per dimension, in Rust (`facets`).
     Facets,
 }
 
@@ -226,7 +226,7 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, now: i64, skip: S
         }
         sep.push_unseparated(")");
     }
-    match f.blocked {
+    match f.blocked.filter(|_| skip != Skip::Facets) {
         Some(true) => {
             qb.push(" AND f.blocked_reason IS NOT NULL");
         }
@@ -401,6 +401,7 @@ fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets
     let instance_ok = |id: i64| f.instance.is_none_or(|want| want == id);
     let status_ok = |s: &str| f.statuses.is_empty() || f.statuses.contains(&s);
     let kind_ok = |k: i64| f.kinds == 0 || k & i64::from(f.kinds) != 0;
+    let blocked_ok = |b: bool| f.blocked.is_none_or(|want| want == b);
     // A kind only matters while the item is actionable.
     let actionable = |s: &str| s == "violation" || s == "missing";
 
@@ -409,24 +410,27 @@ fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets
     let mut instance = std::collections::BTreeMap::<i64, i64>::new();
     let (mut blocked, mut total) = (0, 0);
     for (id, s, k, b, n) in groups {
-        let (i_ok, s_ok, k_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k));
-        if i_ok && k_ok {
+        let (i_ok, s_ok, k_ok, b_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k), blocked_ok(*b));
+        if i_ok && k_ok && b_ok {
             *status.entry(s.clone()).or_default() += n;
         }
-        if i_ok && s_ok && actionable(s) {
+        if i_ok && s_ok && b_ok && actionable(s) {
             for (_, bit, count) in &mut kind {
                 if k & *bit != 0 {
                     *count += n;
                 }
             }
         }
-        if s_ok && k_ok {
+        if s_ok && k_ok && b_ok {
             *instance.entry(*id).or_default() += n;
         }
         if i_ok && s_ok && k_ok {
-            total += n;
-            if *b && s == "violation" {
+            // What `blocked=true` returns, of any status: an ignored finding stays blocked.
+            if *b {
                 blocked += n;
+            }
+            if b_ok {
+                total += n;
             }
         }
     }

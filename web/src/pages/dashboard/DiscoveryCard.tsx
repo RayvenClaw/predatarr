@@ -14,6 +14,8 @@ function failingSources(sources: Record<string, unknown>): string[] {
     fribb: "Fribb",
     kitsu: "Kitsu",
     jikan: "Jikan",
+    tvmaze: "TVmaze",
+    wikidata: "Wikidata",
   };
   return Object.entries(NAMES)
     .filter(([key]) => {
@@ -73,7 +75,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
             </h2>
             <span className={ui.hint}>
               {st.running ? (
-                "Checking AniList now…"
+                "Checking the sources now…"
               ) : st.last_run ? (
                 <>
                   Checked <RelTime at={st.last_run.started_at} />
@@ -84,7 +86,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
               {st.enabled ? (
                 <>
                   {" · next "}
-                  <RelTime at={st.next_run_at} empty="not scheduled" />
+                  <RelTime at={st.next_run_at} empty="not scheduled" upcoming />
                 </>
               ) : (
                 " · automatic checks off"

@@ -580,7 +580,11 @@ function Body({ detail }: { detail: ItemDetail }) {
         key={String(ignoring)}
         count={1}
         open={ignoring}
-        onOpenChange={setIgnoring}
+        onOpenChange={(o) => {
+          setIgnoring(o);
+          // As in the bulk bar: not a running ignore's, which would lose its own outcome.
+          if (!o && !action.isPending) action.reset();
+        }}
         busy={action.isPending}
         error={action.error}
         onConfirm={(options) => {

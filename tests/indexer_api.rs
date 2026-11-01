@@ -712,3 +712,90 @@ async fn an_indexer_with_its_own_cache_age_serves_only_answers_younger_than_it()
     let r = set_cache_age(&s, Value::Null).await;
     assert_eq!(r.body["cache_max_age_minutes"], Value::Null);
 }
+
+#[tokio::test]
+async fn saving_an_indexer_changes_its_connection_only_when_the_proxy_really_changes() {
+    let s = setup().await;
+    let c = &s.cookie;
+    let db = &s.app.state.db;
+    let proxy = s.app.add_proxy(c, "first", "http://127.0.0.1:3128").await;
+    let other = s.app.add_proxy(c, "second", "http://127.0.0.1:3129").await;
+    assert_eq!(cache_origin(&s).await, "miss");
+    let until = predatarr::now() + 600;
+    sqlx::query(
+        "UPDATE indexer SET caps_json = '{}', caps_fetched_at = 7, state = 'degraded', failures = 2,
+           backoff_until = ?, last_error = 'indexer_error', last_ok_at = 5 WHERE id = ?",
+    )
+    .bind(until)
+    .bind(s.indexer)
+    .execute(db)
+    .await
+    .unwrap();
+    let health = || async {
+        sqlx::query_as::<_, (Option<String>, String, i64, Option<i64>, Option<i64>)>(
+            "SELECT caps_json, state, failures, backoff_until, last_ok_at FROM indexer WHERE id = ?",
+        )
+        .bind(s.indexer)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    };
+    let cached = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM cache_entry WHERE indexer_id = ?")
+            .bind(s.indexer)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    };
+    let before = cached().await;
+    assert!(before > 0);
+    let kept = (Some("{}".to_owned()), "degraded".to_owned(), 2, Some(until), Some(5));
+    let edit = |extra: Value| {
+        let mut body =
+            json!({ "name": "mock", "protocol": "torrent", "base_url": s.upstream.uri(), "allow_http": true });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        put(&format!("/api/v1/indexers/{}", s.indexer), body).cookie(c)
+    };
+
+    // Direct, and saved as direct: a rename is no new connection.
+    let r = s.app.send(edit(json!({ "priority": 9, "proxy_id": null }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(health().await, kept, "a null that changes nothing");
+    assert_eq!(cached().await, before);
+
+    // A new cache age still retimes what is cached, with the proxy in the body.
+    let r = s.app.send(edit(json!({ "cache_max_age_minutes": 60, "proxy_id": null }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let (kept_for,): (i64,) = sqlx::query_as(
+        "SELECT min(fresh_until - created_at) FROM cache_entry WHERE indexer_id = ? AND kind = 'search'",
+    )
+    .bind(s.indexer)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(kept_for, 3600);
+    assert_eq!(health().await, kept);
+
+    // The same saved proxy is no change either, and needs no key.
+    sqlx::query("UPDATE indexer SET proxy_id = ? WHERE id = ?").bind(proxy).bind(s.indexer).execute(db).await.unwrap();
+    let r = s.app.send(edit(json!({ "proxy_id": proxy }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["proxy_id"], json!(proxy));
+    assert_eq!(health().await, kept, "the proxy it already has");
+    assert_eq!(cached().await, before);
+
+    // Another proxy is: it wants the key again and starts over.
+    let r = s.app.send(edit(json!({ "proxy_id": other }))).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "api_key_required"));
+    assert!(r.raw.contains("proxy"), "{}", r.raw);
+    let r = s.app.send(edit(json!({ "proxy_id": other, "api_key": UPSTREAM_KEY }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!((health().await.0, cached().await), (None, 0));
+
+    // Taking the proxy away needs no key, and is a change as well.
+    sqlx::query("UPDATE indexer SET caps_json = '{}' WHERE id = ?").bind(s.indexer).execute(db).await.unwrap();
+    let r = s.app.send(edit(json!({ "proxy_id": null }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["proxy_id"], json!(null));
+    assert_eq!(health().await.0, None);
+}

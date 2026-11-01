@@ -241,6 +241,56 @@ describe("item drawer hunting", () => {
     expect(api.find("POST", "/items/actions")[0]?.body).toEqual({ action: "hunt", item_ids: [1] });
     expect(await within(dialog).findByText(/Hunt queued/)).toBeTruthy();
   });
+
+  it("keeps the timeline when a refresh of it fails, and retries a first load", async () => {
+    const hunt = {
+      id: 9,
+      instance_id: 1,
+      instance_name: "Radarr",
+      command: "MoviesSearch",
+      trigger: "manual",
+      state: "completed",
+      search_units: 1,
+      item_count: 1,
+      items: [],
+      created_at: 1_700_000_000,
+      outcome: {},
+    };
+    let replies: { status: number; body: unknown }[] = [
+      { status: 400, body: apiError("invalid", "No timeline.") },
+      { status: 200, body: [hunt] },
+    ];
+    const api = server([item(1)], {
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          item: item(1),
+          original_language: { code: null, name: null, raw: null },
+          target: null,
+          warnings: [],
+          tags: [],
+          hunt: { state: "idle", attempts: 0 },
+          release_check: { running: false, error: null, last: null },
+          file: null,
+          trace: { accept: null, alternatives: [] },
+        },
+      },
+      "GET /hunts": () =>
+        replies.shift() ?? { status: 400, body: apiError("invalid", "No timeline.") },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    await within(dialog).findByText("No timeline.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await within(dialog).findByRole("list", { name: "Hunt timeline" });
+
+    replies = [];
+    const asked = api.find("GET", "/hunts").length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(api.find("GET", "/hunts").length).toBeGreaterThan(asked));
+    await act(() => new Promise((done) => setTimeout(done)));
+    expect(within(dialog).getByRole("list", { name: "Hunt timeline" })).toBeTruthy();
+  });
 });
 
 describe("item drawer release check", () => {

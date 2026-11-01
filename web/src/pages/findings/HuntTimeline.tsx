@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { HuntRecordChip, outcomeText } from "../../components/HuntChips";
-import { ErrorText, Skeleton, Skeletons, ui } from "../../components/ui";
+import { ErrorState, Skeleton, Skeletons, ui } from "../../components/ui";
 import { COMMAND_LABEL, formatDateTime, label, plural } from "../../lib/format";
 import s from "./Findings.module.css";
 
@@ -18,7 +18,9 @@ export function HuntTimeline({ itemId }: { itemId: number }) {
         }),
       ),
   });
-  if (q.isError) return <ErrorText error={q.error} />;
+  // Only a first load has nothing to show: a failed refresh keeps what is on screen.
+  if (!q.data && q.isError)
+    return <ErrorState stale error={q.error} onRetry={() => void q.refetch()} />;
   if (!q.data)
     return (
       <Skeletons className={s.timeline} label="Loading the hunt timeline…">

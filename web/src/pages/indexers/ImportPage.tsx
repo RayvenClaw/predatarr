@@ -50,7 +50,10 @@ export function ImportPage() {
           body: { url: url.trim(), api_key: key.trim(), allow_http: http },
         }),
       ),
-    onSuccess: () => setKey(""),
+    onSuccess: () => {
+      setKey("");
+      setTouched(false);
+    },
   });
   function submit(e: FormEvent) {
     e.preventDefault();

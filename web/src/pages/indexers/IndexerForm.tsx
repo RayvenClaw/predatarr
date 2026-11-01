@@ -134,6 +134,13 @@ export function IndexerForm({
     (url.replace(/\/+$/, "") !== indexer.base_url.replace(/\/+$/, "") ||
       draft.apiPath !== indexer.api_path ||
       draft.protocol !== indexer.protocol);
+  // Only a change. On a save the server starts a changed connection over (caps, health, cache); on
+  // a test, the stored proxy may clear the indexer's backoff.
+  const proxyChanged = draft.proxy !== (indexer?.proxy_id ?? null);
+  const proxyChange = proxyChanged ? { proxy_id: draft.proxy } : {};
+  // Nor to a proxy it never went through, which would see a plain-http request whole. Going direct
+  // sends the key to no one new.
+  const reproxied = !!indexer && proxyChanged && draft.proxy !== null;
   const errors = {
     name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
     url: !/^https?:\/\/[^\s/?#]+/i.test(url)
@@ -149,10 +156,12 @@ export function IndexerForm({
     key:
       key.length > KEY_MAX
         ? `At most ${KEY_MAX} characters.`
-        : !key && (!indexer || moved)
-          ? indexer
+        : !key && (!indexer || moved || reproxied)
+          ? moved
             ? "Changing the address, API path or protocol needs the API key again."
-            : "Enter the indexer's API key."
+            : indexer
+              ? "Going through another proxy needs the API key again."
+              : "Enter the indexer's API key."
           : undefined,
     priority: wholeError(draft.priority, 1, 50),
     timeout: wholeError(draft.timeout, 5, 25),
@@ -187,7 +196,7 @@ export function IndexerForm({
     ignores_ids: draft.ignoresIds,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
-    proxy_id: draft.proxy,
+    ...proxyChange,
     ...(key ? { api_key: key } : {}),
   });
 
@@ -201,8 +210,7 @@ export function IndexerForm({
             allow_http: draft.http,
             timeout_s: timeout,
             ...(key ? { api_key: key } : {}),
-            // Only a change: a test of the stored proxy may clear the indexer's backoff.
-            ...(draft.proxy !== (indexer?.proxy_id ?? null) ? { proxy_id: draft.proxy } : {}),
+            ...proxyChange,
             ...(indexer ? { indexer_id: indexer.id } : {}),
           },
         }),

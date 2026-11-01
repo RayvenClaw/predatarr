@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import { CheckMenu } from "../../components/CheckMenu";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { SearchBox } from "../../components/SearchBox";
@@ -109,6 +109,7 @@ function ColumnsMenu({
  */
 export function SearchPage() {
   const indexers = useIndexers();
+  const enabled = (indexers.data ?? []).filter((ix) => ix.enabled);
   // The page as it was left (a stream opened, another page visited): see savedSearch.ts.
   const [saved] = useState(loadSaved);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
@@ -117,6 +118,10 @@ export function SearchPage() {
   const [season, setSeason] = useState(saved?.season ?? "");
   const [ep, setEp] = useState(saved?.ep ?? "");
   const [chosen, setChosen] = useState<string[]>(saved?.chosen ?? []);
+  // One that was deleted or switched off since cannot be unticked: it stops counting instead.
+  const picked = indexers.data
+    ? chosen.filter((id) => enabled.some((ix) => String(ix.id) === id))
+    : chosen;
   const [categories, setCategories] = useState<string[]>(saved?.categories ?? []);
   const [view, setView] = useState<View>(() =>
     saved ? viewOf(saved, prefs.limit) : { ...DEFAULT_VIEW, limit: prefs.limit },
@@ -124,10 +129,20 @@ export function SearchPage() {
   // Closed until asked for: the table is what the page is for; chips show what is filtered.
   const [filtersOpen, setFiltersOpen] = useState(false);
 
+  // The same for a saved request, which never widens to every indexer: that spends their limits.
+  const fit = (request: SearchIn): SearchIn | null => {
+    if (!indexers.data) return request;
+    const named = request.indexers ?? [];
+    const left = named.filter((id) => enabled.some((ix) => ix.id === id));
+    return named.length > 0 && left.length === 0 ? null : { ...request, indexers: left };
+  };
+
   const search = useSearch({
     initialId: saved?.searchId ?? null,
     initialRequest: saved?.request ?? null,
     view,
+    ready: !indexers.isPending,
+    fit,
     // A new search starts with no text or filters; the sort and the page size stay.
     onFresh: () => setView((v) => cleared(v)),
   });
@@ -135,11 +150,13 @@ export function SearchPage() {
 
   // Back on the page with a request but no search the server knows: run it again, once.
   const resumed = useRef(false);
+  const refit = useEffectEvent((request: SearchIn) => fit(request));
   useEffect(() => {
-    if (resumed.current) return;
+    if (resumed.current || indexers.isPending) return;
     resumed.current = true;
-    if (saved?.request && !saved.searchId) startSearch(saved.request, false);
-  }, [saved, startSearch]);
+    const body = saved?.request && !saved.searchId ? refit(saved.request) : null;
+    if (body) startSearch(body, false);
+  }, [saved, startSearch, indexers.isPending]);
 
   useEffect(() => {
     saveSaved({
@@ -166,7 +183,6 @@ export function SearchPage() {
     setView({ ...view, offset: last });
   }
 
-  const enabled = (indexers.data ?? []).filter((ix) => ix.enabled);
   const names = Object.fromEntries((indexers.data ?? []).map((ix) => [String(ix.id), ix.name]));
   const tv = kind === "tv";
   const text = q.trim();
@@ -178,7 +194,7 @@ export function SearchPage() {
       q: text.slice(0, TEXT_MAX),
       kind,
       categories: categories.map(Number),
-      indexers: chosen.map(Number),
+      indexers: picked.map(Number),
       ...(tv && season !== "" && { season: Number(season) }),
       ...(tv && season !== "" && ep !== "" && { ep: Number(ep) }),
     });
@@ -278,10 +294,10 @@ export function SearchPage() {
               </>
             )}
             <CheckMenu
-              label={chosen.length ? "Indexers" : "All indexers"}
+              label={picked.length ? "Indexers" : "All indexers"}
               options={enabled.map((ix) => String(ix.id))}
               labels={names}
-              value={chosen}
+              value={picked}
               onChange={setChosen}
             />
             <CheckMenu

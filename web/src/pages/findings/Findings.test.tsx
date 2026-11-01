@@ -447,6 +447,58 @@ describe("findings table actions", () => {
     expect(alert.textContent).toContain("req-77");
   });
 
+  it("says the count failed instead of counting for ever, and asks again on request", async () => {
+    let up = false;
+    server({
+      "GET /items/facets": () =>
+        up
+          ? { status: 200, body: FACETS }
+          : { status: 400, body: apiError("invalid", "The count failed.") },
+    });
+    renderFindings();
+    await grid();
+    await screen.findByText("The count failed.");
+    expect(screen.queryByText("Counting…")).toBeNull();
+    expect(screen.getByText("Could not count them")).toBeTruthy();
+    up = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("4 items match")).toBeTruthy();
+    expect(screen.queryByText("The count failed.")).toBeNull();
+  });
+
+  it("does not show a failed action's error on the next selection", async () => {
+    server({
+      "POST /items/actions": { status: 400, body: apiError("invalid", "Hunting failed.") },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
+    await screen.findByText("Hunting failed.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Hunting failed.")).toBeNull());
+  });
+
+  it("drops a failed ignore's error with the drawer's dialog", async () => {
+    server({
+      "GET /items/{id}": { status: 200, body: DETAIL },
+      "GET /hunts": { status: 200, body: [] },
+      "POST /items/actions": { status: 400, body: apiError("invalid", "Ignoring failed.") },
+    });
+    renderFindings("/findings?item=1");
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(await within(drawer).findByRole("button", { name: "Ignore…" }));
+    const open = () => screen.getAllByRole("dialog").at(-1) as HTMLElement;
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+    fireEvent.click(within(open()).getByRole("button", { name: "Ignore" }));
+    await within(open()).findByText("Ignoring failed.");
+    fireEvent.click(within(open()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+    expect(screen.queryByText("Ignoring failed.")).toBeNull();
+  });
+
   it("keeps focus in the grid when the refreshed list drops the focused row", async () => {
     let ignored = false;
     server({

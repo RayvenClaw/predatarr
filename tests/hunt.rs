@@ -449,6 +449,29 @@ async fn a_hunts_outcome_is_told_again_when_its_download_is_imported() {
         (after["grabbed"].as_i64(), after["imported"].as_i64(), after["still_violating"].as_i64()),
         (Some(1), Some(1), Some(1))
     );
+
+    // The API tells it all, as the Activity page reads it.
+    let cookie = h.app.login().await;
+    async fn told(h: &Hunt, cookie: &str) -> Value {
+        h.app.send(common::get("/api/v1/hunts").cookie(cookie)).await.body[0]["outcome"].clone()
+    }
+    assert_eq!(told(&h, &cookie).await, json!({ "items": 2, "still_violating": 1, "grabbed": 1, "imported": 1 }));
+    // Rows from before the counts, and Bazarr's, which hold other keys, still read.
+    for (stored, shown) in [
+        (json!({ "items": 3, "still_violating": 1 }), json!({ "items": 3, "still_violating": 1 })),
+        (
+            json!({ "items": 1, "still_violating": 0, "bazarr": { "asked": 1 } }),
+            json!({ "items": 1, "still_violating": 0 }),
+        ),
+        (json!({ "error": "instance_error" }), json!({ "error": "instance_error" })),
+    ] {
+        sqlx::query("UPDATE hunt SET outcome_json = ?")
+            .bind(stored.to_string())
+            .execute(&h.app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(told(&h, &cookie).await, shown);
+    }
 }
 
 #[tokio::test]

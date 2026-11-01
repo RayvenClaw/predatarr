@@ -298,6 +298,28 @@ async fn findings_browsing_end_to_end() {
     assert_eq!(narrowed["total"], 4);
     assert_eq!(narrowed["status"]["ok"], 4, "the status facet ignores the status filter");
 
+    // The blocked count is what the filter returns, whichever way that filter stands, and also
+    // once the blocked item is ignored: a finding stays blocked under its ignore.
+    let listed =
+        async |query: &str| c.get(&format!("/api/v1/items?{query}")).await.body["items"].as_array().unwrap().len();
+    let frozen = c.get("/api/v1/items?blocked=true").await.body["items"][0]["id"].clone();
+    let ignore = json!({ "action": "ignore", "item_ids": [frozen] });
+    let unignore = json!({ "action": "unignore", "item_ids": [frozen] });
+    for action in [None, Some(ignore)] {
+        if let Some(action) = action {
+            assert_eq!(c.post("/api/v1/items/actions", action).await.status, StatusCode::OK);
+        }
+        for filter in ["blocked=true", "blocked=false"] {
+            let f = c.get(&format!("/api/v1/items/facets?{filter}")).await.body;
+            assert_eq!(f["blocked"], listed("blocked=true").await, "{filter}");
+            assert_eq!(f["total"], listed(filter).await, "{filter}");
+        }
+    }
+    let by_status = c.get("/api/v1/items/facets?blocked=false").await.body;
+    assert_eq!(by_status["status"]["ok"], 4, "the other facets keep the blocked filter");
+    assert_eq!(by_status["status"].get("ignored"), None);
+    assert_eq!(c.post("/api/v1/items/actions", unignore).await.status, StatusCode::OK);
+
     // Detail with a recomputed trace.
     let item = c.get("/api/v1/items?q=Anime").await.body["items"][0]["id"].as_i64().unwrap();
     let d = c.get(&format!("/api/v1/items/{item}")).await.body;

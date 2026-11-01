@@ -49,8 +49,12 @@ export function Player({
 
   // The other audio playlist is loaded at the same place; whether to play, the speed and the
   // caption track are put back by PlayerExtras once the new source can play.
+  // Before the first picture the element sits at 0, paused even with autoplay: nothing there to
+  // carry over, so the switch keeps the plan it interrupts.
   const switchAudio = (audio: number, resume: Resume) =>
-    setPlan({ audio, startAt: resume.time, autoPlay: !resume.paused });
+    setPlan((p) =>
+      resume.time > 0 ? { audio, startAt: resume.time, autoPlay: !resume.paused } : { ...p, audio },
+    );
 
   return (
     <div ref={stage} className={s.stage}>

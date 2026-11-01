@@ -19,7 +19,9 @@ use crate::db::discover::{self as db, ListFilter, ListRow};
 use crate::db::library as lib_db;
 use crate::discover::idlists::ListName;
 use crate::discover::mapping::{Confidence, Evidence};
-use crate::discover::model::{AiringStatus, Candidate, Catalog, Format, PartialDate, Source, TagRank};
+use crate::discover::model::{
+    AiringStatus, CANDIDATE_ID_MAX, Candidate, Catalog, Format, PartialDate, Source, TagRank,
+};
 use crate::discover::net::{self, COVER_CAP, REQUEST_TIMEOUT, cover_allowed};
 use crate::discover::plan::{Plan, State as DState};
 use crate::discover::radarr::{self, MovieSuggestion};
@@ -197,7 +199,7 @@ pub enum DiscoveryAction {
 #[serde(deny_unknown_fields)]
 pub struct DiscoveryActions {
     pub action: DiscoveryAction,
-    /// 1 – 200 AniList ids.
+    /// 1 – 200 candidate ids.
     pub ids: Vec<i64>,
     /// `map` only.
     pub tvdb_id: Option<i64>,
@@ -619,7 +621,8 @@ pub async fn preview_rule(
         }
     }
     Ok(Json(RulePreview {
-        candidates: candidates.len(),
+        // The candidates of this catalog, which are the ones counted.
+        candidates: counts.values().sum(),
         counts: counts.into_iter().map(|(key, count)| DiscoveryCount { key, count }).collect(),
         samples,
         library_known: if def.is_movie() { movies.is_some() } else { lib.is_some() },
@@ -853,9 +856,9 @@ pub async fn actions(
 ) -> Result<Json<DiscoveryActionResult>, ApiError> {
     if req.ids.is_empty()
         || req.ids.len() > MAX_ACTION_IDS
-        || req.ids.iter().any(|&i| i <= 0 || i > i64::from(i32::MAX))
+        || req.ids.iter().any(|&i| !(1..=CANDIDATE_ID_MAX).contains(&i))
     {
-        return Err(ApiError::invalid("ids must hold 1–200 AniList ids."));
+        return Err(ApiError::invalid("ids must hold 1–200 candidate ids."));
     }
     if req.action != DiscoveryAction::Map
         && (req.tvdb_id.is_some() || req.tvdb_season.is_some() || req.tmdb_id.is_some())

@@ -6,6 +6,13 @@ export type Me = Schemas["Me"];
 
 export const ME_KEY = ["me"] as const;
 
+export const PW_MAX = 256;
+/**
+ * maxLength counts UTF-16 units, the server counts characters: a character takes at most two
+ * units, so this never cuts a valid password short. Sign-in and Settings share it.
+ */
+export const PW_INPUT_MAX = PW_MAX * 2;
+
 /** The signed-in principal, `null` when signed out; throws for setup_required and outages. */
 export async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
   try {

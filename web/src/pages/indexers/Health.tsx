@@ -37,7 +37,7 @@ export function HealthProblem({
       {retry ? (
         <>
           {" "}
-          Retrying <RelTime at={retry} />.
+          Retrying <RelTime at={retry} upcoming />.
         </>
       ) : (
         showRetry && ix.state === "degraded" && " Retries with the next request."

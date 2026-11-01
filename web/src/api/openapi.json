@@ -11871,7 +11871,7 @@
               "type": "integer",
               "format": "int64"
             },
-            "description": "1 – 200 AniList ids."
+            "description": "1 – 200 candidate ids."
           },
           "tmdb_id": {
             "type": [
@@ -14167,6 +14167,22 @@
             ],
             "description": "Error code when the *arr refused the command."
           },
+          "grabbed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Releases it grabbed. Absent on hunts from before this was recorded.",
+            "minimum": 0
+          },
+          "imported": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Of those, how many were imported.",
+            "minimum": 0
+          },
           "items": {
             "type": [
               "integer",
@@ -14343,7 +14359,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only. Required for a new indexer and whenever the URL or API path changes."
+            "description": "Write-only. Required for a new indexer and whenever the URL, API path, protocol or saved proxy changes; going direct needs none."
           },
           "api_path": {
             "type": "string"
@@ -14963,7 +14979,7 @@
               "string",
               "null"
             ],
-            "description": "Omit to test with the stored key of `indexer_id` (same URL and API path only)."
+            "description": "Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy)."
           },
           "api_path": {
             "type": "string"

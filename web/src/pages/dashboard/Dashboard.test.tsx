@@ -457,7 +457,7 @@ describe("getting started", () => {
       "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
       "GET /stats": { status: 200, body: [counts(3, 0)] },
       "GET /queue/pending": { status: 200, body: { proposed: 0 } },
-      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0 } } },
+      "GET /discovery/status": { status: 200, body: { counts: {} } },
     });
     renderPage(<DashboardPage />);
     expect(await screen.findByText(/Nothing needs you right now/)).toBeTruthy();
@@ -468,12 +468,48 @@ describe("getting started", () => {
       "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
       "GET /stats": { status: 200, body: [counts(3, 0)] },
       "GET /queue/pending": { status: 500, body: apiError("internal") },
-      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0 } } },
+      "GET /discovery/status": { status: 200, body: { counts: {} } },
     });
     renderPage(<DashboardPage />);
     await waitFor(() => expect(api.find("GET", "/queue/pending").length).toBeGreaterThan(0));
     await screen.findByRole("heading", { name: "Dashboard" });
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(screen.queryByText(/Nothing needs you right now/)).toBeNull();
+  });
+});
+
+describe("the getting started count", () => {
+  const unassigned = { default_target_id: null, type_defaults: [], overrides: [] };
+
+  it("counts the steps ticked, also those after one left open", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 3, name: "Movies", last_sync: { at: 100, ok: true } })],
+      },
+      "GET /targets": { status: 200, body: [] },
+      "GET /instances/3/assignments": { status: 200, body: unassigned },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+    });
+    renderPage(<DashboardPage />);
+    const guide = await screen.findByRole("region", { name: "Get started" });
+    expect(within(guide).getAllByText(/\(done\)/)).toHaveLength(2);
+    expect(within(guide).getByText("2 of 4 steps done.", { exact: false })).toBeTruthy();
+  });
+
+  it("does not tick the assignments when they could not be read", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 3, name: "Movies", last_sync: { at: 100, ok: true } })],
+      },
+      "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
+      "GET /instances/3/assignments": { status: 500, body: apiError("internal") },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+    });
+    renderPage(<DashboardPage />);
+    const guide = await screen.findByRole("region", { name: "Get started" });
+    const current = within(guide).getByRole("listitem", { current: "step" });
+    expect(within(current).getByRole("heading").textContent).toBe("Give each instance a target");
   });
 });

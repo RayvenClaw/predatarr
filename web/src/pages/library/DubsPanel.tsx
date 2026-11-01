@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap } from "../../api/client";
+import { api, ApiError, unwrap } from "../../api/client";
 import type { components } from "../../api/schema";
-import { Card, Chip, ErrorText, RelTime, Select, Table, ui } from "../../components/ui";
+import { Card, Chip, ErrorState, ErrorText, RelTime, Select, Table, ui } from "../../components/ui";
 import { libraryKeys } from "./queries";
 import s from "./Library.module.css";
 
@@ -88,6 +88,15 @@ export function DubsPanel({ id }: { id: number }) {
     },
   });
   const report = q.data;
+  // A 404 is a title with no record to tell about, like one with no languages.
+  if (q.isError && !report && !(q.error instanceof ApiError && q.error.status === 404)) {
+    return (
+      <Card aria-label="Audio languages">
+        <h2 className={ui.cardTitle}>Audio languages</h2>
+        <ErrorState stale error={q.error} onRetry={() => void q.refetch()} />
+      </Card>
+    );
+  }
   if (!report || report.mode === "off") return null;
   const scopes = report.scopes.filter((scope) => scope.languages.length > 0);
   if (scopes.length === 0) return null;

@@ -258,7 +258,7 @@ function Status({ data }: { data: Out }) {
               "Due now"
             ) : (
               <>
-                {formatDateTime(data.next_run_at)} (<RelTime at={data.next_run_at} />)
+                {formatDateTime(data.next_run_at)} (<RelTime at={data.next_run_at} upcoming />)
               </>
             )}
           </dd>

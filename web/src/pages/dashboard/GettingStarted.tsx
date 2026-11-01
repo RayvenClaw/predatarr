@@ -89,7 +89,7 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
     },
     {
       title: "Give each instance a target",
-      done: list.length > 0 && !unassigned,
+      done: list.length > 0 && !unassigned && assignments.every((a) => a.data),
       why: unassigned
         ? `${unassigned.name} has no target yet, so nothing in it is checked. Pick a default target; tags can choose another one for some items.`
         : "Pick a default target per instance; tags can choose another one for some items.",
@@ -119,7 +119,8 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
             Get started
           </h2>
           <p className={ui.hint}>
-            {current} of {steps.length} steps done. predatarr works by itself once they are.
+            {steps.filter((st) => st.done).length} of {steps.length} steps done. predatarr works by
+            itself once they are.
           </p>
         </div>
         <Button variant="ghost" size="sm" onClick={onHide}>

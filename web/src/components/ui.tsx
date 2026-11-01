@@ -130,24 +130,26 @@ export function Badge({ count, label = "selected" }: { count: number; label?: st
 /**
  * "3 hours ago" that also gives the exact time: as a tooltip, to screen readers after the
  * relative text (a tooltip reaches neither them nor touch), and machine-readable in dateTime.
- * Without a time it says `empty`.
+ * Without a time it says `empty`. `upcoming` marks a time still to come, such as the next sync.
  */
 export function RelTime({
   at,
   empty = "never",
+  upcoming = false,
 }: {
   at: number | null | undefined;
   empty?: string;
+  upcoming?: boolean;
 }) {
   const now = useClock() / 1000;
   if (!at) return <>{empty}</>;
   const when = new Date(at * 1000);
   // Past what a Date holds (the "forever" sentinel) there is no exact time to give.
-  if (Number.isNaN(when.getTime())) return <>{formatRelative(at, now)}</>;
+  if (Number.isNaN(when.getTime())) return <>{formatRelative(at, now, upcoming)}</>;
   const exact = formatDateTime(at);
   return (
     <time className={s.relTime} dateTime={when.toISOString()} title={exact}>
-      {formatRelative(at, now)}
+      {formatRelative(at, now, upcoming)}
       <span className="visually-hidden"> ({exact})</span>
     </time>
   );
@@ -678,8 +680,9 @@ export function Dialog({
   /** Asked to close (Escape, or the backdrop); the owner may refuse by keeping it mounted. */
   onClose: () => void;
   /**
-   * The browser closed it regardless: Chrome does not let a page refuse a second Escape without
-   * a click in between. The owner must unmount it. Defaults to `onClose`.
+   * The browser closed it regardless, on a close request that came past the Escape handled here
+   * (a phone's Back, or Escape with focus outside it). The owner must unmount it. Defaults to
+   * `onClose`.
    */
   onClosed?: () => void;
   dismissable?: boolean;
@@ -744,6 +747,14 @@ export function Dialog({
         e.preventDefault();
         onClose();
       }}
+      // Before the browser's own close request: Chrome lets a page refuse only one of those per
+      // click, and then closes the dialog whatever its guards say.
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        e.preventDefault();
+        onClose();
+      }}
       onPointerDown={(e) => {
         pressed.current = dismissable && onBackdrop(e);
       }}
@@ -805,6 +816,8 @@ export function Modal({
   wide = false,
   dismissable = true,
   dirty = false,
+  discardQuestion = DISCARD_MESSAGE,
+  discardLabel,
   busy = false,
 }: {
   open: boolean;
@@ -818,6 +831,9 @@ export function Modal({
   dismissable?: boolean;
   /** It holds unsaved input: the backdrop does nothing and Escape or ✕ ask before discarding. */
   dirty?: boolean;
+  /** What `dirty` asks, and the button that says yes, for what is lost is no unsaved input. */
+  discardQuestion?: string;
+  discardLabel?: string;
   /**
    * Its action runs (a save): Escape, ✕ and the backdrop do nothing, as in Confirm, since closing
    * could not stop it. A footer's own Cancel should be disabled meanwhile.
@@ -827,7 +843,7 @@ export function Modal({
   const id = useId();
   // Navigating away (the quick-jump palette) would drop it with the page: ask first there too.
   useDirtyGuard(open && dirty);
-  const discard = useDiscardQuestion(DISCARD_MESSAGE);
+  const discard = useDiscardQuestion(discardQuestion, discardLabel);
   if (!open) return null;
   const requestClose = () => {
     if (busy) return;

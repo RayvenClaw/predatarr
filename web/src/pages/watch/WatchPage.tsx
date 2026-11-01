@@ -20,7 +20,7 @@ import {
 } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { setPoster } from "../nzb-library/image";
-import { NZB_LIBRARY_KEY } from "../nzb-library/model";
+import { libraryPlace, NZB_LIBRARY_KEY } from "../nzb-library/model";
 import { PosterThumb } from "../nzb-library/Poster";
 import {
   acceptHigh10,
@@ -49,7 +49,7 @@ function useOrigin() {
   const [params] = useSearchParams();
   const library = params.get("from") === "library";
   return library
-    ? { library, to: "/nzb-library", name: "NZB library" }
+    ? { library, to: libraryPlace(params.get("back")), name: "NZB library" }
     : { library, to: "/indexers/search", name: "search" };
 }
 

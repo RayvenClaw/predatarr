@@ -290,7 +290,6 @@ describe("indexers page", () => {
       rss_prefetch_minutes: null,
       cache_max_age_minutes: null,
       ignores_ids: false,
-      proxy_id: null,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1879,11 +1878,63 @@ describe("limits, proxy and tags", () => {
     expect(screen.queryByRole("combobox", { name: /proxy/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
-    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ proxy_id: 3 });
+    // Only a change is sent: the server starts a changed connection over, caps and cache gone.
+    expect(api.find("PUT", "/indexers/1")[0]?.body).not.toHaveProperty("proxy_id");
     fireEvent.click(screen.getByRole("radio", { name: "Direct" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(2));
     expect(api.find("PUT", "/indexers/1")[1]?.body).toMatchObject({ proxy_id: null });
+  });
+
+  it("leaves the proxy out when an edit does not change it", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<IndexerForm indexer={indexer()} open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    const sent = api.find("PUT", "/indexers/1")[0]?.body;
+    expect(sent).toMatchObject({ priority: 9 });
+    expect(sent).not.toHaveProperty("proxy_id");
+  });
+
+  it("asks for the key again when the indexer moves to another proxy, not to Direct", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "POST /indexers/test": { status: 200, body: { ok: true } },
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<IndexerForm indexer={indexer()} open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /VPN gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
+    const why = "Going through another proxy needs the API key again.";
+    expect(await screen.findByText(why)).toBeTruthy();
+    expect(screen.getByLabelText("Indexer API key").getAttribute("aria-invalid")).toBe("true");
+    expect(api.find("POST", "/indexers/test")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Indexer API key"), { target: { value: KEY } });
+    expect(screen.queryByText(why)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ proxy_id: 3, api_key: KEY });
+  });
+
+  it("takes a proxy away without the key", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(<IndexerForm indexer={indexer({ proxy_id: 3 })} open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Direct" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ proxy_id: null });
   });
 
   it("points to Settings while no proxy is saved", async () => {
@@ -2099,6 +2150,8 @@ describe("prowlarr import page", () => {
       screen.getByLabelText<HTMLInputElement>("Prowlarr API key").value,
       "the key field is cleared",
     ).toBe("");
+    // Cleared by a listing that worked, it is no mistake to point out.
+    expect(screen.queryByText(/Enter Prowlarr's API key/)).toBeNull();
     // Each card has a visible heading that names it.
     expect(screen.getByRole("heading", { name: "Connect to Prowlarr" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Prowlarr's indexers" })).toBeTruthy();

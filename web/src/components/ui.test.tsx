@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { answerDiscard } from "../test/discard";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, useSearchParams } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { stubResizeObserver } from "../test/resizeObserver";
@@ -50,6 +50,45 @@ function clickButton(name: string) {
   button.focus();
   fireEvent.click(button);
 }
+
+describe("Escape in a dialog", () => {
+  it("is taken from the browser, which refuses to be held back twice in a row", async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog onClose={onClose} aria-label="Held">
+        <input aria-label="Text" />
+      </Dialog>,
+    );
+    // fireEvent answers false once the default was prevented: no close request follows.
+    expect(fireEvent.keyDown(screen.getByLabelText("Text"), { key: "Escape" })).toBe(false);
+    expect(fireEvent.keyDown(screen.getByLabelText("Text"), { key: "Escape" })).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(fireEvent.keyDown(screen.getByLabelText("Text"), { key: "a" })).toBe(true);
+  });
+
+  it("goes to the top dialog only, and not to one a control inside has answered", () => {
+    const outer = vi.fn();
+    const inner = vi.fn();
+    render(
+      <Dialog onClose={outer} aria-label="Outer">
+        <input
+          aria-label="Picker"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.preventDefault();
+          }}
+        />
+        <Dialog onClose={inner} aria-label="Inner">
+          <button type="button">Keep</button>
+        </Dialog>
+      </Dialog>,
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: "Keep" }), { key: "Escape" });
+    expect(inner).toHaveBeenCalledOnce();
+    expect(outer).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText("Picker"), { key: "Escape" });
+    expect(outer).not.toHaveBeenCalled();
+  });
+});
 
 describe("a button that keeps its focus", () => {
   it("stays focusable while disabled, and does nothing when pressed", () => {
@@ -921,6 +960,32 @@ describe("relative time", () => {
     const { container } = render(<RelTime at={2 ** 62} />);
     expect(container.querySelector("time")).toBeNull();
     expect(container.textContent).toMatch(/^in /);
+  });
+
+  describe("while the shared clock lags behind the real time", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    /** A mounted RelTime starts the clock; 20 s on, no tick has come yet. */
+    function lagging() {
+      vi.useFakeTimers();
+      render(<RelTime at={1} />);
+      vi.advanceTimersByTime(20_000);
+      return Date.now() / 1000;
+    }
+
+    it("says a thing that just happened happened, though it is newer than the clock", () => {
+      const now = lagging();
+      const { container } = render(<RelTime at={now - 2} />);
+      expect(container.querySelector("time")?.childNodes[0]?.textContent).toBe("just now");
+    });
+
+    it("says a time still to come is to come, on either side of the clock", () => {
+      const now = lagging();
+      for (const at of [now + 5, now - 25]) {
+        const { container } = render(<RelTime at={at} upcoming />);
+        expect(container.querySelector("time")?.childNodes[0]?.textContent).toBe("in a moment");
+      }
+    });
   });
 });
 

@@ -590,3 +590,20 @@ describe("the NZB Library page", () => {
     expect(await screen.findByRole("table", { name: "Saved NZB files" })).toBeTruthy();
   });
 });
+
+describe("the way back from a stream", () => {
+  it("goes in the link, folder and sort and never the filter", async () => {
+    const user = userEvent.setup();
+    page(
+      {
+        "GET /nzb-library": { status: 200, body: [entry()] },
+        "POST /nzb-library/{id}/stream": { status: 200, body: { id: "abc" } },
+      },
+      "/nzb-library?sort=size",
+    );
+    await user.click(await screen.findByRole("button", { name: `Watch ${entry().name}` }));
+    await waitFor(() =>
+      expect(currentLocation()).toBe("/watch/abc?from=library&back=%2Fnzb-library%3Fsort%3Dsize"),
+    );
+  });
+});

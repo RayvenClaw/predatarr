@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Link } from "react-router";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -325,6 +326,36 @@ describe("title page", () => {
     expect(api.calls.find((c) => c.method === "POST")?.path).toBe("/library/2/refresh");
   });
 
+  it("starts over on another title, whose old page is read again too", async () => {
+    const api = mockApi({
+      "GET /library/2": { status: 200, body: detail({ fresh_at: now - 3600 }) },
+      "POST /library/2/refresh": {
+        status: 409,
+        body: apiError("instance_paused", "The instance is paused."),
+      },
+      "GET /library/3": {
+        status: 200,
+        body: detail({ id: 3, title: "Other", fresh_at: now - 3600 }),
+      },
+      "POST /library/3/refresh": { status: 202 },
+    });
+    renderPage(
+      <>
+        <Link to="/library/3">Next title</Link>
+        <TitlePage />
+      </>,
+      { path: "/library/2", route: "/library/:id" },
+    );
+    await screen.findByRole("heading", { level: 1, name: "The Show" });
+    await waitFor(() => expect(api.find("POST", "/library/2/refresh")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("The instance is paused.");
+    fireEvent.click(screen.getByRole("link", { name: "Next title" }));
+    await screen.findByRole("heading", { level: 1, name: "Other" });
+    await waitFor(() => expect(api.find("POST", "/library/3/refresh")).toHaveLength(1));
+    expect(screen.queryByText("The instance is paused.")).toBeNull();
+  });
+
   it("shows a movie's file and links its finding", async () => {
     mockApi({
       "GET /library/1": {
@@ -452,6 +483,33 @@ describe("dubs", () => {
     renderTitle();
     const panel = await screen.findByRole("region", { name: "Audio languages" });
     expect(within(panel).getByRole("rowheader", { name: "Specials" })).toBeTruthy();
+  });
+
+  it("says when what is known could not be loaded, and asks again on request", async () => {
+    let up = false;
+    mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "GET /library/2/dubs": () =>
+        up
+          ? { status: 200, body: report("seen") }
+          : { status: 400, body: apiError("invalid", "No languages.") },
+    });
+    renderTitle();
+    await screen.findByText("No languages.");
+    up = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Release seen")).toBeTruthy();
+  });
+
+  it("stays away from a title without any", async () => {
+    const api = mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "GET /library/2/dubs": { status: 404, body: apiError("not_found", "Not found.") },
+    });
+    renderTitle();
+    await screen.findByRole("heading", { level: 1, name: "The Show" });
+    await waitFor(() => expect(api.find("GET", "/library/2/dubs")).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("stays away when the instance does not use it", async () => {

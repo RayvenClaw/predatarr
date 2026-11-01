@@ -44,12 +44,20 @@ function QrCode({ rows }: { rows: string[] }) {
   );
 }
 
+/** Asked before codes that were not copied go, as a new API key asks. */
+const CODES_DISCARD = "Close? These codes are not shown again, and predatarr cannot recover them.";
+
 /** Shown once, right after they are made: nothing can show them again. */
 function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const [copied, setCopied] = useState("");
+  /** They reached the clipboard, so closing the dialog no longer loses them. */
+  const [saved, setSaved] = useState(false);
   const copy = () =>
     navigator.clipboard.writeText(codes.join("\n")).then(
-      () => setCopied("Copied to the clipboard."),
+      () => {
+        setSaved(true);
+        setCopied("Copied to the clipboard.");
+      },
       () => setCopied("Copy failed; select the codes by hand."),
     );
   return (
@@ -61,6 +69,9 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
       title="Save your recovery codes"
       description="Each one signs you in once if you lose your authenticator app."
       dismissable={false}
+      dirty={!saved}
+      discardQuestion={CODES_DISCARD}
+      discardLabel="Close"
       footer={
         <>
           <Button onClick={() => void copy()}>Copy</Button>
@@ -135,7 +146,9 @@ function SetupDialog({
       busy={begin.isPending || enable.isPending}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={begin.isPending || enable.isPending} onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             type="submit"
             form={formId}
@@ -243,7 +256,9 @@ function ChangeDialog({
       busy={run.isPending}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={run.isPending} onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             type="submit"
             form={formId}

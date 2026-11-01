@@ -507,8 +507,16 @@ function Facts({ d }: { d: LibraryDetail }) {
   );
 }
 
+/**
+ * One page per title. The route stays the same from one title to the next (the quick jump goes
+ * straight there), so the key is what drops the last title's refresh, failed images and errors.
+ */
 export function TitlePage() {
-  const id = Number(useParams().id);
+  const id = useParams().id;
+  return <Title key={id} id={Number(id)} />;
+}
+
+function Title({ id }: { id: number }) {
   const valid = Number.isSafeInteger(id) && id > 0;
   const q = useLibraryTitle(valid ? id : 0);
   const qc = useQueryClient();

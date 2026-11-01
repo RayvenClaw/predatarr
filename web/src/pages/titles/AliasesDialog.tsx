@@ -14,10 +14,12 @@ import {
   ui,
   cx,
 } from "../../components/ui";
+import { deepList } from "../../lib/events";
 import {
   ALIAS_SOURCE,
   titleKeys,
   useTitle,
+  type ListFilter,
   type TitleDetail,
   type TitleItem,
   type TitleList,
@@ -31,31 +33,49 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
   const [text, setText] = useState("");
   /**
    * The answer is the item's whole detail, so it replaces the cached one and patches the item's
-   * row in place. Invalidating every "titles" query instead refetched each loaded page of the
-   * list, one after another, plus the renames, which an alias does not change.
+   * row in place, in every list loaded. Invalidating every "titles" query instead refetched each
+   * loaded page of the list, one after another, plus the renames, which an alias does not change.
    */
   const applied = (d: TitleDetail) => {
     qc.setQueryData(titleKeys.detail(item.id), d);
-    qc.setQueriesData<InfiniteData<TitleList>>({ queryKey: titleKeys.lists }, (old) =>
-      old
-        ? {
-            ...old,
-            pages: old.pages.map((p) => ({
-              ...p,
-              items: p.items.map((it) =>
-                it.id === d.id
-                  ? {
-                      ...it,
-                      alias_count: d.alias_count,
-                      best_title: d.best_title,
-                      status: d.status,
-                    }
-                  : it,
-              ),
-            })),
-          }
-        : old,
-    );
+    for (const [key, old] of qc.getQueriesData<InfiniteData<TitleList>>({
+      queryKey: titleKeys.lists,
+    })) {
+      if (!old) continue;
+      const shown = old.pages.some((p) => p.items.some((it) => it.id === d.id));
+      const status = (key[2] as ListFilter).status;
+      // Left this status filter, as it has on the server: pages go by offset, so the row must go
+      // too, or the next page would start one title late and that title would never show.
+      const gone = !!status && status !== d.status;
+      if (shown) {
+        qc.setQueryData<InfiniteData<TitleList>>(key, {
+          ...old,
+          pages: old.pages.map((p) => ({
+            total: gone ? p.total - 1 : p.total,
+            items: gone
+              ? p.items.filter((it) => it.id !== d.id)
+              : p.items.map((it) =>
+                  it.id === d.id
+                    ? {
+                        ...it,
+                        alias_count: d.alias_count,
+                        best_title: d.best_title,
+                        status: d.status,
+                      }
+                    : it,
+                ),
+          })),
+        });
+      } else if (status === d.status) {
+        // Came (back) into this filter, at a place only the server knows. Refetching a list
+        // scrolled deep would ask for every page: it comes back with the next change instead.
+        void qc.invalidateQueries({
+          queryKey: key,
+          exact: true,
+          refetchType: deepList({ state: { data: old } }) ? "none" : "active",
+        });
+      }
+    }
     // The coverage tiles count resolved items.
     void qc.invalidateQueries({ queryKey: titleKeys.sources });
   };

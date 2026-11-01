@@ -143,7 +143,7 @@ export function SyncSummary({ inst }: { inst: Instance }) {
           ) : !inst.enabled ? (
             "disabled"
           ) : run.next_sync_at ? (
-            <RelTime at={run.next_sync_at} />
+            <RelTime at={run.next_sync_at} upcoming />
           ) : (
             "not scheduled"
           )}

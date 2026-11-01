@@ -171,6 +171,8 @@ function VpnConfig({
             accept={wireguard ? ".conf,text/plain" : ".ovpn,.conf,text/plain"}
             onChange={(ev) => {
               const file = ev.target.files?.[0];
+              // Emptied at once: a browser fires no change for the file the picker already holds.
+              ev.target.value = "";
               setUnread(false);
               if (!file) return;
               file.text().then(onChange, () => setUnread(true));
@@ -560,7 +562,12 @@ export function ProxiesCard() {
             </thead>
             <tbody>
               {q.data.map((p) => (
-                <ProxyRow key={p.id} p={p} onEdit={(editing) => setDialog({ editing })} />
+                // By update too: an edit wipes the test result on the server, so a row's own goes with it.
+                <ProxyRow
+                  key={`${p.id}-${p.updated_at}`}
+                  p={p}
+                  onEdit={(editing) => setDialog({ editing })}
+                />
               ))}
             </tbody>
           </Table>

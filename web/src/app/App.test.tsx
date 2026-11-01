@@ -9,6 +9,7 @@ import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { renderApp } from "../test/render";
 import { App, AppBoundary, appPath, makeQueryClient, PageBoundary } from "./App";
+import { PW_INPUT_MAX } from "./auth";
 import shellStyles from "./Shell.module.css";
 
 const ME = { kind: "user", name: "admin" };
@@ -86,6 +87,14 @@ describe("auth gating", () => {
     renderApp();
     expect(await screen.findByLabelText("Username")).toBeTruthy();
     expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+
+  it("takes as long a password as Settings can set", async () => {
+    mockApi({ "GET /auth/me": { status: 401, body: apiError("unauthorized") } });
+    renderApp();
+    await screen.findByLabelText("Username");
+    expect(screen.getByLabelText<HTMLInputElement>("Password").maxLength).toBe(PW_INPUT_MAX);
+    expect(PW_INPUT_MAX).toBe(512);
   });
 
   it("signs in with a JSON POST below <base href>", async () => {
@@ -308,7 +317,7 @@ describe("shell", () => {
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [statuses(3, 1), { ...statuses(2, 0), instance_id: 2 }] },
       "GET /queue/pending": { status: 200, body: { proposed: 2 } },
-      "GET /discovery/status": { status: 200, body: { counts: { proposed: 0, added: 4 } } },
+      "GET /discovery/status": { status: 200, body: { counts: { added: 4 } } },
     });
     renderApp();
     const nav = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;

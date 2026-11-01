@@ -6,7 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::discover::{self as d};
 use common::*;
-use predatarr::discover::model::{MOVIE_ID_BASE, SERIES_ID_BASE};
+use predatarr::discover::model::{CANDIDATE_ID_MAX, MOVIE_ID_BASE, SERIES_ID_BASE};
 use serde_json::{Value, json};
 
 struct Env {
@@ -217,4 +217,94 @@ async fn rules_are_checked_against_their_catalog() {
     let mut languages = series_rule(e.sonarr_id, "add");
     languages["match"]["languages"] = json!(["English"]);
     assert_eq!(save(languages).await.status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn every_action_takes_the_ids_of_series_and_movies() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.tvmaze = vec![episode(5, 1, Some(77), json!({})), episode(6, 1, None, json!({}))];
+        s.wikidata = vec![film(603), film(604)];
+    }
+    e.sonarr.lock().unwrap().known.insert(77, ("Show 5".to_owned(), vec![1]));
+    e.radarr.lock().unwrap().known.insert(603, "Film 603".to_owned());
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "propose")).await;
+    d::add_rule(&e.app.state, 1, movies_rule(e.radarr_id, "propose")).await;
+    e.run().await;
+    let cookie = e.app.login().await;
+    let act = async |body: Value| {
+        let r = e.app.send(post("/api/v1/discovery/actions", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body
+    };
+
+    let (show, movie) = (series_id(5, 1), MOVIE_ID_BASE + 603);
+    for id in [show, movie] {
+        assert_eq!(e.state(id).await.0, "proposed");
+        let done = json!({ "affected": [id], "skipped": [] });
+        assert_eq!(act(json!({ "action": "approve", "ids": [id] })).await, done);
+        assert_eq!(e.state(id).await.0, "approved");
+        assert_eq!(act(json!({ "action": "reject", "ids": [id] })).await, done);
+        assert_eq!(e.state(id).await.0, "rejected");
+        assert_eq!(act(json!({ "action": "reset", "ids": [id] })).await, done);
+        assert_eq!(e.state(id).await.0, "pending");
+    }
+
+    // One call may hold ids of every catalog.
+    e.app.state.discover.reevaluate().await.unwrap();
+    let both = json!({ "action": "reject", "ids": [show, movie] });
+    assert_eq!(act(both).await, json!({ "affected": [show, movie], "skipped": [] }));
+
+    let unmapped = series_id(6, 1);
+    e.sonarr.lock().unwrap().known.insert(88, ("Show 6".to_owned(), vec![1]));
+    let map = json!({ "action": "map", "ids": [unmapped], "tvdb_id": 88, "tvdb_season": 1 });
+    assert_eq!(act(map).await, json!({ "affected": [unmapped], "skipped": [] }));
+    e.app.state.discover.reevaluate().await.unwrap();
+    assert_eq!(e.state(unmapped).await.0, "proposed");
+
+    let other = MOVIE_ID_BASE + 604;
+    e.radarr.lock().unwrap().known.insert(605, "Film 605".to_owned());
+    let map = json!({ "action": "map", "ids": [other], "tmdb_id": 605 });
+    assert_eq!(act(map).await, json!({ "affected": [other], "skipped": [] }));
+    e.app.state.discover.reevaluate().await.unwrap();
+    assert_eq!(e.state(other).await.0, "proposed");
+    let r = e.app.send(get(&format!("/api/v1/discovery/candidates/{other}")).cookie(&cookie)).await;
+    assert_eq!(r.body["mapping"]["tmdb_id"], 605, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn an_action_refuses_an_id_no_catalog_can_hold() {
+    let e = env().await;
+    let cookie = e.app.login().await;
+    for id in [0, -1, CANDIDATE_ID_MAX + 1] {
+        let body = json!({ "action": "reject", "ids": [id] });
+        let r = e.app.send(post("/api/v1/discovery/actions", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{id}: {}", r.raw);
+    }
+    let body = json!({ "action": "reject", "ids": [CANDIDATE_ID_MAX] });
+    let r = e.app.send(post("/api/v1/discovery/actions", body).cookie(&cookie)).await;
+    assert_eq!(r.body["skipped"], json!([CANDIDATE_ID_MAX]), "{}", r.raw);
+}
+
+#[tokio::test]
+async fn a_preview_counts_the_candidates_of_its_catalog_only() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.tvmaze = vec![episode(5, 1, Some(77), json!({})), episode(6, 1, None, json!({}))];
+        s.wikidata = vec![film(603)];
+    }
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "propose")).await;
+    d::add_rule(&e.app.state, 1, movies_rule(e.radarr_id, "propose")).await;
+    e.run().await;
+    let cookie = e.app.login().await;
+    let preview = async |rule: Value| {
+        let body = json!({ "definition": rule });
+        let r = e.app.send(post("/api/v1/discovery/rules/preview", body).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["candidates"].as_i64().unwrap()
+    };
+    assert_eq!(preview(series_rule(e.sonarr_id, "add")).await, 2);
+    assert_eq!(preview(movies_rule(e.radarr_id, "add")).await, 1);
 }

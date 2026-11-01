@@ -137,7 +137,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {paused ? (
               "paused"
             ) : inst.run.next_cycle_at ? (
-              <RelTime at={inst.run.next_cycle_at} />
+              <RelTime at={inst.run.next_cycle_at} upcoming />
             ) : (
               "not scheduled"
             )}
@@ -162,7 +162,7 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
               {h.schedule_changes_at && (
                 <>
                   {` · ${h.schedule_open ? "closes" : "resumes"} `}
-                  <RelTime at={h.schedule_changes_at} />
+                  <RelTime at={h.schedule_changes_at} upcoming />
                 </>
               )}
             </dd>

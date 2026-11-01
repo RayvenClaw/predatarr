@@ -1,5 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { confirmLeave } from "../../lib/hooks";
+import { answerDiscard } from "../../test/discard";
 import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { TwoFactorCard } from "./TwoFactorCard";
@@ -101,5 +103,101 @@ describe("Two-factor sign-in card", () => {
     type("Code", "AAAAA-BBBBB");
     fireEvent.click(screen.getByRole("button", { name: "Make new codes" }));
     expect(await screen.findByRole("list", { name: "Recovery codes" })).toBeTruthy();
+  });
+
+  it("has no Cancel to press while a change runs, as it could not stop it", async () => {
+    let answer: (reply: { status: number }) => void = () => {};
+    mockApi({
+      "GET /auth/2fa": { status: 200, body: ON },
+      "POST /auth/2fa/disable": () => new Promise((resolve) => (answer = resolve)),
+    });
+    renderPage(<TwoFactorCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    const dialog = screen.getByRole("dialog");
+    type("Password", "correct horse battery");
+    type("Code", "123456");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.disabled).toBe(true));
+    answer({ status: 204 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("has no Cancel to press while the setup asks the server", async () => {
+    let answer: (reply: { status: number; body: typeof SETUP }) => void = () => {};
+    mockApi({
+      "GET /auth/2fa": { status: 200, body: OFF },
+      "POST /auth/2fa/setup": () => new Promise((resolve) => (answer = resolve)),
+    });
+    renderPage(<TwoFactorCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    const dialog = screen.getByRole("dialog");
+    type("Password", "correct horse battery");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.disabled).toBe(true));
+    answer({ status: 200, body: SETUP });
+    await waitFor(() => expect(cancel.disabled).toBe(false));
+  });
+
+  describe("recovery codes on screen", () => {
+    afterEach(() => void vi.restoreAllMocks());
+
+    async function showCodes() {
+      mockApi({
+        "GET /auth/2fa": { status: 200, body: ON },
+        "POST /auth/2fa/recovery-codes": { status: 200, body: { recovery_codes: CODES } },
+      });
+      renderPage(<TwoFactorCard />);
+      fireEvent.click(await screen.findByRole("button", { name: "New recovery codes" }));
+      type("Password", "correct horse battery");
+      type("Code", "123456");
+      fireEvent.click(screen.getByRole("button", { name: "Make new codes" }));
+      await screen.findByRole("list", { name: "Recovery codes" });
+      return screen.getByRole("dialog", { name: "Save your recovery codes" });
+    }
+    const gone = () =>
+      waitFor(() => expect(screen.queryByRole("list", { name: "Recovery codes" })).toBeNull());
+
+    it("asks before Escape or the close button throws them away", async () => {
+      const dialog = await showCodes();
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      expect(answerDiscard("Keep editing")).toContain("not shown again");
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(screen.getByRole("list", { name: "Recovery codes" })).toBeTruthy();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      answerDiscard("Close");
+      await gone();
+    });
+
+    it("asks before a jump to another page drops them", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      const dialog = await showCodes();
+      expect(confirmLeave()).toBe(false);
+      expect(confirm).toHaveBeenCalledOnce();
+
+      // Once they are saved nothing stands in the way.
+      fireEvent.click(within(dialog).getByRole("button", { name: "I saved them" }));
+      await gone();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(confirmLeave()).toBe(true);
+      expect(confirm).toHaveBeenCalledOnce();
+    });
+
+    it("closes without a question once they reached the clipboard", async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.resolve() },
+      });
+      onTestFinished(() => void Reflect.deleteProperty(navigator, "clipboard"));
+      const dialog = await showCodes();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+      await screen.findByText("Copied to the clipboard.");
+      expect(confirmLeave()).toBe(true);
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      await gone();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
   });
 });

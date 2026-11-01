@@ -576,6 +576,83 @@ describe("language titles page", () => {
     }).toEqual(before);
   });
 
+  /** The server's list "without a language title": what an alias resolves leaves it at once. */
+  function gapList() {
+    const gap = Array.from({ length: 60 }, (_, i) => i + 1);
+    const row = (id: number) =>
+      item({ id, title: `Movie ${id}`, year: null, alias_count: 0, status: "gap" });
+    const detail = (id: number) => {
+      const aliases = gap.includes(id) ? [] : [alias({ id: 11, title: "Pate", source: "manual" })];
+      return {
+        ...row(id),
+        alias_count: aliases.length,
+        status: aliases.length ? "resolved" : "gap",
+        aliases,
+      };
+    };
+    const api = mockApi(
+      base({
+        "GET /titles": (call) => {
+          const offset = Number(call.url.searchParams.get("offset") ?? 0);
+          return {
+            status: 200,
+            body: { total: gap.length, items: gap.slice(offset, offset + 50).map(row) },
+          };
+        },
+        "GET /titles/{id}": (_, { id }) => ({ status: 200, body: detail(Number(id)) }),
+        "POST /titles/{id}/aliases": (_, { id }) => {
+          gap.splice(gap.indexOf(Number(id)), 1);
+          return { status: 200, body: detail(Number(id)) };
+        },
+        "DELETE /titles/{id}/aliases/{alias_id}": (_, { id }) => {
+          gap.unshift(Number(id));
+          return { status: 200, body: detail(Number(id)) };
+        },
+      }),
+    );
+    renderPage(<TitlesPage />, { path: "/?status=gap" });
+    return api;
+  }
+
+  async function addTitleToMovie3() {
+    fireEvent.click(await screen.findByRole("button", { name: "Titles of Movie 3" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Add a title"), {
+      target: { value: "Pate" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add title" }));
+    await within(dialog).findByText("Yours");
+    return dialog;
+  }
+
+  it("loses no title when an alias takes one out of a status filter", async () => {
+    const api = gapList();
+    const dialog = await addTitleToMovie3();
+    const asked = api.find("GET", "/titles").length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Gone from the list as from the server's, so the next page starts at the right row.
+    const items = screen.getByRole("list", { name: "Items" });
+    expect(within(items).queryByText("Movie 3")).toBeNull();
+    expect(api.find("GET", "/titles")).toHaveLength(asked);
+    fireEvent.click(screen.getByRole("button", { name: "Load more (49 of 59)" }));
+    expect(await within(items).findByText("Movie 51")).toBeTruthy();
+    expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("offset")).toBe("49");
+    await within(items).findByText("Movie 60");
+    expect(within(items).getAllByRole("listitem")).toHaveLength(59);
+  });
+
+  it("brings a title back when its alias goes again", async () => {
+    gapList();
+    const dialog = await addTitleToMovie3();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete Pate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await within(dialog).findByText("No language titles yet");
+    const items = screen.getByRole("list", { name: "Items", hidden: true });
+    expect(await within(items).findByText("Movie 3")).toBeTruthy();
+  });
+
   it("blocks a fetched title after a confirmation, and deletes the user's own", async () => {
     const api = mockApi(
       base({

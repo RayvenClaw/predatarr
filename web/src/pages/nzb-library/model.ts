@@ -100,3 +100,12 @@ export function arrange(entries: NzbEntry[], filter: string, sort: Sort): NzbEnt
   };
   return [...kept].sort(by[sort]);
 }
+
+/**
+ * The page a stream started here goes back to, from the link it was opened with: the library's own
+ * address with plain parameters and nothing else, so that a crafted link cannot lead elsewhere.
+ */
+export function libraryPlace(back: string | null): string {
+  const own = /^\/nzb-library(?:\?[a-z]+=[a-z0-9]+(?:&[a-z]+=[a-z0-9]+)*)?$/;
+  return back && back.length <= 64 && own.test(back) ? back : "/nzb-library";
+}

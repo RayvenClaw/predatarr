@@ -42,6 +42,8 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
     void qc.invalidateQueries({ queryKey: keys.preflight(inst.id) });
+    // The delay's bypass score comes from the formats.
+    void qc.invalidateQueries({ queryKey: ["delay", inst.id] });
   };
   const apply = useMutation({
     mutationFn: (plan_hash: string) =>

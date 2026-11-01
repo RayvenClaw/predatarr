@@ -123,7 +123,9 @@ export function WebhookCard({ inst }: { inst: Instance }) {
   const data = hook.data;
   const draft = (address ?? data?.address ?? "").trim();
   let addressError: string | undefined;
-  if (draft && !/^https?:\/\/[^\s/?#@]+/i.test(draft))
+  // The server keeps an address it gets none for, as index sync shares it: blank saves nothing.
+  if (!draft && data?.address) addressError = "Enter the address.";
+  else if (draft && !/^https?:\/\/[^\s/?#@]+/i.test(draft))
     addressError = "Enter a URL starting with http:// or https://, without a user name.";
   else if (draft.length > URL_MAX) addressError = `At most ${URL_MAX} characters.`;
   const changed = address !== null && draft !== (data?.address ?? "");
@@ -190,7 +192,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
               disabled={!draft && data.level === "off"}
               onChange={toggle}
             />
-            {changed && (
+            {changed && draft && (
               <div className={ui.actions}>
                 <Button type="submit" variant="primary" busy={save.isPending}>
                   Save address

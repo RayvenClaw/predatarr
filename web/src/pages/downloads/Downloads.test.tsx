@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { QueueAction, QueueEntry } from "../../api/queries";
+import { useNavCounts } from "../../app/navCounts";
 import { connectEvents } from "../../lib/events";
 import { formatDateTime } from "../../lib/format";
 import { instance, SETTINGS } from "../../test/fixtures";
@@ -1537,5 +1538,58 @@ describe("downloads stylesheet", () => {
     for (const rule of [".files", ".messages"]) {
       expect(css).toMatch(new RegExp(`\\${rule} \\{[^}]*overflow-wrap: anywhere;`));
     }
+  });
+});
+
+describe("an instance that no longer exists", () => {
+  it("leaves Back free: dropping it adds no history entry", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderPage(
+      <>
+        <Back />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads?instance=99", route: "*", before: ["/earlier"] },
+    );
+    await waitFor(() => expect(currentLocation()).toBe("/downloads"));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/earlier"));
+  });
+});
+
+describe("a decision without the live stream", () => {
+  it("updates the navigation's count at once", async () => {
+    function Badge() {
+      useNavCounts({ fetchStats: false });
+      return null;
+    }
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [action(5)] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "GET /queue/pending": { status: 200, body: { proposed: 1 } },
+      "GET /discovery/status": { status: 200, body: { counts: {} } },
+      "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
+    });
+    renderPage(
+      <>
+        <Badge />
+        <DownloadsPage />
+      </>,
+      { path: "/downloads" },
+    );
+    const list = await screen.findByRole("list", { name: "Proposed actions" });
+    await waitFor(() => expect(api.find("GET", "/queue/pending")).toHaveLength(1));
+    fireEvent.click(within(list).getByRole("button", { name: "Dismiss" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(api.find("GET", "/queue/pending").length).toBeGreaterThan(1));
   });
 });

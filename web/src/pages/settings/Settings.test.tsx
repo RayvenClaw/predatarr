@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, makeQueryClient } from "../../app/App";
 import { ui } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
+import { confirmLeave } from "../../lib/hooks";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderApp, renderPage } from "../../test/render";
 import { SettingsPage } from "./SettingsPage";
@@ -260,6 +261,31 @@ describe("settings page", () => {
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(screen.getByText("Copy this key now. It is shown only once.")).toBeTruthy();
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
+  });
+
+  it("asks before a jump to another page drops a key not copied yet", async () => {
+    server({
+      "GET /api-keys": { status: 200, body: [] },
+      "POST /api-keys": {
+        status: 201,
+        body: { id: 3, name: "backup", created_at: 1, key: "pdt_3_secret" },
+      },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    onTestFinished(() => void confirm.mockRestore());
+    renderApp("/settings/access");
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
+    await screen.findByDisplayValue("pdt_3_secret");
+    expect(confirmLeave()).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "I saved it" }));
+    await waitFor(() => expect(screen.queryByDisplayValue("pdt_3_secret")).toBeNull());
+    expect(confirmLeave()).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
   });
 
   it("creates an AI key apart from the API keys and shows it once", async () => {

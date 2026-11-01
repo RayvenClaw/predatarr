@@ -92,7 +92,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
   return {
     name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
     host:
-      !host || /[\s/@]|:\/\//.test(host) || (host.includes(":") && !host.includes("::"))
+      !host || /[\s/@]|:\/\//.test(host) || /^[^:]*:[^:]*$/.test(host)
         ? "Use a host name or an IP address, without https://, a port or a path."
         : undefined,
     port: intIn(d.port, 1, 65535) === undefined ? wholeText(1, 65535) : undefined,
@@ -630,7 +630,12 @@ export function UsenetCard() {
             </thead>
             <tbody>
               {q.data.map((p) => (
-                <ProviderRow key={p.id} p={p} onEdit={(editing) => setDialog({ editing })} />
+                // By update too: a test result says nothing about the provider as it is after an edit.
+                <ProviderRow
+                  key={`${p.id}-${p.updated_at}`}
+                  p={p}
+                  onEdit={(editing) => setDialog({ editing })}
+                />
               ))}
             </tbody>
           </Table>

@@ -42,12 +42,20 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
 ];
 
-/** "3 hours ago", "in 5 minutes"; `now` is injectable for tests. */
-export function formatRelative(unix: number | null | undefined, now = Date.now() / 1000): string {
+/**
+ * "3 hours ago", "in 5 minutes". Close to `now` the sign says nothing, as the shared clock lags up
+ * to 30 s behind the time a fresh answer carries (lib/clock.ts): `upcoming` says which it is, a
+ * time still to come or one that has been. `now` is injectable for tests.
+ */
+export function formatRelative(
+  unix: number | null | undefined,
+  now = Date.now() / 1000,
+  upcoming = false,
+): string {
   if (!unix) return "never";
   const diff = unix - now;
   const abs = Math.abs(diff);
-  if (abs < 45) return diff < 0 ? "just now" : "in a moment";
+  if (abs < 45) return upcoming ? "in a moment" : "just now";
   for (const [unit, secs] of STEPS) {
     if (abs >= secs) return relFmt.format(Math.round(diff / secs), unit);
   }

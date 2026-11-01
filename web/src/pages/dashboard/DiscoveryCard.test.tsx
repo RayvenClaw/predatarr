@@ -65,6 +65,27 @@ describe("dashboard discovery card", () => {
     ]);
   });
 
+  it("warns about the sources of every catalog", async () => {
+    const failed = { last_error_at: 1_700_000_000, last_error: "source_error" };
+    const sources = { ...STATUS.sources, arm: {}, tvmaze: failed, wikidata: failed };
+    server([{ id: 1, position: 0, updated_at: 1, definition: { name: "x", sonarr: {} } }], {
+      status: 200,
+      body: { ...STATUS, sources },
+    });
+    renderApp("/");
+    expect(
+      await screen.findByText(
+        "TVmaze, Wikidata failed on the last attempt. See Discovery for details.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says the sources are checked, not only AniList", async () => {
+    server([], { status: 200, body: { ...STATUS, running: true } });
+    renderApp("/");
+    expect(await screen.findByText(/Checking the sources now/)).toBeTruthy();
+  });
+
   it("sits in the instance grid, so it takes a free column beside the instances", async () => {
     server([], undefined, [instance({ id: 1, name: "Movies" })]);
     renderApp("/");

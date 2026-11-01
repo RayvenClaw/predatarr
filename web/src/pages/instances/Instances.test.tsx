@@ -746,6 +746,8 @@ describe("instances pages", () => {
 
     // Switching the download manager on starts it as "propose", the mode that acts only on approval.
     fireEvent.click(screen.getByLabelText("Manage the download queue"));
+    // A switch with a field of its own, as this one has, is still one change.
+    expect(screen.getByText("2 unsaved changes")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
     expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
@@ -2142,6 +2144,30 @@ describe("Webhook card", () => {
     expect(await within(card).findByText("In the *arr")).toBeTruthy();
   });
 
+  it("does not offer to save a blank address, which the server would ignore", async () => {
+    const stored = { ...off, address: "http://predatarr:9797" };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/webhook": { status: 200, body: stored },
+      "GET /instances/{id}/webhook/preview": {
+        status: 200,
+        body: { action: "none", changes: [], unmanaged: [] },
+      },
+      "PUT /instances/{id}/webhook": { status: 200, body: stored },
+    });
+    page();
+    const card = await screen.findByRole("region", { name: "Webhook" });
+    const field = await within(card).findByLabelText<HTMLInputElement>(
+      "Address the *arr reaches predatarr at",
+    );
+    fireEvent.change(field, { target: { value: "" } });
+    expect(within(card).queryByRole("button", { name: "Save address" })).toBeNull();
+    fireEvent.submit(field.closest("form") as HTMLFormElement);
+    expect(await within(card).findByText("Enter the address.")).toBeTruthy();
+    expect(api.find("PUT", "/instances/7/webhook")).toHaveLength(0);
+    expect(field.value).toBe("");
+  });
+
   it("shows the last event and the *arr's refusal", async () => {
     const now = Math.floor(Date.now() / 1000);
     mockApi({
@@ -2252,6 +2278,49 @@ describe("Language formats panel", () => {
     expect(api.find("POST", "/instances/7/formats/apply")[0]?.body).toEqual({
       plan_hash: "abc123",
     });
+  });
+
+  it("reads the delay plan again after the formats change, as its score comes from them", async () => {
+    const delay = {
+      mode: "propose",
+      minutes: 60,
+      default_profile: false,
+      plan_hash: "d1",
+      in_sync: false,
+      blocked: "no_language_score",
+      tags: [],
+      default_uncovered: false,
+      changes: [],
+      left: [],
+      managed: false,
+      bypass_score: null,
+      last_applied_at: null,
+      last_error: null,
+    };
+    let formatsApplied = false;
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": preflight,
+      "GET /instances/{id}/formats": { status: 200, body: plan("propose") },
+      "GET /instances/{id}/delay": () => ({
+        status: 200,
+        body: formatsApplied ? { ...delay, blocked: null, bypass_score: 1000 } : delay,
+      }),
+      "POST /instances/{id}/formats/apply": () => {
+        formatsApplied = true;
+        return { status: 200, body: { ...plan("propose"), in_sync: true } };
+      },
+    });
+    page();
+    const panel = await screen.findByRole("region", { name: "Language formats" });
+    expect(await screen.findByText(/No custom format scores a wanted language/)).toBeTruthy();
+    fireEvent.click(await within(panel).findByRole("button", { name: "Apply the formats" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Change the *arr's profiles?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/formats/apply")).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.queryByText(/No custom format scores a wanted language/)).toBeNull(),
+    );
   });
 });
 

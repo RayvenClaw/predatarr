@@ -55,6 +55,13 @@ describe("request log helpers", () => {
     );
     expect(describeQuery("t=caps")).toBe("Capabilities");
     expect(describeQuery(null)).toBe("");
+    // The log holds the words as they came, so an ampersand is not always a new parameter.
+    expect(describeQuery("t=search&q=law & order&cat=5000&extended=1")).toBe(
+      "Text search · “law & order” · categories 5000",
+    );
+    expect(describeQuery("t=search&q=tom&jerry&year=1990")).toBe(
+      "Text search · “tom&jerry” · year 1990",
+    );
   });
 
   it("names the error codes, the log's own and the indexer's", () => {

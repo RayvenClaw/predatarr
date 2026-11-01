@@ -48,13 +48,16 @@ function useInstanceFilter() {
   const n = Number(params.get("instance"));
   const instance = Number.isSafeInteger(n) && n > 0 ? n : null;
   const set = useCallback(
-    (id: number | null) =>
-      setParams((p) => {
-        const next = new URLSearchParams(p);
-        if (id === null) next.delete("instance");
-        else next.set("instance", String(id));
-        return next;
-      }),
+    (id: number | null, replace = false) =>
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          if (id === null) next.delete("instance");
+          else next.set("instance", String(id));
+          return next;
+        },
+        { replace },
+      ),
     [setParams],
   );
   return [instance, set] as const;
@@ -191,7 +194,8 @@ export function DownloadsPage() {
     if (recheck) void refetchInstances();
   }, [recheck, refetchInstances]);
   useEffect(() => {
-    if (unknown) setInstance(null);
+    // In place of the address it corrects: a new entry would send Back straight here again.
+    if (unknown) setInstance(null, true);
   }, [unknown, setInstance]);
   // The instance filter narrows everything on the page, whether automation is on included.
   const inScope = (instances.data ?? []).filter((i) => instance === null || i.id === instance);

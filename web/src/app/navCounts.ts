@@ -42,6 +42,7 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
       0,
     ),
     downloads: proposed.data?.proposed,
-    upcoming: discovery.data?.counts.proposed,
+    // The server lists only the states that hold something: none listed here means none.
+    upcoming: discovery.data && (discovery.data.counts.proposed ?? 0),
   };
 }

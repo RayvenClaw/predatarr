@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { ProxiesCard } from "./ProxiesCard";
@@ -155,6 +155,48 @@ describe("Proxies card", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Test" }));
     expect(await screen.findByText("The proxy refused the user.")).toBeTruthy();
     expect(api.find("POST", "/proxies/test")[0]?.body).toEqual({ id: 3 });
+  });
+
+  it("drops a row's test result once the proxy is edited, as the server does", async () => {
+    let row = PROXY;
+    mockApi({
+      "GET /proxies": () => ({ status: 200, body: [row] }),
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "POST /proxies/test": { status: 200, body: WORKS },
+      "PUT /proxies/{id}": () => {
+        row = { ...PROXY, host: "other.lan", updated_at: 2 };
+        return { status: 200, body: row };
+      },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    expect(await screen.findByText("198.51.100.7")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    type("Host", "other.lan");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Not tested")).toBeTruthy();
+    expect(screen.queryByText("198.51.100.7")).toBeNull();
+  });
+
+  it("reads a config file picked again, as the control holds on to none", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    type("Type", "wireguard");
+    const input = screen.getByLabelText<HTMLInputElement>("Or choose its file");
+    const emptied = vi.spyOn(input, "value", "set");
+    const file = new File(["[Interface]"], "wg.conf");
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("WireGuard config").value).toBe(
+        "[Interface]",
+      ),
+    );
+    expect(emptied).toHaveBeenCalledWith("");
   });
 
   it("sends all Usenet traffic through a chosen proxy, and back", async () => {

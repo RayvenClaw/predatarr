@@ -3517,7 +3517,7 @@ export interface components {
         };
         DiscoveryActions: {
             action: components["schemas"]["DiscoveryAction"];
-            /** @description 1 – 200 AniList ids. */
+            /** @description 1 – 200 candidate ids. */
             ids: number[];
             /**
              * Format: int64
@@ -4392,6 +4392,10 @@ export interface components {
         HuntOutcome: {
             /** @description Error code when the *arr refused the command. */
             error?: string | null;
+            /** @description Releases it grabbed. Absent on hunts from before this was recorded. */
+            grabbed?: number | null;
+            /** @description Of those, how many were imported. */
+            imported?: number | null;
             /** @description Items the command covered. */
             items?: number | null;
             /** @description Of those, still in violation or missing when it finished. */
@@ -4457,7 +4461,7 @@ export interface components {
         };
         IndexerIn: {
             allow_http?: boolean;
-            /** @description Write-only. Required for a new indexer and whenever the URL or API path changes. */
+            /** @description Write-only. Required for a new indexer and whenever the URL, API path, protocol or saved proxy changes; going direct needs none. */
             api_key?: string | null;
             api_path?: string;
             base_url: string;
@@ -4762,7 +4766,7 @@ export interface components {
         };
         IndexerTest: {
             allow_http?: boolean;
-            /** @description Omit to test with the stored key of `indexer_id` (same URL and API path only). */
+            /** @description Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy). */
             api_key?: string | null;
             api_path?: string;
             base_url: string;

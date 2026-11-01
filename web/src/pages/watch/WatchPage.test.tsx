@@ -716,3 +716,36 @@ describe("leaving and resuming", () => {
     expect((await player()).getAttribute("data-start")).toBe("0");
   });
 });
+
+describe("the way back to the library", () => {
+  const backTo = async (back: string) => {
+    setup(info("probing"), yes, `/watch/s1?from=library&back=${encodeURIComponent(back)}`);
+    const link = await screen.findByRole("link", { name: "Stop and go back" });
+    return link.getAttribute("href");
+  };
+
+  it("returns to the folder and sort the stream was started from", async () => {
+    expect(await backTo("/nzb-library?folder=7&sort=size")).toBe("/nzb-library?folder=7&sort=size");
+  });
+
+  it.each([
+    "https://evil.example/",
+    "//evil.example/nzb-library",
+    "/\\evil.example",
+    "/nzb-library/../settings",
+    "/nzb-library.evil?folder=7",
+    "/settings",
+    "javascript:alert(1)",
+    "/nzb-library?folder=7#x",
+    "/nzb-library?folder=<b>",
+    `/nzb-library?sort=${"a".repeat(200)}`,
+  ])("ignores %s", async (back) => {
+    expect(await backTo(back)).toBe("/nzb-library");
+  });
+
+  it("does not take a place from a stream not started in the library", async () => {
+    setup(info("probing"), yes, "/watch/s1?back=%2Fnzb-library%3Ffolder%3D7");
+    const link = await screen.findByRole("link", { name: "Stop and go back" });
+    expect(link.getAttribute("href")).toBe("/indexers/search");
+  });
+});

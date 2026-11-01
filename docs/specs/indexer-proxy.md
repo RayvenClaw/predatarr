@@ -804,7 +804,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 
 | Endpoint | |
 |---|---|
-| `GET/POST /indexers`, `GET/PUT/DELETE /indexers/{id}` | CRUD. `api_key` write-only, required on create and when the URL changes. Delete also unlinks and (per sync level) removes managed *arr entries |
+| `GET/POST /indexers`, `GET/PUT/DELETE /indexers/{id}` | CRUD. `api_key` write-only, required on create and when the URL, API path, protocol or saved proxy changes; `proxy_id` left out or unchanged keeps the caps, health and cache. Delete also unlinks and (per sync level) removes managed *arr entries |
 | `POST /indexers/test` | `{…, api_key?}` → `{ok, caps summary, code, message}` (the stored key is used when the URL is unchanged) |
 | `GET/PUT/DELETE /instances/{id}/indexers/{indexer_id}` | the link |
 | `GET/PUT /instances/{id}/indexer-sync` | `{level, proxy_url, drift_check_hours, purge_before_hunt}` **[built]** |
