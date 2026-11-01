@@ -778,8 +778,8 @@ queries. React Router. No UI component library: dialogs are the native `<dialog>
 menus, tabs, the language picker and the findings and download-queue grids are small in-house
 components following the WAI-ARIA patterns; TanStack Virtual renders only the grid rows in view.
 Charts are plain SVG (§7.9). CSS Modules on custom-property design tokens. System font stack: the page makes no third-party requests. API
-types are generated from `/openapi.json` by `openapi-typescript` into `web/src/api/schema.d.ts`
-(committed; a test fails on drift).
+types are generated from `/openapi.json` by `examples/gen_types` into `web/src/api/schema.d.ts`
+(committed; `tests/schema_types.rs` fails on drift, and on any document key the generator does not know).
 
 ### 9.2 Pages
 
@@ -836,7 +836,7 @@ secrets:
 | Unit | §4.3 table, Kleene logic, 639-2/B aliases, subtitle filename parsing, violation-kind split, settings ranges | `docker compose run --rm dev cargo test --lib` |
 | Integration | wiremock *arr serving recorded fixtures: sync + incremental history, caps/queue gate/one-outstanding-command, cooldown/attempts/exhausted, crash recovery of `dispatching`, no redirect follow, body cap, 401 → paused | `docker compose run --rm dev cargo test --test '*'` |
 | HTTP security | Every route 401 without credentials. CSRF origin check. `api_key` absent from every response and log line. Login lockout. Proxy header from an untrusted peer rejected. | same |
-| Frontend | Target builder, URL filter state, table actions; schema drift | `docker compose run --rm web pnpm test` |
+| Frontend | Target builder, URL filter state, table actions | `docker compose run --rm web pnpm test` |
 | E2E | Real Radarr + Sonarr (pinned images, internal network). A fixture container generates 1-second MKVs with ffmpeg (`-metadata:s:a:0 language=ger`, embedded/external subs). Playwright: login → add instances → findings match the expected table → hunt dispatched. | `docker compose -f compose.test.yaml run --rm e2e` |
 | Image | Starts with `--read-only --cap-drop ALL --security-opt no-new-privileges`, healthcheck passes, runs as uid 65532 | `docker compose -f compose.test.yaml run --rm smoke` |
 | Lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check`; `tsc --noEmit`, `oxlint`, `oxfmt --check` | `docker compose run --rm dev …` / `web …` |

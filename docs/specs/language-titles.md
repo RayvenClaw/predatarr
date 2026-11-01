@@ -309,7 +309,7 @@ changes invalidate it for free.
 | `GET /titles/stats?days=` | `title_stat` per instance and indexer: expansions, extra queries, renames, would-renames, ambiguous |
 
 Input rules as everywhere (SPEC §3): ids digits only, `release_title` ≤ 512 chars without control characters, alias
-rules of §5.5, list limits ≤ 200. OpenAPI types regenerate for the web client (`pnpm run gen:api`; the drift test applies).
+rules of §5.5, list limits ≤ 200. OpenAPI types regenerate for the web client (`cargo run -q --example gen_types`; the drift test applies).
 
 ### 8.1 Web GUI
 

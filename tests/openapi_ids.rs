@@ -1,5 +1,5 @@
 //! utoipa derives `operationId` from the handler's function name, so two
-//! modules with a `status` handler collide silently; openapi-typescript then
+//! modules with a `status` handler collide silently; the type generator then
 //! refuses the document. Fail here, in the Rust gate, instead.
 
 use std::collections::HashMap;

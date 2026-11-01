@@ -532,7 +532,7 @@ Everything runs in containers; the host needs only Docker.
 | Web tests | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm test'` |
 | Web lint | `docker compose run --rm web sh -c 'pnpm run typecheck && pnpm run lint'` |
 | Web build | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run build'` |
-| Regenerate API types | `docker compose run --rm web pnpm run gen:api` (after `web/src/api/openapi.json` changes; a test fails on drift) |
+| Regenerate API types | `docker compose run --rm dev cargo run -q --example gen_types` (after `web/src/api/openapi.json` changes; a test fails on drift) |
 | Image smoke test | `docker compose -f compose.test.yaml run --rm smoke && docker compose -f compose.test.yaml down -v` |
 | E2E, real Radarr + Sonarr | `docker compose -f compose.test.yaml run --rm e2e` |
 | E2E, browser (after the line above) | `docker compose -f compose.test.yaml run --rm ui` |
