@@ -202,6 +202,15 @@ fn refused_literal(url: &Url, public_only: bool) -> bool {
     }
 }
 
+/// Whether `url`'s host is a name only a local resolver can answer. For links through a proxy, whose
+/// resolver `local_ip` never sees: behind it such a name reaches whatever the proxy can reach.
+fn local_name(url: &Url) -> bool {
+    const LOCAL_SUFFIXES: [&str; 7] = [".local", ".localhost", ".lan", ".internal", ".intranet", ".home", ".home.arpa"];
+    let Some(url::Host::Domain(name)) = url.host() else { return false };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    !name.contains('.') || LOCAL_SUFFIXES.iter().any(|s| name.ends_with(s))
+}
+
 /// Move a plain http link on the indexer's own https address to https. Newznab sites build links
 /// from the URL they are configured with, which often still says http behind a TLS proxy, and the
 /// link holds the API key: it must not cross the network in clear, even with `allow_http` on. Only
@@ -241,7 +250,7 @@ pub async fn download(
         if url.host_str() != Some(origin_host.as_str()) {
             return Err(FetchError::LinkRefused("it leads to another host"));
         }
-        if refused_literal(&url, public_only) {
+        if refused_literal(&url, public_only) || (public_only && url.host() != base.host() && local_name(&url)) {
             return Err(FetchError::LinkRefused("it leads to a refused address"));
         }
         let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
@@ -316,6 +325,16 @@ mod tests {
         assert_eq!(fetch("https://user@idx.example/x", false).await, credentials);
         assert_eq!(fetch("https://:secret@idx.example/x", false).await, credentials);
         assert_eq!(fetch("ftp://idx.example/x", false).await, Err(FetchError::LinkRefused("it is not https")));
+    }
+
+    #[test]
+    fn names_only_a_local_resolver_answers_are_told_apart() {
+        for local in ["http://router/x", "http://localhost/x", "https://nas.lan/x", "https://a.b.internal./x"] {
+            assert!(local_name(&Url::parse(local).unwrap()), "{local}");
+        }
+        for public in ["https://files.example.com/x", "https://203.0.113.9/x", "https://lan.example/x"] {
+            assert!(!local_name(&Url::parse(public).unwrap()), "{public}");
+        }
     }
 
     #[test]

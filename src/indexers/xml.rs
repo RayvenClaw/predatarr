@@ -123,11 +123,17 @@ fn url_ok(v: &str) -> Option<String> {
 /// Query parameters that carry an indexer credential in a URL.
 const CREDENTIAL_PARAMS: [&str; 6] = ["apikey=", "api_key=", "passkey=", "torrent_pass=", "authkey=", "token="];
 
-/// Whether a text that goes on to the *arr holds the release link's query or a credential.
+/// A link path this long may hold a tracker's passkey (`/dl/123/<passkey>/f.torrent`).
+const MIN_KEYED_PATH: usize = 16;
+
+/// Whether a text that goes on to the *arr holds the release link's query, its path, or a credential.
 fn carries_key(text: &str, link: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let query = link.split_once('?').map(|(_, q)| q).filter(|q| !q.is_empty());
+    let parsed = url::Url::parse(link).ok();
+    let path = parsed.as_ref().map(url::Url::path).filter(|p| p.len() >= MIN_KEYED_PATH);
     query.is_some_and(|q| text.contains(q))
+        || path.is_some_and(|p| text.contains(p))
         || CREDENTIAL_PARAMS.iter().any(|p| lower.contains(&format!("?{p}")) || lower.contains(&format!("&{p}")))
 }
 
@@ -645,6 +651,16 @@ mod tests {
 <item><title>A &amp; B &#38; C</title><guid>g2</guid><link>https://idx/dl/2</link>
 <enclosure url="https://idx/dl/2" length="5" type="application/x-bittorrent"/></item>
 </channel></rss>"#;
+
+    #[test]
+    fn a_guid_holding_the_links_path_does_not_reach_the_arr() {
+        let link = "https://tracker.example/dl/123/0123456789abcdef0123/film.torrent";
+        assert!(safe_guid(Some(link.to_owned()), link).starts_with("predatarr-"));
+        let kept = "https://tracker.example/details/123";
+        assert_eq!(safe_guid(Some(kept.to_owned()), link), kept);
+        // A short path holds no key, and an id that happens to contain it stays.
+        assert_eq!(safe_guid(Some("abc/1".to_owned()), "https://t.example/1"), "abc/1");
+    }
 
     #[test]
     fn parses_releases_and_drops_what_is_unsafe_or_incomplete() {

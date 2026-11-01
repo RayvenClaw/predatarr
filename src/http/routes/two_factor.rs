@@ -182,9 +182,10 @@ async fn guarded_code(
     code: &str,
     now: i64,
 ) -> Result<Option<Accepted>, ApiError> {
-    if row.locked_until > now {
+    // Reserved before the check, so parallel guesses can't all pass before the first one fails.
+    let Some(locks) = db::reserve_totp_guess(&st.db, user_id, MAX_WRONG_CODES, now, now + LOCK_SECS).await? else {
         return Err(ApiError::TOO_MANY_ATTEMPTS);
-    }
+    };
     let accepted = accept_code(st, user_id, row, code, now).await?;
     match accepted {
         Some(Accepted::App) => {}
@@ -193,9 +194,8 @@ async fn guarded_code(
             db::audit(&st.db, now, actor, "recovery_code_used", None, json!({ "ip": ip.to_string() })).await?;
         }
         None => {
-            let locked = db::totp_failed(&st.db, user_id, MAX_WRONG_CODES, now + LOCK_SECS).await?;
             db::audit(&st.db, now, actor, "two_factor_failed", None, json!({ "ip": ip.to_string() })).await?;
-            if locked {
+            if locks {
                 tracing::warn!(user_id, %ip, "two-factor codes locked after repeated failures");
                 db::audit(&st.db, now, actor, "two_factor_locked", None, json!({ "ip": ip.to_string() })).await?;
             }

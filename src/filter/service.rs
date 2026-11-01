@@ -501,15 +501,26 @@ impl Inst {
         size: u64,
         media_of: &mut dyn FnMut(&str) -> Option<i64>,
     ) -> Explained<'_> {
-        let (subject, searched, _) = self.subject(query);
-        let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
-        let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
-        let release = Release { title, size, parsed: &parsed, facts: &facts };
-        let matches = self.formats.evaluate(&release);
-        let doubts = self.formats.doubts(&release);
-        let verdict = judge::judge(&subject, &self.formats, &release);
-        let profiles = judge::each(&subject, &matches, &parsed);
-        Explained { item: item.map(|i| i.media), file: subject.file, matches, doubts, profiles, verdict, parsed, facts }
+        super::pattern::trial(|| {
+            let (subject, searched, _) = self.subject(query);
+            let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
+            let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
+            let release = Release { title, size, parsed: &parsed, facts: &facts };
+            let matches = self.formats.evaluate(&release);
+            let doubts = self.formats.doubts(&release);
+            let verdict = judge::judge(&subject, &self.formats, &release);
+            let profiles = judge::each(&subject, &matches, &parsed);
+            Explained {
+                item: item.map(|i| i.media),
+                file: subject.file,
+                matches,
+                doubts,
+                profiles,
+                verdict,
+                parsed,
+                facts,
+            }
+        })
     }
 
     /// The languages the *arr will read in a release of the library item `media_id`, and the

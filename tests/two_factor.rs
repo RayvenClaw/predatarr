@@ -209,6 +209,38 @@ async fn wrong_codes_lock_the_account_from_any_address() {
 }
 
 #[tokio::test]
+async fn a_parallel_burst_gets_no_more_guesses_than_a_slow_one() {
+    let app = app_with_user(&[]).await;
+    let (_, secret, _) = enrolled(&app).await;
+    let c = challenge(&app).await;
+    // Each from its own address, past the per-address throttle.
+    let guesses = (0..40).map(|n| {
+        let r = post("/api/v1/auth/login/2fa", json!({ "challenge": c, "code": "000000" }));
+        app.send(r.peer(&format!("10.1.{n}.1:50000")))
+    });
+    let answers = futures_util::future::join_all(guesses).await;
+    let judged = answers.iter().filter(|r| r.status != StatusCode::TOO_MANY_REQUESTS).count();
+    assert_eq!(judged, 5);
+    let right = post("/api/v1/auth/login/2fa", json!({ "challenge": c, "code": code_for(&secret, 0) }));
+    assert_eq!(app.send(right.peer("10.2.0.1:50000")).await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_right_code_as_the_last_guess_opens_and_lifts_the_count() {
+    let app = app_with_user(&[]).await;
+    let (_, secret, _) = enrolled(&app).await;
+    let c = challenge(&app).await;
+    for attempt in 0..4 {
+        let r = post("/api/v1/auth/login/2fa", json!({ "challenge": c, "code": "000000" }));
+        assert_eq!(app.send(r.peer(&format!("10.0.{attempt}.1:50000"))).await.code(), "invalid_code");
+    }
+    assert_eq!(answer(&app, &c, &code_for(&secret, 0)).await.status, StatusCode::OK);
+    let row: (i64, i64) =
+        sqlx::query_as("SELECT failed, locked_until FROM user_totp").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(row, (0, 0));
+}
+
+#[tokio::test]
 async fn turning_it_off_and_new_recovery_codes_take_password_and_code() {
     let app = app_with_user(&[]).await;
     let (cookie, secret, codes) = enrolled(&app).await;

@@ -16,6 +16,30 @@ fn file_len(dir: &Path) -> u64 {
     std::fs::metadata(dir.join(db::DB_FILE)).unwrap().len()
 }
 
+#[tokio::test]
+async fn the_database_files_are_for_their_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let path = dir.path().join(db::DB_FILE);
+    // A file from before this rule, and one from a new start.
+    std::fs::write(&path, b"").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    sqlx::query("INSERT INTO audit (at, actor, action, detail_json) VALUES (1, 'a', 'b', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with(db::DB_FILE) {
+            assert_eq!(entry.metadata().unwrap().permissions().mode() & 0o777, 0o600, "{:?}", entry.file_name());
+            seen += 1;
+        }
+    }
+    assert!(seen >= 2, "the database and its write-ahead log");
+}
+
 /// Pseudo-random bytes: they don't compress, so they keep their room on disk.
 fn noise(n: usize, mut seed: u64) -> Vec<u8> {
     (0..n)

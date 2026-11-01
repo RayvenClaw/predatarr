@@ -7,13 +7,25 @@
 export const MANUAL_SEARCH_KEY = "predatarr.manual-search.v2";
 /** The NZB library's filter, for this tab only. */
 export const NZB_FILTER_KEY = "predatarr.nzb-library.filter";
+/** Where the library grid was left, for this tab only. */
+export const LIBRARY_SCROLL_KEY = "predatarr.library.scroll";
 /** Playback positions as older versions kept them, under release names. */
 const OLD_RESUME_KEY = "predatarr.watch.resume";
+
+/** A stand-in for a text, to tell it from another later without keeping it (FNV-1a). */
+export function fingerprint(text: string) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
 
 export function forgetSessionTraces() {
   try {
     sessionStorage.removeItem(MANUAL_SEARCH_KEY);
     sessionStorage.removeItem(NZB_FILTER_KEY);
+    sessionStorage.removeItem(LIBRARY_SCROLL_KEY);
     localStorage.removeItem(OLD_RESUME_KEY);
   } catch {
     // Storage blocked: there is nothing to forget.

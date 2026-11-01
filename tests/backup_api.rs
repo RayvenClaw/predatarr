@@ -361,6 +361,26 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
 }
 
 #[tokio::test]
+async fn a_restore_never_switches_queue_removal_on() {
+    let c = Ctx::new().await;
+    let arr = arr::radarr().await;
+    let inst = c.seed(&arr.uri()).await;
+    let mut export = c.get("/api/v1/backup/config").await.body;
+    export["instances"][0]["settings"]["queue_mode"] = json!("auto");
+    export["instances"][0]["settings"]["queue_daily_actions"] = json!(1000);
+    let r = c.send(Method::POST, "/api/v1/backup/config", export).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let stored: String = sqlx::query_scalar("SELECT settings_json FROM instance WHERE id = ?")
+        .bind(inst)
+        .fetch_one(&c.app.state.db)
+        .await
+        .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["queue_mode"], json!("off"));
+    assert_eq!(stored["queue_daily_actions"], json!(1000), "the rest of the settings are restored");
+}
+
+#[tokio::test]
 async fn a_restore_never_switches_index_sync_on() {
     let c = Ctx::new().await;
     let arr = arr::radarr().await;

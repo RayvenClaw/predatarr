@@ -1,7 +1,7 @@
 //! The *arr HTTP client: https by default, no redirects, link-local
 //! destinations refused, body caps, GET-only retries (SPEC §7.6, §8.2).
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -125,10 +125,24 @@ impl ArrError {
     }
 }
 
+/// The IPv4 address inside a NAT64 (64:ff9b::/96), 6to4 (2002::/16) or IPv4-compatible (::/96)
+/// address. A gateway on the network would turn such an address into that one.
+fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let o = v6.octets();
+    match v6.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(Ipv4Addr::new(o[12], o[13], o[14], o[15])),
+        // :: and ::1 are this host's own, not addresses in another form.
+        [0, 0, 0, 0, 0, 0, g, h] if g != 0 || h > 1 => Some(Ipv4Addr::new(o[12], o[13], o[14], o[15])),
+        [0x2002, ..] => Some(Ipv4Addr::new(o[2], o[3], o[4], o[5])),
+        _ => None,
+    }
+}
+
 /// Addresses predatarr never connects to: link-local (cloud metadata lives
-/// at 169.254.169.254), unspecified, multicast, broadcast.
+/// at 169.254.169.254), unspecified, multicast, broadcast, and the same behind an IPv6 prefix.
 pub fn forbidden_ip(ip: IpAddr) -> bool {
     match canonical_ip(ip) {
+        IpAddr::V6(v6) if let Some(v4) = embedded_v4(v6) => forbidden_ip(v4.into()),
         IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast(),
         IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80 || v6.is_unspecified() || v6.is_multicast(),
     }
@@ -187,22 +201,44 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url, &'static str> {
     // From the text, not `url.host()`: `socks5` is no scheme the URL parser knows, so it would call
     // any address there an opaque name.
     let host = url.host_str().ok_or("The proxy URL needs a host.")?;
-    if host.trim_start_matches('[').trim_end_matches(']').parse().is_ok_and(forbidden_ip) {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse().is_ok_and(forbidden_ip) {
         return Err("Link-local, unspecified and multicast addresses are not allowed.");
+    }
+    if bare.parse::<IpAddr>().is_err() && numeric_name(bare) {
+        return Err("The proxy host is not a valid name or address.");
     }
     Ok(url)
 }
 
+/// Whether a host only reads as a number, like `2852039166` or `0xa9.0xfe.0xa9.0xfe`. Not a name
+/// any DNS holds, and the system's resolver reads it as an address, past the check above. The URL
+/// parser leaves such hosts alone under `socks5`, which is no scheme it knows.
+fn numeric_name(host: &str) -> bool {
+    let last = host.trim_end_matches('.').rsplit('.').next().unwrap_or_default();
+    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
+        || hex.is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Addresses on this host or the local network: loopback, private (RFC 1918), shared (RFC 6598),
-/// unique local (fc00::/7), and everything [`forbidden_ip`] refuses.
+/// protocol assignments, benchmarking and reserved space, unique and site local IPv6, the same
+/// behind an IPv6 prefix, and everything [`forbidden_ip`] refuses.
 pub fn local_ip(ip: IpAddr) -> bool {
     forbidden_ip(ip)
         || match canonical_ip(ip) {
+            IpAddr::V6(v6) if let Some(v4) = embedded_v4(v6) => local_ip(v4.into()),
             IpAddr::V4(v4) => {
                 let o = v4.octets();
-                v4.is_loopback() || v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64) || o[0] == 0
+                v4.is_loopback()
+                    || v4.is_private()
+                    || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                    || o[0] == 0
+                    || (o[0], o[1], o[2]) == (192, 0, 0)
+                    || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                    || o[0] >= 240
             }
-            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || (v6.segments()[0] & 0xffc0) == 0xfec0,
         }
 }
 
@@ -710,6 +746,38 @@ fn backoff(attempt: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_behind_an_ipv6_prefix_count_as_what_they_hold() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for hidden in ["64:ff9b::169.254.169.254", "2002:a9fe:a9fe::1", "::169.254.169.254"] {
+            assert!(forbidden_ip(ip(hidden)), "{hidden}");
+        }
+        for local in
+            ["64:ff9b::10.0.0.1", "2002:c0a8:1::1", "::192.168.0.1", "fec0::1", "198.18.0.1", "192.0.0.8", "240.0.0.1"]
+        {
+            assert!(local_ip(ip(local)), "{local}");
+            assert!(!forbidden_ip(ip(local)), "{local}");
+        }
+        for public in ["64:ff9b::8.8.8.8", "2002:808:808::1", "2001:4860:4860::8888", "8.8.8.8", "198.20.0.1"] {
+            assert!(!local_ip(ip(public)), "{public}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_host_that_is_only_a_number_is_refused() {
+        for bad in ["socks5://2852039166:1080", "socks5://0xa9.0xfe.0xa9.0xfe:1080", "socks5h://1.2.3.4.5:1080"] {
+            assert!(validate_proxy_url(bad).is_err(), "{bad}");
+        }
+        for good in [
+            "socks5://proxy.example:1080",
+            "socks5://8.8.8.8:1080",
+            "socks5://[2001:db8::1]:1080",
+            "http://0x.example:8080",
+        ] {
+            assert!(validate_proxy_url(good).is_ok(), "{good}");
+        }
+    }
 
     #[test]
     fn local_addresses() {

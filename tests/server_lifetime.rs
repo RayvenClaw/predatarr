@@ -56,7 +56,7 @@ impl Server {
 }
 
 fn limits(drain: Duration, connections: usize) -> Limits {
-    Limits { header_read: LONG, drain, connections }
+    Limits { header_read: LONG, drain, connections, per_peer: connections, max_age: LONG }
 }
 
 async fn start(acceptor: Option<SniffAcceptor>, limits: Limits) -> Server {

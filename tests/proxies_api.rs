@@ -66,6 +66,62 @@ async fn editing_keeps_the_password_only_for_the_same_user_at_the_same_host() {
 }
 
 #[tokio::test]
+async fn a_password_does_not_follow_a_changed_port_or_scheme() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "socks5h://bob:hunter2@proxy.lan:1080").await;
+    let path = format!("/api/v1/proxies/{id}");
+    for (field, value) in [("port", json!(1081)), ("scheme", json!("http"))] {
+        let mut body = form("out");
+        body.as_object_mut().unwrap().remove("password");
+        body[field] = value;
+        let r = app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        assert_eq!(
+            app.send(get("/api/v1/proxies").cookie(&cookie)).await.body[0]["has_password"],
+            json!(false),
+            "{field}"
+        );
+        // Typed again for the next round.
+        let r = app.send(req(Method::PUT, &path).body(form("out").to_string()).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    }
+}
+
+#[tokio::test]
+async fn a_proxy_that_sees_a_plain_key_does_not_move() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "socks5h://bob:hunter2@proxy.lan:1080").await;
+    let path = format!("/api/v1/proxies/{id}");
+    let made = app
+        .send(
+            post(
+                "/api/v1/indexers",
+                json!({ "name": "plain", "protocol": "usenet", "base_url": "https://indexer.example", "api_key": "k" }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    sqlx::query("UPDATE indexer SET proxy_id = ?, base_url = 'http://indexer.example/' WHERE id = ?")
+        .bind(id)
+        .bind(made.body["id"].as_i64().unwrap())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let mut moved = form("out");
+    moved["host"] = json!("elsewhere.lan");
+    let r = app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"));
+    // A new name is no move.
+    let r = app.send(req(Method::PUT, &path).body(form("renamed").to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // Nor does an https indexer hand its key to the proxy.
+    sqlx::query("UPDATE indexer SET base_url = 'https://indexer.example/'").execute(&app.state.db).await.unwrap();
+    let r = app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+}
+
+#[tokio::test]
 async fn bad_forms_are_refused() {
     let (app, cookie) = signed_in().await;
     for (field, value) in [

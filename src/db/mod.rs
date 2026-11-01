@@ -60,6 +60,9 @@ const RECLAIM_EVERY: Duration = Duration::from_secs(600);
 
 /// Open (creating if needed) `<data_dir>/predatarr.db` and run migrations.
 pub async fn open(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
+    if let Err(e) = keep_private(&data_dir.join(DB_FILE)) {
+        tracing::warn!(error = %e, "the database file could not be made private to this user");
+    }
     make_incremental(&data_dir.join(DB_FILE)).await;
     let opts = SqliteConnectOptions::new()
         .filename(data_dir.join(DB_FILE))
@@ -149,6 +152,14 @@ async fn make_incremental(path: &Path) {
     let _ = std::fs::remove_file(compact_path(path));
 }
 
+/// Creates `path` readable by this user alone, or narrows it if it exists. SQLite gives its `-wal`
+/// and `-shm` files the database's mode, and left to itself creates it world-readable.
+fn keep_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
 fn compact_path(path: &Path) -> std::path::PathBuf {
     let mut p = path.as_os_str().to_owned();
     p.push(".compact");
@@ -175,6 +186,8 @@ async fn to_incremental(path: &Path) -> Result<Option<(u64, u64)>, Box<dyn std::
     }
     let compact = compact_path(path);
     let _ = std::fs::remove_file(&compact);
+    // VACUUM INTO fills an empty file, and it replaces the database below.
+    keep_private(&compact)?;
     let before = std::fs::metadata(path)?.len();
     sqlx::query("VACUUM INTO ?").bind(compact.to_str().ok_or("the data path is not UTF-8")?).execute(&mut conn).await?;
     // Closing the last connection checkpoints the WAL into the file and deletes it. A WAL left

@@ -177,7 +177,11 @@ pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
     let title = cut(&r.title, MAX_TITLE).to_owned();
     let parsed = relinfo::parse(&title);
     let published = Some(combine::published(&r)).filter(|t| *t > 0);
-    let url = |s: &str| (!s.is_empty() && s.len() <= MAX_URL).then(|| s.to_owned());
+    // Links the browser opens on a click: an indexer must not pick the application that handles them.
+    let link = |s: &str, schemes: &[&str]| {
+        let fits = !s.is_empty() && s.len() <= MAX_URL;
+        (fits && url::Url::parse(s).is_ok_and(|u| schemes.contains(&u.scheme()))).then(|| s.to_owned())
+    };
     Row {
         indexer,
         norm: normalize(&title),
@@ -190,8 +194,8 @@ pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
         grabs: count(&r, "grabs"),
         files: count(&r, "files"),
         passworded: attr(&r, "password").and_then(|v| v.trim().parse::<i64>().ok()).map(|n| n > 0),
-        info_url: r.comments.as_deref().and_then(url),
-        magnet_url: attr(&r, "magneturl").and_then(url),
+        info_url: r.comments.as_deref().and_then(|s| link(s, &["http", "https"])),
+        magnet_url: attr(&r, "magneturl").and_then(|s| link(s, &["magnet"])),
         download,
         categories: r.categories,
         parsed,
@@ -1296,6 +1300,24 @@ mod tests {
     }
 
     // ---- text ----
+
+    #[test]
+    fn only_web_and_magnet_links_reach_the_browser() {
+        let row = |comments: &str, magnet: &str| {
+            let r = Release {
+                title: "t".into(),
+                comments: Some(comments.into()),
+                attrs: vec![("magneturl".into(), magnet.into())],
+                ..Release::default()
+            };
+            let row = to_row(0, r, None);
+            (row.info_url, row.magnet_url)
+        };
+        let (web, magnet) = ("https://i.example/details/1", "magnet:?xt=urn:btih:abc");
+        assert_eq!(row(web, magnet), (Some(web.to_owned()), Some(magnet.to_owned())));
+        assert_eq!(row("vscode://file/x", "ms-msdt:/id"), (None, None));
+        assert_eq!(row("javascript:alert(1)", "https://i.example/m"), (None, None));
+    }
 
     #[test]
     fn text_has_words_phrases_and_exclusions() {

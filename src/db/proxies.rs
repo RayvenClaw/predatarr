@@ -39,6 +39,14 @@ pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<ProxyRow>, sqlx::Err
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?"))).bind(id).fetch_optional(db).await
 }
 
+/// How many indexers on plain http go through this proxy.
+pub async fn plain_http_indexers(db: &SqlitePool, id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM indexer WHERE proxy_id = ? AND base_url LIKE 'http://%'")
+        .bind(id)
+        .fetch_one(db)
+        .await
+}
+
 pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
     let found: Option<i64> = sqlx::query_scalar("SELECT id FROM proxy_server WHERE name = ? AND id IS NOT ?")
         .bind(name)

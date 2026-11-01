@@ -32,6 +32,7 @@ import { formatCount, plural } from "../../lib/format";
 import { LoadMore } from "../../components/LoadMore";
 import { useLibrary, useLibraryFacets } from "./queries";
 import s from "./Library.module.css";
+import { fingerprint, LIBRARY_SCROLL_KEY } from "../../lib/traces";
 
 /** Narrowest a card gets; the grid fits as many columns as the width allows. */
 const CARD_MIN = 150;
@@ -39,7 +40,6 @@ const CARD_MIN_PHONE = 100;
 const GAP = 16;
 /** Text under the poster: two title lines, the meta line and the bar. */
 const CARD_TEXT = 76;
-const SCROLL_KEY = "predatarr.library.scroll";
 
 /** The poster, or the title's initials on a tinted tile while there is none. */
 function Cover({ entry }: { entry: LibraryEntry }) {
@@ -159,13 +159,15 @@ function Grid({
 
   // Back from a title's page lands where the grid was left.
   useEffect(() => {
-    const saved = sessionStorage.getItem(SCROLL_KEY);
+    // The search text stays out of storage: this cleanup can run after sign-out has cleared it.
+    const id = fingerprint(restoreKey);
+    const saved = sessionStorage.getItem(LIBRARY_SCROLL_KEY);
     if (saved) {
       const [key, y] = saved.split("|");
-      if (key === restoreKey) window.scrollTo(0, Number(y));
-      sessionStorage.removeItem(SCROLL_KEY);
+      if (key === id) window.scrollTo(0, Number(y));
+      sessionStorage.removeItem(LIBRARY_SCROLL_KEY);
     }
-    return () => sessionStorage.setItem(SCROLL_KEY, `${restoreKey}|${Math.round(window.scrollY)}`);
+    return () => sessionStorage.setItem(LIBRARY_SCROLL_KEY, `${id}|${Math.round(window.scrollY)}`);
   }, [restoreKey]);
 
   return (

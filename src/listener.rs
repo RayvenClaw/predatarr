@@ -6,11 +6,12 @@
 //! a GUI page to https with 307 and refuses everything else with 421). The first byte of each
 //! connection tells which one it is: a TLS handshake starts with 0x16.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -37,6 +38,15 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Open connections at most. The next one waits in the kernel's queue, so a flood of idle sockets
 /// cannot use up the process's file descriptors.
 const MAX_CONNECTIONS: usize = 16_384;
+/// Open connections per client: a /64 for IPv6, which one host gets whole. Generous, because a
+/// reverse proxy is one client for everyone behind it; what it stops is one host holding every
+/// place before it has authenticated.
+const MAX_PER_PEER: usize = MAX_CONNECTIONS / 8;
+/// A connection is asked to wind down after this. Requests in progress finish, and browsers open a
+/// new one without notice, so an idle one cannot stay for good by answering pings.
+const MAX_CONNECTION_AGE: Duration = Duration::from_secs(30 * 60);
+/// HTTP/2 streams per connection: hyper's default, stated so that an update cannot widen it.
+const H2_MAX_STREAMS: u32 = 200;
 /// The pause after a failed accept: running out of file descriptors must not become a busy loop.
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
@@ -52,7 +62,60 @@ const H2_PING_TIMEOUT: Duration = Duration::from_secs(15);
 /// client sending a header byte every few seconds held its connection (and task) forever.
 fn harden(b: &mut Builder<TokioExecutor>, header_read: Duration) {
     b.http1().timer(TokioTimer::new()).header_read_timeout(header_read);
-    b.http2().timer(TokioTimer::new()).keep_alive_interval(H2_PING_EVERY).keep_alive_timeout(H2_PING_TIMEOUT);
+    b.http2()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(H2_PING_EVERY)
+        .keep_alive_timeout(H2_PING_TIMEOUT)
+        .max_concurrent_streams(H2_MAX_STREAMS);
+}
+
+/// Who a connection counts against: an address, or for IPv6 its /64.
+fn peer_key(ip: IpAddr) -> IpAddr {
+    match canonical_ip(ip) {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (u128::MAX << 64))),
+        v4 => v4,
+    }
+}
+
+/// How many connections each client holds.
+struct Peers {
+    max: usize,
+    open: Mutex<HashMap<IpAddr, usize>>,
+}
+
+impl Peers {
+    fn new(max: usize) -> Arc<Self> {
+        Arc::new(Self { max, open: Mutex::new(HashMap::new()) })
+    }
+
+    /// A place for one more connection of `ip`, or `None` when it has its share.
+    fn take(self: &Arc<Self>, ip: IpAddr) -> Option<PeerPlace> {
+        let key = peer_key(ip);
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let count = open.entry(key).or_insert(0);
+        if *count >= self.max {
+            return None;
+        }
+        *count = count.saturating_add(1);
+        Some(PeerPlace { peers: Arc::clone(self), key })
+    }
+}
+
+struct PeerPlace {
+    peers: Arc<Peers>,
+    key: IpAddr,
+}
+
+impl Drop for PeerPlace {
+    fn drop(&mut self) {
+        let mut open = self.peers.open.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = open.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                open.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// The peers of live plain-http connections. A peer address (ip and port) is unique while its
@@ -199,11 +262,19 @@ pub struct Limits {
     /// How long connections may finish after a stop before they are cut.
     pub drain: Duration,
     pub connections: usize,
+    pub per_peer: usize,
+    pub max_age: Duration,
 }
 
 impl Limits {
     pub fn new(drain: Duration) -> Self {
-        Self { header_read: HEADER_READ_TIMEOUT, drain, connections: MAX_CONNECTIONS }
+        Self {
+            header_read: HEADER_READ_TIMEOUT,
+            drain,
+            connections: MAX_CONNECTIONS,
+            per_peer: MAX_PER_PEER,
+            max_age: MAX_CONNECTION_AGE,
+        }
     }
 }
 
@@ -242,6 +313,7 @@ pub async fn serve(
     harden(&mut http, limits.header_read);
     let http = Arc::new(http);
     let limit = Arc::new(Semaphore::new(limits.connections));
+    let peers = Peers::new(limits.per_peer);
     let (stopping, stopped) = watch::channel(false);
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
@@ -253,9 +325,11 @@ pub async fn serve(
             Some(_) = connections.join_next() => continue,
             next = next_connection(&listener, &limit) => next,
         };
+        // Dropping the stream closes it: this client has its share.
+        let Some(peer_place) = peers.take(peer.ip()) else { continue };
         let (acceptor, http, service, mut stopped) = (acceptor.clone(), http.clone(), service.clone(), stopped.clone());
         connections.spawn(async move {
-            let _place = place;
+            let _place = (place, peer_place);
             let accepted = async {
                 match &acceptor {
                     Some(acceptor) => acceptor.accept(stream).await,
@@ -272,15 +346,39 @@ pub async fn serve(
             };
             let Ok(conn) = conn else { return };
             let Ok(service) = service.oneshot(peer).await;
+            let asked = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&asked);
+            let service = service.map_request(move |r: axum::http::Request<_>| {
+                flag.store(true, Ordering::Relaxed);
+                r
+            });
             let conn = http.serve_connection_with_upgrades(TokioIo::new(conn), TowerToHyperService::new(service));
-            tokio::pin!(conn);
-            tokio::select! {
-                biased;
-                _ = stopped.changed() => {
-                    conn.as_mut().graceful_shutdown();
-                    let _ = conn.await;
+            // hyper's header timeout starts only once it knows the HTTP version, and it waits for
+            // that without a limit: a single byte would hold this place for good.
+            let first_request = tokio::time::sleep(limits.header_read);
+            let aged = tokio::time::sleep(limits.max_age);
+            tokio::pin!(conn, first_request, aged);
+            let (mut waiting, mut winding_down) = (true, false);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stopped.changed() => {
+                        conn.as_mut().graceful_shutdown();
+                        let _ = conn.await;
+                        return;
+                    }
+                    () = &mut first_request, if waiting => {
+                        if !asked.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        waiting = false;
+                    }
+                    () = &mut aged, if !winding_down => {
+                        winding_down = true;
+                        conn.as_mut().graceful_shutdown();
+                    }
+                    _ = conn.as_mut() => return,
                 }
-                _ = conn.as_mut() => {}
             }
         });
     }
@@ -331,6 +429,104 @@ mod tests {
         let conn = acceptor.accept(stream).await.unwrap();
         let Conn::Plain(stream, _) = conn else { panic!("sniffed as TLS") };
         assert!(stream.nodelay().unwrap());
+    }
+
+    fn limits(header_read: Duration, max_age: Duration, per_peer: usize) -> Limits {
+        Limits { header_read, drain: Duration::ZERO, connections: 16, per_peer, max_age }
+    }
+
+    async fn running(limits: Limits) -> SocketAddr {
+        let app = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, None, app, limits, std::future::pending()));
+        addr
+    }
+
+    /// Sends a request and reads its whole answer; false when the connection was closed.
+    async fn answered(client: &mut TcpStream) -> bool {
+        let request = b"GET / HTTP/1.1\r\nHost: t\r\n\r\n";
+        if tokio::io::AsyncWriteExt::write_all(client, request).await.is_err() {
+            return false;
+        }
+        let (mut got, mut buf) = (Vec::new(), [0u8; 256]);
+        while !got.ends_with(b"\r\n\r\nok") {
+            match tokio::io::AsyncReadExt::read(client, &mut buf).await {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => got.extend_from_slice(buf.get(..n).unwrap_or_default()),
+            }
+        }
+        got.starts_with(b"HTTP/1.1 200")
+    }
+
+    /// Whether the server closes `client` within a few seconds.
+    async fn closed(client: &mut TcpStream) -> bool {
+        let mut buf = [0u8; 256];
+        let read = async {
+            loop {
+                match tokio::io::AsyncReadExt::read(client, &mut buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), read).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn one_client_cannot_hold_more_than_its_share() {
+        let addr = running(limits(Duration::from_secs(60), Duration::from_secs(60), 1)).await;
+        let mut first = TcpStream::connect(addr).await.unwrap();
+        assert!(answered(&mut first).await);
+        let mut second = TcpStream::connect(addr).await.unwrap();
+        assert!(closed(&mut second).await, "over its share");
+        assert!(answered(&mut first).await, "the first one goes on");
+        drop(first);
+        // The place comes free once the server has seen the close.
+        for _ in 0..100 {
+            let mut next = TcpStream::connect(addr).await.unwrap();
+            if answered(&mut next).await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the place never came free");
+    }
+
+    #[test]
+    fn an_ipv6_client_counts_as_its_network() {
+        let key = |s: &str| peer_key(s.parse().unwrap());
+        assert_eq!(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+        assert_eq!(key("::ffff:10.0.0.1"), key("10.0.0.1"));
+        assert_ne!(key("10.0.0.1"), key("10.0.0.2"));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_never_asks_anything_is_dropped() {
+        let addr = running(limits(Duration::from_millis(100), Duration::from_secs(60), 16)).await;
+        for start in [&b""[..], b"P"] {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut client, start).await.unwrap();
+            assert!(closed(&mut client).await, "{start:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answered_connection_outlives_the_first_request_limit() {
+        let addr = running(limits(Duration::from_millis(200), Duration::from_secs(60), 16)).await;
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        assert!(answered(&mut client).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(answered(&mut client).await);
+    }
+
+    #[tokio::test]
+    async fn an_old_connection_is_wound_down() {
+        let addr = running(limits(Duration::from_secs(60), Duration::from_millis(100), 16)).await;
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        assert!(answered(&mut client).await);
+        assert!(closed(&mut client).await);
     }
 
     #[test]

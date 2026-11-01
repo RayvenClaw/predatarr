@@ -164,6 +164,8 @@ pub struct Indexers {
     public: std::sync::OnceLock<Option<HttpClient>>,
     /// Clients that go through an indexer's outbound proxy, rebuilt when the proxy changes.
     proxied: Mutex<HashMap<i64, (Vec<u8>, HttpClient)>>,
+    /// Whether each indexer is on the local network, by the base URL that was looked up.
+    on_lan: Mutex<HashMap<i64, (String, bool)>>,
     /// Hits and usage counted since the last flush: written in batches, never per request.
     pending: Mutex<Pending>,
     /// When each instance's proxy key was last marked as used (it is written at most once a minute).
@@ -304,20 +306,19 @@ fn prefetch_secs(ix: &IndexerRow) -> Option<i64> {
     ix.rss_prefetch_minutes.filter(|m| PREFETCH_MINUTES.contains(m)).map(|m| m * 60)
 }
 
-/// Whether `url`'s host is on this host or the local network: an IP literal there, or a name any
-/// of whose addresses is. A name that doesn't resolve counts as public, the stricter side.
-async fn on_local_network(url: &Url) -> bool {
+/// Whether `url`'s host is on this host or the local network: an IP literal there, or a name all of
+/// whose addresses are. One public address is enough to count as public, the stricter side: the
+/// owner of a public name decides what else it resolves to. `None` for a name that doesn't resolve.
+async fn on_local_network(url: &Url) -> Option<bool> {
     match url.host() {
-        Some(url::Host::Ipv4(ip)) => local_ip(ip.into()),
-        Some(url::Host::Ipv6(ip)) => local_ip(ip.into()),
+        Some(url::Host::Ipv4(ip)) => Some(local_ip(ip.into())),
+        Some(url::Host::Ipv6(ip)) => Some(local_ip(ip.into())),
         Some(url::Host::Domain(name)) => {
             let port = url.port_or_known_default().unwrap_or(443);
-            match tokio::net::lookup_host((name, port)).await {
-                Ok(mut addrs) => addrs.any(|a| local_ip(a.ip())),
-                Err(_) => false,
-            }
+            let addrs: Vec<_> = tokio::net::lookup_host((name, port)).await.ok()?.collect();
+            (!addrs.is_empty()).then(|| addrs.iter().all(|a| local_ip(a.ip())))
         }
-        None => false,
+        None => None,
     }
 }
 
@@ -340,6 +341,7 @@ impl Indexers {
             limiters: Mutex::new(HashMap::new()),
             public: std::sync::OnceLock::new(),
             proxied: Mutex::new(HashMap::new()),
+            on_lan: Mutex::new(HashMap::new()),
             pending: Mutex::new(Pending::default()),
             key_touched: Mutex::new(HashMap::new()),
             ok_noted: Mutex::new(HashMap::new()),
@@ -471,16 +473,35 @@ impl Indexers {
         Some(client)
     }
 
+    /// Whether the indexer is on the local network. Asked once per base URL: the DNS of a public
+    /// indexer belongs to its owner, who could otherwise answer with a private address for just
+    /// this question. A name that doesn't resolve counts as public and is asked again.
+    async fn is_local(&self, ix: &IndexerRow, base: &Url) -> bool {
+        {
+            let known = self.on_lan.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((url, local)) = known.get(&ix.id)
+                && *url == ix.base_url
+            {
+                return *local;
+            }
+        }
+        let Some(local) = on_local_network(base).await else { return false };
+        self.on_lan.lock().unwrap_or_else(|e| e.into_inner()).insert(ix.id, (ix.base_url.clone(), local));
+        local
+    }
+
     /// The client to fetch the release file at `link` with, and whether its addresses must be
     /// public. An indexer on this host or the local network is trusted with its links, like its
-    /// base URL. A public one is not: a link elsewhere must lead to a public address, or a hostile
-    /// indexer could make predatarr call services on the local network. Through the indexer's
-    /// proxy, the proxy resolves names; IP literals are still checked by `upstream::download`.
+    /// base URL. A public one is not: its links must lead to a public address, its own host
+    /// included, whose name it can point anywhere, or it could make predatarr call services on the
+    /// local network. Through the indexer's proxy, the proxy resolves names; `upstream::download`
+    /// still checks IP literals and names that can only be local.
     pub async fn download_client(&self, ix: &IndexerRow, link: &str) -> Option<(HttpClient, bool)> {
-        let link = Url::parse(link).ok()?;
+        Url::parse(link).ok()?;
         let base = Url::parse(&ix.base_url).ok()?;
-        let public_only = link.host() != base.host() && !on_local_network(&base).await;
-        if public_only && ix.proxy_url_enc.is_none() {
+        let public_only = !self.is_local(ix, &base).await;
+        // Any proxy, and a broken one too: `client_for` refuses that rather than going direct.
+        if public_only && ix.proxy_id.is_none() && ix.legacy_proxy_url_enc.is_none() {
             let public = self.public.get_or_init(|| {
                 self.http
                     .public_only()
@@ -1376,11 +1397,74 @@ mod tests {
     #[tokio::test]
     async fn indexers_on_the_local_network_are_told_apart() {
         let local = |u: &'static str| async move { on_local_network(&Url::parse(u).unwrap()).await };
-        assert!(local("http://127.0.0.1:9696/1/").await);
-        assert!(local("http://192.168.0.2:9117/api/v2.0/indexers/x/results/torznab/").await);
-        assert!(local("http://localhost:9696/").await, "a name that resolves locally");
-        assert!(!local("https://203.0.113.9/").await);
-        assert!(!local("https://name.invalid/").await, "an unresolvable name counts as public");
+        assert_eq!(local("http://127.0.0.1:9696/1/").await, Some(true));
+        assert_eq!(local("http://192.168.0.2:9117/api/v2.0/indexers/x/results/torznab/").await, Some(true));
+        assert_eq!(local("http://localhost:9696/").await, Some(true), "a name that resolves locally");
+        assert_eq!(local("https://203.0.113.9/").await, Some(false));
+        assert_eq!(local("https://name.invalid/").await, None, "a name that doesn't resolve");
+    }
+
+    #[tokio::test]
+    async fn an_answer_about_the_local_network_holds_for_that_base_url() {
+        let ix = service().await;
+        let row = |base: &str| IndexerRow { id: 1, base_url: base.to_owned(), ..test_row() };
+        let (public, local) = ("https://203.0.113.9/", "http://192.168.0.2/");
+        assert!(!ix.is_local(&row(public), &Url::parse(public).unwrap()).await);
+        // Still the same URL, whatever the name would answer now.
+        assert!(!ix.is_local(&row(public), &Url::parse(local).unwrap()).await);
+        assert!(ix.is_local(&row(local), &Url::parse(local).unwrap()).await, "a changed URL is looked up again");
+    }
+
+    #[tokio::test]
+    async fn a_public_indexers_links_never_get_the_trusting_client() {
+        let ix = service().await;
+        let row = IndexerRow { id: 1, base_url: "https://203.0.113.9/".to_owned(), ..test_row() };
+        for link in ["https://203.0.113.9/get/1", "https://elsewhere.example/get/1"] {
+            assert!(ix.download_client(&row, link).await.unwrap().1, "{link}");
+        }
+        let row = IndexerRow { id: 2, base_url: "http://192.168.0.2/".to_owned(), ..test_row() };
+        assert!(!ix.download_client(&row, "http://192.168.0.3/get/1").await.unwrap().1);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_cannot_be_used_is_not_replaced_by_a_direct_connection() {
+        let ix = service().await;
+        let row = IndexerRow { id: 1, legacy_proxy_url_enc: Some(vec![1]), ..test_row() };
+        assert!(ix.download_client(&row, "https://elsewhere.example/get/1").await.is_none());
+    }
+
+    fn test_row() -> IndexerRow {
+        IndexerRow {
+            id: 1,
+            name: "ix".into(),
+            protocol: "usenet".into(),
+            base_url: "https://203.0.113.9/".into(),
+            api_path: "/api".into(),
+            api_key_enc: vec![],
+            allow_http: false,
+            enabled: true,
+            priority: 25,
+            timeout_s: 20,
+            caps_json: None,
+            caps_fetched_at: None,
+            state: "ok".into(),
+            failures: 0,
+            backoff_until: None,
+            last_error: None,
+            last_ok_at: None,
+            queries_per_day: None,
+            grabs_per_day: None,
+            min_interval_ms: 0,
+            max_concurrent: 2,
+            proxy_id: None,
+            proxy_url_enc: None,
+            legacy_proxy_url_enc: None,
+            rss_prefetch_minutes: None,
+            cache_max_age_minutes: None,
+            ignores_ids: false,
+            created_at: 0,
+            updated_at: 0,
+        }
     }
 
     async fn service() -> Arc<Indexers> {

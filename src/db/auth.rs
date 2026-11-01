@@ -315,32 +315,44 @@ pub async fn begin_totp(db: &SqlitePool, user_id: i64, secret: &[u8], now: i64) 
     Ok(res.rows_affected() == 1)
 }
 
-/// Move `last_step` forward; false when a parallel request already used this step or a later one.
+/// Move `last_step` forward and lift any count of wrong codes; false when a parallel request already
+/// used this step or a later one.
 pub async fn claim_totp_step(db: &SqlitePool, user_id: i64, step: i64) -> Result<bool, sqlx::Error> {
-    let res = sqlx::query("UPDATE user_totp SET last_step = ?, failed = 0 WHERE user_id = ? AND last_step < ?")
-        .bind(step)
-        .bind(user_id)
-        .bind(step)
-        .execute(db)
-        .await?;
+    let res = sqlx::query(
+        "UPDATE user_totp SET last_step = ?, failed = 0, locked_until = 0 WHERE user_id = ? AND last_step < ?",
+    )
+    .bind(step)
+    .bind(user_id)
+    .bind(step)
+    .execute(db)
+    .await?;
     Ok(res.rows_affected() == 1)
 }
 
-/// Count a wrong code. The `limit`-th in a row locks the account's codes until `locked_until`.
-/// True when this one did.
-pub async fn totp_failed(db: &SqlitePool, user_id: i64, limit: i64, locked_until: i64) -> Result<bool, sqlx::Error> {
+/// Reserve one guess at a code, counted as wrong until a right one clears the count. The `limit`-th
+/// in a row locks the account's codes until `locked_until`. `None` while they are locked, or else
+/// whether this guess is the one that locked them. In one statement, so a parallel burst from many
+/// addresses gets `limit` guesses, not one per request that read the row before the lock.
+pub async fn reserve_totp_guess(
+    db: &SqlitePool,
+    user_id: i64,
+    limit: i64,
+    now: i64,
+    locked_until: i64,
+) -> Result<Option<bool>, sqlx::Error> {
     let failed: Option<i64> = sqlx::query_scalar(
         "UPDATE user_totp SET
              locked_until = CASE WHEN failed + 1 >= ?1 THEN ?2 ELSE locked_until END,
              failed = CASE WHEN failed + 1 >= ?1 THEN 0 ELSE failed + 1 END
-         WHERE user_id = ?3 RETURNING failed",
+         WHERE user_id = ?3 AND locked_until <= ?4 RETURNING failed",
     )
     .bind(limit)
     .bind(locked_until)
     .bind(user_id)
+    .bind(now)
     .fetch_optional(db)
     .await?;
-    Ok(failed == Some(0))
+    Ok(failed.map(|n| n == 0))
 }
 
 /// Finish a setup: turn the secret on and store the recovery codes, in one step.
@@ -466,6 +478,9 @@ pub async fn purge_two_factor(db: &SqlitePool, now: i64, setup_before: i64) -> R
 }
 
 pub async fn clear_totp_failures(db: &SqlitePool, user_id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE user_totp SET failed = 0 WHERE user_id = ?").bind(user_id).execute(db).await?;
+    sqlx::query("UPDATE user_totp SET failed = 0, locked_until = 0 WHERE user_id = ?")
+        .bind(user_id)
+        .execute(db)
+        .await?;
     Ok(())
 }

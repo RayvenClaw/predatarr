@@ -117,8 +117,8 @@ fn stored(st: &AppState, row: &ProxyRow) -> Result<Endpoint, ApiError> {
     })
 }
 
-/// The endpoint a form describes. The stored password stays only while the user does: typed
-/// elsewhere, it would go to whoever the form now names.
+/// The endpoint a form describes. The stored password stays only while the server and the user do:
+/// typed elsewhere, it would go to whoever the form now names.
 fn endpoint(
     scheme: Scheme,
     host: &str,
@@ -128,7 +128,9 @@ fn endpoint(
     saved: Option<&Endpoint>,
 ) -> Result<Endpoint, ApiError> {
     let username = not_empty(username);
-    let kept = saved.filter(|s| s.host == host.trim().to_ascii_lowercase() && s.username() == username);
+    let kept = saved.filter(|s| {
+        s.scheme == scheme && s.host == host.trim().to_ascii_lowercase() && s.port == port && s.username() == username
+    });
     let password = match password {
         Some("") => None,
         Some(typed) => Some(typed),
@@ -194,6 +196,16 @@ pub async fn update_proxy(
         endpoint(req.scheme, &req.host, req.port, req.username.as_deref(), req.password.as_deref(), Some(&saved))?;
     if db::name_taken(&st.db, name, Some(id)).await? {
         return Err(name_taken());
+    }
+    // A proxy reads the whole request of a plain http indexer, its key included. Choosing a proxy
+    // for such an indexer asks for the key again; moving the proxy must not get around that.
+    let moved = (made.scheme, &made.host, made.port) != (saved.scheme, &saved.host, saved.port);
+    if moved && db::plain_http_indexers(&st.db, id).await? > 0 {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "proxy_carries_plain_key",
+            "An indexer on plain http uses this proxy, which sees its key. Take the proxy off that indexer first.",
+        ));
     }
     let now = crate::now();
     db::update(&st.db, id, name, &made, &proxy::seal(&st.key, id, &made), now).await?;

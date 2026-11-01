@@ -3,6 +3,7 @@
 //! translated; a pattern that would compile with another meaning, or run into a fancy-regex
 //! weakness, is refused: unknown is safe, a confident wrong answer is not.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fancy_regex::{Assertion, Expr, LookAround};
@@ -40,6 +41,8 @@ impl Pattern {
         Some(Self { re, blown: AtomicBool::new(false) })
     }
 
+    /// Whether `hay` matches. A pattern that runs out of steps stays off until the next rebuild, or
+    /// it would cost that much on every release; not inside [`trial`].
     pub fn matches(&self, hay: &str) -> Tri {
         if self.blown.load(Ordering::Relaxed) {
             return Tri::Unknown;
@@ -48,7 +51,9 @@ impl Pattern {
             Ok(true) => Tri::Pass,
             Ok(false) => Tri::Fail,
             Err(_) => {
-                self.blown.store(true, Ordering::Relaxed);
+                if !TRIAL.get() {
+                    self.blown.store(true, Ordering::Relaxed);
+                }
                 Tri::Unknown
             }
         }
@@ -196,9 +201,38 @@ fn const_len(e: &Expr) -> Option<usize> {
     }
 }
 
+thread_local! {
+    static TRIAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` without letting a pattern switch itself off: for titles someone typed to try the filter,
+/// which must not change how the filter judges real releases. The read-only AI key can send those.
+pub fn trial<R>(f: impl FnOnce() -> R) -> R {
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            TRIAL.set(false);
+        }
+    }
+    TRIAL.set(true);
+    let _end = End;
+    f()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_real_release_switches_a_pattern_off() {
+        let p = Pattern::compile(r"^(a|aa)+\1$").unwrap();
+        let hay = format!("{}b", "a".repeat(64));
+        assert_eq!(trial(|| p.matches(&hay)), Tri::Unknown);
+        assert!(!p.blown());
+        assert_eq!(p.matches("aaaa"), Tri::Pass, "still in use");
+        assert_eq!(p.matches(&hay), Tri::Unknown);
+        assert!(p.blown());
+    }
 
     fn m(p: &str, hay: &str) -> Option<Tri> {
         Pattern::compile(p).map(|p| p.matches(hay))
