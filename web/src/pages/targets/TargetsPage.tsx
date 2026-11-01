@@ -98,7 +98,7 @@ export function TargetsPage() {
               </Link>
             }
           >
-            Start from the "German household" example and adjust it.
+            Start from the “German household” example and adjust it.
           </EmptyState>
         </Card>
       )}

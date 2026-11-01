@@ -42,6 +42,8 @@ pub struct DelayOut {
     pub default_uncovered: bool,
     /// Changes someone made since; left as they are.
     pub left: Vec<String>,
+    /// predatarr's profile or edits are in the *arr, whatever the mode: Remove has work to do.
+    pub managed: bool,
 }
 
 fn show(v: &serde_json::Value) -> String {
@@ -87,6 +89,7 @@ fn out(settings: &InstanceSettings, r: arrcfg::DelayReport) -> DelayOut {
             .collect(),
         default_uncovered: p.default_uncovered,
         left: p.left,
+        managed: p.managed,
     }
 }
 

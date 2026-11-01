@@ -3,7 +3,7 @@
  * the indexer (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
@@ -45,6 +45,7 @@ function Rename({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(entry.name);
   const text = name.trim();
+  const formId = useId();
   const rename = useMutation({
     mutationFn: () =>
       unwrap(
@@ -69,8 +70,24 @@ function Rename({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
       title="Rename"
       dirty={name !== entry.name}
       busy={rename.isPending}
+      footer={
+        <>
+          <Button disabled={rename.isPending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            busy={rename.isPending}
+            disabled={!text}
+          >
+            Save name
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={submit}>
+      <form id={formId} onSubmit={submit}>
         <Field label="Name" error={text ? undefined : "Enter a name."}>
           {(props) => (
             <input
@@ -83,14 +100,6 @@ function Rename({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
           )}
         </Field>
         {rename.error && <ErrorText error={rename.error} />}
-        <div className={ui.dialogFooter}>
-          <Button disabled={rename.isPending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" busy={rename.isPending} disabled={!text}>
-            Save
-          </Button>
-        </div>
       </form>
     </Modal>
   );
@@ -115,7 +124,7 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
         <RelTime at={entry.saved_at} empty={NO_VALUE} />
       </td>
       <td className={s.wide}>
-        <RelTime at={entry.last_played_at} empty="Never" />
+        <RelTime at={entry.last_played_at} />
       </td>
       <td className={s.actions}>
         {watch.error && <ErrorText error={watch.error} />}

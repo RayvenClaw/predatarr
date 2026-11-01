@@ -70,9 +70,14 @@ export function ExtraFilesFix({ inst }: { inst: Instance }) {
         />
       )}
       {d.changed_at != null && (
-        <Button busy={undo.isPending} onClick={() => undo.mutate()}>
-          Undo the fix
-        </Button>
+        <Confirm
+          trigger={<Button busy={undo.isPending}>Undo the fix</Button>}
+          title="Undo the fix in Radarr?"
+          confirmVariant="primary"
+          confirmLabel="Undo the fix"
+          description="Import Extra Files and Extra File Extensions go back to what they were, unless someone changed them since."
+          onConfirm={() => undo.mutateAsync()}
+        />
       )}
       {undo.data && undo.data.left.length > 0 && (
         <span className={ui.hint}>Left as changed since: {undo.data.left.join(", ")}</span>
@@ -80,7 +85,6 @@ export function ExtraFilesFix({ inst }: { inst: Instance }) {
       <ErrorText
         error={state.error instanceof ApiError && state.error.status === 404 ? null : state.error}
       />
-      <ErrorText error={undo.error} />
     </div>
   );
 }

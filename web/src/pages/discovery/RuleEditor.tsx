@@ -57,6 +57,7 @@ const COUNTRIES_MAX = 16;
 const TAGS_MAX = 8;
 const LIST_MAX = 32;
 const POPULARITY_MAX = 10_000_000;
+const EPISODES_MAX = 10_000;
 
 function listError(list: string[]): string | undefined {
   if (list.length > LIST_MAX) return `Use at most ${LIST_MAX} entries.`;
@@ -75,6 +76,9 @@ export function ruleErrors(def: RuleDraft): Record<string, string> {
     e.formats = "Pick at least one format.";
   if (!wholeIn(def.match.min_popularity, 0, POPULARITY_MAX))
     e.popularity = wholeText(0, POPULARITY_MAX);
+  const episodes = def.match.min_episodes;
+  if (episodes != null && !wholeIn(episodes, 1, EPISODES_MAX))
+    e.episodes = wholeText(1, EPISODES_MAX);
   if (def.match.countries.length > COUNTRIES_MAX)
     e.countries = `Use at most ${COUNTRIES_MAX} countries.`;
   else if (def.match.countries.some((c) => !/^[A-Z]{2}$/.test(c)))
@@ -112,6 +116,7 @@ export function RuleEditor({
   const [titleExclude, setTitleExclude] = useState(def.match.title_exclude.join(", "));
   const [tagExclude, setTagExclude] = useState(def.match.tags.exclude_any.join(", "));
   const [countries, setCountries] = useState(def.match.countries.join(", "));
+  const [minEpisodes, setMinEpisodes] = useState(String(def.match.min_episodes ?? ""));
   // Tags per destination, so switching between shows and movies keeps both.
   const [sonarrTags, setSonarrTags] = useState(def.sonarr.tags.join(", "));
   const [radarrTags, setRadarrTags] = useState(def.radarr.tags.join(", "));
@@ -125,6 +130,7 @@ export function RuleEditor({
     titleExclude,
     tagExclude,
     countries,
+    minEpisodes,
     sonarrTags,
     radarrTags,
   ]);
@@ -167,6 +173,8 @@ export function RuleEditor({
       title_exclude: splitList(titleExclude),
       countries: splitList(countries).map((c) => c.toUpperCase()),
       min_popularity: numberOf(popularity),
+      // A movie has one episode: a minimum left from a show rule would refuse them all.
+      min_episodes: kind === "radarr" || minEpisodes.trim() === "" ? null : numberOf(minEpisodes),
       tags: { ...def.match.tags, exclude_any: splitList(tagExclude) },
     },
     sonarr: { ...def.sonarr, tags: splitList(sonarrTags), ...(kind === "sonarr" ? chosen : {}) },
@@ -223,9 +231,12 @@ export function RuleEditor({
       busy={save.isPending}
       wide
       title={rule ? `Edit “${rule.definition.name}”` : "New discovery rule"}
-      description="Which upcoming shows or films match, and what happens in Sonarr or Radarr."
+      description="Which upcoming shows or movies match, and what happens in Sonarr or Radarr."
       footer={
         <>
+          <Button disabled={save.isPending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
           <Button onClick={runPreview} busy={preview.isPending}>
             Preview
           </Button>
@@ -304,7 +315,7 @@ export function RuleEditor({
           </label>
         </Fieldset>
 
-        <Fieldset legend={kind === "radarr" ? "When a film matches" : "When a show matches"}>
+        <Fieldset legend={kind === "radarr" ? "When a movie matches" : "When a show matches"}>
           <label className={s.radio}>
             <input
               type="radio"
@@ -493,7 +504,7 @@ export function RuleEditor({
           )}
         </Fieldset>
 
-        <Fieldset legend={kind === "radarr" ? "Which films" : "Which shows"}>
+        <Fieldset legend={kind === "radarr" ? "Which movies" : "Which shows"}>
           {kind === "sonarr" && (
             <div
               className={s.checkRow}
@@ -545,6 +556,25 @@ export function RuleEditor({
                 />
               )}
             </Field>
+            {kind === "sonarr" && (
+              <Field
+                label="Minimum episodes"
+                hint="Empty = any. A show with no episode count yet passes."
+                error={show("episodes")}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    className={ui.input}
+                    type="number"
+                    min={1}
+                    max={EPISODES_MAX}
+                    value={minEpisodes}
+                    onChange={(e) => setMinEpisodes(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
             <Field label="Sequels">
               {(p) => (
                 <Select
@@ -556,7 +586,7 @@ export function RuleEditor({
                 >
                   <option value="library_only">
                     {kind === "radarr"
-                      ? "Only films of shows in Sonarr or films in Radarr (any popularity)"
+                      ? "Only movies of shows in Sonarr or movies in Radarr (any popularity)"
                       : "Only sequels of shows in Sonarr (any popularity)"}
                   </option>
                   <option value="filter">Treat like new shows</option>

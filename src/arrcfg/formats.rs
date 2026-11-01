@@ -244,12 +244,12 @@ pub fn plan(inp: &Inputs<'_>) -> Plan {
             continue;
         }
         let Some(al) = arr_id.get(&lang) else {
-            out.skipped.push(format!("{}: the *arr has no such language", lang.as_str()));
+            out.skipped.push(format!("{}: the *arr has no such language", lang.name()));
             continue;
         };
         let name = format_name(&al.name);
         if inp.formats.iter().any(|f| name_of(f) == name) {
-            out.skipped.push(format!("{}: a format named {name} exists that predatarr did not make", lang.as_str()));
+            out.skipped.push(format!("{}: a format named {name} exists that predatarr did not make", lang.name()));
             continue;
         }
         out.create.push(NewFormat { lang: lang.as_str().to_owned(), arr_language_id: al.id, name });

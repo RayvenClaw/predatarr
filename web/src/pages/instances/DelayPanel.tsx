@@ -47,9 +47,15 @@ export function DelayPanel({ inst }: { inst: Instance }) {
         </p>
       ) : (
         <p className={ui.hint}>
-          The *arr waits {formatDuration(p.minutes * 60)} before grabbing a release for these tags;
-          one that scores at least {p.bypass_score == null ? NO_VALUE : formatCount(p.bypass_score)}{" "}
-          for the language goes at once.{" "}
+          {/* Only what is in the *arr is stated as fact: off or not applied yet, nothing waits. */}
+          {p.mode === "off"
+            ? "The delay is off. Switched on, the *arr would wait"
+            : p.in_sync
+              ? "The *arr waits"
+              : "Once applied, the *arr waits"}{" "}
+          {formatDuration(p.minutes * 60)} before grabbing a release for these tags; one that scores
+          at least {p.bypass_score == null ? NO_VALUE : formatCount(p.bypass_score)} for the
+          language goes at once.{" "}
           {p.mode === "off" && (
             <Link to={`/instances/${inst.id}?tab=settings`}>Turn on in Settings</Link>
           )}
@@ -101,7 +107,7 @@ export function DelayPanel({ inst }: { inst: Instance }) {
           The *arr or the settings changed meanwhile. Check the new plan, then apply again.
         </p>
       )}
-      {p.mode !== "off" && (
+      {(p.mode !== "off" || p.managed) && (
         <div className={ui.actions}>
           <Confirm
             trigger={<Button variant="danger">Remove predatarr&apos;s delay</Button>}

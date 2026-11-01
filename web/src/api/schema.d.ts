@@ -3159,6 +3159,8 @@ export interface components {
             in_sync: boolean;
             /** @description Changes someone made since; left as they are. */
             left: string[];
+            /** @description predatarr's profile or edits are in the *arr, whatever the mode: Remove has work to do. */
+            managed: boolean;
             /** Format: int32 */
             minutes: number;
             mode: components["schemas"]["ArrWriteMode"];

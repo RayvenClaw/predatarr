@@ -247,7 +247,7 @@ function MovieMapPicker({ detail }: { detail: CandidateDetail }) {
         Find on TMDB by title
       </Button>
       {instances.isSuccess && radarrs.length === 0 && (
-        <span className={ui.hint}>Add a Radarr instance to look films up by title.</span>
+        <span className={ui.hint}>Add a Radarr instance to look movies up by title.</span>
       )}
       {suggestions.isError && <ErrorText error={suggestions.error} />}
       {suggestions.data && suggestions.data.length === 0 && (
@@ -297,7 +297,7 @@ function MovieMapPicker({ detail }: { detail: CandidateDetail }) {
       </Button>
       {action.isSuccess && (
         <span className={ui.hint} role="status">
-          Saved. The film is re-planned in a moment.
+          Saved. The movie is re-planned in a moment.
         </span>
       )}
       <ErrorText error={action.error} />
@@ -392,12 +392,17 @@ function Body({ detail }: { detail: CandidateDetail }) {
             </Button>
           )}
         </div>
+        {d && !["adding", "approved", "pending"].includes(d.state) && (
+          <p className={ui.hint}>
+            Reset forgets what was decided and checks it against your rules again.
+          </p>
+        )}
         <ErrorText error={action.error} />
       </Section>
 
       <Section title="Rules">
         {detail.trace.length === 0 ? (
-          <p className={ui.hint}>No rule has looked at this show yet.</p>
+          <p className={ui.hint}>No rule has looked at this title yet.</p>
         ) : (
           <ul className={s.trace}>
             {detail.trace.map((t) => (
@@ -418,6 +423,7 @@ function Body({ detail }: { detail: CandidateDetail }) {
             mapped != null &&
             ` · ${label(VIA_LABEL, m.via)} · ${label(CONFIDENCE_LABEL, m.confidence)}`}
         </p>
+        <p className={ui.hint}>ID lists that link AniList to TVDB and TMDB:</p>
         {movie && (
           <ul className={s.trace}>
             {MOVIE_SOURCE_NAMES.map(([key, name]) => {
@@ -466,14 +472,14 @@ export function CandidateDrawer({ id, onClose }: { id: number | null; onClose: (
     <Dialog onClose={onClose} className={ui.sheet} aria-labelledby={titleId}>
       <div className={s.drawerHead}>
         <h2 id={titleId} className={s.drawerTitle}>
-          {detail.data?.title ?? "Show"}
+          {detail.data?.title ?? "Title"}
         </h2>
         <Button variant="ghost" icon aria-label="Close details" onClick={onClose}>
           ✕
         </Button>
       </div>
       {detail.isPending && (
-        <Skeletons className={s.drawerBody} label="Loading the show…">
+        <Skeletons className={s.drawerBody} label="Loading the title…">
           <Skeleton height="10rem" />
           <Skeleton height="6rem" />
         </Skeletons>

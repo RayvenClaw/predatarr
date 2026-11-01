@@ -35,8 +35,8 @@ export function PreflightTab({ inst }: { inst: Instance }) {
   return (
     <Card className={s.stack}>
       <p className={ui.hint}>
-        A search only helps if the *arr will grab and import the fixing release as an upgrade. Each
-        row checks one quality profile against one language your targets require.
+        A search only helps if the *arr will download and import the fixing release as an upgrade.
+        Each row checks one quality profile against one language your targets require.
       </p>
       <FormatsPanel inst={inst} />
       <DelayPanel inst={inst} />

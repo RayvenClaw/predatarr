@@ -327,7 +327,7 @@ describe("indexer statistics page", () => {
     const asked = api.calls.filter((c) => c.path === "/indexers/stats").at(-1);
     expect(asked?.url.searchParams.get("hours")).toBe("24");
     expect(asked?.url.searchParams.has("days")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "72 hours" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 days" }));
     await waitFor(() => expect(currentLocation()).toBe("/indexers/stats?hours=72&indexer=1"));
     // The URL holds hours or days, so back to daily is the default range, as on History.
     fireEvent.click(screen.getByRole("button", { name: "Daily" }));

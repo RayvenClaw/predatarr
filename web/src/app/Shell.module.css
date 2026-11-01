@@ -416,8 +416,3 @@
   padding-left: var(--sp-1);
   border-left: 1px solid var(--border);
 }
-
-.moreCount {
-  margin-left: auto;
-  font-size: var(--fs-xs);
-}

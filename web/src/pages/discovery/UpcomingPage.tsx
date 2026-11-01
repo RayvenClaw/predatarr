@@ -46,6 +46,9 @@ import { HELP } from "../../app/help";
 /** The longest search the box takes (and the URL is trusted with). */
 const Q_MAX = 200;
 
+/** The states approving can act on (src/discover/service.rs). */
+const ADDABLE: readonly string[] = ["proposed", "failed"];
+
 const BULK_VERB = { approve: "Approved", reject: "Rejected", reset: "Reset" } as const;
 
 /** The formats the filter offers: music and "other" are never series. */
@@ -80,7 +83,7 @@ function StatusBar() {
             </span>
             {st.last_run?.outcome && st.last_run.outcome !== "ok" && !st.running && (
               <Chip tone={st.last_run.outcome === "failed" ? "danger" : "warn"}>
-                Last run {label(RUN_OUTCOME_LABEL, st.last_run.outcome)}
+                Last check {label(RUN_OUTCOME_LABEL, st.last_run.outcome)}
               </Chip>
             )}
             <span className={ui.hint}>
@@ -93,7 +96,7 @@ function StatusBar() {
               )}
               {" · "}
               {formatCount(st.writes_last_24h)} of {formatCount(st.max_adds_per_day)} Sonarr and
-              Radarr changes today
+              Radarr changes in the last 24 hours
             </span>
           </>
         )}
@@ -166,7 +169,7 @@ const Row = memo(function Row({
         </span>
         {(reason || d?.plan) && (
           <span className={ui.hint}>
-            {d?.plan && d.state === "proposed" ? `Will: ${planText(d.plan)}` : reason}
+            {d?.plan && d.state === "proposed" ? `Plan: ${planText(d.plan)}` : reason}
           </span>
         )}
       </div>
@@ -203,8 +206,10 @@ export function UpcomingPage() {
   // loaded, or one a refresh moved out of this view, is off the screen and out of it.
   const pickedItems = items.filter((i) => selected.has(i.anilist_id));
   const picked = pickedItems.map((i) => i.anilist_id);
-  // Films go to Radarr, shows to Sonarr; a mixed selection goes to both.
-  const arrs = [...new Set(pickedItems.map((i) => (i.format === "MOVIE" ? "Radarr" : "Sonarr")))];
+  // Movies go to Radarr, shows to Sonarr; a mixed selection goes to both. What was added, rejected
+  // or is on its way has nothing left to add.
+  const addable = pickedItems.filter((i) => ADDABLE.includes(i.decision?.state ?? ""));
+  const arrs = [...new Set(addable.map((i) => (i.format === "MOVIE" ? "Radarr" : "Sonarr")))];
   const target = arrs.sort().reverse().join(" and ");
   const action = useDiscoveryAction();
   // What the last bulk action did, shown where the bar was: the selection, and the bar with it,
@@ -291,7 +296,7 @@ export function UpcomingPage() {
           onSuccess: (r) => {
             const left = r.skipped.length;
             setNote(
-              `${BULK_VERB[kind]} ${plural(r.affected.length, "show")}.` +
+              `${BULK_VERB[kind]} ${plural(r.affected.length, "title")}.` +
                 (left > 0
                   ? ` ${formatCount(left)} left as they are: their state doesn't allow that, or a conflict needs a TVDB or TMDB pick first.`
                   : ""),
@@ -347,18 +352,20 @@ export function UpcomingPage() {
       {picked.length > 0 && (
         <div ref={bar} className={s.bulk} role="region" aria-label="Selection">
           <span>{formatCount(picked.length)} selected</span>
-          <Confirm
-            trigger={
-              <Button variant="primary" size="sm" busy={action.isPending}>
-                Add to {target}
-              </Button>
-            }
-            title={`Add ${plural(picked.length, "show")} to ${target}?`}
-            description="Each one is added as its rule says. Shows that wait for a TVDB or TMDB pick stay here."
-            confirmLabel={`Add to ${target}`}
-            confirmVariant="primary"
-            onConfirm={() => bulk("approve")}
-          />
+          {addable.length > 0 && (
+            <Confirm
+              trigger={
+                <Button variant="primary" size="sm" busy={action.isPending}>
+                  Add to {target}
+                </Button>
+              }
+              title={`Add ${plural(picked.length, "title")} to ${target}?`}
+              description="Each one is added as its rule says. Titles that wait for a TVDB or TMDB pick stay here."
+              confirmLabel={`Add to ${target}`}
+              confirmVariant="primary"
+              onConfirm={() => bulk("approve")}
+            />
+          )}
           <Button size="sm" disabled={action.isPending} onClick={() => void bulk("reject")}>
             Reject
           </Button>
@@ -368,7 +375,7 @@ export function UpcomingPage() {
                 Reset
               </Button>
             }
-            title={`Reset ${plural(picked.length, "show")}?`}
+            title={`Reset ${plural(picked.length, "title")}?`}
             description="What was decided for them is forgotten, and they are checked against your rules again."
             confirmLabel="Reset"
             onConfirm={() => bulk("reset")}
@@ -381,7 +388,7 @@ export function UpcomingPage() {
               setBarGone({ to: "list" });
             }}
           >
-            Clear
+            Clear selection
           </Button>
         </div>
       )}
@@ -392,7 +399,7 @@ export function UpcomingPage() {
       <ErrorText error={action.error} />
 
       {list.isPending && (
-        <Skeletons className={s.list} label="Loading shows…">
+        <Skeletons className={s.list} label="Loading titles…">
           <Skeleton height="5rem" />
           <Skeleton height="5rem" />
           <Skeleton height="5rem" />
@@ -406,13 +413,13 @@ export function UpcomingPage() {
         <Card>
           {filtered ? (
             <NoMatches onClear={() => setFilters({ q: "", season: "", format: "" })}>
-              No shows in this view match the search and filters.
+              Nothing in this view matches the search and filters.
             </NoMatches>
           ) : (
             <EmptyState title="Nothing here">
               {view === "proposed"
-                ? "No shows wait for review. Check your discovery rules, or check AniList now."
-                : "No shows in this view."}
+                ? "Nothing waits for review. Check your discovery rules, or check AniList now."
+                : "Nothing in this view."}
             </EmptyState>
           )}
         </Card>
@@ -452,7 +459,7 @@ export function UpcomingPage() {
       <PageHeader
         title="Upcoming anime"
         help={HELP.upcoming}
-        description="Announced shows and films that match your discovery rules. Pick what goes to Sonarr or Radarr."
+        description="Announced shows and movies that match your discovery rules. Pick what goes to Sonarr or Radarr."
       />
       <StatusBar />
       <Tabs

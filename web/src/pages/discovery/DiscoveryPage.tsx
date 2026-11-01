@@ -20,6 +20,7 @@ import {
 } from "../../components/ui";
 import { formatCount, label, NO_VALUE } from "../../lib/format";
 import {
+  FORMAT_LABEL,
   SEASONS_AHEAD_MAX,
   SOURCE_ERROR_LABEL,
   SOURCE_LABEL,
@@ -145,8 +146,8 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           onEdit={edited}
         />
         <NumberSetting
-          label="Seasons ahead"
-          hint="0 = the current season only."
+          label="Broadcast seasons ahead"
+          hint="Winter, Spring, Summer, Fall. 0 = the current one only."
           value={settings.seasons_ahead}
           min={0}
           max={SEASONS_AHEAD_MAX}
@@ -174,15 +175,37 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
       </div>
       <Checkbox
         label="Fall back to Kitsu while AniList is down"
+        hint="Once AniList has failed for the time below."
         checked={settings.kitsu_fallback}
         onChange={(kitsu_fallback) => toggle({ kitsu_fallback })}
       />
       <Checkbox
         label="Fall back to Jikan (MyAnimeList) as a last resort"
-        hint="Unofficial and often slow."
+        hint="Unofficial and often slow. Also after the time below."
         checked={settings.jikan_fallback}
         onChange={(jikan_fallback) => toggle({ jikan_fallback })}
       />
+      <div className={s.editorRow}>
+        <NumberSetting
+          label="Use the fallbacks after (hours)"
+          hint="How long AniList must fail first."
+          value={settings.source_failover_after}
+          min={1}
+          max={168}
+          scale={HOUR}
+          onSave={(source_failover_after) => save({ source_failover_after })}
+          onEdit={edited}
+        />
+        <NumberSetting
+          label="Stop trying to map a show after (days)"
+          hint="Counted from its start date."
+          value={settings.unmapped_give_up_days}
+          min={1}
+          max={365}
+          onSave={(unmapped_give_up_days) => save({ unmapped_give_up_days })}
+          onEdit={edited}
+        />
+      </div>
       {/* Each change saves at once; this says it did (there is no Save button to watch). */}
       <p className={cx(ui.hint, s.note)} role="status">
         {patch.isPending ? "Saving…" : saved ? "Saved." : ""}
@@ -286,7 +309,10 @@ function RuleRow({
               </button>
             </h2>
             <span className={ui.hint}>
-              #{rule.position} · {d.kind === "radarr" ? "MOVIE" : d.match.formats.join(", ")}
+              Order {rule.position} ·{" "}
+              {(d.kind === "radarr" ? ["MOVIE"] : d.match.formats)
+                .map((f) => FORMAT_LABEL[f] ?? f)
+                .join(", ")}
               {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
               {d.match.min_popularity > 0 &&
                 ` · ≥ ${formatCount(d.match.min_popularity)} AniList users`}{" "}
@@ -334,7 +360,7 @@ export function DiscoveryPage() {
         crumbs={[{ label: "Upcoming anime", to: "/upcoming" }]}
         title="Discovery"
         help={HELP.discovery}
-        description="Rules that find upcoming anime on AniList and send shows to Sonarr, films to Radarr."
+        description="Rules that find upcoming anime on AniList and send shows to Sonarr, movies to Radarr."
         actions={
           <Button variant="primary" disabled={arrs.length === 0} onClick={() => setEditing("new")}>
             <span aria-hidden="true">+</span> New rule
@@ -343,7 +369,7 @@ export function DiscoveryPage() {
       />
       {instances.isSuccess && arrs.length === 0 && (
         <Alert tone="info" icon="i">
-          Add a Sonarr or Radarr instance first; discovery rules send shows and films to them.
+          Add a Sonarr or Radarr instance first; discovery rules send shows and movies to them.
         </Alert>
       )}
       <div className={s.discoveryGrid}>
@@ -356,7 +382,18 @@ export function DiscoveryPage() {
           {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
           {rules.data?.length === 0 && (
             <Card>
-              <EmptyState title="No discovery rules yet">
+              <EmptyState
+                title="No discovery rules yet"
+                action={
+                  <Button
+                    variant="primary"
+                    disabled={arrs.length === 0}
+                    onClick={() => setEditing("new")}
+                  >
+                    Create a rule
+                  </Button>
+                }
+              >
                 A rule says which upcoming shows you want (formats, genres, popularity) and whether
                 to add them automatically or list them for you to pick.
               </EmptyState>

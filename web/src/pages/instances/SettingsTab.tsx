@@ -199,7 +199,7 @@ function OffsetInput({
           onChange(here);
         }}
       >
-        This browser
+        Use this browser's time zone
       </Button>
     </div>
   );
@@ -293,9 +293,11 @@ function SettingControl({
       </Field>
     );
   }
+  // A section's master switch owns "off": picked here it would disable this very select.
+  const isSwitch = SETTING_SECTIONS.some((sec) => sec.switch?.key === spec.key);
   const hint =
     spec.kind === "duration" && typeof value === "number" && Number.isFinite(value)
-      ? `${spec.hint} · now ${formatDuration(value)}`
+      ? `${spec.hint} · now ${spec.min === 0 && value === 0 ? "never" : formatDuration(value)}`
       : spec.hint;
   return (
     <Field label={spec.label} hint={hint} error={error}>
@@ -304,7 +306,7 @@ function SettingControl({
           return (
             <Select {...p} value={String(value)} onChange={(e) => onChange(e.target.value)}>
               {spec.options
-                .filter(([v]) => !(spec.key === "queue_mode" && v === "off" && value !== "off"))
+                .filter(([v]) => !(isSwitch && v === "off" && value !== "off"))
                 .map(([v, l]) => {
                   const needsBazarr = spec.key === "subtitle_fix" && v === "bazarr" && !bazarrReady;
                   return (
@@ -398,7 +400,8 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
   // Bumped per field the server replaced, so its input remounts and rereads the value.
   const [versions, setVersions] = useState<Partial<Record<SettingKey, number>>>({});
-  const specs = SETTING_GROUPS.flatMap((g) => g.specs);
+  const forThisKind = (sp: Spec) => !sp.only || sp.only === inst.kind;
+  const specs = SETTING_GROUPS.flatMap((g) => g.specs).filter(forThisKind);
   // The sections' master switches are settings of their own, with no field in a group.
   const switchKeys = SETTING_SECTIONS.flatMap((sec) => (sec.switch ? [sec.switch.key] : []));
   const tracked: SettingKey[] = [...specs.map((sp) => sp.key), ...switchKeys];
@@ -465,7 +468,8 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       </div>
     );
   const shown = (sp: Spec) =>
-    showAll || !ADVANCED_KEYS.has(sp.key) || !!errors[sp.key] || changed.includes(sp.key);
+    forThisKind(sp) &&
+    (showAll || !ADVANCED_KEYS.has(sp.key) || !!errors[sp.key] || changed.includes(sp.key));
   const hiddenCount = specs.filter((sp) => !shown(sp)).length;
 
   const sent = useRef(draft);
@@ -551,9 +555,28 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                     if (!sw) return;
                     setSaved("");
                     if (save.isError) save.reset();
-                    // Back on from "off" restores what the person had before, if they had
-                    // switched it off in this very edit; otherwise the safe default.
-                    setDraft((d) => ({ ...d, [sw.key]: v ? sw.on : sw.off }));
+                    // Back on from "off" restores what is saved, if that was on (they switched it
+                    // off in this very edit); otherwise the safe default.
+                    const saved = inst.settings[sw.key];
+                    // An off section cannot be edited, so a value in error there would hold Save
+                    // back with no way to fix it: such fields go back to what is saved.
+                    const broken = v
+                      ? []
+                      : SETTING_GROUPS.filter((g) => g.section === sec.id)
+                          .flatMap((g) => g.specs)
+                          .filter((sp) => errors[sp.key])
+                          .map((sp) => sp.key);
+                    // Its error is about the start as much as the end.
+                    if (broken.includes("window_end")) broken.push("window_start");
+                    setDraft((d) => ({
+                      ...d,
+                      ...Object.fromEntries(broken.map((k) => [k, inst.settings[k]])),
+                      [sw.key]: v ? (saved !== sw.off ? saved : sw.on) : sw.off,
+                    }));
+                    setVersions((vs) => ({
+                      ...vs,
+                      ...Object.fromEntries(broken.map((k) => [k, (vs[k] ?? 0) + 1])),
+                    }));
                   }}
                 />
               )}

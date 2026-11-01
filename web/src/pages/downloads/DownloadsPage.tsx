@@ -135,26 +135,28 @@ const haystack = (e: QueueEntry) =>
 
 const queueOn = (i: Instance) => i.settings.queue_mode !== "off";
 
-/** Queue automation is off for every instance in view: say where to switch it on. */
+/** The download manager is off for every instance in view: say where to switch it on. */
 function QueueOff({ insts, chosen }: { insts: Instance[]; chosen: boolean }) {
   const only = insts.length === 1 ? insts[0] : undefined;
   return (
     <Card>
       <EmptyState
         title={
-          chosen && only ? `Queue automation is off for ${only.name}` : "Queue automation is off"
+          chosen && only
+            ? `The download manager is off for ${only.name}`
+            : "The download manager is off"
         }
       >
         {only ? (
           <>
             Turn it on in the{" "}
             <Link to={`/instances/${only.id}?tab=settings`}>settings of {only.name}</Link>, under
-            Download queue.
+            Download manager.
           </>
         ) : (
           <>
             Turn it on per instance under <Link to="/instances">Instances</Link> → Settings →
-            Download queue.
+            Download manager.
           </>
         )}{" "}
         Start with “Propose”: nothing happens until you approve it here.
@@ -173,8 +175,8 @@ export function DownloadsPage() {
   const filter = useQueueFilter();
   const narrow = useMediaQuery(NARROW);
   const instances = useInstances();
-  // An instance that no longer exists (Back, a bookmark) answers empty lists under "Queue
-  // automation is off", while the select cannot show it. As on History, only a list fetched since
+  // An instance that no longer exists (Back, a bookmark) answers empty lists under "The
+  // download manager is off", while the select cannot show it. As on History, only a list fetched since
   // the page opened tells: a cached one may predate a new instance.
   const [opened] = useState(Date.now);
   const unlisted =
@@ -376,7 +378,7 @@ export function DownloadsPage() {
             Nothing to scan:{" "}
             {queueInsts.length === 1
               ? `${queueInsts[0]?.name} is`
-              : "every instance with queue automation is"}{" "}
+              : "every instance with the download manager on is"}{" "}
             paused or disabled.
           </span>
         )}
@@ -441,7 +443,7 @@ export function DownloadsPage() {
       {proposed.data && proposed.data.length > 0 && (
         <section className={s.section} aria-labelledby="dl-proposed">
           <h2 id="dl-proposed" ref={proposalsHeading} tabIndex={-1}>
-            Needs your decision
+            To review
           </h2>
           {chosen.length > 0 && (
             <BulkBar

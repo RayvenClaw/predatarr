@@ -190,7 +190,6 @@ function MoreLinks({
           <path d="m9 6 6 6-6 6" />
         </svg>
         {more.label}
-        {!open && <span className={s.moreCount}>{more.items.length}</span>}
       </button>
       {open && (
         <NavLinks nested id={listId} items={more.items} counts={counts} onNavigate={onNavigate} />

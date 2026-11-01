@@ -1,6 +1,6 @@
 /** InstanceSettings controls and their ranges (SPEC §5.5, mirrored from src/settings.rs). */
 import type { Schemas } from "../../api/client";
-import { formatDuration } from "../../lib/format";
+import { formatCount, formatDuration } from "../../lib/format";
 
 export type Settings = Schemas["InstanceSettings"];
 export type SettingKey = keyof Settings;
@@ -9,7 +9,7 @@ const MIN = 60;
 const HOUR = 3600;
 const DAY = 86400;
 
-export type Spec =
+export type Spec = (
   | {
       key: SettingKey;
       kind: "duration";
@@ -60,7 +60,11 @@ export type Spec =
       label: string;
       hint: string;
       activeWhen?: ActiveWhen;
-    };
+    }
+) & {
+  /** The one kind of instance the setting does anything on. */
+  only?: Schemas["ArrKind"];
+};
 
 /** Whether a field matters for the (draft) settings; one that does not is shown disabled. */
 type ActiveWhen = (settings: Readonly<Record<SettingKey, unknown>>) => boolean;
@@ -221,7 +225,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     summary:
       "Adds a custom format for each language your targets want to the *arr, and scores it in the profiles that need it.",
     offNote:
-      "Language formats are off: predatarr changes nothing in the *arr's profiles. The Preflight tab shows what it would do.",
+      "Language formats are off: predatarr changes nothing more in the *arr's profiles. What it already wrote stays there; remove it on the Preflight tab, which also shows what predatarr would do.",
     switch: {
       key: "formats_mode",
       label: "Manage language formats",
@@ -237,7 +241,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     summary:
       "Makes the *arr wait before grabbing an English release for items that want another language; a release that scores that language goes at once.",
     offNote:
-      "The delay profile is off: predatarr changes nothing in the *arr's delay profiles. The Preflight tab shows what it would do.",
+      "The delay profile is off: predatarr changes nothing more in the *arr's delay profiles. What it already wrote stays there; Remove on the Preflight tab takes it back.",
     switch: {
       key: "delay_mode",
       label: "Manage the delay profile",
@@ -271,13 +275,13 @@ export const SETTING_GROUPS: {
         key: "monitored_only",
         kind: "bool",
         label: "Only monitored items",
-        hint: "Unmonitored items count as excluded.",
+        hint: "Unmonitored items are skipped.",
       },
       {
         key: "skip_unreleased",
         kind: "bool",
         label: "Skip unreleased items",
-        hint: "Items not yet available count as excluded.",
+        hint: "Items not yet available are skipped.",
       },
       {
         key: "http_concurrency",
@@ -322,7 +326,7 @@ export const SETTING_GROUPS: {
         key: "hourly_search_cap",
         kind: "int",
         label: "Searches per hour",
-        hint: "1 – 1000",
+        hint: `1 – ${formatCount(1000)}`,
         min: 1,
         max: 1000,
       },
@@ -330,7 +334,7 @@ export const SETTING_GROUPS: {
         key: "daily_search_cap",
         kind: "int",
         label: "Searches per day",
-        hint: "1 – 10 000",
+        hint: `1 – ${formatCount(10_000)}`,
         min: 1,
         max: 10000,
       },
@@ -338,15 +342,15 @@ export const SETTING_GROUPS: {
         key: "daily_upgrade_cap",
         kind: "int",
         label: "Upgrades per day",
-        hint: "1 – 10 000 real upgrades per 24 h: releases the cycle's searches grabbed for items that have a file, imported or still downloading. Searches without a grab don't count, nor do missing items and manual hunts.",
+        hint: `1 – ${formatCount(10_000)} real upgrades per 24 h: releases the cycle's searches brought in for items that have a file, imported or still downloading. Searches that download nothing don't count, nor do missing items and manual hunts.`,
         min: 1,
         max: 10000,
       },
       {
         key: "max_queue",
         kind: "int",
-        label: "Pause while the queue holds",
-        hint: "0 – 1000 items (0 disables the gate)",
+        label: "Pause hunting at this many queued items",
+        hint: `0 – ${formatCount(1000)}; 0 never pauses`,
         min: 0,
         max: 1000,
       },
@@ -371,14 +375,15 @@ export const SETTING_GROUPS: {
       {
         key: "series_stragglers_first",
         kind: "bool",
+        only: "sonarr",
         label: "Fix the rest of mostly done series first",
-        hint: "Sonarr: when most of a series already meets its target, its remaining episodes are searched before upgrades of other series.",
+        hint: "When most of a series already meets its target, its remaining episodes are searched before upgrades of other series.",
       },
       {
         key: "use_release_checks",
         kind: "bool",
         label: "Let release checks steer hunts",
-        hint: "Skip items where a check found nothing the *arr could use, and search items with a grabbable fix first. Checks are made from an item's details.",
+        hint: "Skip items where a check found nothing the *arr could use, and search items with a downloadable fix first. Checks are made from an item's details.",
       },
       {
         key: "release_check_valid_for",
@@ -420,7 +425,7 @@ export const SETTING_GROUPS: {
       {
         key: "bazarr_batch",
         kind: "int",
-        label: "Items asked of Bazarr per cycle",
+        label: "Bazarr requests per cycle",
         hint: "0 – 50 (0 disables)",
         min: 0,
         max: 50,
@@ -428,8 +433,8 @@ export const SETTING_GROUPS: {
       {
         key: "bazarr_daily_cap",
         kind: "int",
-        label: "Items asked of Bazarr per day",
-        hint: "1 – 1 000. Subtitle providers limit downloads per day.",
+        label: "Bazarr requests per day",
+        hint: `1 – ${formatCount(1000)}. Subtitle providers limit downloads per day.`,
         min: 1,
         max: 1000,
       },
@@ -514,7 +519,7 @@ export const SETTING_GROUPS: {
       {
         key: "exhausted_retry_after",
         kind: "duration",
-        label: "Retry exhausted items after",
+        label: "Retry given-up items after",
         hint: "0 (never) – 365 days",
         min: 0,
         max: 365 * DAY,
@@ -522,7 +527,7 @@ export const SETTING_GROUPS: {
       {
         key: "import_timeout",
         kind: "duration",
-        label: "Import timeout",
+        label: "Stop waiting for an import after",
         hint: "1 hour – 30 days",
         min: HOUR,
         max: 30 * DAY,
@@ -530,8 +535,9 @@ export const SETTING_GROUPS: {
       {
         key: "season_pack_threshold",
         kind: "float",
-        label: "Season pack threshold",
-        hint: "0.1 – 1.0: share of a season's episodes that triggers a season search",
+        only: "sonarr",
+        label: "Search a whole season from",
+        hint: "0.1 – 1.0 of its episodes, e.g. 0.5 = half",
         min: 0.1,
         max: 1,
         step: 0.05,
@@ -566,7 +572,7 @@ export const SETTING_GROUPS: {
     section: "hunting",
     title: "Dubs",
     description:
-      "An audio upgrade nobody released cannot happen, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter and language titles. A title's page in the Library shows what is known and lets you overrule it.",
+      "An audio upgrade nobody released cannot happen, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter (recording is enough) and language titles with “Also search by these titles”. A title's page in the Library shows what is known and lets you overrule it.",
     specs: [
       {
         key: "dub_mode",
@@ -583,7 +589,7 @@ export const SETTING_GROUPS: {
         key: "dub_checks_per_day",
         kind: "int",
         label: "Titles looked up per day",
-        hint: "0 (off) – 1 000. For titles no hunt searches, unmonitored ones first. Each one costs queries on every indexer.",
+        hint: `0 (off) – ${formatCount(1000)}. For titles no hunt searches, unmonitored ones first. Each one costs queries on every indexer.`,
         min: 0,
         max: 1000,
       },
@@ -607,14 +613,14 @@ export const SETTING_GROUPS: {
   },
   {
     section: "queue",
-    title: "Download queue",
+    title: "Queue actions",
     description:
       "Import finished downloads the *arr would not, when predatarr can verify they are better, and clear out stale downloads. Removing a download takes it out of the *arr and, if enabled, out of the download client. Library files are never deleted by predatarr, but an import replaces the current file the way any upgrade does.",
     specs: [
       {
         key: "queue_mode",
         kind: "enum",
-        label: "Queue automation",
+        label: "Mode",
         hint: "Propose lists what it would do for you to approve; Automatic acts within the daily limit.",
         options: [
           ["off", "Off"],
@@ -675,7 +681,7 @@ export const SETTING_GROUPS: {
       {
         key: "queue_blocked_after",
         kind: "duration",
-        label: "Step in after",
+        label: "Act on a finished download after",
         hint: "1 hour – 30 days a finished download waits for the *arr's own import",
         min: HOUR,
         max: 30 * DAY,
@@ -684,7 +690,7 @@ export const SETTING_GROUPS: {
         key: "queue_blocklist",
         kind: "bool",
         label: "Blocklist removed releases",
-        hint: "So the same release isn't grabbed again.",
+        hint: "So the same release isn't downloaded again.",
       },
       {
         key: "queue_remove_from_client",
@@ -696,7 +702,7 @@ export const SETTING_GROUPS: {
         key: "queue_daily_actions",
         kind: "int",
         label: "Automatic actions per day",
-        hint: "1 – 1000; beyond it actions wait for your approval",
+        hint: `1 – ${formatCount(1000)}; beyond it actions wait for your approval`,
         min: 1,
         max: 1000,
       },
@@ -704,7 +710,7 @@ export const SETTING_GROUPS: {
         key: "queue_actions_per_scan",
         kind: "int",
         label: "Actions per scan",
-        hint: "1 – 1000; approved actions run this many at a time, the rest on the next scan",
+        hint: `1 – ${formatCount(1000)}; approved actions run this many at a time, the rest on the next scan`,
         min: 1,
         max: 1000,
       },
@@ -807,7 +813,7 @@ export const SETTING_GROUPS: {
         key: "formats_score",
         kind: "int",
         label: "Score of the language format",
-        hint: "1 – 100,000. Higher than your other formats' scores makes the language win.",
+        hint: `1 – ${formatCount(100_000)}. Higher than your other formats' scores makes the language win.`,
         min: 1,
         max: 100_000,
       },
@@ -826,8 +832,9 @@ export const SETTING_GROUPS: {
       {
         key: "formats_profile_language_any",
         kind: "bool",
+        only: "radarr",
         label: "Set a Radarr profile's Language to Any",
-        hint: "Radarr's default “Original” rejects a German release of an English film outright.",
+        hint: "Radarr's default “Original” rejects a German release of an English movie outright.",
       },
     ],
   },
@@ -852,7 +859,7 @@ export const SETTING_GROUPS: {
         key: "delay_minutes",
         kind: "int",
         label: "Minutes to wait",
-        hint: "1 – 10,080 (7 days). If nothing in the language comes meanwhile, the best release is grabbed.",
+        hint: `1 – ${formatCount(10_080)} (7 days). If nothing in the language comes meanwhile, the *arr takes the best release.`,
         min: 1,
         max: 10_080,
       },

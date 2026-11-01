@@ -31,6 +31,13 @@ export function Segmented<T extends string | number>({
 }
 
 /** A segmented choice of how many days (or hours) back a page looks. */
+/** "168 hours" is a week and says so; a whole-day hour range of two days or more reads in days. */
+function rangeText(r: number, unit: "days" | "hours"): string {
+  if (unit === "days" && r === 365) return "1 year";
+  if (unit === "hours" && r >= 48 && r % 24 === 0) return `${r / 24} days`;
+  return `${r} ${unit}`;
+}
+
 export function RangePicker({
   ranges,
   value,
@@ -47,7 +54,7 @@ export function RangePicker({
       label="Range"
       options={ranges.map((r) => ({
         value: r,
-        label: unit === "days" && r === 365 ? "1 year" : `${r} ${unit}`,
+        label: rangeText(r, unit),
       }))}
       value={value}
       onChange={onChange}

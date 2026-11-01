@@ -29,7 +29,7 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
             ["Ignored", "You chose to leave it alone."],
             [
               "Skipped",
-              "Unmonitored, not released yet, excluded by a tag, or no target picked for it.",
+              "Unmonitored, not released yet, set to be skipped by a tag, or no target picked for it.",
             ],
           ]}
         />
@@ -82,7 +82,10 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
             An instance uses a target once you pick it there: Instances → the instance →
             Assignments. Tags in the *arr can choose a different target for some items.
           </li>
-          <li>The editor's preview shows at once how many items each change would affect.</li>
+          <li>
+            The editor's preview shows how the items of one instance, or all, would fare if this
+            target applied to them, assigned or not.
+          </li>
         </ul>
       </>
     ),
@@ -123,6 +126,10 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
             "How much predatarr may search and when, and the optional extras. Saved with one button.",
           ],
           ["Preflight", "What in the *arr's own settings blocks a fix, and the button to fix it."],
+          [
+            "Pause or disable",
+            "Pause stops syncs, hunts and queue scans. Disable also drops the instance's language titles and release filter.",
+          ],
         ]}
       />
     ),
@@ -144,8 +151,8 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
         />
         <p>
           Approve or dismiss each proposal. This is off until you switch it on per instance
-          (Settings → Download queue); there, Auto lets predatarr act without asking, within a daily
-          limit.
+          (Settings → Download manager); there, Automatic lets predatarr act without asking, within
+          a daily limit.
         </p>
       </>
     ),
@@ -155,8 +162,8 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
     content: (
       <>
         <p>
-          Announced anime that match your discovery rules. Tick the shows you want and add them to
-          Sonarr, or dismiss the rest. A sequel of a series you already have becomes "monitor the
+          Announced anime that match your discovery rules. Tick what you want and add it to Sonarr
+          or Radarr, or reject the rest. A sequel of a series you already have becomes "monitor the
           new season" instead of a new series.
         </p>
         <p>Rules set to add automatically skip this list; what they added shows under Added.</p>
@@ -174,10 +181,16 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
         <HelpTerms
           terms={[
             ["Propose", "It waits on Upcoming anime for you to tick it. Best to start with."],
-            ["Add", "It goes to Sonarr at once, within the rule's limits per run and per day."],
+            [
+              "Add",
+              "It goes to Sonarr or Radarr at once, within the limits under Settings on this page.",
+            ],
           ]}
         />
-        <p>predatarr only adds and monitors; it never deletes or unmonitors anything in Sonarr.</p>
+        <p>
+          predatarr only adds and monitors; it never deletes or unmonitors anything in Sonarr or
+          Radarr.
+        </p>
       </>
     ),
   },

@@ -3,7 +3,7 @@ import { keys } from "../../api/queries";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Card, Chip, ui } from "../../components/ui";
+import { Card, Chip, ErrorText, ui } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
 
 const LEVEL_TEXT = { off: "Off", add_remove: "Add and remove", full: "Full" } as const;
@@ -51,9 +51,10 @@ export function IndexersCard({ inst }: { inst: Instance }) {
             ) : null}
           </>
         ) : (
-          "Indexers are managed on their own pages."
+          !links.isError && "Indexers are managed on their own pages."
         )}
       </p>
+      <ErrorText error={links.error} />
       <p>
         <Link to="/indexers">Manage indexers</Link> · <Link to="/indexers/sync">Index sync</Link>
       </p>

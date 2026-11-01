@@ -201,7 +201,9 @@ describe("history page", () => {
         api.find("GET", "/stats/history").some((c) => c.url.searchParams.get("hours") === "24"),
       ).toBe(true),
     );
-    expect(screen.getByRole("button", { name: "1 day" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "24 hours" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     expect(await screen.findByRole("heading", { name: "Searches per hour" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hourly" }).getAttribute("aria-pressed")).toBe(
       "true",

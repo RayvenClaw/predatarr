@@ -250,9 +250,12 @@ export function ReleaseFilterPage() {
         title="Release filter"
         description="Releases each instance would reject anyway are removed before they reach it. Only releases predatarr is sure about are removed."
       />
-      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
-        <RangePicker ranges={RANGES} value={days} onChange={setDays} />
-      </div>
+      {/* The range only picks what the charts of a running filter show. */}
+      {instances.data?.some((i) => i.settings.filter_mode !== "off") && (
+        <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+          <RangePicker ranges={RANGES} value={days} onChange={setDays} />
+        </div>
+      )}
       {instances.isPending && <Loading />}
       {instances.isError && (
         <ErrorState

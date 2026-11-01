@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../../api/client";
-import { instance } from "../../test/fixtures";
+import { instance, SETTINGS } from "../../test/fixtures";
 import { mockApi, type Reply } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { fillDays, ReleaseFilterPage } from "./ReleaseFilterPage";
@@ -50,10 +50,16 @@ function report(over: Partial<Report> = {}): Report {
   };
 }
 
+const RECORDING = instance({
+  id: 1,
+  name: "Radarr",
+  settings: { ...SETTINGS, filter_mode: "log" },
+});
+
 describe("Release filter page", () => {
   it("shows what an instance's filter judged, would remove, and could not judge", async () => {
     const api = mockApi({
-      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Radarr" })] },
+      "GET /instances": { status: 200, body: [RECORDING] },
       "GET /instances/{id}/release-filter": { status: 200, body: report() },
     });
     renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
@@ -86,7 +92,7 @@ describe("Release filter page", () => {
   it("keeps the figures while another range loads, instead of a spinner", async () => {
     let answer: (r: Reply) => void = () => {};
     mockApi({
-      "GET /instances": { status: 200, body: [instance({ id: 1, name: "Radarr" })] },
+      "GET /instances": { status: 200, body: [RECORDING] },
       "GET /instances/{id}/release-filter": (c) =>
         c.url.searchParams.get("days") === "7"
           ? new Promise<Reply>((r) => (answer = r))

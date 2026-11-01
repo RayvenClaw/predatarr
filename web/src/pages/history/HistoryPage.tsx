@@ -42,9 +42,6 @@ const RESOLUTIONS = [
   { value: "hourly", label: "Hourly" },
 ] as const;
 
-/** The hourly view's ranges: "168 hours" is a week, and says so. */
-const HOUR_OPTIONS = HOUR_RANGES.map((r) => ({ value: r, label: plural(r / 24, "day") }));
-
 const FINDINGS: Series<HistoryDay>[] = [
   {
     key: "violation",
@@ -124,14 +121,14 @@ function QueueOff({ insts }: { insts: readonly Instance[] }) {
   const only = insts.length === 1 ? insts[0] : undefined;
   return only && Number.isSafeInteger(only.id) ? (
     <>
-      Queue automation is off. Turn it on in the{" "}
+      The download manager is off. Turn it on in the{" "}
       <Link to={`/instances/${only.id}?tab=settings`}>settings of {only.name}</Link>, under Download
-      queue.
+      manager.
     </>
   ) : (
     <>
-      Queue automation is off. Turn it on per instance under <Link to="/instances">Instances</Link>{" "}
-      → Settings → Download queue.
+      The download manager is off. Turn it on per instance under{" "}
+      <Link to="/instances">Instances</Link> → Settings → Download manager.
     </>
   );
 }
@@ -265,10 +262,10 @@ export function HistoryPage() {
         {f.hours === null ? (
           <RangePicker ranges={RANGES} value={f.days} onChange={(days) => set({ days })} />
         ) : (
-          <Segmented
-            label="Range"
-            options={HOUR_OPTIONS}
+          <RangePicker
+            ranges={HOUR_RANGES}
             value={f.hours}
+            unit="hours"
             onChange={(hours) => set({ hours })}
           />
         )}

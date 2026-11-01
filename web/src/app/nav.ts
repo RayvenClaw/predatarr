@@ -121,7 +121,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         to: "/upcoming",
         label: "Upcoming anime",
-        hint: "Announced shows that match your rules: pick what goes to Sonarr.",
+        hint: "Announced anime that match your rules: pick what goes to Sonarr or Radarr.",
         icon: ICON.sparkle,
         end: false,
       },

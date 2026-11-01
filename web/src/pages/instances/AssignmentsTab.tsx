@@ -53,7 +53,7 @@ function TargetSelect({
       value={value == null ? EXCLUDE : String(value)}
       onChange={(e) => onChange(e.target.value === EXCLUDE ? null : Number(e.target.value))}
     >
-      <option value={EXCLUDE}>Exclude (do not evaluate)</option>
+      <option value={EXCLUDE}>Skip (do not evaluate)</option>
       {targets.map((t) => (
         <option key={t.id} value={t.id}>
           {t.name}
@@ -173,8 +173,8 @@ function Editor({
     <div className={s.stack}>
       {targets.length === 0 && (
         <p className={ui.hint}>
-          No targets exist yet. <Link to="/targets/new">Create a target</Link> first; until then
-          every item is excluded.
+          No targets exist yet. <Link to="/targets/new">New target</Link> first; until then every
+          item is skipped.
         </p>
       )}
       <Card className={s.stack}>
@@ -229,7 +229,7 @@ function Editor({
                         }}
                       >
                         <option value={SAME}>Same as the default target</option>
-                        <option value={EXCLUDE}>Exclude (do not evaluate)</option>
+                        <option value={EXCLUDE}>Skip (do not evaluate)</option>
                         {targets.map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.name}
@@ -391,6 +391,7 @@ function Editor({
             >
               + Add tag rule
             </Button>
+            {tags.length > 0 && !freeTag && <p className={ui.hint}>Every tag has a rule.</p>}
             {tagsError ? (
               <ErrorState
                 title="Could not reload the tags"

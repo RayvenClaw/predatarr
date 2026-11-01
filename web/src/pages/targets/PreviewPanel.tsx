@@ -103,7 +103,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
               ))}
             </ul>
             {data.kinds.length > 0 && (
-              <ul className={s.countList} aria-label="By violation kind">
+              <ul className={s.countList} aria-label="By what is missing">
                 {data.kinds.map((c) => (
                   <li key={c.key}>
                     <Chip tone="neutral">{label(KIND_LABEL, c.key)}</Chip>{" "}

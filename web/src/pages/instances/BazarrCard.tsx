@@ -60,7 +60,7 @@ function BazarrForm({
     urlError = "Enter a URL starting with https:// (or http://).";
   else if (url.length > URL_MAX) urlError = `At most ${URL_MAX} characters.`;
   else if (/^http:/i.test(url) && !draft.http)
-    urlError = 'Plain HTTP needs "Allow plain HTTP" below.';
+    urlError = "Plain HTTP needs “Allow plain HTTP” below.";
   let keyError: string | undefined;
   if (key.length > KEY_MAX) keyError = `At most ${KEY_MAX} characters.`;
   else if (!key && (!current.configured || url !== current.base_url)) {
@@ -125,30 +125,35 @@ function BazarrForm({
   // A stray click beside the dialog must not throw away a typed URL and key.
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
+  const changeOpen = (o: boolean) => {
+    if (!o) {
+      setDraft(initial);
+      setTouched(false);
+      setServerKeyError(null);
+      test.reset();
+      save.reset();
+    }
+    onOpenChange(o);
+  };
+
   return (
     <Modal
       open={open}
-      onOpenChange={(o) => {
-        if (!o) {
-          setDraft(initial);
-          setTouched(false);
-          setServerKeyError(null);
-          test.reset();
-          save.reset();
-        }
-        onOpenChange(o);
-      }}
+      onOpenChange={changeOpen}
       title={current.configured ? "Edit the Bazarr connection" : "Connect Bazarr"}
       dirty={dirty}
       busy={save.isPending}
       description={`Bazarr downloads the missing subtitle itself, so ${inst.name} does not have to fetch a whole new release.`}
       footer={
         <>
+          <Button disabled={save.isPending} onClick={() => changeOpen(false)}>
+            Cancel
+          </Button>
           <Button busy={test.isPending} onClick={runTest}>
             Test connection
           </Button>
           <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
-            Save
+            Save connection
           </Button>
         </>
       }
@@ -300,7 +305,7 @@ export function BazarrCard({ inst }: { inst: Instance }) {
               <dt>Version</dt>
               <dd>{bazarr.version ?? "unknown"}</dd>
               <dt>API key</dt>
-              <dd>{bazarr.api_key_set ? "stored (write-only)" : "missing"}</dd>
+              <dd>{bazarr.api_key_set ? "Stored (never shown)" : "missing"}</dd>
               <dt>Status</dt>
               <dd>
                 <Status bazarr={bazarr} />

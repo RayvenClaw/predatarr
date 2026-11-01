@@ -42,7 +42,7 @@ function validate(d: Draft, editing: Instance | undefined) {
   } else if (url.length > URL_MAX) {
     errors.base_url = `At most ${URL_MAX} characters.`;
   } else if (/^http:/i.test(url) && !d.allow_http) {
-    errors.base_url = 'Plain HTTP needs "Allow plain HTTP" below.';
+    errors.base_url = "Plain HTTP needs “Allow plain HTTP” below.";
   }
 
   const key = d.api_key.trim();
@@ -194,32 +194,37 @@ export function InstanceForm({
   // A stray click beside the dialog must not throw away a typed URL and key.
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
+  const changeOpen = (o: boolean) => {
+    if (!o) {
+      setDraft(initial);
+      setTouched(false);
+      setTestTried(false);
+      setServerKeyError(null);
+      setServerNameError(null);
+      test.reset();
+      save.reset();
+    }
+    onOpenChange(o);
+  };
+
   return (
     <Modal
       open={open}
-      onOpenChange={(o) => {
-        if (!o) {
-          setDraft(initial);
-          setTouched(false);
-          setTestTried(false);
-          setServerKeyError(null);
-          setServerNameError(null);
-          test.reset();
-          save.reset();
-        }
-        onOpenChange(o);
-      }}
+      onOpenChange={changeOpen}
       title={instance ? `Edit ${instance.name}` : "Add an instance"}
       description="predatarr reads the library through the *arr's API (v3)."
       dirty={dirty}
       busy={save.isPending}
       footer={
         <>
+          <Button disabled={save.isPending} onClick={() => changeOpen(false)}>
+            Cancel
+          </Button>
           <Button busy={test.isPending} onClick={runTest}>
             Test connection
           </Button>
           <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
-            {instance ? "Save changes" : "Add instance"}
+            {instance ? "Save instance" : "Add instance"}
           </Button>
         </>
       }

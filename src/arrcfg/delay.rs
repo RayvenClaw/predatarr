@@ -97,6 +97,9 @@ pub struct Plan {
     /// Untagged items want another language, but the default profile is not predatarr's to change.
     #[serde(skip)]
     pub default_uncovered: bool,
+    /// Something predatarr wrote is still in the *arr, so Remove has work to do.
+    #[serde(skip)]
+    pub managed: bool,
 }
 
 impl Plan {
@@ -155,6 +158,7 @@ pub fn plan(inp: &Inputs<'_>) -> Plan {
     let mut managed: Vec<&Value> =
         inp.profiles.iter().filter(|p| marker.is_some_and(|m| tags_of(p).contains(&m))).collect();
     managed.sort_by_key(|p| int(p, "id"));
+    out.managed = !managed.is_empty() || !inp.recorded.is_empty();
     // Tags another (the user's) delay profile already lists.
     let taken: BTreeSet<i64> = inp
         .profiles

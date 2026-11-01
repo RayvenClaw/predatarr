@@ -1,5 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { qualityText } from "./ActionCard";
+import type { Instance, QueueAction } from "../../api/queries";
+import { instance } from "../../test/fixtures";
+import { approvalText, qualityText } from "./ActionCard";
+
+describe("what approving a removal says", () => {
+  const action = (reason: string) => ({ action: "remove", reason }) as QueueAction;
+  const inst = (settings: Partial<Instance["settings"]>): Instance => {
+    const base = instance();
+    return { ...base, settings: { ...base.settings, ...settings } };
+  };
+
+  it("leaves the download client out when the setting does, also for a running download", () => {
+    const off = inst({ queue_remove_from_client: false });
+    expect(approvalText(action("pending_not_upgrade"), off)).not.toMatch(/download client/);
+    expect(approvalText(action("stalled"), off)).not.toMatch(/download client/);
+    const on = inst({ queue_remove_from_client: true });
+    expect(approvalText(action("pending_not_upgrade"), on)).toMatch(/download client/);
+  });
+
+  it("names the blocklist whenever the server forces it", () => {
+    const off = { queue_blocklist: false, queue_not_upgrade_trust_arr: false };
+    expect(approvalText(action("stalled"), inst(off))).not.toMatch(/blocklisted/);
+    expect(approvalText(action("not_upgrade"), inst(off))).not.toMatch(/blocklisted/);
+    expect(approvalText(action("pending_not_upgrade"), inst(off))).toMatch(/blocklisted/);
+    const trusting = { ...off, queue_not_upgrade_trust_arr: true };
+    expect(approvalText(action("not_upgrade"), inst(trusting))).toMatch(/blocklisted/);
+    expect(approvalText(action("stalled"), inst(trusting))).not.toMatch(/blocklisted/);
+  });
+});
 
 describe("a file's quality", () => {
   it("names the resolution the file name claims when the *arr read another from the video", () => {

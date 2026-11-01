@@ -25,7 +25,7 @@ export function Summary({
 }) {
   const count = (c: string) => entries.filter((e) => e.class === c).length;
   const stats: Stat[] = [
-    { label: "to decide", value: proposals, tone: "warn" },
+    { label: "to review", value: proposals, tone: "warn" },
     { label: "waiting for import", value: count("import_wait"), tone: "info" },
     { label: "stalled", value: count("stalled"), tone: "warn" },
     { label: "failed", value: count("failed"), tone: "danger" },

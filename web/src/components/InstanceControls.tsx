@@ -68,7 +68,15 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
       )}
       {inst.paused_reason === "user" && (
         <Alert tone="warn" icon="‖">
-          <span>Paused by a user. Resume to sync again.</span>
+          <span>Paused: no syncs, hunts or queue scans. Resume to carry on.</span>
+        </Alert>
+      )}
+      {!inst.enabled && (
+        <Alert tone="warn" icon="○">
+          <span>
+            Disabled: predatarr ignores this instance, its language titles and release filter
+            included. Enable it on the Connection card.
+          </span>
         </Alert>
       )}
       {inst.paused_reason && !["auth_failed", "user"].includes(inst.paused_reason) && (
@@ -130,8 +138,10 @@ export function SyncSummary({ inst }: { inst: Instance }) {
       <div>
         <dt>Next sync</dt>
         <dd>
-          {inst.paused_reason || !inst.enabled ? (
+          {inst.paused_reason ? (
             "paused"
+          ) : !inst.enabled ? (
+            "disabled"
           ) : run.next_sync_at ? (
             <RelTime at={run.next_sync_at} />
           ) : (
@@ -202,6 +212,7 @@ export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet
   });
   const paused = !!inst.paused_reason;
   const off = paused || !inst.enabled;
+  const noHunting = !inst.settings.hunting_enabled;
   const group = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   // A refetch that shows the instance paused (a refused Hunt now catches up so) disables the
@@ -229,13 +240,21 @@ export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet
         >
           <span aria-hidden="true">↻</span> Sync now
         </Button>
-        <Button size="sm" busy={hunt.isPending} disabled={off} onClick={() => hunt.mutate()}>
+        <Button
+          size="sm"
+          busy={hunt.isPending}
+          disabled={off || noHunting}
+          onClick={() => hunt.mutate()}
+        >
           <span aria-hidden="true">⌖</span> Hunt now
         </Button>
         <Button size="sm" ref={toggle} busy={pause.isPending} onClick={() => pause.mutate(paused)}>
           {paused ? "Resume" : "Pause"}
         </Button>
       </div>
+      {noHunting && !off && (
+        <span className={ui.hint}>Hunting is off in this instance's Settings.</span>
+      )}
       <ErrorText error={error} />
       {/* Always rendered, so the live region exists before its first message; hidden while
           empty so it adds no gap under the buttons. */}

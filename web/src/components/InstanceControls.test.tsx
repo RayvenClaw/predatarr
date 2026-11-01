@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { keys, useInstances } from "../api/queries";
 import { formatDateTime } from "../lib/format";
 import { instance } from "../test/fixtures";
 import { apiError, mockApi } from "../test/mockApi";
 import { renderPage } from "../test/render";
-import { InstanceButtons, SyncProgress, SyncSummary } from "./InstanceControls";
+import { InstanceAlerts, InstanceButtons, SyncProgress, SyncSummary } from "./InstanceControls";
 
 /** Holds `method path` requests until the returned function is called. */
 function hold(api: ReturnType<typeof mockApi>, method: string, path: string) {
@@ -44,6 +45,36 @@ function Refresh() {
     </button>
   );
 }
+
+describe("a disabled instance", () => {
+  it("says so in words, not as paused", () => {
+    const inst = instance({ enabled: false });
+    render(
+      <MemoryRouter>
+        <InstanceAlerts inst={inst} />
+        <SyncSummary inst={inst} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/^Disabled: predatarr ignores this instance/)).toBeTruthy();
+    expect(screen.getByText("disabled")).toBeTruthy();
+    expect(screen.queryByText("paused")).toBeNull();
+  });
+});
+
+describe("hunt now", () => {
+  it("is off, and says why, while hunting is off in the instance's settings", async () => {
+    const base = instance();
+    const inst = { ...base, settings: { ...base.settings, hunting_enabled: false } };
+    mockApi({ "GET /instances": { status: 200, body: [inst] } });
+    renderPage(<Card />);
+    const hunt = await screen.findByRole<HTMLButtonElement>("button", { name: /Hunt now/ });
+    expect(hunt.disabled).toBe(true);
+    expect(screen.getByText("Hunting is off in this instance's Settings.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /Sync now/ }).disabled).toBe(
+      false,
+    );
+  });
+});
 
 describe("sync progress", () => {
   it("groups the digits of large counts, like the item count beside it", () => {

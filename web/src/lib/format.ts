@@ -218,7 +218,7 @@ export const QUEUE_STATES = [
 ] as const;
 
 export const QUEUE_STATE_LABEL: Record<string, string> = {
-  proposed: "Needs your decision",
+  proposed: "To review",
   approved: "Approved",
   executing: "Running",
   done: "Done",
@@ -243,14 +243,14 @@ export const QUEUE_NOTE_LABEL: Record<string, string> = {
   rejected_by_arr: "The *arr rejected it for a reason predatarr won't override",
   outside_download: "File is outside the download folder",
   other_download: "File belongs to another download",
-  not_matched: "Not matched to what was grabbed",
+  not_matched: "Not matched to what the *arr downloaded",
   name_mismatch:
-    "Matched by id only, and its name is none of the series' or movie's titles: check it by hand, or add the name as an alias",
+    "Matched by id only, and its name is none of the series' or movie's titles: check it by hand, or add the name as a language title",
   item_unknown: "Not in the synced library yet",
   item_unreadable: "Stored file data is unreadable",
   no_target: "The item has no target",
   current_meets_target: "The current file already meets the target",
-  current_unverified: "The current file has no mediaInfo to compare",
+  current_unverified: "The current file has no media info to compare",
   loses_language: "Would lose a wanted language",
   lower_quality: "Would lower the quality",
   quality_not_allowed: "Quality not allowed by the profile",
@@ -276,6 +276,10 @@ export const QUEUE_RESULT_LABEL: Record<string, string> = {
   instance_invalid_response: "The import did not change the library",
   instance_auth_failed: "The instance rejected the API key",
   internal: "Internal error",
+  instance_redirected: "The instance answered with a redirect",
+  instance_response_too_large: "The instance sent a response that is too large",
+  unsupported_version: "The instance's version is not supported",
+  request_forbidden: "The instance refused the request",
 };
 
 export const QUEUE_IMPROVE_LABEL: Record<string, string> = {
@@ -332,6 +336,9 @@ export function syncErrorText(code: string | null | undefined): string {
   if (!code) return "The last sync failed.";
   return SYNC_ERROR_LABEL[code] ?? `The last sync failed (${code}).`;
 }
+
+/** A stored error that is the *arr's own message or one of the codes above. */
+export const arrErrorText = (text: string) => SYNC_ERROR_LABEL[text] ?? text;
 
 /** A refused connection test's text, when the *arr sent no message of its own. */
 export function testErrorText(code: string | null | undefined): string {

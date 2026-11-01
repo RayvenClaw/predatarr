@@ -73,7 +73,7 @@ describe("the NZB Library page", () => {
     const name = await screen.findByRole("rowheader", { name: entry().name });
     const row = name.closest("tr") as HTMLElement;
     expect(within(row).getByText("Geek")).toBeTruthy();
-    expect(within(row).getByText("Never")).toBeTruthy();
+    expect(within(row).getByText("never")).toBeTruthy();
     const download = within(row).getByRole("link", { name: `Download ${entry().name}` });
     expect(download.getAttribute("href")).toMatch(/\/api\/v1\/nzb-library\/1\/download$/);
     expect(download.hasAttribute("download")).toBe(true);
@@ -123,11 +123,11 @@ describe("the NZB Library page", () => {
     const dialog = screen.getByRole("dialog");
     const input = within(dialog).getByRole("textbox", { name: "Name" });
     await user.clear(input);
-    expect(within(dialog).getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(
+    expect(within(dialog).getByRole("button", { name: "Save name" }).hasAttribute("disabled")).toBe(
       true,
     );
     await user.type(input, "  My film ");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save name" }));
     expect(await screen.findByRole("rowheader", { name: "My film" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.find("PATCH", "/nzb-library/1")[0]?.body).toEqual({ name: "My film" });

@@ -152,19 +152,8 @@ export function AlternativeEditor({
         <h2 id={headingId} tabIndex={-1} data-alt-heading className={s.altTitle}>
           Alternative {n}
         </h2>
-        {role === "preferred" && (
-          <Chip tone="ok" title="A file that passes this alternative ends the hunt.">
-            Goal
-          </Chip>
-        )}
-        {role === "fallback" && (
-          <Chip
-            tone="warn"
-            title="A file that passes only this alternative is kept, and the hunt searches an upgrade."
-          >
-            Fallback
-          </Chip>
-        )}
+        {role === "preferred" && <Chip tone="ok">Goal</Chip>}
+        {role === "fallback" && <Chip tone="warn">Fallback</Chip>}
         <span className={s.altActions}>
           {count > 1 && (
             <>
@@ -203,6 +192,14 @@ export function AlternativeEditor({
           </Button>
         </span>
       </div>
+      {role === "preferred" && (
+        <p className={ui.hint}>A file that passes this alternative ends the hunt.</p>
+      )}
+      {role === "fallback" && (
+        <p className={ui.hint}>
+          A file that passes only this alternative is kept, and the hunt keeps searching.
+        </p>
+      )}
       <RuleEditor
         title="Audio"
         rule={alt.audio}
@@ -236,7 +233,10 @@ export function AlternativeEditor({
               </Select>
             )}
           </Field>
-          <Field label="Forced subtitles">
+          <Field
+            label="Forced subtitles"
+            hint="Forced tracks cover only the foreign-language parts of a movie."
+          >
             {(p) => (
               <Select
                 {...p}
@@ -251,7 +251,7 @@ export function AlternativeEditor({
               </Select>
             )}
           </Field>
-          <Field label="SDH subtitles">
+          <Field label="SDH subtitles" hint="SDH tracks also describe sounds, for deaf viewers.">
             {(p) => (
               <Select
                 {...p}

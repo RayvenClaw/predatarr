@@ -64,6 +64,20 @@ const pressBackdrop = (dialog: HTMLElement) => {
 };
 
 describe("instance form", () => {
+  it("drops what was typed on Cancel", () => {
+    const close = vi.fn();
+    mockApi({});
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <InstanceForm open onOpenChange={close} />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Movies" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledWith(false);
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("");
+  });
+
   it("never pre-fills the API key and tests with the stored key via instance_id", async () => {
     const api = mockApi({
       "POST /instances/test": { status: 200, body: { ok: true, version: "5.14.0" } },
@@ -110,7 +124,7 @@ describe("instance form", () => {
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://other.example.com" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save instance" }));
     expect(await screen.findByText("Changing the URL needs the API key again.")).toBeTruthy();
     expect(api.calls).toHaveLength(0);
   });
@@ -124,7 +138,7 @@ describe("instance form", () => {
     });
     renderPage(<InstanceForm instance={INST} open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Films" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save instance" }));
     expect(
       await screen.findByText("Changing the URL requires entering the API key again."),
     ).toBeTruthy();
@@ -249,12 +263,12 @@ describe("instance form", () => {
     const name = screen.getByLabelText("Name");
     const key = screen.getByLabelText("API key");
     fireEvent.change(name, { target: { value: "Films" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save instance" }));
     await waitFor(() => expect(key.getAttribute("aria-invalid")).toBe("true"));
     expect(document.activeElement).toBe(key);
     // Neither the key nor the URL changes, so only the next answer can clear the key's error.
     fireEvent.click(screen.getByLabelText("Allow plain HTTP"));
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save instance" }));
     await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
     expect(key.getAttribute("aria-invalid")).toBeNull();
     expect(description(key)).not.toContain("Enter the API key again.");
@@ -530,7 +544,7 @@ describe("instances pages", () => {
       { path: "/instances/7", before: ["/"] },
     );
     fireEvent.click(await screen.findByRole("button", { name: "Delete instance" }));
-    const confirm = await screen.findByRole("alertdialog", { name: "Delete Movies?" });
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete “Movies”?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete instance" }));
     await waitFor(() => expect(currentLocation()).toBe("/instances"));
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -544,14 +558,14 @@ describe("instances pages", () => {
       "POST /instances/{id}/reset-exhausted": { status: 200, body: { affected: 12345 } },
     });
     renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
-    fireEvent.click(await screen.findByRole("button", { name: "Reset exhausted items" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset given-up items" }));
     const confirm = await screen.findByRole("alertdialog", {
-      name: "Reset exhausted items of Movies?",
+      name: "Reset given-up items of “Movies”?",
     });
     expect(api.find("POST", "/instances/7/reset-exhausted")).toHaveLength(0);
-    fireEvent.click(within(confirm).getByRole("button", { name: "Reset exhausted items" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Reset given-up items" }));
     await waitFor(() =>
-      expect(screen.getByText("Reset 12,345 exhausted items.").getAttribute("role")).toBe("status"),
+      expect(screen.getByText("Reset 12,345 given-up items.").getAttribute("role")).toBe("status"),
     );
     expect(api.find("POST", "/instances/7/reset-exhausted")).toHaveLength(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -737,6 +751,138 @@ describe("instances pages", () => {
     expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
       settings: { hunting_enabled: false, queue_mode: "propose" },
     });
+  });
+
+  it('leaves "off" to a section\'s switch, in every mode select', async () => {
+    const settings = {
+      ...INST.settings,
+      queue_mode: "propose",
+      filter_mode: "log",
+      formats_mode: "propose",
+      delay_mode: "auto",
+    };
+    mockApi({ "GET /instances": { status: 200, body: [{ ...INST, settings }] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    await screen.findByLabelText("Full sync every");
+    const off = screen
+      .getAllByRole("option")
+      .map((o) => o.textContent)
+      .filter((t) => ["Off", "Pass them on", "Write nothing"].includes(t ?? ""));
+    expect(off).toEqual([]);
+  });
+
+  it("restores the saved mode when a switch goes off and on again", async () => {
+    const settings = { ...INST.settings, filter_mode: "on", queue_mode: "auto" };
+    mockApi({ "GET /instances": { status: 200, body: [{ ...INST, settings }] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    for (const name of ["Filter releases", "Manage the download queue"]) {
+      fireEvent.click(await screen.findByLabelText(name));
+      fireEvent.click(screen.getByLabelText(name));
+    }
+    expect(screen.getByText("No changes")).toBeTruthy();
+  });
+
+  it("drops a wrong value when its section goes off, so it cannot hold Save back", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "PATCH /instances/{id}": { status: 200, body: INST },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.change(await screen.findByLabelText("Searches per hour"), { target: { value: "0" } });
+    expect(screen.getByText("Fix 1 field before saving")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Hunt for missing items and upgrades"));
+    expect(screen.getByLabelText<HTMLInputElement>("Searches per hour").value).toBe(
+      String(INST.settings.hourly_search_cap),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+    expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual({
+      settings: { hunting_enabled: false },
+    });
+  });
+
+  it("says never for a retry time of 0, not 0 s", async () => {
+    const settings = { ...INST.settings, exhausted_retry_after: 0 };
+    mockApi({ "GET /instances": { status: 200, body: [{ ...INST, settings }] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
+    expect(screen.getByText("0 (never) – 365 days · now never")).toBeTruthy();
+  });
+
+  it("says why no tag rule can be added when every tag has one", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: {
+          default_target_id: null,
+          overrides: [{ tag_id: 1, target_id: null }],
+        },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [{ id: 1, label: "anime" }] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByText("Every tag has a rule.")).toBeTruthy();
+  });
+
+  it("offers a retry when the webhook cannot be loaded", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/webhook": { status: 500, body: apiError("internal", "Boom.") },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = await screen.findByRole("region", { name: "Webhook" });
+    const heading = await within(card).findByText(
+      "Could not load the webhook",
+      {},
+      { timeout: 4000 },
+    );
+    const before = api.find("GET", "/instances/7/webhook").length;
+    fireEvent.click(
+      within(heading.parentElement as HTMLElement).getByRole("button", { name: "Retry" }),
+    );
+    await waitFor(() =>
+      expect(api.find("GET", "/instances/7/webhook").length).toBeGreaterThan(before),
+    );
+  });
+
+  it("offers only the settings the instance's kind has", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [INST] } });
+    const page = renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Show all settings" }));
+    expect(screen.getByLabelText("Set a Radarr profile's Language to Any")).toBeTruthy();
+    expect(screen.queryByLabelText("Search a whole season from")).toBeNull();
+    expect(screen.queryByLabelText("Fix the rest of mostly done series first")).toBeNull();
+    page.unmount();
+
+    const sonarr = instance({ id: 7, name: "Shows", kind: "sonarr" });
+    mockApi({ "GET /instances": { status: 200, body: [sonarr] } });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=settings",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByLabelText("Search a whole season from")).toBeTruthy();
+    expect(screen.getByLabelText("Fix the rest of mostly done series first")).toBeTruthy();
+    expect(screen.queryByLabelText("Set a Radarr profile's Language to Any")).toBeNull();
   });
 
   it("keeps an edit made while a save was running", async () => {
@@ -1058,7 +1204,7 @@ describe("schedule settings", () => {
       screen.getByLabelText("Window starts"),
       screen.getByLabelText("Window ends"),
       screen.getByLabelText("Your time zone"),
-      screen.getByRole("button", { name: "This browser" }),
+      screen.getByRole("button", { name: "Use this browser's time zone" }),
       ...within(screen.getByRole("group", { name: "Days" })).getAllByRole("checkbox"),
     ];
     for (const f of fields()) expect(f).toHaveProperty("disabled", true);
@@ -1180,7 +1326,7 @@ describe("Bazarr connection", () => {
     expect(within(dialog).getByLabelText<HTMLInputElement>("Bazarr API key").type).toBe("password");
 
     // Nothing is sent while the form is incomplete.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save connection" }));
     expect(await within(dialog).findByText(/Enter a URL starting with https/)).toBeTruthy();
     expect(api.find("PUT", "/instances/7/bazarr")).toHaveLength(0);
 
@@ -1208,7 +1354,7 @@ describe("Bazarr connection", () => {
       api_key: "0123456789abcdef",
     });
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save connection" }));
     await waitFor(() => expect(api.find("PUT", "/instances/7/bazarr")).toHaveLength(1));
     expect(api.find("PUT", "/instances/7/bazarr")[0]?.body).toEqual({
       base_url: "http://bazarr:6767",
@@ -1265,7 +1411,7 @@ describe("Bazarr connection", () => {
     page();
     expect(await screen.findByText("https://bazarr.example.com/")).toBeTruthy();
     // The *arr key and Bazarr's: both write-only.
-    expect(screen.getAllByText("stored (write-only)", { selector: "dd" })).toHaveLength(2);
+    expect(screen.getAllByText("Stored (never shown)", { selector: "dd" })).toHaveLength(2);
     expect(screen.getByText("1.6.2")).toBeTruthy();
     expect(screen.getByText(/Working/)).toBeTruthy();
 
@@ -1306,7 +1452,7 @@ describe("Bazarr connection", () => {
     fireEvent.change(within(dialog).getByLabelText("Bazarr URL"), {
       target: { value: "https://other.example.com" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save connection" }));
     expect(
       await within(dialog).findByText("Changing the URL needs the API key again."),
     ).toBeTruthy();
@@ -1363,7 +1509,7 @@ describe("Bazarr connection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
     fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save connection" }));
     expect(await within(dialog).findByText("Enter Bazarr's API key.")).toBeTruthy();
     const key = within(dialog).getByLabelText("Bazarr API key");
     expect(key.getAttribute("aria-invalid")).toBe("true");
@@ -1384,7 +1530,7 @@ describe("Bazarr connection", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
     const key = within(dialog).getByLabelText("Bazarr API key");
     const http = within(dialog).getByLabelText("Allow plain HTTP");
-    const save = within(dialog).getByRole("button", { name: "Save" });
+    const save = within(dialog).getByRole("button", { name: "Save connection" });
     fireEvent.click(http);
     save.focus();
     fireEvent.click(save);
@@ -1955,7 +2101,7 @@ describe("Webhook card", () => {
     const card = await screen.findByRole("region", { name: "Webhook" });
     expect(await within(card).findByText("Failed")).toBeTruthy();
     expect(within(card).getByText("Unable to send test message")).toBeTruthy();
-    expect(within(card).getByText(/Download ·/)).toBeTruthy();
+    expect(within(card).getByText(/Import ·/)).toBeTruthy();
     expect(within(card).getByText("4 (1 not needed)")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Rotate secret" })).toBeTruthy();
   });
@@ -2088,6 +2234,37 @@ describe("Fix extra files", () => {
   });
 });
 
+describe("extra files fix", () => {
+  it("asks before undoing the fix in Radarr", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: ["extras_not_imported"], rows: [] },
+      },
+      "GET /instances/{id}/extra-files": {
+        status: 200,
+        body: {
+          applies: true,
+          current: { import_extra_files: true, extra_file_extensions: "srt" },
+          proposed: null,
+          changed_at: 1_700_000_000,
+        },
+      },
+      "POST /instances/{id}/extra-files/undo": { status: 200, body: { left: [] } },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the fix" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Undo the fix in Radarr?" });
+    expect(api.find("POST", "/instances/7/extra-files/undo")).toHaveLength(0);
+    fireEvent.click(within(asked).getByRole("button", { name: "Undo the fix" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/extra-files/undo")).toHaveLength(1));
+  });
+});
+
 describe("Delay panel", () => {
   it("lists the tags it covers and applies the plan by its hash", async () => {
     const delay = {
@@ -2114,6 +2291,7 @@ describe("Delay panel", () => {
       ],
       default_uncovered: true,
       left: [],
+      managed: false,
     };
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },
@@ -2129,7 +2307,7 @@ describe("Delay panel", () => {
       route: "/instances/:id",
     });
     const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
-    expect(await within(panel).findByText(/waits 6 h before/)).toBeTruthy();
+    expect(await within(panel).findByText(/Once applied, the \*arr waits 6 h before/)).toBeTruthy();
     expect(within(panel).getByText(/not covered, its target wants English/)).toBeTruthy();
     expect(within(panel).getByText(/Items without an assignment tag/)).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Apply the delay" }));
@@ -2139,6 +2317,83 @@ describe("Delay panel", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(api.find("POST", "/instances/7/delay/apply")).toHaveLength(1));
     expect(api.find("POST", "/instances/7/delay/apply")[0]?.body).toEqual({ plan_hash: "d1" });
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("offers Remove while off only if something is left (%s)", async (managed, count) => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: [], rows: [] },
+      },
+      "GET /instances/{id}/delay": {
+        status: 200,
+        body: {
+          mode: "off",
+          minutes: 360,
+          default_profile: false,
+          plan_hash: "d1",
+          in_sync: true,
+          blocked: null,
+          bypass_score: 500,
+          action: "none",
+          changes: [],
+          tags: [],
+          default_uncovered: false,
+          left: [],
+          managed,
+        },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
+    await within(panel).findByText(/^The delay is off/);
+    expect(
+      within(panel).queryAllByRole("button", { name: "Remove predatarr's delay" }),
+    ).toHaveLength(count);
+  });
+
+  it.each([
+    ["off", false, /^The delay is off\. Switched on, the \*arr would wait 6 h before/],
+    ["propose", true, /^The \*arr waits 6 h before/],
+    ["auto", true, /^The \*arr waits 6 h before/],
+  ])("states the wait as fact only once it is written (%s)", async (mode, in_sync, text) => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: [], rows: [] },
+      },
+      "GET /instances/{id}/delay": {
+        status: 200,
+        body: {
+          mode,
+          minutes: 360,
+          default_profile: false,
+          plan_hash: "d1",
+          in_sync,
+          blocked: null,
+          bypass_score: 500,
+          action: "none",
+          changes: [],
+          tags: [],
+          default_uncovered: false,
+          left: [],
+        },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
+    expect(await within(panel).findByText(text)).toBeTruthy();
   });
 });
 

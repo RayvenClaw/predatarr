@@ -10414,7 +10414,8 @@
           "changes",
           "tags",
           "default_uncovered",
-          "left"
+          "left",
+          "managed"
         ],
         "properties": {
           "action": {
@@ -10459,6 +10460,10 @@
               "type": "string"
             },
             "description": "Changes someone made since; left as they are."
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "predatarr's profile or edits are in the *arr, whatever the mode: Remove has work to do."
           },
           "minutes": {
             "type": "integer",

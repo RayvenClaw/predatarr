@@ -57,10 +57,10 @@ function ResetExhausted({ inst }: { inst: Instance }) {
     <div className={s.stack}>
       <div className={ui.actions}>
         <Confirm
-          trigger={<Button size="sm">Reset exhausted items</Button>}
-          title={`Reset exhausted items of ${inst.name}?`}
+          trigger={<Button size="sm">Reset given-up items</Button>}
+          title={`Reset given-up items of “${inst.name}”?`}
           description="Every item that used up its search attempts gets a fresh start: attempts and cooldown are cleared, and the next hunt cycles search for them again under the usual caps."
-          confirmLabel="Reset exhausted items"
+          confirmLabel="Reset given-up items"
           confirmVariant="primary"
           onOpen={() => setNote("")}
           onConfirm={async () => {
@@ -71,8 +71,8 @@ function ResetExhausted({ inst }: { inst: Instance }) {
             );
             setNote(
               r.affected === 0
-                ? "No item was exhausted."
-                : `Reset ${plural(r.affected, "exhausted item")}.`,
+                ? "No item was given up on."
+                : `Reset ${plural(r.affected, "given-up item")}.`,
             );
             // Hunt states, statuses and counts changed; the event stream says so too, when open.
             void qc.invalidateQueries({ queryKey: keys.items });
@@ -152,7 +152,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
               )}
             </dd>
             <dt>API key</dt>
-            <dd>{inst.api_key_set ? "stored (write-only)" : "missing"}</dd>
+            <dd>{inst.api_key_set ? "Stored (never shown)" : "missing"}</dd>
             <dt>Items</dt>
             <dd>
               {formatCount(inst.items)}
@@ -189,7 +189,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             </dd>
             <dt>Items</dt>
             <dd>{formatCount(report.items)}</dd>
-            <dt>Skipped records</dt>
+            <dt>Unreadable records</dt>
             <dd>{formatCount(report.skipped)}</dd>
             <dt>Subtitle files</dt>
             <dd>
@@ -204,7 +204,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             )}
             <dt>Duration</dt>
             <dd>{formatDuration(Math.max(1, Math.round(report.duration_ms / 1000)))}</dd>
-            <dt>*arr version</dt>
+            <dt>{inst.kind === "radarr" ? "Radarr" : "Sonarr"} version</dt>
             <dd>{report.version}</dd>
           </dl>
         ) : (
@@ -233,8 +233,8 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             </Button>
             <Confirm
               trigger={<Button variant="danger">Delete instance</Button>}
-              title={`Delete ${inst.name}?`}
-              description="This removes the instance, its findings and its assignments from predatarr. Nothing changes in the *arr."
+              title={`Delete “${inst.name}”?`}
+              description="This removes the instance, its findings and its assignments from predatarr. What predatarr wrote into the *arr stays there: its webhook, language formats, delay profile and indexer entries. Remove them first if you don't want them."
               confirmLabel="Delete instance"
               onConfirm={async () => {
                 await unwrap(

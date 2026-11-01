@@ -186,11 +186,16 @@ async fn the_language_tags_get_a_marked_delay_profile_bypassed_by_the_score() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(s.profile(1).unwrap(), default_profile());
 
+    // Off keeps what was written, and the plan still says Remove has work to do.
+    s.settings(json!({ "delay_mode": "off" })).await;
+    assert_eq!(s.plan().await["managed"], true);
+
     // Remove: predatarr's profile goes, nothing else.
     let r = s.app.send(post(&s.path("/remove"), json!({})).cookie(&s.cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     let left: Vec<Value> = s.arr.0.lock().unwrap().profiles.clone();
     assert_eq!(left, [default_profile()]);
+    assert_eq!(s.plan().await["managed"], false);
     let audit = s.app.audit_actions().await;
     for a in ["delay_profile_created", "delay_default_changed", "delay_profile_deleted"] {
         assert!(audit.iter().any(|x| x == a), "{a} in {audit:?}");

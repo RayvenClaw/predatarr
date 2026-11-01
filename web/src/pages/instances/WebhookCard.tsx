@@ -9,12 +9,14 @@ import {
   Checkbox,
   Chip,
   Confirm,
+  ErrorState,
   ErrorText,
   Field,
+  Loading,
   RelTime,
   ui,
 } from "../../components/ui";
-import { formatCount } from "../../lib/format";
+import { arrErrorText, formatCount } from "../../lib/format";
 import s from "./Instances.module.css";
 
 const URL_MAX = 512;
@@ -35,9 +37,37 @@ const BLOCKED_TEXT: Record<string, string> = {
 
 const ACTION_TEXT: Record<string, string> = {
   create: "Switching on creates “Webhook (predatarr)” in the *arr.",
-  update: "A sync would repair the entry in the *arr",
-  delete: "A sync would remove “Webhook (predatarr)” from the *arr.",
+  update: "predatarr would repair the entry in the *arr",
+  delete: "predatarr would remove “Webhook (predatarr)” from the *arr.",
 };
+
+/** The *arr's event names (`eventType`), in the words of its own settings. */
+const EVENT_TEXT: Record<string, string> = {
+  Test: "Test",
+  Grab: "Grab",
+  Download: "Import",
+  ImportComplete: "Import complete",
+  Rename: "Rename",
+  MovieAdded: "Movie added",
+  MovieDelete: "Movie deleted",
+  MovieFileDelete: "Movie file deleted",
+  SeriesAdd: "Series added",
+  SeriesDelete: "Series deleted",
+  EpisodeFileDelete: "Episode file deleted",
+  ManualInteractionRequired: "Manual interaction required",
+  Health: "Health issue",
+  HealthIssue: "Health issue",
+  HealthRestored: "Health restored",
+  ApplicationUpdate: "Application update",
+};
+
+/** What an update repairs; the entry's fields as the *arr names them, in words. */
+function changeText(field: string) {
+  if (field === "url") return "address";
+  if (field === "password") return "secret";
+  if (field === "name" || field === "method") return field;
+  return "events";
+}
 
 /**
  * The *arr's `Webhook (predatarr)` connection (docs/specs/arr-webhook.md): on, the *arr tells
@@ -118,7 +148,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
   const plan = p?.blocked
     ? BLOCKED_TEXT[p.blocked]
     : p && p.action !== "none" && (data?.level === "on" || p.action === "create")
-      ? `${ACTION_TEXT[p.action] ?? ""}${p.action === "update" ? ` (${p.changes.join(", ")}).` : ""}`
+      ? `${ACTION_TEXT[p.action] ?? ""}${p.action === "update" ? ` (${[...new Set(p.changes.map(changeText))].join(", ")}).` : ""}`
       : null;
 
   return (
@@ -131,6 +161,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
           they happen, instead of at the next check. predatarr still reads every change from the
           *arr itself.
         </p>
+        {hook.isPending && <Loading />}
         {data && (
           <form className={s.stack} onSubmit={submit} noValidate>
             <Field
@@ -177,22 +208,23 @@ export function WebhookCard({ inst }: { inst: Instance }) {
             {data.entry.last_error && (
               <>
                 <dt>Last error</dt>
-                <dd className={ui.errorText}>{data.entry.last_error}</dd>
+                <dd className={ui.errorText}>{arrErrorText(data.entry.last_error)}</dd>
               </>
             )}
             <dt>Last event</dt>
             <dd>
               {data.last_event_at ? (
                 <>
-                  {data.last_event_type} · <RelTime at={data.last_event_at} />
+                  {EVENT_TEXT[data.last_event_type ?? ""] ?? data.last_event_type} ·{" "}
+                  <RelTime at={data.last_event_at} />
                 </>
               ) : (
-                "none yet"
+                "never"
               )}
             </dd>
             <dt>Last test</dt>
             <dd>
-              <RelTime at={data.last_test_at} empty="none yet" />
+              <RelTime at={data.last_test_at} />
             </dd>
             <dt>Calls received</dt>
             <dd>
@@ -205,7 +237,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
         {data?.level === "on" && (
           <div className={ui.actions}>
             <Button busy={sync.isPending} onClick={() => sync.mutate()}>
-              Sync now
+              Update the *arr now
             </Button>
             <Confirm
               trigger={<Button>Rotate secret</Button>}
@@ -226,7 +258,14 @@ export function WebhookCard({ inst }: { inst: Instance }) {
             <p className={ui.errorText}>{sync.data.error ?? "The *arr refused the webhook."}</p>
           )}
         </div>
-        <ErrorText error={hook.error} />
+        {hook.isError && (
+          <ErrorState
+            stale={!!data}
+            title="Could not load the webhook"
+            error={hook.error}
+            onRetry={() => void hook.refetch()}
+          />
+        )}
         <ErrorText error={save.error} />
         <ErrorText error={sync.error} />
       </div>

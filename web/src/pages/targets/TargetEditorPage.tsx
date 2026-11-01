@@ -35,6 +35,7 @@ import {
   toDef,
   validate,
   type AltModel,
+  type TargetDef,
   type TargetModel,
   type UndeterminedAudio,
 } from "./model";
@@ -128,7 +129,8 @@ function Editor({ target }: { target?: Target }) {
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(toDef(fromDef(target?.definition ?? GERMAN_HOUSEHOLD))),
   );
-  useLeaveGuard(JSON.stringify(def) !== baseline);
+  const dirty = JSON.stringify(def) !== baseline;
+  useLeaveGuard(dirty);
 
   const update = (fn: (m: TargetModel) => TargetModel) => {
     setSaved("");
@@ -149,7 +151,7 @@ function Editor({ target }: { target?: Target }) {
       void qc.invalidateQueries({ queryKey: keys.targets });
       void qc.invalidateQueries({ queryKey: keys.stats });
       void qc.invalidateQueries({ queryKey: keys.items });
-      const message = `Saved "${out.name}".`;
+      const message = `Saved “${out.name}”.`;
       setSaved(message);
       setBaseline(JSON.stringify(toDef(fromDef(out.definition))));
       if (!target) {
@@ -176,6 +178,11 @@ function Editor({ target }: { target?: Target }) {
     if (blocked > 0)
       form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-alt-error]')?.focus();
   }, [blocked]);
+
+  function discard() {
+    setTouched(false);
+    update(() => fromDef(JSON.parse(baseline) as TargetDef));
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -210,8 +217,8 @@ function Editor({ target }: { target?: Target }) {
           ) : (
             <Confirm
               trigger={<Button variant="danger">Delete</Button>}
-              title={`Delete ${target.name}?`}
-              description="Findings that use this target are no longer evaluated against it."
+              title={`Delete “${target.name}”?`}
+              description="No instance uses this target, so no finding changes. This cannot be undone."
               confirmLabel="Delete target"
               onConfirm={async () => {
                 await unwrap(
@@ -272,7 +279,7 @@ function Editor({ target }: { target?: Target }) {
             </Field>
             <Field
               label="Undetermined audio"
-              hint="Tracks tagged und/unknown, when the release name does not help."
+              hint="Tracks with no language label, when the release name does not help."
             >
               {(p) => (
                 <Select
@@ -285,9 +292,9 @@ function Editor({ target }: { target?: Target }) {
                     }))
                   }
                 >
-                  <option value="unknown">Report as unknown</option>
+                  <option value="unknown">Report as “Can't tell”</option>
                   <option value="assume_original">Assume original language</option>
-                  <option value="fail">Count as a violation</option>
+                  <option value="fail">Count as below target</option>
                 </Select>
               )}
             </Field>
@@ -389,8 +396,8 @@ function Editor({ target }: { target?: Target }) {
                   ))}
                 </Select>
                 <span id={`${untilId}-hint`} className={cx(ui.hint, s.untilHint)}>
-                  A file that passes only a later alternative is kept, but stays a violation the
-                  hunt searches an upgrade for.
+                  A file that passes only a later alternative is kept, but stays below target, and
+                  the hunt keeps searching.
                 </span>
               </div>
             )}
@@ -402,14 +409,23 @@ function Editor({ target }: { target?: Target }) {
             <ErrorText error={nameTaken ? null : save.error} />
             <span className={ui.hint} role="status">
               {saved ||
-                (edited ? "" : welcome) ||
-                (invalid
-                  ? (problems.form ?? problems.name ?? "Some alternatives need attention.")
-                  : "")}
+                // Empty until the welcome arrives, or a screen reader hears "No changes" first.
+                (arrived && !edited
+                  ? welcome
+                  : invalid
+                    ? (problems.form ?? problems.name ?? "Some alternatives need attention.")
+                    : dirty
+                      ? "Unsaved changes"
+                      : "No changes")}
             </span>
-            <Button ref={saveButton} type="submit" variant="primary" busy={save.isPending}>
-              {target ? "Save target" : "Create target"}
-            </Button>
+            <div className={ui.actions}>
+              <Button keepFocus disabled={!dirty} onClick={discard}>
+                Discard
+              </Button>
+              <Button ref={saveButton} type="submit" variant="primary" busy={save.isPending}>
+                {target ? "Save target" : "Create target"}
+              </Button>
+            </div>
           </div>
         </form>
 

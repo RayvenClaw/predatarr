@@ -17,6 +17,9 @@ import {
 import s from "./Downloads.module.css";
 import { readEvidence, type FileEvidence } from "./model";
 
+/** States that say who ran an action; the server counts automatic ones the same way. */
+const ACTED = ["executing", "done", "failed"];
+
 const STATE_TONE: Record<string, Tone> = {
   proposed: "warn",
   approved: "info",
@@ -44,7 +47,7 @@ function fileLine(f: FileEvidence) {
     f.languages.join(" + ") || "no language label",
     formatBytes(f.size),
   ];
-  if (f.customFormatScore) parts.push(`CF score ${f.customFormatScore}`);
+  if (f.customFormatScore) parts.push(`custom format score ${f.customFormatScore}`);
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -57,6 +60,14 @@ function arrLines(messages: string[], title: string, files: FileEvidence[]) {
     if (m && !known.has(m) && !out.includes(m)) out.push(m);
   }
   return out;
+}
+
+/** The server raises one code for a failed import and any unreadable answer: only an import
+ * can mean the former. */
+function resultText(a: QueueAction) {
+  return a.error === "instance_invalid_response" && a.action !== "import"
+    ? "The instance sent a response predatarr does not understand"
+    : label(QUEUE_RESULT_LABEL, a.error);
 }
 
 function whyNot(f: FileEvidence) {
@@ -107,20 +118,29 @@ function InstanceName({ id, name }: { id: number; name: string }) {
   );
 }
 
-function approvalText(a: QueueAction, inst: Instance | undefined) {
+/** What approving does, read from the instance's settings as the server applies them. */
+export function approvalText(a: QueueAction, inst: Instance | undefined) {
   if (a.action === "import") {
     return `${a.instance_name} imports the selected files. As with any upgrade it replaces the file the item has now, following its own recycle bin setting. predatarr checks once more right before it asks.`;
   }
   const st = inst?.settings;
-  if (a.reason === "pending_not_upgrade") {
-    return "The download is stopped and removed from the queue, with its data from the download client, and the release is blocklisted so it is not grabbed again. Library files are not touched. predatarr checks once more right before it asks.";
-  }
-  const parts = ["The download is removed from the queue."];
+  const pending = a.reason === "pending_not_upgrade";
+  // These two blocklist whatever `queue_blocklist` says (src/queue/engine.rs, `remove`).
+  const blocklist =
+    pending ||
+    (a.reason === "not_upgrade" && st?.queue_not_upgrade_trust_arr === true) ||
+    st?.queue_blocklist !== false;
+  const parts = [
+    pending
+      ? "The download is stopped and removed from the queue."
+      : "The download is removed from the queue.",
+  ];
   if (st?.queue_remove_from_client !== false) {
     parts.push("It is also removed from the download client, with its data.");
   }
-  if (st?.queue_blocklist !== false) parts.push("The release is blocklisted.");
+  if (blocklist) parts.push("The release is blocklisted so it is not downloaded again.");
   parts.push("Library files are not touched.");
+  if (pending) parts.push("predatarr checks once more right before it asks.");
   return parts.join(" ");
 }
 
@@ -212,7 +232,10 @@ export function ActionCard({
         )}
         <Chip tone={STATE_TONE[a.state] ?? "neutral"}>{label(QUEUE_STATE_LABEL, a.state)}</Chip>
         <strong>{label(QUEUE_REASON_LABEL, a.reason)}</strong>
-        <Chip tone="outline">{a.trigger === "manual" ? "Approved by you" : "Automatic"}</Chip>
+        {/* An action starts as "auto" until someone approves it: that says nothing until it ran. */}
+        {(a.trigger === "manual" || ACTED.includes(a.state)) && (
+          <Chip tone="outline">{a.trigger === "manual" ? "Approved by you" : "Automatic"}</Chip>
+        )}
         <InstanceName id={a.instance_id} name={a.instance_name} />
         <span className={s.when}>
           <RelTime at={a.updated_at} />
@@ -223,7 +246,7 @@ export function ActionCard({
         <div className={s.items}>
           {a.item_ids.map((id) => (
             <Link key={id} to={`/findings?item=${id}`}>
-              Item {id}
+              Open item {id}
             </Link>
           ))}
         </div>
@@ -252,7 +275,7 @@ export function ActionCard({
           )}
         </>
       )}
-      {a.error && <span className={ui.muted}>Result: {label(QUEUE_RESULT_LABEL, a.error)}</span>}
+      {a.error && <span className={ui.muted}>Result: {resultText(a)}</span>}
       {open && (
         <div className={s.buttons}>
           <Confirm

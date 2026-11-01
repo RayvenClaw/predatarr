@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Button, Card, Chip, ErrorText, RelTime, ui } from "../../components/ui";
+import { Button, Card, Chip, ErrorText, Loading, RelTime, ui } from "../../components/ui";
+import { arrErrorText } from "../../lib/format";
 import s from "./Instances.module.css";
 
 const AFFECTS: Record<string, string> = {
   search: "Searches find nothing",
-  download: "Grabs or downloads fail",
+  download: "Downloads fail",
   import: "Downloads are not imported",
   other: "No effect on predatarr",
 };
@@ -38,6 +39,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
     <Card aria-label={`Health (from ${app})`}>
       <h2 className={ui.cardTitle}>Health (from {app})</h2>
       <div className={s.stack}>
+        {health.isPending && <Loading />}
         {d && d.items.length === 0 && <p className={ui.hint}>{app} reports no problems.</p>}
         {d?.gate && (
           <p className={ui.hint}>
@@ -64,8 +66,8 @@ export function HealthCard({ inst }: { inst: Instance }) {
         )}
         {d && (
           <p className={ui.hint}>
-            Read <RelTime at={d.fetched_at} empty="none yet" />
-            {d.last_error && ` · the last read failed (${d.last_error})`}
+            Read <RelTime at={d.fetched_at} />
+            {d.last_error && ` · the last read failed: ${arrErrorText(d.last_error)}`}
           </p>
         )}
         <div className={ui.actions}>

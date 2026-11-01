@@ -172,7 +172,7 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Create target" }).click();
   await expect(page).toHaveURL(/targets\/\d+/);
-  await expect(page.getByText(`Saved "${name}".`)).toBeVisible();
+  await expect(page.getByText(`Saved “${name}”.`)).toBeVisible();
   await page.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete target" }).click();
   await expect(page).toHaveURL(/\/targets$/);

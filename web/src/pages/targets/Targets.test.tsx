@@ -141,6 +141,23 @@ describe("target model", () => {
 });
 
 describe("target builder", () => {
+  it("says when edits are unsaved, and discards them back to what is saved", async () => {
+    mockApi({
+      "GET /targets": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+    });
+    renderPage(<TargetEditorPage />, { path: "/targets/new", route: "/targets/new" });
+    const name = await screen.findByDisplayValue("German household");
+    expect(screen.getByText("No changes")).toBeTruthy();
+    const discard = screen.getByRole("button", { name: "Discard" });
+    expect(discard.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(name, { target: { value: "Mine" } });
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(discard);
+    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(screen.getByText("No changes")).toBeTruthy();
+  });
+
   it("seeds a new target with the German household example", async () => {
     const api = routes();
     renderNew();
@@ -161,7 +178,7 @@ describe("target builder", () => {
     await screen.findByDisplayValue("German household");
     const create = screen.getByRole("button", { name: "Create target" });
     fireEvent.click(create);
-    const bar = create.parentElement as HTMLElement;
+    const bar = create.parentElement?.parentElement as HTMLElement;
     expect((await within(bar).findByRole("alert")).textContent).toContain(
       "The definition changed meanwhile.",
     );
@@ -174,7 +191,8 @@ describe("target builder", () => {
     routes();
     renderNew();
     await screen.findByDisplayValue("German household");
-    const bar = screen.getByRole("button", { name: "Create target" }).parentElement as HTMLElement;
+    const create = screen.getByRole("button", { name: "Create target" });
+    const bar = create.parentElement?.parentElement as HTMLElement;
     const form = bar.parentElement as HTMLElement;
     expect(form.tagName).toBe("FORM");
     expect(watching(observed, bar)).toHaveLength(1);
@@ -201,7 +219,9 @@ describe("target builder", () => {
       .map((id) => document.getElementById(id)?.textContent)
       .join(" ");
     expect(said).toContain("A target with this name exists.");
-    expect(within(create.parentElement as HTMLElement).queryByRole("alert")).toBeNull();
+    expect(
+      within(create.parentElement?.parentElement as HTMLElement).queryByRole("alert"),
+    ).toBeNull();
     fireEvent.change(name, { target: { value: "German household 2" } });
     expect(name.getAttribute("aria-invalid")).toBeNull();
   });
@@ -211,13 +231,13 @@ describe("target builder", () => {
     renderNew();
     expect(await screen.findByDisplayValue("German household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
-    expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    expect(await screen.findByText("Saved “x”.")).toBeTruthy();
     // The editor at /targets/5 may render a moment later on a busy machine, and says it a moment
     // after that, to be read out; the note must then stay.
     expect(await screen.findByRole("button", { name: "Save target" })).toBeTruthy();
-    expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    expect(await screen.findByText("Saved “x”.")).toBeTruthy();
     await new Promise((r) => setTimeout(r, 100));
-    expect(screen.getByText('Saved "x".')).toBeTruthy();
+    expect(screen.getByText("Saved “x”.")).toBeTruthy();
   });
 
   it("says it created the target once the new editor is in place, with focus on Save", async () => {
@@ -230,14 +250,14 @@ describe("target builder", () => {
     fireEvent.click(create);
     const save = await screen.findByRole("button", { name: "Save target" });
     // The status mounted with the new editor, empty; the text comes after, to be read out.
-    const status = within(save.parentElement as HTMLElement).getByRole("status");
+    const status = within(save.parentElement?.parentElement as HTMLElement).getByRole("status");
     expect(status.textContent).toBe("");
     // The form that had focus went; focus goes on to Save instead of dropping to <body>.
     await waitFor(() => expect(document.activeElement).toBe(save));
-    await waitFor(() => expect(status.textContent).toBe('Saved "x".'));
+    await waitFor(() => expect(status.textContent).toBe("Saved “x”."));
     // An edit answers it.
     fireEvent.click(screen.getByLabelText("Use the *arr's cutoff"));
-    expect(status.textContent).toBe("");
+    expect(status.textContent).toBe("Unsaved changes");
   });
 
   it("says nothing and leaves focus alone on coming back to a created target", async () => {
@@ -262,7 +282,7 @@ describe("target builder", () => {
     );
     expect(await screen.findByDisplayValue("German household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
-    expect(await screen.findByText('Saved "x".')).toBeTruthy();
+    expect(await screen.findByText("Saved “x”.")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
     // Back goes with the page it was on, and focus with it, to <body>.
     const back = await screen.findByRole("button", { name: "Back" });
@@ -270,9 +290,9 @@ describe("target builder", () => {
     fireEvent.click(back);
     // The entry the create left still carries its "Saved" state; a POP is no create.
     const save = await screen.findByRole("button", { name: "Save target" });
-    const status = within(save.parentElement as HTMLElement).getByRole("status");
+    const status = within(save.parentElement?.parentElement as HTMLElement).getByRole("status");
     await new Promise((r) => setTimeout(r, 200));
-    expect(status.textContent).toBe("");
+    expect(status.textContent).toBe("No changes");
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -661,7 +681,7 @@ describe("target builder", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save target" }));
     await waitFor(() => expect(loads).toBe(2));
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByText('Saved "x".')).toBeTruthy();
+    expect(screen.getByText("Saved “x”.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save target" })).toBeTruthy();
     expect(screen.queryByText("Could not load this")).toBeNull();
   });

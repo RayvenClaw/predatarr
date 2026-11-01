@@ -40,7 +40,7 @@ export function InstancesPage() {
       <PageHeader
         title="Instances"
         help={HELP.instances}
-        description="Radarr and Sonarr servers predatarr reads from."
+        description="The Radarr and Sonarr servers predatarr watches and hunts for."
         actions={
           <Button variant="primary" onClick={() => setOpen(true)}>
             + Add instance

@@ -177,7 +177,7 @@ describe("downloads page", () => {
     renderDownloads();
     const list = await screen.findByRole("list", { name: "Proposed actions" });
     const card = within(list).getByText("Import a better download").closest("li") as HTMLElement;
-    expect(within(card).getByText("Needs your decision")).toBeTruthy();
+    expect(within(card).getByText("To review")).toBeTruthy();
     expect(within(card).getByText("French.2021.German.1080p")).toBeTruthy();
     expect(within(card).getByText(/Better: has the wanted audio language/)).toBeTruthy();
     expect(within(card).getByText(/language taken from the release name/)).toBeTruthy();
@@ -186,7 +186,7 @@ describe("downloads page", () => {
         "Not imported: The *arr rejected it for a reason predatarr won't override",
       ),
     ).toBeTruthy();
-    expect(within(card).getByRole("link", { name: "Item 8" }).getAttribute("href")).toBe(
+    expect(within(card).getByRole("link", { name: "Open item 8" }).getAttribute("href")).toBe(
       "/findings?item=8",
     );
     // When it was proposed, relative, with the exact time in the <time>.
@@ -423,7 +423,7 @@ describe("downloads page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
 
     await waitFor(() => expect(card.isConnected).toBe(false));
-    const heading = screen.getByRole("heading", { name: "Needs your decision" });
+    const heading = screen.getByRole("heading", { name: "To review" });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     // And it stays there once the closed dialog has handed focus on.
     await act(() => new Promise((r) => setTimeout(r, 20)));
@@ -436,7 +436,7 @@ describe("downloads page", () => {
     const dismiss = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
     fireEvent.click(within(dismiss).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(status.textContent).toBe("Dismissed “Other.Release”."));
-    expect(screen.queryByRole("heading", { name: "Needs your decision" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "To review" })).toBeNull();
   });
 
   it("leaves the reload after a decision to the server's event while live", async () => {
@@ -644,6 +644,8 @@ describe("downloads page", () => {
     expect(within(past).getByText("Done")).toBeTruthy();
     expect(within(past).getByText("Approved by you")).toBeTruthy();
     expect(within(past).getByText("No longer applies")).toBeTruthy();
+    // Nobody ran the expired action, so it does not say who did.
+    expect(within(past).queryByText("Automatic")).toBeNull();
     expect(
       within(past).getByText("Result: The download no longer beats the current file"),
     ).toBeTruthy();
@@ -740,7 +742,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
     });
     renderDownloads();
-    expect(await screen.findByText("Queue automation is off")).toBeTruthy();
+    expect(await screen.findByText("The download manager is off")).toBeTruthy();
     expect(screen.queryByText("Nothing to do")).toBeNull();
   });
 
@@ -764,7 +766,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
     });
     renderDownloads();
-    await screen.findByText("Queue automation is off");
+    await screen.findByText("The download manager is off");
     expect(screen.getByRole("link", { name: "Instances" }).getAttribute("href")).toBe("/instances");
   });
 
@@ -778,7 +780,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [] },
     });
     renderDownloads("/downloads?instance=2");
-    expect(await screen.findByText("Queue automation is off for Sonarr")).toBeTruthy();
+    expect(await screen.findByText("The download manager is off for Sonarr")).toBeTruthy();
     expect(screen.getByRole("link", { name: "settings of Sonarr" }).getAttribute("href")).toBe(
       "/instances/2?tab=settings",
     );
@@ -1046,7 +1048,7 @@ describe("downloads page", () => {
     renderDownloads();
     expect(
       await screen.findByText(
-        "Nothing to scan: every instance with queue automation is paused or disabled.",
+        "Nothing to scan: every instance with the download manager on is paused or disabled.",
       ),
     ).toBeTruthy();
   });

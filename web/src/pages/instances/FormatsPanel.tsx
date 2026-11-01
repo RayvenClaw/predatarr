@@ -14,7 +14,7 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
-import { formatCount, NO_VALUE } from "../../lib/format";
+import { arrErrorText, formatCount, NO_VALUE } from "../../lib/format";
 import s from "./Instances.module.css";
 
 /** "0 → 1000", or just the value when it does not change. */
@@ -80,8 +80,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
         </p>
       ) : p.mode === "auto" ? (
         <p className={ui.hint}>
-          Applied automatically after every sync · last change{" "}
-          <RelTime at={p.last_applied_at} empty="none yet" />
+          Applied automatically after every sync · last change <RelTime at={p.last_applied_at} />
         </p>
       ) : (
         <p className={ui.hint}>
@@ -92,7 +91,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
       {p.last_error && (
         <Alert tone="danger" icon="✕">
           <strong>The last change failed</strong>
-          <span>{p.last_error}</span>
+          <span>{arrErrorText(p.last_error)}</span>
         </Alert>
       )}
       {p.rows.length > 0 && (
