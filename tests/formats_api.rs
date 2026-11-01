@@ -5,6 +5,7 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::*;
@@ -144,6 +145,20 @@ impl Setup {
     async fn blocked(&self, title: &str) -> Option<String> {
         arr::findings(&self.app.state, self.instance).await.remove(title).unwrap().blocked
     }
+}
+
+/// A full sync holds the instance's lock for minutes. Reading the plan only reads, so it answers
+/// through it; a write still waits.
+#[tokio::test]
+async fn a_preview_does_not_wait_for_a_running_sync() {
+    let s = setup().await;
+    s.mode("propose").await;
+    let lock = s.app.state.hunt.lock_for(s.instance);
+    let _sync = lock.lock().await;
+    let plan = tokio::time::timeout(Duration::from_secs(5), s.plan()).await.expect("the preview waited");
+    let hash = plan["plan_hash"].as_str().unwrap().to_owned();
+    let apply = tokio::time::timeout(Duration::from_millis(300), s.apply(&hash)).await;
+    assert!(apply.is_err(), "a write went past the lock");
 }
 
 #[tokio::test]

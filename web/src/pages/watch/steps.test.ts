@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { packingText, STUCK_MS, stepsOf, stuckNote, workText, type Browser } from "./steps";
 import { progress } from "./steps.fixture";
-import type { StreamInfo } from "./stream";
+import { settled, type StreamInfo } from "./stream";
 
 type Progress = StreamInfo["progress"];
 
@@ -186,5 +186,19 @@ describe("a stuck stream", () => {
     expect(stuckNote(stream("ready", building), true)).toBeNull();
     expect(stuckNote(stream("ready", quiet()), false)).toBeNull();
     expect(stuckNote(stream("failed", quiet()), false)).toBeNull();
+  });
+});
+
+describe("settled", () => {
+  const p = (segments_building: number, quiet_ms: number) =>
+    ({ segments_building, quiet_ms }) as StreamInfo["progress"];
+
+  it("keeps the fast poll while something moves or could still get stuck", () => {
+    expect(settled(p(1, STUCK_MS * 10))).toBe(false);
+    expect(settled(p(0, STUCK_MS - 1))).toBe(false);
+  });
+
+  it("slows down on a page that waits for nothing", () => {
+    expect(settled(p(0, STUCK_MS))).toBe(true);
   });
 });

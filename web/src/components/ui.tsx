@@ -324,6 +324,15 @@ function foldedHelp(): string[] {
   }
 }
 
+function rememberHelp(id: string, open: boolean) {
+  const rest = foldedHelp().filter((x) => x !== id);
+  try {
+    localStorage.setItem(HELP_KEY, JSON.stringify(open ? rest : [...rest, id]));
+  } catch {
+    // Blocked storage: the help just opens again next time.
+  }
+}
+
 /**
  * A page's "How this page works", open on a first visit so the page explains itself, and folded
  * for good once the user folds it (per page, in this browser).
@@ -338,12 +347,7 @@ export function PageHelp({ id, children }: { id: string; children: ReactNode }) 
         const now = e.currentTarget.open;
         if (now === open) return;
         setOpen(now);
-        const rest = foldedHelp().filter((x) => x !== id);
-        try {
-          localStorage.setItem(HELP_KEY, JSON.stringify(now ? rest : [...rest, id]));
-        } catch {
-          // Blocked storage: the help just opens again next time.
-        }
+        rememberHelp(id, now);
       }}
     >
       <summary className={s.helpSummary}>

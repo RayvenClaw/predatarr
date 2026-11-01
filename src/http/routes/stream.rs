@@ -298,16 +298,27 @@ pub(crate) fn parse_range(header: Option<&str>, len: u64) -> Slice {
     if len == 0 || start >= len { Slice::Unsatisfiable } else { Slice::Part(start, end) }
 }
 
+/// A built segment as a response body, without a copy.
+struct Segment(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Segment {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// A media response honouring a single `Range`.
-fn ranged(headers: &HeaderMap, body: Vec<u8>, content_type: &'static str, cache: &'static str) -> Response {
+fn ranged(headers: &HeaderMap, body: Bytes, content_type: &'static str, cache: &'static str) -> Response {
     let len = body.len() as u64;
     let asked = headers.get(RANGE).and_then(|v| v.to_str().ok());
     match parse_range(asked, len) {
         Slice::Whole => media(body, content_type, cache),
         Slice::Part(a, b) => {
-            let part = body
-                .get(usize::try_from(a).unwrap_or(usize::MAX)..=usize::try_from(b).unwrap_or(usize::MAX))
-                .map(<[u8]>::to_vec);
+            let part = usize::try_from(a)
+                .ok()
+                .zip(usize::try_from(b).ok())
+                .filter(|&(a, b)| a <= b && b < body.len())
+                .map(|(a, b)| body.slice(a..=b));
             match part {
                 Some(part) => {
                     let mut resp = media(part, content_type, cache);
@@ -414,7 +425,7 @@ pub async fn init_segment(
             build_failed()
         }
     })?;
-    Ok(ranged(&headers, bytes, "video/mp4", "private, max-age=3600"))
+    Ok(ranged(&headers, bytes.into(), "video/mp4", "private, max-age=3600"))
 }
 
 /// A media segment, built when asked for. `file` is `<n>.m4s`.
@@ -437,8 +448,8 @@ pub async fn media_segment(
         SegmentError::Missing => ApiError::NOT_FOUND,
         SegmentError::Failed => build_failed(),
     })?;
-    // The bytes are shared with the session's cache; the response owns a copy of the Arc's data.
-    Ok(ranged(&headers, bytes.as_ref().clone(), "video/mp4", "private, max-age=3600"))
+    // Shared with the session's cache: a segment is a few MB, a high-bitrate one up to 384 MiB.
+    Ok(ranged(&headers, Bytes::from_owner(Segment(bytes)), "video/mp4", "private, max-age=3600"))
 }
 
 /// A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document).
@@ -460,7 +471,7 @@ pub async fn subtitles(
     }
     let k: usize = file.strip_suffix(".vtt").and_then(|k| k.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
     let doc = s.subtitle_vtt(k).await.ok_or(ApiError::NOT_FOUND)?.map_err(|()| ApiError::NOT_FOUND)?;
-    Ok(ranged(&headers, doc.as_bytes().to_vec(), "text/vtt; charset=utf-8", "private, max-age=3600"))
+    Ok(ranged(&headers, Bytes::copy_from_slice(doc.as_bytes()), "text/vtt; charset=utf-8", "private, max-age=3600"))
 }
 
 /// The name a download is saved under: the indexer's title if there is one, since posted file names

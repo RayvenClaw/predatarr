@@ -68,6 +68,16 @@ async function hasWritten(instance: number, writer: ArrWriter): Promise<boolean>
   }
 }
 
+/** Whether each of them came out of the *arr. */
+async function removedAll(instance: number, writers: ArrWriter[]) {
+  try {
+    for (const w of writers) await removeWritten(instance, w);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function removeWritten(instance: number, writer: ArrWriter) {
   const params = { params: { path: { id: instance } } };
   return writer.path === "delay"
@@ -523,12 +533,9 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       await save.mutateAsync();
       if (!remove) return;
       // A failed save shows in the bar; a failed removal leaves the settings saved.
-      try {
-        for (const w of leftBehind) await removeWritten(inst.id, w);
+      if (await removedAll(inst.id, leftBehind))
         setSaved("Settings saved, and what predatarr wrote removed.");
-      } catch {
-        setRemoveFailed(true);
-      }
+      else setRemoveFailed(true);
     },
     onSettled: () => {
       setLeftBehind([]);

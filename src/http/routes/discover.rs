@@ -782,7 +782,10 @@ pub async fn candidate_cover(
         bad_gateway()
     })?;
     let content_type = image_type(&resp.body).ok_or_else(bad_gateway)?;
-    Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, "private, max-age=86400")], resp.body).into_response())
+    // Each answer costs a round trip to the image host, and a cover hardly ever changes: an expired
+    // copy still shows at once while the browser renews it behind it.
+    let cache = "private, max-age=86400, stale-while-revalidate=2592000";
+    Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, cache)], resp.body).into_response())
 }
 
 #[utoipa::path(

@@ -517,18 +517,16 @@ export function TitlePage() {
   const [refreshError, setRefreshError] = useState<unknown>(null);
   const asked = useRef(false);
 
-  const refresh = async () => {
+  const refresh = () => {
     setRefreshing(true);
     setRefreshError(null);
-    try {
-      await refreshTitle(id);
+    void refreshTitle(id)
       // The worker reads it within seconds; a live event refreshes the page too.
-      setTimeout(() => void qc.invalidateQueries({ queryKey: libraryKeys.title(id) }), 4_000);
-    } catch (e) {
-      setRefreshError(e);
-    } finally {
-      setTimeout(() => setRefreshing(false), 4_000);
-    }
+      .then(() =>
+        setTimeout(() => void qc.invalidateQueries({ queryKey: libraryKeys.title(id) }), 4_000),
+      )
+      .catch(setRefreshError)
+      .finally(() => setTimeout(() => setRefreshing(false), 4_000));
   };
 
   const d = q.data;
@@ -599,7 +597,7 @@ export function TitlePage() {
         }
         actions={
           <>
-            <Button size="sm" busy={refreshing} onClick={() => void refresh()}>
+            <Button size="sm" busy={refreshing} onClick={refresh}>
               Refresh
             </Button>
             {d.arr_url && (

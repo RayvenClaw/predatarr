@@ -176,15 +176,13 @@ export function LanguagePicker({
   // Scrolls the list alone: scrollIntoView would scroll a dialog or the page around it too.
   useEffect(() => {
     const list = listRef.current;
-    const opt = open ? document.getElementById(optionId(activeIndex)) : null;
+    const opt = open ? document.getElementById(`${id}-opt-${activeIndex}`) : null;
     if (!list || !opt) return;
     const bottom = opt.offsetTop + opt.offsetHeight;
     if (opt.offsetTop < list.scrollTop) list.scrollTop = opt.offsetTop;
     else if (bottom > list.scrollTop + list.clientHeight)
       list.scrollTop = bottom - list.clientHeight;
-    // optionId derives from the stable useId value.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeIndex]);
+  }, [open, activeIndex, id]);
 
   // Tabbed to or pressed, the list opens with nothing active: Enter then picks nothing, where it
   // would add the first language to a user who meant to confirm. Text typed earlier keeps its

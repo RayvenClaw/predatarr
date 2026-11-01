@@ -145,8 +145,19 @@ const SELECT: &str = "SELECT i.id, i.instance_id, n.name AS instance_name, n.kin
     i.quality_profile_id, i.original_lang, i.original_lang_raw, i.tags_json, i.series_type, i.file_json, i.poster_path, \
     i.added_at, i.air_date, i.quality_name, ";
 
-const FROM: &str = " FROM item i JOIN instance n ON n.id = i.instance_id \
-    LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id WHERE 1 = 1";
+/// `CROSS JOIN` keeps `item` the outer loop: SQLite never reorders one. A plain join let the planner
+/// start from the few `instance` rows, which loses the order of the item indexes `list` walks: every
+/// page then sorted the whole library (40 ms in a large library, 140 ms by date added).
+const JOINS: &str = " CROSS JOIN instance n ON n.id = i.instance_id \
+    LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id";
+
+const COLUMNS: &str = " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
+    f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
+    h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note";
+
+fn push_from(qb: &mut QueryBuilder<Sqlite>) {
+    qb.push(" FROM item i").push(JOINS).push(" WHERE 1 = 1");
+}
 
 /// Which filter to leave out (for facet counts of that same dimension).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,25 +271,11 @@ pub struct Page {
     pub next: Option<Cursor>,
 }
 
-pub async fn list(
-    db: &SqlitePool,
-    f: &ItemFilter,
-    sort: Sort,
-    cursor: Option<&Cursor>,
-    limit: u32,
-    now: i64,
-) -> Result<Page, sqlx::Error> {
+/// `FROM` to `LIMIT` of one page.
+fn push_page(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, sort: Sort, cursor: Option<&Cursor>, limit: u32, now: i64) {
     let (s, a, b) = key_exprs(sort);
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT);
-    push_status(&mut qb, now);
-    qb.push(
-        " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
-         f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-         h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, ",
-    );
-    qb.push(s).push(" AS k_s, ").push(a).push(" AS k_a, ").push(b).push(" AS k_b");
-    qb.push(FROM);
-    push_filters(&mut qb, f, now, Skip::None);
+    push_from(qb);
+    push_filters(qb, f, now, Skip::None);
     let op = if descending(sort) { " < " } else { " > " };
     let dir = if descending(sort) { " DESC" } else { " ASC" };
     // Number sorts have constant text and tie-break keys; leaving them out lets
@@ -294,15 +291,57 @@ pub async fn list(
             qb.push(")");
         }
     }
-    // Order by the aliases: a literal key like `0` would mean "column 0" here.
+    // Order by the aliases: a literal key like `0` would mean "column 0" here. The title sort names
+    // the columns instead, in the order of `item_sort` and `item_instance_sort`, which an expression
+    // would hide from the planner: a NULL sorts below every number, as the cursor's -1 does.
     if numeric {
         qb.push(" ORDER BY k_a").push(dir);
     } else {
-        qb.push(" ORDER BY k_s").push(dir).push(", k_a").push(dir).push(", k_b").push(dir);
+        qb.push(" ORDER BY i.sort_title").push(dir).push(", i.season").push(dir).push(", i.episode").push(dir);
     }
     qb.push(", i.id").push(dir);
     qb.push(" LIMIT ").push_bind(i64::from(limit) + 1);
+}
 
+/// `prefix` is empty, or `EXPLAIN QUERY PLAN ` in a test. Last searched lives in `item_hunt`, so no
+/// item index holds its order and every match gets sorted: that sort takes only the ids and keys, and
+/// the page's rows are read after it. With whole rows, `file_json` and all, it took six times as long.
+fn list_query(
+    prefix: &str,
+    f: &ItemFilter,
+    sort: Sort,
+    cursor: Option<&Cursor>,
+    limit: u32,
+    now: i64,
+) -> QueryBuilder<Sqlite> {
+    let (s, a, b) = key_exprs(sort);
+    let keys = format!("{s} AS k_s, {a} AS k_a, {b} AS k_b");
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(prefix);
+    if sort == Sort::LastSearched {
+        qb.push("WITH page AS NOT MATERIALIZED (SELECT i.id AS page_id, ").push(&keys);
+        push_page(&mut qb, f, sort, cursor, limit, now);
+        qb.push(") ").push(SELECT);
+        push_status(&mut qb, now);
+        qb.push(COLUMNS).push(", k_s, k_a, k_b FROM page CROSS JOIN item i ON i.id = page_id").push(JOINS);
+        qb.push(" ORDER BY k_a DESC, i.id DESC");
+    } else {
+        qb.push(SELECT);
+        push_status(&mut qb, now);
+        qb.push(COLUMNS).push(", ").push(&keys);
+        push_page(&mut qb, f, sort, cursor, limit, now);
+    }
+    qb
+}
+
+pub async fn list(
+    db: &SqlitePool,
+    f: &ItemFilter,
+    sort: Sort,
+    cursor: Option<&Cursor>,
+    limit: u32,
+    now: i64,
+) -> Result<Page, sqlx::Error> {
+    let mut qb = list_query("", f, sort, cursor, limit, now);
     let raw: Vec<sqlx::sqlite::SqliteRow> = qb.build().fetch_all(db).await?;
     let mut rows = Vec::with_capacity(raw.len());
     let mut keys = Vec::with_capacity(raw.len());
@@ -325,12 +364,9 @@ pub async fn list(
 pub async fn get(db: &SqlitePool, id: i64, now: i64) -> Result<Option<ItemRow>, sqlx::Error> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT);
     push_status(&mut qb, now);
-    qb.push(
-        " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
-         f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-         h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, h.looped_at",
-    );
-    qb.push(FROM).push(" AND i.id = ").push_bind(id);
+    qb.push(COLUMNS).push(", h.looped_at");
+    push_from(&mut qb);
+    qb.push(" AND i.id = ").push_bind(id);
     qb.build_query_as::<ItemRow>().fetch_optional(db).await
 }
 
@@ -352,7 +388,8 @@ pub struct Facets {
 pub async fn facets(db: &SqlitePool, f: &ItemFilter, now: i64) -> Result<Facets, sqlx::Error> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT i.instance_id, ");
     push_status(&mut qb, now);
-    qb.push(" AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*)").push(FROM);
+    qb.push(" AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*)");
+    push_from(&mut qb);
     push_filters(&mut qb, f, now, Skip::Facets);
     qb.push(" GROUP BY i.instance_id, s, k, b");
     let groups: Vec<(i64, String, i64, bool, i64)> = qb.build_query_as().fetch_all(db).await?;
@@ -574,6 +611,98 @@ mod tests {
             assert_eq!(seen, sorted, "{sort:?}");
             assert_eq!(seen.len(), 8, "{sort:?}");
         }
+    }
+
+    /// Two instances and the statistics `PRAGMA optimize` leaves: this is what
+    /// made the planner start from `instance`.
+    async fn planned() -> SqlitePool {
+        let db = crate::db::open_memory().await.unwrap();
+        for id in [1, 2] {
+            sqlx::query(
+                "INSERT INTO instance (id, kind, name, base_url, api_key_enc, settings_json, created_at, updated_at)
+                 VALUES (?1, 'sonarr', 'i' || ?1, 'http://x', x'00', '{}', 0, 0)",
+            )
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+             INSERT INTO item (id, instance_id, kind, arr_id, series_arr_id, season, episode, title, sort_title,
+                               monitored, available, added_at, synced_at)
+             SELECT i, 1 + (i % 10 = 0), 'episode', i, i / 40, i / 8 % 6, i % 24, 't' || i, 't' || (i / 40), 1, 1, i, 0
+             FROM n",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO finding (item_id, status, kinds, inferred, evaluated_at) SELECT id, 'ok', 0, 0, 0 FROM item",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("ANALYZE").execute(&db).await.unwrap();
+        db
+    }
+
+    async fn plan_of(db: &SqlitePool, f: &ItemFilter, sort: Sort, cursor: Option<&Cursor>) -> Vec<String> {
+        let rows: Vec<(i64, i64, i64, String)> =
+            list_query("EXPLAIN QUERY PLAN ", f, sort, cursor, 100, 0).build_query_as().fetch_all(db).await.unwrap();
+        rows.into_iter().map(|r| r.3).collect()
+    }
+
+    #[tokio::test]
+    async fn pages_walk_an_index_instead_of_sorting_the_library() {
+        let db = planned().await;
+        let all = ItemFilter::default();
+        let one = ItemFilter { instance: Some(2), ..ItemFilter::default() };
+        let cursor = Cursor { s: "t50".to_owned(), a: 1, b: 2, id: 3 };
+        for (f, sort, cursor, index) in [
+            (&all, Sort::Title, None, "item_sort"),
+            (&all, Sort::TitleDesc, None, "item_sort"),
+            (&all, Sort::Title, Some(&cursor), "item_sort"),
+            (&all, Sort::TitleDesc, Some(&cursor), "item_sort"),
+            (&all, Sort::Added, None, "item_added"),
+            (&all, Sort::AddedDesc, None, "item_added"),
+            (&one, Sort::Title, None, "item_instance_sort"),
+            (&one, Sort::TitleDesc, None, "item_instance_sort"),
+            (&one, Sort::Title, Some(&cursor), "item_instance_sort"),
+        ] {
+            let plan = plan_of(&db, f, sort, cursor).await;
+            assert!(plan.first().is_some_and(|d| d.contains(index)), "{sort:?} {plan:?}");
+            assert!(!plan.iter().any(|d| d.contains("TEMP B-TREE")), "{sort:?} {plan:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_last_searched_sort_leaves_the_rows_out_of_it() {
+        let db = planned().await;
+        let plan = plan_of(&db, &ItemFilter::default(), Sort::LastSearched, None).await;
+        assert!(plan.iter().any(|d| d.contains("page")), "{plan:?}");
+
+        // Ties on "never searched" and real times, across pages, newest first, as the single
+        // statement it replaced returned them.
+        sqlx::query("INSERT INTO item_hunt (item_id, last_searched_at) VALUES (5, 100), (6, 300), (7, 200)")
+            .execute(&db)
+            .await
+            .unwrap();
+        let f = ItemFilter { series: Some(0), ..ItemFilter::default() };
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = list(&db, &f, Sort::LastSearched, cursor.as_ref(), 4, 0).await.unwrap();
+            seen.extend(page.rows.iter().map(|r| (r.id, r.status.clone(), r.last_searched_at)));
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let ids: Vec<i64> = seen.iter().map(|r| r.0).collect();
+        assert_eq!(ids[..3], [6, 7, 5]);
+        assert_eq!(ids[3..], (1..40).rev().filter(|i| ![5, 6, 7].contains(i)).collect::<Vec<i64>>()[..]);
+        assert_eq!(seen[0], (6, "ok".to_owned(), Some(300)));
     }
 
     #[tokio::test]

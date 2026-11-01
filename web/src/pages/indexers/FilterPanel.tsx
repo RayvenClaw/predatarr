@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { Badge, Button, Checkbox, Select, cx, ui } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
 import { formatCount } from "../../lib/format";
@@ -40,11 +40,11 @@ function TypedField({
     setSynced(value);
     if (value !== settled) setText(value);
   }
-  useEffect(() => {
-    if (settled !== synced) onChange(settled);
-    // Only a settled new value goes up.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled]);
+  const settle = useEffectEvent((v: string) => {
+    if (v !== synced) onChange(v);
+  });
+  // Only a settled new value goes up.
+  useEffect(() => settle(settled), [settled]);
   return (
     <label className={s.numberField} htmlFor={id}>
       <span>{label}</span>

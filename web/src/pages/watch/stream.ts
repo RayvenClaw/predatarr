@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, ApiError, baseUrl, isTransient, unwrap, type Schemas } from "../../api/client";
+import { STUCK_MS } from "./steps";
 
 export type StreamInfo = Schemas["StreamInfo"];
 
@@ -19,6 +20,10 @@ export const PLAYING_MS = 5_000;
 export const streamGone = (e: unknown) =>
   e instanceof ApiError && (e.status === 404 || e.status === 401);
 
+/** Nothing is being built and nothing has moved for a while: no step is about to change. */
+export const settled = (p: StreamInfo["progress"]) =>
+  p.segments_building === 0 && p.quiet_ms >= STUCK_MS;
+
 export function useStream(id: string, playing = false) {
   return useQuery({
     queryKey: streamKey(id),
@@ -31,7 +36,10 @@ export function useStream(id: string, playing = false) {
       const phase = q.state.data?.phase;
       if (phase === "failed") return false;
       if (phase !== "ready") return PREPARING_MS;
-      return playing ? PLAYING_MS : STARTING_MS;
+      // A screen with no player yet (a resume question, a browser that cannot play it) may stay open
+      // for hours: once nothing is being built and nothing moves, the steps have nothing to show.
+      const p = q.state.data?.progress;
+      return playing || (p && settled(p)) ? PLAYING_MS : STARTING_MS;
     },
     // The reaper counts requests, not visibility: a film in a hidden tab or in picture in picture
     // must keep asking.

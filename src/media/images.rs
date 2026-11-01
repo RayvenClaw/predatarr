@@ -53,12 +53,19 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The copy the *arr resizes a cover to that is still sharp in the grid and on the detail page:
-/// `poster-500.jpg` for `poster.jpg`. Fanart, banners and logos are shown large and fetched whole.
+/// The copy the *arr resizes a cover to that is still sharp where it is shown: `poster-500.jpg` for
+/// `poster.jpg` in the grid and on the detail page. `fanart-360.jpg` for `fanart.jpg`, only ever the
+/// detail page's faded backdrop, where the difference does not show and a full image costs up to
+/// megabytes per title opened. Banners and logos have no size of use and are fetched whole.
 fn resized(path: &str) -> Option<String> {
     let (dir, file) = path.rsplit_once('/')?;
     let (stem, ext) = file.rsplit_once('.')?;
-    (stem == "poster").then(|| format!("{dir}/poster-500.{ext}"))
+    let size = match stem {
+        "poster" => "poster-500",
+        "fanart" => "fanart-360",
+        _ => return None,
+    };
+    Some(format!("{dir}/{size}.{ext}"))
 }
 
 /// `m12-poster-638…`: kind, *arr id, cover type, version. Only characters [`crate::arr::models::cover`]
@@ -289,7 +296,8 @@ mod tests {
         assert_eq!(file_name("movie", 7, &c), "m7-poster-12");
         assert_eq!(file_name("series", 7, &c), "s7-poster-12");
         assert_eq!(resized("/MediaCover/7/poster.jpg").as_deref(), Some("/MediaCover/7/poster-500.jpg"));
-        assert_eq!(resized("/MediaCover/7/fanart.jpg"), None);
+        assert_eq!(resized("/MediaCover/7/fanart.jpg").as_deref(), Some("/MediaCover/7/fanart-360.jpg"));
+        assert_eq!(resized("/MediaCover/7/banner.jpg"), None);
         assert_eq!(image_type(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
         assert_eq!(image_type(b"<html>"), None);
     }

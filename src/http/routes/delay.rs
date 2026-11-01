@@ -116,9 +116,10 @@ fn error(e: Error) -> ApiError {
 async fn run(st: &AppState, id: i64, run: Run<'_>, actor: &str) -> Result<Json<DelayOut>, ApiError> {
     let inst = load(st, id).await?;
     let settings = InstanceSettings::from_db(&inst.settings_json);
+    // Only a change waits for the instance: see `formats::run`.
     let lock = st.hunt.lock_for(inst.id);
     let report = {
-        let _guard = lock.lock().await;
+        let _guard = if run == Run::Preview { None } else { Some(lock.lock().await) };
         let done = arrcfg::delay_profiles(st.hunt.deps(), &inst, run, actor).await.map_err(error)?;
         if run == Run::Preview {
             done

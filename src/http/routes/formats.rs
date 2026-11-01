@@ -164,10 +164,11 @@ fn error(e: Error) -> ApiError {
 async fn run(st: &AppState, id: i64, run: Run<'_>, actor: &str) -> Result<Json<FormatsOut>, ApiError> {
     let inst = load(st, id).await?;
     let settings = InstanceSettings::from_db(&inst.settings_json);
-    // Never beside a sync or a hunt tick of the same instance.
+    // A change never runs beside a sync or a hunt tick of the same instance. A preview only reads,
+    // and a sync can hold the lock for minutes: it must not wait out the request's timeout.
     let lock = st.hunt.lock_for(inst.id);
     let report = {
-        let _guard = lock.lock().await;
+        let _guard = if run == Run::Preview { None } else { Some(lock.lock().await) };
         let done = arrcfg::language_formats(st.hunt.deps(), &inst, run, actor).await.map_err(error)?;
         if run == Run::Preview {
             done

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useDebounced } from "../lib/hooks";
 import { cx, ui } from "./ui";
 
@@ -32,11 +32,11 @@ export function SearchBox({
     setSynced(value);
     if (value !== debounced && value !== debounced.trim()) setText(value);
   }
-  useEffect(() => {
-    if (debounced !== synced) onChange(debounced);
-    // Only a settled new value is pushed to the URL.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced]);
+  const settle = useEffectEvent((q: string) => {
+    if (q !== synced) onChange(q);
+  });
+  // Only a settled new value is pushed to the URL.
+  useEffect(() => settle(debounced), [debounced]);
   return (
     <div className={cx(ui.search, className)}>
       <label htmlFor={id} className="visually-hidden">
